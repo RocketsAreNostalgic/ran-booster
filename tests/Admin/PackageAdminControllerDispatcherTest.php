@@ -17,7 +17,7 @@ require_once __DIR__ . '/DashboardRoutingWordPressFunctions.php';
 require_once dirname( __DIR__ ) . '/Support/InMemoryPublicRepositoryLookupProfileStore.php';
 require_once dirname( __DIR__ ) . '/Support/NonceFieldHttpFunctions.php';
 
-use PHPUnit\Framework\Attributes\{DataProvider, TestWith};
+use PHPUnit\Framework\Attributes\{After, Before, DataProvider, TestWith};
 use PHPUnit\Framework\MockObject\MockObject;
 use PHPUnit\Framework\TestCase;
 use RAN\{AbstractPackage, Dashboard, Dispatcher, ManagedRepository, Package, PackageRepositoryRequestResolver, PackageSource};
@@ -31,8 +31,8 @@ use RAN\Secrets\{SecretsFile, SecretsStorageProvisioner};
 use RAN\Settings\PublicRepositoryLookupProfileStore;
 use RAN\Storage\{Database, PackageMutationResult, PackageStorageOperation, PluginRepository, ThemeRepository};
 use RAN\Tests\Deployment\AttemptRepositoryDatabase;
-use RAN\Tests\RepositoryProvider\Support\{ExternalFixturePreparedArchive, ExternalFixtureProvider, SuppliesProviderDiagnostics};
-use RAN\Tests\Support\{AssertsExceptions, AssertsMarkupStrings, BuildsStubDashboard, CapturesBoosterLog, HtmxResponseCapture, InMemoryPublicRepositoryLookupProfileStore};
+use RAN\Tests\RepositoryProvider\Support\{ExternalFixturePreparedArchive, ExternalFixtureProvider};
+use RAN\Tests\Support\{AssertsExceptions, AssertsMarkupStrings, BuildsStubDashboard, CapturesBoosterLog, HtmxResponseCapture, InMemoryPublicRepositoryLookupProfileStore, StubRepositoryProvider};
 use RAN\WordPress\WordPressUpdaterLock;
 use WP_Error;
 
@@ -45,8 +45,8 @@ final class PackageAdminControllerDispatcherTest extends TestCase {
 	use BuildsStubDashboard;
 	use CapturesBoosterLog;
 
-	// phpcs:ignore RANOwnedMethods.NamingConventions.ValidMethodName.NotSnakeCase -- PHPUnit requires this exact lifecycle override name.
-	protected function setUp(): void {
+	#[Before]
+	protected function set_up(): void {
 		$_POST                     = array();
 		$_SERVER['REQUEST_METHOD'] = 'POST';
 		$GLOBALS['ran_booster_package_mutation_guard_multisite'] = false;
@@ -56,8 +56,8 @@ final class PackageAdminControllerDispatcherTest extends TestCase {
 		$GLOBALS['ran_booster_test_nonce_valid']                 = true;
 	}
 
-	// phpcs:ignore RANOwnedMethods.NamingConventions.ValidMethodName.NotSnakeCase -- PHPUnit requires this exact lifecycle override name.
-	protected function tearDown(): void {
+	#[After]
+	protected function tear_down(): void {
 		$_POST = array();
 		unset(
 			$_SERVER['REQUEST_METHOD'],
@@ -69,25 +69,24 @@ final class PackageAdminControllerDispatcherTest extends TestCase {
 		);
 	}
 
-	/** @return array<string, array{FailingLookupProvider, array<string, string>, string, ?string, ?string, bool, ?int}> */
+	/** @return array<string, array{int, ?ProviderFailure, bool, array<string, string>, string, ?string, ?string, bool, ?int}> */
 	public static function refused_edit_saves(): array {
-		$leak       = 'sntl-cred-7c1d https://signed.example.test/a.zip?token=sntl-cred-7c1d';
 		$rate_limit = 'GitHub is limiting lookups from this site. Try again later. Nothing was saved.';
 		$rel_change = array(
 			'credential_id'          => 'new-rejected-profile',
 			'expected_credential_id' => 'old-profile',
 		);
 		$cases      = array(
-			'transient branch failure'   => array( new FailingLookupProvider( 0, new ProviderFailure( 'rate_limited', retry_after: 60 ), true, $leak ), array( 'branch' => 'renamed' ), 'plugin', null, null, false, null ),
-			'rate limit empty branch'    => array( new FailingLookupProvider( 429, text: $leak ), array( 'branch' => '' ), 'plugin', $rate_limit, null, false, null ),
-			'rate limit changed repo'    => array( new FailingLookupProvider( 429, text: $leak ), array( 'repository' => 'owner/replacement' ), 'plugin', $rate_limit, null, false, null ),
-			'identity change on repo'    => array( new FailingLookupProvider( 0, new ProviderFailure( 'repository_identity_changed' ), text: $leak ), array( 'repository' => 'owner/replacement' ), 'plugin', 'The repository changed identity. Review the package source.', 'repository_identity_changed', false, null ),
-			'definitive reason with 503' => array( new FailingLookupProvider( 0, new ProviderFailure( 'repository_not_found', 503 ), text: $leak ), array(), 'plugin', null, null, false, null ),
-			'release cred 401 plugin'    => array( new FailingLookupProvider( 401, text: $leak ), $rel_change, 'plugin', null, null, true, 1 ),
-			'release cred 401 theme'     => array( new FailingLookupProvider( 401, text: $leak ), $rel_change, 'theme', null, null, true, 1 ),
+			'transient branch failure'   => array( 0, new ProviderFailure( 'rate_limited', retry_after: 60 ), true, array( 'branch' => 'renamed' ), 'plugin', null, null, false, null ),
+			'rate limit empty branch'    => array( 429, null, false, array( 'branch' => '' ), 'plugin', $rate_limit, null, false, null ),
+			'rate limit changed repo'    => array( 429, null, false, array( 'repository' => 'owner/replacement' ), 'plugin', $rate_limit, null, false, null ),
+			'identity change on repo'    => array( 0, new ProviderFailure( 'repository_identity_changed' ), false, array( 'repository' => 'owner/replacement' ), 'plugin', 'The repository changed identity. Review the package source.', 'repository_identity_changed', false, null ),
+			'definitive reason with 503' => array( 0, new ProviderFailure( 'repository_not_found', 503 ), false, array(), 'plugin', null, null, false, null ),
+			'release cred 401 plugin'    => array( 401, null, false, $rel_change, 'plugin', null, null, true, 1 ),
+			'release cred 401 theme'     => array( 401, null, false, $rel_change, 'theme', null, null, true, 1 ),
 		);
 		foreach ( array( 401, 403, 404, 0 ) as $code ) {
-			$cases[ 'definitive ' . $code . ' no leak' ] = array( new FailingLookupProvider( $code, text: $leak ), array(), 'plugin', null, null, false, null );
+			$cases[ 'definitive ' . $code . ' no leak' ] = array( $code, null, false, array(), 'plugin', null, null, false, null );
 		}
 		foreach ( array(
 			'ref_not_found'    => 'The selected branch could not be found. Check the branch name on the provider.',
@@ -95,7 +94,7 @@ final class PackageAdminControllerDispatcherTest extends TestCase {
 		) as $reason => $expected ) {
 			foreach ( array( false, true ) as $after_lookup ) {
 				foreach ( array( 'plugin', 'theme' ) as $type ) {
-					$cases[ $reason . ( $after_lookup ? ' branch ' : ' repo ' ) . $type ] = array( new FailingLookupProvider( 503, new ProviderFailure( $reason, 503 ), $after_lookup, $leak ), array(), $type, $expected, null, false, null );
+					$cases[ $reason . ( $after_lookup ? ' branch ' : ' repo ' ) . $type ] = array( 503, new ProviderFailure( $reason, 503 ), $after_lookup, array(), $type, $expected, null, false, null );
 				}
 			}
 		}
@@ -105,8 +104,9 @@ final class PackageAdminControllerDispatcherTest extends TestCase {
 
 	/** @param array<string, string> $overrides */
 	#[DataProvider( 'refused_edit_saves' )]
-	public function test_refused_provider_lookups_block_save_without_leaking_provider_text( FailingLookupProvider $provider, array $overrides, string $type, ?string $expected_message, ?string $expected_reason, bool $release_managed, ?int $expected_lookups ): void {
-		$package = self::fixture_package( $type, is_private: $release_managed, credential_id: $release_managed ? 'old-profile' : null );
+	public function test_refused_provider_lookups_block_save_without_leaking_provider_text( int $code, ?ProviderFailure $failure, bool $after_lookup, array $overrides, string $type, ?string $expected_message, ?string $expected_reason, bool $release_managed, ?int $expected_lookups ): void {
+		$provider = $this->failing_provider( $code, $failure, $after_lookup, 'sntl-cred-7c1d https://signed.example.test/a.zip?token=sntl-cred-7c1d' );
+		$package  = self::fixture_package( $type, is_private: $release_managed, credential_id: $release_managed ? 'old-profile' : null );
 		if ( $release_managed ) {
 			$package->set_source( PackageSource::RELEASE_ASSET, 2 );
 		}
@@ -124,20 +124,21 @@ final class PackageAdminControllerDispatcherTest extends TestCase {
 		}
 	}
 
-	/** @return array<string, array{FailingLookupProvider, string, array<string, string>, bool, int, ?string, ?string}> */
+	/** @return array<string, array{int, ?ProviderFailure, bool, string, array<string, string>, bool, int, ?string, ?string}> */
 	public static function controller_save_wiring_cases(): array {
 		return array(
-			'unchanged disabled skips lookup'           => array( new FailingLookupProvider( 401 ), 'branch', array( 'deployment_policy' => 'disabled' ), true, 0, 'updates_disabled', 'updates_disabled' ),
-			'unchanged rate-limited falls back'         => array( new FailingLookupProvider( 429 ), 'branch', array(), true, 1, 'rate_limited', 'http_429' ),
-			'release-managed skips branch check'        => array( new FailingLookupProvider( 404, new ProviderFailure( 'ref_not_found', 404 ), true ), 'release_asset', array(), true, 1, null, null ),
-			'reinstall on rate-limit does not fallback' => array( new FailingLookupProvider( 429 ), 'branch', array( 'reinstall_after_save' => '1' ), false, 1, null, null ),
+			'unchanged disabled skips lookup'           => array( 401, null, false, 'branch', array( 'deployment_policy' => 'disabled' ), true, 0, 'updates_disabled', 'updates_disabled' ),
+			'unchanged rate-limited falls back'         => array( 429, null, false, 'branch', array(), true, 1, 'rate_limited', 'http_429' ),
+			'release-managed skips branch check'        => array( 404, new ProviderFailure( 'ref_not_found', 404 ), true, 'release_asset', array(), true, 1, null, null ),
+			'reinstall on rate-limit does not fallback' => array( 429, null, false, 'branch', array( 'reinstall_after_save' => '1' ), false, 1, null, null ),
 		);
 	}
 
 	/** @param array<string, string> $overrides */
 	#[DataProvider( 'controller_save_wiring_cases' )]
-	public function test_controller_save_wiring_for_disabled_rate_limited_and_release_managed_packages( FailingLookupProvider $provider, string $source, array $overrides, bool $should_succeed, int $expected_lookups, ?string $expected_skip_marker, ?string $expected_log_outcome ): void {
-		$package = self::fixture_package();
+	public function test_controller_save_wiring_for_disabled_rate_limited_and_release_managed_packages( int $code, ?ProviderFailure $failure, bool $after_lookup, string $source, array $overrides, bool $should_succeed, int $expected_lookups, ?string $expected_skip_marker, ?string $expected_log_outcome ): void {
+		$provider = $this->failing_provider( $code, $failure, $after_lookup );
+		$package  = self::fixture_package();
 		if ( 'release_asset' === $source ) {
 			$package->set_source( PackageSource::RELEASE_ASSET, 1 );
 		}
@@ -166,18 +167,20 @@ final class PackageAdminControllerDispatcherTest extends TestCase {
 		$_POST           = array();
 		WordPressUpdaterLock::take_refusal();
 		try {
-			$token = ( new WordPressUpdaterLock() )->acquire();
-			self::assertTrue( ( new WordPressUpdaterLock() )->is_occupied() );
+			$token      = ( new WordPressUpdaterLock() )->acquire();
 			$controller = new PackageAdminController();
-			// A non-lock bulk error never names the holder of a refusal left over from earlier in the request.
+			self::assertTrue( ( new WordPressUpdaterLock() )->is_occupied() );
+
+			// Non-lock bulk error never names the holder of a refusal left over from earlier in the request.
 			$url = $controller->bulk_redirect( 'plugin', BulkPackageResult::error( BulkPackageAction::QUEUE_UPDATE, 2, 'credential_unavailable' ), array() );
 			self::assertStringNotContainsString( 'ran_booster_bulk_lock', $url );
+
 			$url = $controller->bulk_redirect( 'plugin', BulkPackageResult::error( BulkPackageAction::QUEUE_UPDATE, 2, 'unavailable' ), array() );
 			self::assertNull( WordPressUpdaterLock::take_refusal() );
 			$parsed = wp_parse_url( $url );
 			parse_str( is_array( $parsed ) ? (string) ( $parsed['query'] ?? '' ) : '', $query );
 			self::assertSame( $token, $query['ran_booster_bulk_lock'] ?? null );
-			// A different token edited into the signed result fails its nonce, so it names nothing and shows nothing.
+
 			foreach ( array(
 				$token                                => 1,
 				'1700000000.' . str_repeat( '9', 27 ) => 0,
@@ -319,24 +322,15 @@ final class PackageAdminControllerDispatcherTest extends TestCase {
 		}
 	}
 
-	/** @return array<string, array{string, Package, array<string, string>, ?string, bool}> */
+	/** @return array<string, array{string, string, ?string, array<string, string>, ?string, bool}> */
 	public static function unavailable_stored_provider_rejections(): array {
 		return array(
-			'unhydrated package'          => array(
-				'edit-plugin',
-				new EditBoundaryPackage( 'fixture/fixture.php' ),
-				array(
-					'file'     => 'fixture/fixture.php',
-					'provider' => 'gh',
-				),
-				'Booster could not verify the managed package Git provider. No changes were made.',
-				true,
-			),
+			'unhydrated package'          => array( 'edit-plugin', 'fixture/fixture.php', null, array( 'provider' => 'gh' ), 'Booster could not verify the managed package Git provider. No changes were made.', true ),
 			'plugin edit'                 => array(
 				'edit-plugin',
-				EditBoundaryPackage::make( 'fixture/fixture.php', 'temporarily-offline' ),
+				'fixture/fixture.php',
+				'temporarily-offline',
 				array(
-					'file'       => 'fixture/fixture.php',
 					'provider'   => 'gh',
 					'repository' => 'owner/replacement',
 				),
@@ -345,9 +339,9 @@ final class PackageAdminControllerDispatcherTest extends TestCase {
 			),
 			'theme edit'                  => array(
 				'edit-theme',
-				EditBoundaryPackage::make( 'fixture-theme', 'temporarily-offline' ),
+				'fixture-theme',
+				'temporarily-offline',
 				array(
-					'stylesheet' => 'fixture-theme',
 					'provider'   => 'gh',
 					'repository' => 'owner/replacement',
 				),
@@ -356,9 +350,9 @@ final class PackageAdminControllerDispatcherTest extends TestCase {
 			),
 			'disabled edit changed field' => array(
 				'edit-plugin',
-				EditBoundaryPackage::make( 'fixture/fixture.php', 'temporarily-offline' ),
+				'fixture/fixture.php',
+				'temporarily-offline',
 				array(
-					'file'              => 'fixture/fixture.php',
 					'provider'          => 'temporarily-offline',
 					'repository'        => 'owner/original',
 					'credential_id'     => '',
@@ -374,9 +368,14 @@ final class PackageAdminControllerDispatcherTest extends TestCase {
 
 	/** @param array<string, string> $request */
 	#[DataProvider( 'unavailable_stored_provider_rejections' )]
-	public function test_unavailable_stored_provider_rejects_edit_before_resolving_the_submitted_provider( string $action, Package $package, array $request, ?string $expected_message, bool $expects_type_error ): void {
+	public function test_unavailable_stored_provider_rejects_edit_before_resolving_the_submitted_provider( string $action, string $identifier, ?string $stored_provider, array $request, ?string $expected_message, bool $expects_type_error ): void {
+		$package              = self::make_package( $identifier, $stored_provider );
 		$submitted            = new ExternalFixtureProvider( 'gh' );
-		$_POST['ran_booster'] = array_merge( array( 'action' => $action ), $request );
+		$id_field             = 'edit-theme' === $action ? 'stylesheet' : 'file';
+		$_POST['ran_booster'] = array(
+			'action'  => $action,
+			$id_field => $identifier,
+		) + $request;
 		$dashboard            = $this->expecting_failure_dashboard(
 			static fn ( mixed $message ): bool => $message instanceof WP_Error
 				&& 'ran_booster_unavailable_package_provider' === $message->get_error_code()
@@ -397,9 +396,10 @@ final class PackageAdminControllerDispatcherTest extends TestCase {
 			'activate_plugins' => false,
 		);
 
-		$package   = EditBoundaryPackage::make( $identifier, 'temporarily-offline', true, 'deployment-profile' );
-		$plugins   = new EditBoundaryPluginRepository( $package );
-		$themes    = new EditBoundaryThemeRepository( $package );
+		$package   = self::make_package( $identifier, 'temporarily-offline', true, 'deployment-profile' );
+		$lookups   = 0;
+		$plugins   = $this->make_plugin_repo( $package, $lookups );
+		$themes    = $this->make_theme_repo( $package, $lookups );
 		$submitted = new ExternalFixtureProvider( 'gh' );
 		$request   = $this->unchanged_edit_request(
 			array(
@@ -422,7 +422,7 @@ final class PackageAdminControllerDispatcherTest extends TestCase {
 
 		self::assertSame( 'https://example.test/redirect', $this->package_controller( new ProviderRegistry( array( $submitted ) ), $plugins, $themes )->manage( $dashboard, $edit_action, $request, true ) );
 		self::assertSame( 0, $submitted->get_client()->get_requests() );
-		self::assertSame( 1, $plugins->lookups + $themes->lookups );
+		self::assertSame( 1, $lookups );
 
 		$unlink_input         = array(
 			'action'          => $unlink_action,
@@ -433,12 +433,12 @@ final class PackageAdminControllerDispatcherTest extends TestCase {
 		$unlink_dashboard->expects( self::never() )->method( 'add_message' );
 		$unlink_dashboard->expects( self::once() )->method( 'post_package_operation' )->with( $unlink_action, $unlink_input );
 
-		self::assertSame( 0, $this->dispatch_post_for( $unlink_dashboard, EditBoundaryPackage::make( $identifier, 'temporarily-offline' ) ) );
+		self::assertSame( 0, $this->dispatch_post_for( $unlink_dashboard, self::make_package( $identifier, 'temporarily-offline' ) ) );
 	}
 
 	public function test_the_container_supplies_the_public_lookup_profile_store_to_the_package_admin_controller(): void {
-		$package   = EditBoundaryPackage::make( 'fixture/fixture.php', 'gh' );
-		$provider  = new CapturingPublicLookupProvider();
+		$package   = self::make_package( 'fixture/fixture.php', 'gh' );
+		$provider  = $this->capturing_provider();
 		$dashboard = $this->createMock( Dashboard::class );
 		$dashboard->expects( self::never() )->method( 'add_failure_message' );
 		$dashboard->expects( self::once() )->method( 'post_package_operation' )->willReturn( false );
@@ -449,8 +449,8 @@ final class PackageAdminControllerDispatcherTest extends TestCase {
 			Dashboard::class                   => $dashboard,
 			ProviderRegistry::class            => $providers,
 			SecretsFile::class                 => new SecretsFile( null, array() ),
-			PluginRepository::class            => new EditBoundaryPluginRepository( $package ),
-			ThemeRepository::class             => new EditBoundaryThemeRepository( $package ),
+			PluginRepository::class            => $this->make_plugin_repo( $package ),
+			ThemeRepository::class             => $this->make_theme_repo( $package ),
 			ProviderTabLinks::class            => new ProviderTabLinks( static fn (): AdminTabRegistry => new AdminTabRegistry( $providers ) ),
 			DeploymentCoordinator::class       => $this->createStub( DeploymentCoordinator::class ),
 			SecretsStorageProvisioner::class   => $this->createStub( SecretsStorageProvisioner::class ),
@@ -492,12 +492,11 @@ final class PackageAdminControllerDispatcherTest extends TestCase {
 
 		$store           = new InMemoryPublicRepositoryLookupProfileStore();
 		$store->profiles = array( 'gh' => 'public-profile' );
-		$provider        = new CapturingPublicLookupProvider( $supports_default_profile );
+		$provider        = $this->capturing_provider( $supports_default_profile );
 		$providers       = new ProviderRegistry( array( $provider ) );
-		$package         = self::fixture_package();
 		$controller      = new PackageAdminController(
 			repositories: new PackageRepositoryRequestResolver( $providers ),
-			plugins: new EditBoundaryPluginRepository( $package ),
+			plugins: $this->make_plugin_repo( self::fixture_package() ),
 			providers: $providers,
 			public_lookup_profiles: $store
 		);
@@ -563,7 +562,7 @@ final class PackageAdminControllerDispatcherTest extends TestCase {
 				'deployment_policy'                   => 'manual',
 			);
 			[ $refused_result, $lines ]               = $this->capture_logs(
-				fn (): bool|string => $this->package_controller( new ProviderRegistry( array( new CapturingPublicLookupProvider() ) ) )->manage( $dashboard, 'install-plugin', $canary, true )
+				fn (): bool|string => $this->package_controller( new ProviderRegistry( array( $this->capturing_provider() ) ) )->manage( $dashboard, 'install-plugin', $canary, true )
 			);
 			self::assertFalse( $refused_result );
 			self::assertSame( 'package_install_failed', $dashboard->messages[0]['feedback'] );
@@ -588,12 +587,7 @@ final class PackageAdminControllerDispatcherTest extends TestCase {
 		);
 	}
 
-	/**
-	 * Its own credential is its own only for its own repository, and only while the locked save will
-	 * still find it there.
-	 *
-	 * @param array<string, mixed> $borrowed
-	 */
+	/** @param array<string, mixed> $borrowed */
 	#[DataProvider( 'borrowed_own_credentials' )]
 	public function test_its_own_credential_is_never_borrowed_for_another_repository_or_a_changed_record( array $borrowed ): void {
 		$GLOBALS['ran_booster_test_capabilities'] = array( 'activate_plugins' => false );
@@ -605,7 +599,7 @@ final class PackageAdminControllerDispatcherTest extends TestCase {
 	}
 
 	public function test_no_js_lookup_requires_manage_options_before_delegating_to_repository_picker(): void {
-		$provider  = new CapturingPublicLookupProvider();
+		$provider  = $this->capturing_provider();
 		$providers = new ProviderRegistry( array( $provider ) );
 		$secrets   = $this->createStub( SecretsFile::class );
 		$secrets->method( 'credential_profiles' )->willReturn( array() );
@@ -644,7 +638,7 @@ final class PackageAdminControllerDispatcherTest extends TestCase {
 			static fn ( array $resolved ): bool => ! array_key_exists( 'repository_check_skipped', $resolved )
 		);
 
-		$this->manage_edit( new CapturingPublicLookupProvider(), dashboard: $dashboard, overrides: array( 'repository_check_skipped' => $marker ) );
+		$this->manage_edit( $this->capturing_provider(), dashboard: $dashboard, overrides: array( 'repository_check_skipped' => $marker ) );
 	}
 
 	public function test_htmx_package_mutation_expired_nonce_names_expired_session_while_capability_failure_keeps_denial(): void {
@@ -661,7 +655,7 @@ final class PackageAdminControllerDispatcherTest extends TestCase {
 
 			$edit     = fn (): bool|string => $controller->manage( $dashboard, 'edit-plugin', $this->unchanged_edit_request(), true );
 			$captured = HtmxResponseCapture::capture( $edit );
-			self::assertTrue( $captured->terminated, 'An expired HTMX package mutation must terminate via the shared expired-session responder.' );
+			self::assertTrue( $captured->terminated );
 			self::assertSame( 422, $captured->status );
 			self::assertSame( '#ran-booster-package-mutation-error', $captured->header( 'HX-Retarget' ) );
 			self::assertStringContainsString( 'Your session expired. Reload the page and try again.', $captured->body );
@@ -686,11 +680,10 @@ final class PackageAdminControllerDispatcherTest extends TestCase {
 	/** @return array<string, array{0: string, 1: array<string, mixed>, 2: int, 3?: array<string, bool>, 4?: bool, 5?: bool}> */
 	public static function package_post_error_status_paths(): array {
 		return array(
-			'mutation guard multisite refusal'       => array( 'install-plugin', array( 'action' => 'install-plugin' ), 403, array(), true ),
+			'mutation guard multisite refusal'       => array( 'install-plugin', array(), 403, array(), true ),
 			'credential authority missing'           => array(
 				'install-plugin',
 				array(
-					'action'        => 'install-plugin',
 					'provider'      => 'gh',
 					'repository'    => 'owner/repo',
 					'credential_id' => 'saved-profile',
@@ -715,7 +708,6 @@ final class PackageAdminControllerDispatcherTest extends TestCase {
 			'unavailable stored provider'            => array(
 				'edit-plugin',
 				array(
-					'action'            => 'edit-plugin',
 					'file'              => 'fixture/fixture.php',
 					'provider'          => 'gh',
 					'repository'        => 'owner/original',
@@ -729,7 +721,6 @@ final class PackageAdminControllerDispatcherTest extends TestCase {
 			'unknown provider repository lookup'     => array(
 				'install-plugin',
 				array(
-					'action'     => 'install-plugin',
 					'provider'   => 'missing-provider',
 					'repository' => 'owner/repo',
 				),
@@ -753,17 +744,16 @@ final class PackageAdminControllerDispatcherTest extends TestCase {
 
 		$providers  = new ProviderRegistry( array( new ExternalFixtureProvider( 'gh' ) ) );
 		$controller = $with_unavailable_stored_package
-			? $this->edit_controller( $providers, EditBoundaryPackage::make( 'fixture/fixture.php', 'temporarily-offline' ) )
+			? $this->edit_controller( $providers, self::make_package( 'fixture/fixture.php', 'temporarily-offline' ) )
 			: $this->package_controller( $providers );
 
-		self::assertFalse( $controller->manage( $dashboard, $action, $request, true ) );
+		self::assertFalse( $controller->manage( $dashboard, $action, 'recover-plugin' === $action ? $request : array( 'action' => $action ) + $request, true ) );
 		self::assertSame( $expected_status, $GLOBALS['ran_booster_test_status_header'] );
 	}
 
 	/** @param callable(): mixed $callback */
 	private static function assert_permission_denied( callable $callback, string $label ): void {
-		$failure = self::assert_throws_exact( \RuntimeException::class, $callback, $label );
-		self::assertStringContainsString( 'You do not have sufficient permissions', $failure->getMessage(), $label );
+		self::assertStringContainsString( 'You do not have sufficient permissions', self::assert_throws_exact( \RuntimeException::class, $callback, $label )->getMessage(), $label );
 	}
 
 	/**
@@ -771,18 +761,15 @@ final class PackageAdminControllerDispatcherTest extends TestCase {
 	 * @return array{string|bool, int, list<mixed>}
 	 */
 	private function manage_package_credential( string $action, ?string $own, array $choice ): array {
-		$request   = array(
-			'action'            => $action,
-			'file'              => 'fixture/fixture.php',
-			'stylesheet'        => 'fixture',
-			'provider'          => 'gh',
-			'repository'        => str_starts_with( $action, 'edit-' ) ? 'owner/original' : 'owner/new',
-			'credential_id'     => '',
-			'branch'            => 'main',
-			'deployment_policy' => 'manual',
+		$request   = $this->unchanged_edit_request(
+			array(
+				'action'     => $action,
+				'stylesheet' => 'fixture',
+				'repository' => str_starts_with( $action, 'edit-' ) ? 'owner/original' : 'owner/new',
+			)
 		);
-		$package   = EditBoundaryPackage::make( 'edit-theme' === $action ? 'fixture' : 'fixture/fixture.php', 'gh', false, $own );
-		$provider  = new CapturingPublicLookupProvider();
+		$package   = self::make_package( 'edit-theme' === $action ? 'fixture' : 'fixture/fixture.php', 'gh', false, $own );
+		$provider  = $this->capturing_provider();
 		$dashboard = $this->createMock( Dashboard::class );
 		$messages  = array();
 		$dashboard->method( 'add_message' )->willReturnCallback(
@@ -809,8 +796,105 @@ final class PackageAdminControllerDispatcherTest extends TestCase {
 		return new PackageAdminController( repositories: new PackageRepositoryRequestResolver( $providers ), plugins: $plugins, themes: $themes, providers: $providers, repository_picker: $repository_picker );
 	}
 
-	private static function fixture_package( string $type = 'plugin', bool $is_private = false, ?string $credential_id = null ): EditBoundaryPackage {
-		return EditBoundaryPackage::make( 'plugin' === $type ? 'fixture/fixture.php' : 'fixture', 'gh', $is_private, $credential_id );
+	private static function make_package( string $identifier, ?string $provider = 'gh', bool $is_private = false, ?string $credential_id = null ): AbstractPackage {
+		$package = new class( $identifier ) extends AbstractPackage {
+			public function __construct( private readonly string $identifier = '' ) {
+			}
+
+			public function get_identifier(): string {
+				return $this->identifier;
+			}
+		};
+		if ( null !== $provider ) {
+			$package->set_repository( new ManagedRepository( $provider, 'owner/original', 'repository-id', 'main', $is_private, $credential_id ) );
+		}
+		return $package;
+	}
+
+	private static function fixture_package( string $type = 'plugin', bool $is_private = false, ?string $credential_id = null ): AbstractPackage {
+		return self::make_package( 'plugin' === $type ? 'fixture/fixture.php' : 'fixture', 'gh', $is_private, $credential_id );
+	}
+
+	private function make_plugin_repo( Package $package, int &$lookups = 0 ): PluginRepository {
+		$repo = $this->createStub( PluginRepository::class );
+		$repo->method( 'booster_plugin_from_file' )->willReturnCallback(
+			static function () use ( $package, &$lookups ): Package {
+				++$lookups;
+				return $package;
+			}
+		);
+		return $repo;
+	}
+
+	private function make_theme_repo( Package $package, int &$lookups = 0 ): ThemeRepository {
+		$repo = $this->createStub( ThemeRepository::class );
+		$repo->method( 'booster_theme_from_stylesheet' )->willReturnCallback(
+			static function () use ( $package, &$lookups ): Package {
+				++$lookups;
+				return $package;
+			}
+		);
+		return $repo;
+	}
+
+	/** @return RepositoryProvider&RepositoryBrowser&object{requests: list<RepositoryLookupRequest>, lookups: int} */
+	private function capturing_provider(
+		bool $supports_default_public_profile = true,
+		?int $fail_code = null,
+		?ProviderFailure $failure = null,
+		bool $after_lookup = false,
+		#[\SensitiveParameter] string $fail_text = 'Provider lookup failed.'
+	): RepositoryProvider&RepositoryBrowser {
+		$metadata = new ProviderMetadata( ProviderCode::parse( 'gh' ), 'GitHub', 'https://example.test/', 'Owner', archive_api_version: 2 );
+		$throw    = static function () use ( $fail_code, $failure, $fail_text ): never {
+			throw null === $failure ? new \RuntimeException( $fail_text, (int) $fail_code ) : new ProviderRequestFailed( $failure );
+		};
+		$requests = array();
+		$lookups  = 0;
+		$provider = new class(
+			$metadata,
+			$supports_default_public_profile,
+			static function ( RepositoryLookupRequest $request ) use ( &$requests, &$lookups, $fail_code, $after_lookup, $throw ): RepositoryDescriptor {
+				$requests[] = $request;
+				++$lookups;
+				if ( null !== $fail_code && ! $after_lookup ) {
+					$throw();
+				}
+				return new RepositoryDescriptor( ProviderCode::parse( 'gh' ), $after_lookup ? 'owner/original' : $request->locator, $after_lookup ? 'fixture' : 'replacement', 'repository-id', false, 'main', $after_lookup ? null : $request->credential_id );
+			},
+			null !== $fail_code
+				? static function () use ( $throw ): PreparedArchive {
+					$throw();
+				}
+				: new ExternalFixturePreparedArchive( 'https://example.test/unused.zip', str_repeat( 'a', 40 ) ),
+			$requests,
+			$lookups
+		) extends StubRepositoryProvider implements RepositoryBrowser {
+			/**
+			 * @param \Closure(RepositoryLookupRequest): RepositoryDescriptor     $resolver
+			 * @param PreparedArchive|(\Closure(ArchiveRequest): PreparedArchive) $archiver
+			 * @param list<RepositoryLookupRequest>                               $requests
+			 */
+			public function __construct( ProviderMetadata $metadata, private readonly bool $supports_default_public_profile, \Closure $resolver, PreparedArchive|\Closure $archiver, public array &$requests, public int &$lookups ) {
+				parent::__construct( metadata: $metadata, resolve_repository: $resolver, prepare_archive: $archiver );
+			}
+
+			public function get_public_repository_browse_metadata(): PublicRepositoryBrowseMetadata {
+				return new PublicRepositoryBrowseMetadata( $this->supports_default_public_profile );
+			}
+
+			public function browse_repositories( RepositoryBrowseRequest $request ): RepositoryBrowseResult {
+				unset( $request );
+				return new RepositoryBrowseResult( array() );
+			}
+		};
+
+		return $provider;
+	}
+
+	/** @return RepositoryProvider&RepositoryBrowser&object{requests: list<RepositoryLookupRequest>, lookups: int} */
+	private function failing_provider( int $code, ?ProviderFailure $failure = null, bool $after_lookup = false, #[\SensitiveParameter] string $text = 'Provider lookup failed.' ): RepositoryProvider&RepositoryBrowser {
+		return $this->capturing_provider( true, $code, $failure, $after_lookup, $text );
 	}
 
 	/** @param array<string, mixed> $overrides */
@@ -829,18 +913,19 @@ final class PackageAdminControllerDispatcherTest extends TestCase {
 
 	/** @param list<RepositoryProvider> $providers */
 	private function dispatch_post_for( Dashboard $dashboard, Package $package, array $providers = array() ): int {
-		$plugins  = new EditBoundaryPluginRepository( $package );
-		$themes   = new EditBoundaryThemeRepository( $package );
+		$lookups  = 0;
+		$plugins  = $this->make_plugin_repo( $package, $lookups );
+		$themes   = $this->make_theme_repo( $package, $lookups );
 		$registry = new ProviderRegistry( $providers );
 		( new Dispatcher( $dashboard, $registry, new SecretsFile( null, array() ), new ManagedPackageWebhookAuthorityResolver( $plugins, $themes ), $this->package_controller( $registry, $plugins, $themes ), $this->createStub( WordPressUpdaterLock::class ) ) )->dispatch_post_requests();
 
-		return $plugins->lookups + $themes->lookups;
+		return $lookups;
 	}
 
 	private function edit_controller( ProviderRegistry|RepositoryProvider $providers, Package $package ): PackageAdminController {
 		$registry = $providers instanceof ProviderRegistry ? $providers : new ProviderRegistry( array( $providers ) );
 
-		return $this->package_controller( $registry, new EditBoundaryPluginRepository( $package ), new EditBoundaryThemeRepository( $package ) );
+		return $this->package_controller( $registry, $this->make_plugin_repo( $package ), $this->make_theme_repo( $package ) );
 	}
 
 	/**
@@ -915,127 +1000,5 @@ final class PackageAdminControllerDispatcherTest extends TestCase {
 			),
 			$overrides
 		);
-	}
-}
-
-// phpcs:ignore Generic.Files.OneObjectStructurePerFile.MultipleFound -- Focused dispatcher fixtures stay beside their tests.
-final class EditBoundaryPackage extends AbstractPackage {
-
-	public function __construct( private readonly string $identifier = '' ) {
-	}
-
-	public static function make( string $identifier, string $provider, bool $is_private = false, ?string $credential_id = null ): self {
-		$package = new self( $identifier );
-		$package->set_repository( new ManagedRepository( $provider, 'owner/original', 'repository-id', 'main', $is_private, $credential_id ) );
-
-		return $package;
-	}
-
-	public function get_identifier(): string {
-		return $this->identifier;
-	}
-}
-
-// phpcs:ignore Generic.Files.OneObjectStructurePerFile.MultipleFound -- Focused dispatcher fixtures stay beside their tests.
-final class EditBoundaryPluginRepository extends PluginRepository {
-
-	public int $lookups = 0;
-
-	public function __construct( private readonly Package $package ) {
-	}
-
-	/** @return Package */
-	// phpcs:ignore Generic.CodeAnalysis.UnusedFunctionParameter.FoundInExtendedClass -- The fixture implementation of booster_plugin_from_file retains the production method contract; these inputs do not affect this controlled result.
-	public function booster_plugin_from_file( mixed $file ): Package {
-		++$this->lookups;
-
-		return $this->package;
-	}
-}
-
-// phpcs:ignore Generic.Files.OneObjectStructurePerFile.MultipleFound -- Focused dispatcher fixtures stay beside their tests.
-final class EditBoundaryThemeRepository extends ThemeRepository {
-
-	public int $lookups = 0;
-
-	public function __construct( private readonly Package $package ) {
-	}
-
-	/** @return Package */
-	// phpcs:ignore Generic.CodeAnalysis.UnusedFunctionParameter.FoundInExtendedClass -- The fixture implementation of booster_theme_from_stylesheet retains the production method contract; these inputs do not affect this controlled result.
-	public function booster_theme_from_stylesheet( mixed $stylesheet ): Package {
-		++$this->lookups;
-
-		return $this->package;
-	}
-}
-
-// phpcs:ignore Generic.Files.OneObjectStructurePerFile.MultipleFound -- Focused dispatcher fixtures stay beside their tests.
-class CapturingPublicLookupProvider implements RepositoryProvider, RepositoryBrowser {
-
-	use SuppliesProviderDiagnostics;
-
-	/** @var list<RepositoryLookupRequest> */
-	public array $requests = array();
-
-	public function __construct( private readonly bool $supports_default_public_profile = true ) {
-	}
-
-	public function get_metadata(): ProviderMetadata {
-		return new ProviderMetadata( ProviderCode::parse( 'gh' ), 'GitHub', 'https://example.test/', 'Owner', archive_api_version: 2 );
-	}
-
-	public function get_public_repository_browse_metadata(): PublicRepositoryBrowseMetadata {
-		return new PublicRepositoryBrowseMetadata( $this->supports_default_public_profile );
-	}
-
-	public function browse_repositories( RepositoryBrowseRequest $request ): RepositoryBrowseResult {
-		unset( $request );
-
-		return new RepositoryBrowseResult( array() );
-	}
-
-	public function resolve_repository( RepositoryLookupRequest $request ): RepositoryDescriptor {
-		$this->requests[] = $request;
-
-		return new RepositoryDescriptor( ProviderCode::parse( 'gh' ), $request->locator, 'replacement', 'repository-id', false, 'main', $request->credential_id );
-	}
-
-	public function prepare_archive( ArchiveRequest $request ): PreparedArchive {
-		unset( $request );
-
-		return new ExternalFixturePreparedArchive( 'https://example.test/unused.zip', str_repeat( 'a', 40 ) );
-	}
-}
-
-// phpcs:ignore Generic.Files.OneObjectStructurePerFile.MultipleFound -- Focused dispatcher fixtures stay beside their tests.
-final class FailingLookupProvider extends CapturingPublicLookupProvider {
-
-	public int $lookups = 0;
-
-	public function __construct(
-		private readonly int $code,
-		private readonly ?ProviderFailure $failure = null,
-		private readonly bool $after_lookup = false,
-		#[\SensitiveParameter] private readonly string $text = 'Provider lookup failed.'
-	) {
-		parent::__construct( true );
-	}
-
-	public function resolve_repository( RepositoryLookupRequest $request ): RepositoryDescriptor {
-		$this->requests[] = $request;
-		++$this->lookups;
-		if ( $this->after_lookup ) {
-			return new RepositoryDescriptor( ProviderCode::parse( 'gh' ), 'owner/original', 'fixture', 'repository-id', false, 'main', null );
-		}
-
-		throw null === $this->failure
-			? new \RuntimeException( $this->text, $this->code )
-			: new ProviderRequestFailed( $this->failure );
-	}
-
-	public function prepare_archive( ArchiveRequest $request ): PreparedArchive {
-		unset( $request );
-		throw null === $this->failure ? new \RuntimeException( $this->text, $this->code ) : new ProviderRequestFailed( $this->failure );
 	}
 }

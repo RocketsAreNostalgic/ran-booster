@@ -1,53 +1,80 @@
 <?php
+/**
+ * Unit tests for ManagedPackageBlueprintExporter.
+ *
+ * @package RAN\Booster
+ */
 
 declare(strict_types=1);
 
 namespace RAN\Tests\Portability;
 
 use InvalidArgumentException;
-use PHPUnit\Framework\Attributes\DataProvider;
+use PHPUnit\Framework\Attributes\After;
+use PHPUnit\Framework\Attributes\Before;
 use PHPUnit\Framework\Attributes\CoversClass;
+use PHPUnit\Framework\Attributes\DataProvider;
 use PHPUnit\Framework\TestCase;
+use RAN\Internal\CoreContainer;
 use RAN\ManagedRepository;
 use RAN\Package;
 use RAN\PackageSource;
+use RAN\Portability\BlueprintPackage;
 use RAN\Portability\LocalSecretStoreUnavailable;
 use RAN\Portability\ManagedPackageBlueprintExporter;
 use RAN\Portability\PackageBlueprint;
-use RAN\Portability\BlueprintPackage;
-use RAN\WordPress\ManagedReleaseConfiguration;
-use RAN\WordPress\ManagedReleaseStore;
-use RAN\Internal\CoreContainer;
+use RAN\RepositoryProvider\ProviderCode;
 use RAN\RepositoryProvider\ProviderSecretPolicyCatalog;
 use RAN\Secrets\SecretsFile;
 use RAN\Secrets\SecretsRuntimeAvailability;
+use RAN\Settings\PublicRepositoryLookupProfileStore;
 use RAN\Storage\Database;
 use RAN\Storage\DatabaseLifecycleFailure;
 use RAN\Storage\PackageStorageFailure;
+use RAN\Storage\PluginRepository;
+use RAN\Storage\ThemeRepository;
 use RAN\Tests\RepositoryProvider\Support\ShippedSecretPolicyCatalog;
 use RAN\Tests\Secrets\SecretsFileTestFactory;
 use RAN\Tests\Support\InMemoryPublicRepositoryLookupProfileStore;
-use RAN\Storage\PluginRepository;
-use RAN\Storage\ThemeRepository;
+use RAN\WordPress\ManagedReleaseConfiguration;
+use RAN\WordPress\ManagedReleaseStore;
+use RuntimeException;
+use stdClass;
 
 require_once dirname( __DIR__ ) . '/Storage/StorageTestEnvironment.php';
 
 #[CoversClass( ManagedPackageBlueprintExporter::class )]
 final class ManagedPackageBlueprintExporterTest extends TestCase {
 
-	// phpcs:ignore RANOwnedMethods.NamingConventions.ValidMethodName.NotSnakeCase -- PHPUnit requires this exact lifecycle override name.
-	protected function setUp(): void {
+	/** @var list<string> */
+	private array $temp_files = array();
+
+	#[Before]
+	protected function set_up(): void {
 		$GLOBALS['ran_booster_storage_test_options'] = array();
 	}
 
+	#[After]
+	protected function clean_up_temp_files(): void {
+		$paths            = $this->temp_files;
+		$this->temp_files = array();
+		foreach ( $paths as $file ) {
+			if ( is_link( $file ) || is_file( $file ) ) {
+				// phpcs:ignore WordPress.WP.AlternativeFunctions.unlink_unlink -- Test cleanup removes only its unique temporary sidecar.
+				unlink( $file );
+			}
+		}
+	}
+
 	public function test_it_uses_only_the_non_cleaning_managed_package_readers(): void {
-		$plugin  = $this->package( 'plugin/example.php', 'example', 'plugin-repository-id' );
-		$theme   = $this->package( 'example-theme', 'example-theme', 'theme-repository-id' );
 		$plugins = $this->createMock( PluginRepository::class );
 		$themes  = $this->createMock( ThemeRepository::class );
-
-		$plugins->expects( self::once() )->method( 'all_deployment_plugins' )->willReturn( array( 'plugin/example.php' => $plugin ) );
-		$themes->expects( self::once() )->method( 'all_deployment_themes' )->willReturn( array( 'example-theme' => $theme ) );
+		$plugins->expects( self::once() )->method( 'all_deployment_plugins' )->willReturn(
+			array( 'plugin/example.php' => $this->package( 'plugin/example.php', 'example', 'plugin-repository-id' ) )
+		);
+		$themes->expects( self::once() )->method( 'all_deployment_themes' )->willReturn(
+			array( 'example-theme' => $this->package( 'example-theme', 'example-theme', 'theme-repository-id' ) )
+		);
 
 		$blueprint = ( new ManagedPackageBlueprintExporter( $plugins, $themes, new SecretsFile( null, array() ) ) )->export();
 
@@ -58,12 +85,11 @@ final class ManagedPackageBlueprintExporterTest extends TestCase {
 	}
 
 	public function test_unavailable_optional_headers_are_reported_without_preventing_export(): void {
-		$plugins = $this->createStub( PluginRepository::class );
-		$themes  = $this->createStub( ThemeRepository::class );
-		$plugins->method( 'all_deployment_plugins' )->willReturn( array() );
-		$themes->method( 'all_deployment_themes' )->willReturn( array( $this->package( 'missing-theme', 'example', 'id' ) ) );
 		$report    = null;
-		$blueprint = ( new ManagedPackageBlueprintExporter( $plugins, $themes, new SecretsFile( null, array() ) ) )->export( report: $report );
+		$blueprint = $this->exporter(
+			themes: array( $this->package( 'missing-theme', 'example', 'id' ) )
+		)->export( report: $report );
+
 		self::assertNull( $blueprint->packages[0]->requirements );
 		self::assertSame(
 			array(
@@ -78,18 +104,10 @@ final class ManagedPackageBlueprintExporterTest extends TestCase {
 	}
 
 	public function test_package_only_export_remains_available_when_encrypted_secrets_runtime_is_unavailable(): void {
-		$plugin  = $this->package( 'plugin/example.php', 'example', 'plugin-repository-id' );
-		$plugins = $this->createStub( PluginRepository::class );
-		$themes  = $this->createStub( ThemeRepository::class );
-		$plugins->method( 'all_deployment_plugins' )->willReturn( array( 'plugin/example.php' => $plugin ) );
-		$themes->method( 'all_deployment_themes' )->willReturn( array() );
-		$secrets = new SecretsFile(
-			constants: array(),
-			provider_policies: new ProviderSecretPolicyCatalog(),
-			availability: new SecretsRuntimeAvailability( false, false )
-		);
-
-		$blueprint = ( new ManagedPackageBlueprintExporter( $plugins, $themes, $secrets ) )->export();
+		$blueprint = $this->exporter(
+			plugins: array( 'plugin/example.php' => $this->package( 'plugin/example.php', 'example', 'plugin-repository-id' ) ),
+			secrets: $this->unavailable_secrets()
+		)->export();
 
 		self::assertSame( array( 'plugin/example.php' ), array_column( $blueprint->packages, 'identifier' ) );
 		self::assertSame( array(), $blueprint->credentials );
@@ -113,27 +131,30 @@ final class ManagedPackageBlueprintExporterTest extends TestCase {
 	}
 
 	public function test_mixed_configuration_export_preserves_sources_and_has_no_exact_identity_claim(): void {
-		$branch  = $this->package( 'branch/example.php', 'branch', 'branch-repository-id' );
-		$release = $this->package( 'plugin/example.php', 'plugin', 'plugin-repository-id', source: PackageSource::RELEASE_ASSET );
-		$theme   = $this->package( 'example-theme', 'example-theme', 'theme-repository-id', source: PackageSource::RELEASE_ASSET );
 		$plugins = $this->createStub( PluginRepository::class );
 		$themes  = $this->createStub( ThemeRepository::class );
 		$plugins->method( 'all_deployment_plugins' )->willReturn(
 			array(
-				'branch/example.php' => $branch,
-				'plugin/example.php' => $release,
+				'branch/example.php' => $this->package( 'branch/example.php', 'branch', 'branch-repository-id' ),
+				'plugin/example.php' => $this->package( 'plugin/example.php', 'plugin', 'plugin-repository-id', source: PackageSource::RELEASE_ASSET ),
 			)
 		);
-		$themes->method( 'all_deployment_themes' )->willReturn( array( 'example-theme' => $theme ) );
+		$themes->method( 'all_deployment_themes' )->willReturn(
+			array( 'example-theme' => $this->package( 'example-theme', 'example-theme', 'theme-repository-id', source: PackageSource::RELEASE_ASSET ) )
+		);
+
 		$store = $this->createMock( ManagedReleaseStore::class );
 		$store->expects( self::exactly( 2 ) )->method( 'configuration' )->willReturnCallback(
 			static function ( string $type, string $identifier ): ManagedReleaseConfiguration {
 				self::assertSame( 'plugin' === $type ? 'plugin/example.php' : 'example-theme', $identifier );
-				return 'plugin' === $type ? new ManagedReleaseConfiguration( 'plugin', 'example.php', 'prerelease' ) : new ManagedReleaseConfiguration( 'example-theme', 'style.css' );
+				return 'plugin' === $type
+					? new ManagedReleaseConfiguration( 'plugin', 'example.php', 'prerelease' )
+					: new ManagedReleaseConfiguration( 'example-theme', 'style.css' );
 			}
 		);
 		$store->expects( self::never() )->method( 'transition' );
 		$store->expects( self::never() )->method( 'change_channel' );
+
 		$container = new CoreContainer();
 		$container->bind( PluginRepository::class, $plugins );
 		$container->bind( ThemeRepository::class, $themes );
@@ -141,6 +162,7 @@ final class ManagedPackageBlueprintExporterTest extends TestCase {
 		$container->bind( ManagedReleaseStore::class, $store );
 		$exporter = $container->make( ManagedPackageBlueprintExporter::class );
 		self::assertInstanceOf( ManagedPackageBlueprintExporter::class, $exporter );
+
 		$blueprint = $exporter->export();
 		self::assertCount( 3, $blueprint->packages );
 		self::assertSame( 'main', $blueprint->packages[0]->branch );
@@ -155,39 +177,29 @@ final class ManagedPackageBlueprintExporterTest extends TestCase {
 	}
 
 	public function test_missing_release_configuration_rejects_export_instead_of_omitting_or_converting(): void {
-		$plugin  = $this->package( 'plugin/example.php', 'example', 'plugin-repository-id', source: PackageSource::RELEASE_ASSET );
-		$plugins = $this->createStub( PluginRepository::class );
-		$themes  = $this->createStub( ThemeRepository::class );
-		$plugins->method( 'all_deployment_plugins' )->willReturn( array( 'plugin/example.php' => $plugin ) );
-		$themes->method( 'all_deployment_themes' )->willReturn( array() );
 		$store = $this->createMock( ManagedReleaseStore::class );
 		$store->expects( self::once() )->method( 'configuration' )->with( 'plugin', 'plugin/example.php' )->willReturn( null );
+
 		$this->expectExceptionMessage( 'The managed package source configuration is unavailable.' );
-		( new ManagedPackageBlueprintExporter( $plugins, $themes, new SecretsFile( null, array() ), $store ) )->export();
+		$this->exporter(
+			plugins: array( 'plugin/example.php' => $this->package( 'plugin/example.php', 'example', 'plugin-repository-id', source: PackageSource::RELEASE_ASSET ) ),
+			releases: $store
+		)->export();
 	}
 
 	public function test_omitted_release_does_not_read_configuration_and_store_errors_do_not_fallback(): void {
-		$plugin  = $this->package( 'plugin/example.php', 'example', 'plugin-repository-id' );
-		$theme   = $this->package( 'example-theme', 'example-theme', 'theme-repository-id', source: PackageSource::RELEASE_ASSET );
-		$plugins = $this->createStub( PluginRepository::class );
-		$themes  = $this->createStub( ThemeRepository::class );
-		$plugins->method( 'all_deployment_plugins' )->willReturn( array( 'plugin/example.php' => $plugin ) );
-		$themes->method( 'all_deployment_themes' )->willReturn( array( 'example-theme' => $theme ) );
 		$store = $this->createMock( ManagedReleaseStore::class );
-		$store->expects( self::once() )->method( 'configuration' )->with( 'theme', 'example-theme' )->willThrowException( new \RuntimeException( 'Malformed stored release configuration.' ) );
-		$exporter = new ManagedPackageBlueprintExporter( $plugins, $themes, new SecretsFile( null, array() ), $store );
-		self::assertCount(
-			1,
-			$exporter->export(
-				array(),
-				array(
-					array(
-						'type'       => 'plugin',
-						'identifier' => 'plugin/example.php',
-					),
-				)
-			)->packages
+		$store->expects( self::once() )->method( 'configuration' )->with( 'theme', 'example-theme' )->willThrowException(
+			new RuntimeException( 'Malformed stored release configuration.' )
 		);
+		$exporter = $this->exporter(
+			plugins: array( 'plugin/example.php' => $this->package( 'plugin/example.php', 'example', 'plugin-repository-id' ) ),
+			themes: array( 'example-theme' => $this->package( 'example-theme', 'example-theme', 'theme-repository-id', source: PackageSource::RELEASE_ASSET ) ),
+			releases: $store
+		);
+
+		self::assertCount( 1, $exporter->export( array(), array( self::package_ref( 'plugin', 'plugin/example.php' ) ) )->packages );
+
 		$this->expectExceptionMessage( 'Malformed stored release configuration.' );
 		$exporter->export();
 	}
@@ -208,19 +220,13 @@ final class ManagedPackageBlueprintExporterTest extends TestCase {
 	}
 
 	public function test_credential_bearing_export_fails_with_typed_local_store_category(): void {
-		$plugin  = $this->package( 'plugin/example.php', 'example', 'plugin-repository-id' );
-		$plugins = $this->createStub( PluginRepository::class );
-		$themes  = $this->createStub( ThemeRepository::class );
-		$plugins->method( 'all_deployment_plugins' )->willReturn( array( 'plugin/example.php' => $plugin ) );
-		$themes->method( 'all_deployment_themes' )->willReturn( array() );
-		$secrets = new SecretsFile(
-			constants: array(),
-			provider_policies: new ProviderSecretPolicyCatalog(),
-			availability: new SecretsRuntimeAvailability( false, false )
+		$exporter = $this->exporter(
+			plugins: array( 'plugin/example.php' => $this->package( 'plugin/example.php', 'example', 'plugin-repository-id' ) ),
+			secrets: $this->unavailable_secrets()
 		);
 
 		try {
-			( new ManagedPackageBlueprintExporter( $plugins, $themes, $secrets ) )->export( array( 'gh' => array( 'credential-id-canary' ) ) );
+			$exporter->export( array( 'gh' => array( 'credential-id-canary' ) ) );
 			self::fail( 'A credential-bearing export must not silently omit an unavailable managed credential.' );
 		} catch ( LocalSecretStoreUnavailable $failure ) {
 			self::assertSame( 'local_secret_store_unavailable', $failure::CATEGORY );
@@ -228,144 +234,81 @@ final class ManagedPackageBlueprintExporterTest extends TestCase {
 	}
 
 	public function test_empty_credential_selection_does_not_inspect_storage_for_packages_without_credentials(): void {
-		$plugin  = $this->package( 'plugin/example.php', 'example', 'plugin-repository-id', credential_id: '' );
-		$plugins = $this->createStub( PluginRepository::class );
-		$themes  = $this->createStub( ThemeRepository::class );
-		$plugins->method( 'all_deployment_plugins' )->willReturn( array( 'plugin/example.php' => $plugin ) );
-		$themes->method( 'all_deployment_themes' )->willReturn( array() );
-		$secrets = new SecretsFile(
-			constants: array(),
-			provider_policies: new ProviderSecretPolicyCatalog(),
-			availability: new SecretsRuntimeAvailability( false, false )
-		);
-
-		$blueprint = ( new ManagedPackageBlueprintExporter( $plugins, $themes, $secrets ) )->export();
+		$blueprint = $this->exporter(
+			plugins: array( 'plugin/example.php' => $this->package( 'plugin/example.php', 'example', 'plugin-repository-id', credential_id: '' ) ),
+			secrets: $this->unavailable_secrets()
+		)->export();
 
 		self::assertCount( 1, $blueprint->packages );
 		self::assertSame( array(), $blueprint->credentials );
 	}
 
 	public function test_it_exports_one_file_credential_only_when_explicitly_requested(): void {
-		$plugin  = $this->package( 'plugin/example.php', 'example', 'plugin-repository-id', false );
-		$theme   = $this->package( 'example-theme', 'example-theme', 'theme-repository-id', source: PackageSource::RELEASE_ASSET );
 		$plugins = $this->createMock( PluginRepository::class );
 		$themes  = $this->createMock( ThemeRepository::class );
 		$store   = $this->createMock( ManagedReleaseStore::class );
-		$store->expects( self::once() )->method( 'configuration' )->with( 'theme', 'example-theme' )->willReturn( new ManagedReleaseConfiguration( 'example-theme', 'style.css' ) );
-		$path    = sys_get_temp_dir() . '/ran-booster-exporter-' . bin2hex( random_bytes( 8 ) ) . '.php';
-		$secrets = SecretsFileTestFactory::create( $path, array(), ShippedSecretPolicyCatalog::create() );
-		try {
-			$secrets->save_credential(
-				'gh',
-				'credential-id-canary',
-				array(
-					'label'         => 'Shared deployment token',
-					'kind'          => 'classic',
-					'configuration' => array(),
-				),
-				'secret-canary'
-			);
+		$store->expects( self::once() )->method( 'configuration' )->with( 'theme', 'example-theme' )->willReturn(
+			new ManagedReleaseConfiguration( 'example-theme', 'style.css' )
+		);
+		$plugins->expects( self::once() )->method( 'all_deployment_plugins' )->willReturn(
+			array( 'plugin/example.php' => $this->package( 'plugin/example.php', 'example', 'plugin-repository-id', false ) )
+		);
+		$themes->expects( self::once() )->method( 'all_deployment_themes' )->willReturn(
+			array( 'example-theme' => $this->package( 'example-theme', 'example-theme', 'theme-repository-id', source: PackageSource::RELEASE_ASSET ) )
+		);
 
-			$plugins->expects( self::once() )->method( 'all_deployment_plugins' )->willReturn( array( 'plugin/example.php' => $plugin ) );
-			$themes->expects( self::once() )->method( 'all_deployment_themes' )->willReturn( array( 'example-theme' => $theme ) );
+		$secrets = $this->temp_secrets_file();
+		$this->save_credential( $secrets, 'credential-id-canary', 'secret-canary' );
 
-			$blueprint = ( new ManagedPackageBlueprintExporter( $plugins, $themes, $secrets, $store ) )->export( array( 'gh' => array( 'credential-id-canary' ) ) );
+		$blueprint = ( new ManagedPackageBlueprintExporter( $plugins, $themes, $secrets, $store ) )->export(
+			array( 'gh' => array( 'credential-id-canary' ) )
+		);
 
-			self::assertCount( 1, $blueprint->credentials );
-			self::assertSame( 'secret-canary', $blueprint->credentials[0]->reveal_secret() );
-			self::assertSame(
-				array(
-					array(
-						'type'       => 'plugin',
-						'identifier' => 'plugin/example.php',
-					),
-					array(
-						'type'       => 'theme',
-						'identifier' => 'example-theme',
-					),
-				),
-				$blueprint->credentials[0]->to_array()['packages']
-			);
-			self::assertStringNotContainsString( 'credential-id-canary', $blueprint->canonical_json() );
-		} finally {
-			foreach ( array( $path, $path . '.lock' ) as $file ) {
-				if ( is_file( $file ) ) {
-					// phpcs:ignore WordPress.WP.AlternativeFunctions.unlink_unlink -- Test cleanup removes only its unique temporary sidecar.
-					unlink( $file );
-				}
-			}
-		}
+		self::assertCount( 1, $blueprint->credentials );
+		self::assertSame( 'secret-canary', $blueprint->credentials[0]->reveal_secret() );
+		self::assertSame(
+			array(
+				self::package_ref( 'plugin', 'plugin/example.php' ),
+				self::package_ref( 'theme', 'example-theme' ),
+			),
+			$blueprint->credentials[0]->to_array()['packages']
+		);
+		self::assertStringNotContainsString( 'credential-id-canary', $blueprint->canonical_json() );
 	}
 
 	public function test_it_exports_only_the_exact_selected_credential_subset_without_kind_preference(): void {
-		$plugin  = $this->package( 'plugin/classic.php', 'classic', 'classic-repository-id', credential_id: 'classic-profile' );
-		$theme   = $this->package( 'fine-theme', 'fine-theme', 'fine-repository-id', credential_id: 'fine-profile' );
-		$plugins = $this->createStub( PluginRepository::class );
-		$themes  = $this->createStub( ThemeRepository::class );
-		$path    = sys_get_temp_dir() . '/ran-booster-exporter-' . bin2hex( random_bytes( 8 ) ) . '.php';
-		$secrets = SecretsFileTestFactory::create( $path, array(), ShippedSecretPolicyCatalog::create() );
-		try {
-			$secrets->save_credential(
-				'gh',
-				'classic-profile',
-				array(
-					'label'         => 'Classic',
-					'kind'          => 'classic',
-					'configuration' => array(),
-				),
-				'classic-secret-canary'
-			);
-			$secrets->save_credential(
-				'gh',
-				'fine-profile',
-				array(
-					'label'         => 'Fine-grained',
-					'kind'          => 'fine-grained',
-					'configuration' => array( 'owner' => 'example' ),
-				),
-				'fine-secret-canary'
-			);
-			$plugins->method( 'all_deployment_plugins' )->willReturn( array( 'plugin/classic.php' => $plugin ) );
-			$themes->method( 'all_deployment_themes' )->willReturn( array( 'fine-theme' => $theme ) );
-			$exporter = new ManagedPackageBlueprintExporter( $plugins, $themes, $secrets );
+		$secrets = $this->temp_secrets_file();
+		$this->save_credential( $secrets, 'classic-profile', 'classic-secret-canary', 'Classic' );
+		$this->save_credential( $secrets, 'fine-profile', 'fine-secret-canary', 'Fine-grained', 'fine-grained', array( 'owner' => 'example' ) );
 
-			$classic = $exporter->export( array( 'gh' => array( 'classic-profile' ) ) );
-			$both    = $exporter->export( array( 'gh' => array( 'classic-profile', 'fine-profile' ) ) );
+		$exporter = $this->exporter(
+			plugins: array( 'plugin/classic.php' => $this->package( 'plugin/classic.php', 'classic', 'classic-repository-id', credential_id: 'classic-profile' ) ),
+			themes: array( 'fine-theme' => $this->package( 'fine-theme', 'fine-theme', 'fine-repository-id', credential_id: 'fine-profile' ) ),
+			secrets: $secrets
+		);
 
-			self::assertSame( array( 'classic' ), array_column( $classic->credentials, 'kind' ) );
-			self::assertSame( array( 'classic', 'fine-grained' ), array_column( $both->credentials, 'kind' ) );
-			self::assertSame( array( 'plugin/classic.php' ), array_column( $classic->credentials[0]->packages, 'identifier' ) );
-			self::assertStringNotContainsString( 'fine-secret-canary', $classic->canonical_json() );
-			self::assertStringNotContainsString( 'classic-profile', $both->canonical_json() );
-			self::assertStringNotContainsString( 'fine-profile', $both->canonical_json() );
-		} finally {
-			foreach ( array( $path, $path . '.lock' ) as $file ) {
-				if ( is_file( $file ) ) {
-					// phpcs:ignore WordPress.WP.AlternativeFunctions.unlink_unlink -- Test cleanup removes only its unique temporary sidecar.
-					unlink( $file );
-				}
-			}
-		}
+		$classic = $exporter->export( array( 'gh' => array( 'classic-profile' ) ) );
+		$both    = $exporter->export( array( 'gh' => array( 'classic-profile', 'fine-profile' ) ) );
+
+		self::assertSame( array( 'classic' ), array_column( $classic->credentials, 'kind' ) );
+		self::assertSame( array( 'classic', 'fine-grained' ), array_column( $both->credentials, 'kind' ) );
+		self::assertSame( array( 'plugin/classic.php' ), array_column( $classic->credentials[0]->packages, 'identifier' ) );
+		self::assertStringNotContainsString( 'fine-secret-canary', $classic->canonical_json() );
+		self::assertStringNotContainsString( 'classic-profile', $both->canonical_json() );
+		self::assertStringNotContainsString( 'fine-profile', $both->canonical_json() );
 	}
 
 	public function test_provider_and_manual_expiry_observations_do_not_block_or_enter_the_blueprint(): void {
-		$plugin  = $this->package( 'plugin/expiring.php', 'expiring', 'expiring-repository-id', credential_id: 'expiring-profile' );
-		$plugins = $this->createStub( PluginRepository::class );
-		$themes  = $this->createStub( ThemeRepository::class );
-		$plugins->method( 'all_deployment_plugins' )->willReturn( array( 'plugin/expiring.php' => $plugin ) );
-		$themes->method( 'all_deployment_themes' )->willReturn( array() );
 		$secrets = new class() extends SecretsFile {
 			public function __construct() {
 				parent::__construct( null, array() );
 			}
 			public function assert_managed_storage_ready(): void {
 			}
-			public function credential_material( \RAN\RepositoryProvider\ProviderCode|string $provider, ?string $id = null ): array {
-				$provider_code = $provider instanceof \RAN\RepositoryProvider\ProviderCode ? $provider->value : $provider;
-
+			public function credential_material( ProviderCode|string $provider, ?string $id = null ): array {
 				return array(
 					'id'                  => $id,
-					'provider'            => $provider_code,
+					'provider'            => $provider instanceof ProviderCode ? $provider->value : $provider,
 					'label'               => 'Normally expiring token',
 					'kind'                => 'fine-grained',
 					'configuration'       => array( 'owner' => 'RocketsAreNostalgic' ),
@@ -382,354 +325,184 @@ final class ManagedPackageBlueprintExporterTest extends TestCase {
 			}
 		};
 
-		$blueprint = ( new ManagedPackageBlueprintExporter( $plugins, $themes, $secrets ) )->export(
-			array( 'gh' => array( 'expiring-profile' ) )
-		);
+		$blueprint = $this->exporter(
+			plugins: array( 'plugin/expiring.php' => $this->package( 'plugin/expiring.php', 'expiring', 'expiring-repository-id', credential_id: 'expiring-profile' ) ),
+			secrets: $secrets
+		)->export( array( 'gh' => array( 'expiring-profile' ) ) );
 		$json      = $blueprint->canonical_json();
 
 		self::assertCount( 1, $blueprint->credentials );
 		self::assertSame( 'fine-grained', $blueprint->credentials[0]->kind );
-		self::assertStringNotContainsString( 'manual_expires_on', $json );
-		self::assertStringNotContainsString( 'provider_expires_at', $json );
-		self::assertStringNotContainsString( 'provider_checked_at', $json );
-		self::assertStringNotContainsString( '2099-01', $json );
-		self::assertStringNotContainsString( '2026-08-08', $json );
+		foreach ( array( 'manual_expires_on', 'provider_expires_at', 'provider_checked_at', '2099-01', '2026-08-08' ) as $forbidden ) {
+			self::assertStringNotContainsString( $forbidden, $json );
+		}
 	}
 
 	public function test_it_rejects_aselected_self_destruct_credential(): void {
-		$plugin  = $this->package( 'plugin/lifecycle.php', 'lifecycle', 'lifecycle-repository-id', credential_id: 'lifecycle-profile-canary' );
-		$plugins = $this->createStub( PluginRepository::class );
-		$themes  = $this->createStub( ThemeRepository::class );
-		$path    = sys_get_temp_dir() . '/ran-booster-exporter-' . bin2hex( random_bytes( 8 ) ) . '.php';
-		$secrets = SecretsFileTestFactory::create( $path, array(), ShippedSecretPolicyCatalog::create() );
-		try {
-			$secrets->save_credential(
-				'gh',
-				'lifecycle-profile-canary',
-				array(
-					'label'         => 'Lifecycle characterization credential',
-					'kind'          => 'classic',
-					'configuration' => array(),
-					'self_destruct' => true,
-					'destroy_on'    => '2099-12-31',
-				),
-				'lifecycle-secret-canary'
-			);
-			$plugins->method( 'all_deployment_plugins' )->willReturn( array( 'plugin/lifecycle.php' => $plugin ) );
-			$themes->method( 'all_deployment_themes' )->willReturn( array() );
+		$secrets = $this->temp_secrets_file();
+		$this->save_credential(
+			$secrets,
+			'lifecycle-profile-canary',
+			'lifecycle-secret-canary',
+			'Lifecycle characterization credential',
+			extra: array(
+				'self_destruct' => true,
+				'destroy_on'    => '2099-12-31',
+			)
+		);
 
-			$this->expectException( InvalidArgumentException::class );
-			( new ManagedPackageBlueprintExporter( $plugins, $themes, $secrets ) )->export( array( 'gh' => array( 'lifecycle-profile-canary' ) ) );
-		} finally {
-			foreach ( array( $path, $path . '.lock' ) as $file ) {
-				if ( is_file( $file ) ) {
-					// phpcs:ignore WordPress.WP.AlternativeFunctions.unlink_unlink -- Test cleanup removes only its unique temporary sidecar.
-					unlink( $file );
-				}
-			}
-		}
+		$this->expectException( InvalidArgumentException::class );
+		$this->exporter(
+			plugins: array( 'plugin/lifecycle.php' => $this->package( 'plugin/lifecycle.php', 'lifecycle', 'lifecycle-repository-id', credential_id: 'lifecycle-profile-canary' ) ),
+			secrets: $secrets
+		)->export( array( 'gh' => array( 'lifecycle-profile-canary' ) ) );
 	}
 
 	public function test_it_exports_the_current_lookup_profile_without_a_package_and_tags_a_dual_use_record(): void {
-		$plugins = $this->createStub( PluginRepository::class );
-		$themes  = $this->createStub( ThemeRepository::class );
-		$plugins->method( 'all_deployment_plugins' )->willReturn( array( 'plugin/example.php' => $this->package( 'plugin/example.php', 'example', 'plugin-repository-id', credential_id: 'package-profile' ) ) );
-		$themes->method( 'all_deployment_themes' )->willReturn( array() );
-		$path    = sys_get_temp_dir() . '/ran-booster-exporter-' . bin2hex( random_bytes( 8 ) ) . '.php';
-		$secrets = SecretsFileTestFactory::create( $path, array(), ShippedSecretPolicyCatalog::create() );
+		$secrets = $this->temp_secrets_file();
 		$lookups = new InMemoryPublicRepositoryLookupProfileStore();
-		try {
-			foreach ( array( 'package-profile', 'lookup-profile', 'plain-profile', 'expiring-profile' ) as $id ) {
-				$secrets->save_credential(
-					'gh',
-					$id,
-					array(
-						'label'         => $id,
-						'kind'          => 'classic',
-						'configuration' => array(),
-					) + ( 'expiring-profile' === $id ? array(
-						'self_destruct' => true,
-						'destroy_on'    => '2099-12-31',
-					) : array() ),
-					$id . '-secret'
-				);
-			}
-			$exporter = new ManagedPackageBlueprintExporter( $plugins, $themes, $secrets, public_lookup_profiles: $lookups );
-
-			$lookups->profiles = array( 'gh' => 'lookup-profile' );
-			$both              = $exporter->export( array( 'gh' => array( 'package-profile', 'lookup-profile' ) ) );
-			self::assertSame(
-				array(
-					array( 'package-profile', array( 'plugin/example.php' ), false ),
-					array( 'lookup-profile', array(), true ),
-				),
-				array_map( static fn ( $credential ): array => array( $credential->label, array_column( $credential->packages, 'identifier' ), $credential->public_lookup ), $both->credentials )
+		foreach ( array( 'package-profile', 'lookup-profile', 'plain-profile', 'expiring-profile' ) as $id ) {
+			$this->save_credential(
+				$secrets,
+				$id,
+				$id . '-secret',
+				$id,
+				extra: 'expiring-profile' === $id ? array(
+					'self_destruct' => true,
+					'destroy_on'    => '2099-12-31',
+				) : array()
 			);
+		}
 
-			$lookups->profiles = array( 'gh' => 'package-profile' );
-			$dual              = $exporter->export( array( 'gh' => array( 'package-profile' ) ) );
-			self::assertCount( 1, $dual->credentials );
-			self::assertTrue( $dual->credentials[0]->public_lookup );
-			self::assertSame( array( 'plugin/example.php' ), array_column( $dual->credentials[0]->packages, 'identifier' ) );
+		$exporter = $this->exporter(
+			plugins: array( 'plugin/example.php' => $this->package( 'plugin/example.php', 'example', 'plugin-repository-id', credential_id: 'package-profile' ) ),
+			secrets: $secrets,
+			lookups: $lookups
+		);
 
-			foreach ( array(
-				array( 'gh' => 'lookup-profile' ),
-				array( 'gh' => 'expiring-profile' ),
-			) as $index => $profiles ) {
-				$lookups->profiles = $profiles;
-				try {
-					$exporter->export( array( 'gh' => array( 0 === $index ? 'plain-profile' : 'expiring-profile' ) ) );
-					self::fail( 'Expected an unassociated or self-destructing credential to be refused.' );
-				} catch ( InvalidArgumentException ) {
-					self::addToAssertionCount( 1 );
-				}
-			}
+		$lookups->profiles = array( 'gh' => 'lookup-profile' );
+		$both              = $exporter->export( array( 'gh' => array( 'package-profile', 'lookup-profile' ) ) );
+		self::assertSame(
+			array(
+				array( 'package-profile', array( 'plugin/example.php' ), false ),
+				array( 'lookup-profile', array(), true ),
+			),
+			array_map( static fn ( $credential ): array => array( $credential->label, array_column( $credential->packages, 'identifier' ), $credential->public_lookup ), $both->credentials )
+		);
 
-			// A cached preference another request has since cleared cannot grant the exception.
-			$lookups->profiles   = array();
-			$lookups->stale_read = array( 'gh' => 'lookup-profile' );
-			$this->expectException( InvalidArgumentException::class );
-			$exporter->export( array( 'gh' => array( 'package-profile', 'lookup-profile' ) ) );
-		} finally {
-			foreach ( array( $path, $path . '.lock' ) as $file ) {
-				if ( is_file( $file ) ) {
-					// phpcs:ignore WordPress.WP.AlternativeFunctions.unlink_unlink -- Test cleanup removes only its unique temporary sidecar.
-					unlink( $file );
-				}
+		$lookups->profiles = array( 'gh' => 'package-profile' );
+		$dual              = $exporter->export( array( 'gh' => array( 'package-profile' ) ) );
+		self::assertCount( 1, $dual->credentials );
+		self::assertTrue( $dual->credentials[0]->public_lookup );
+		self::assertSame( array( 'plugin/example.php' ), array_column( $dual->credentials[0]->packages, 'identifier' ) );
+
+		foreach ( array(
+			array( array( 'gh' => 'lookup-profile' ), 'plain-profile' ),
+			array( array( 'gh' => 'expiring-profile' ), 'expiring-profile' ),
+		) as [$profiles, $profile_id] ) {
+			$lookups->profiles = $profiles;
+			try {
+				$exporter->export( array( 'gh' => array( $profile_id ) ) );
+				self::fail( 'Expected an unassociated or self-destructing credential to be refused.' );
+			} catch ( InvalidArgumentException ) {
+				self::addToAssertionCount( 1 );
 			}
 		}
+
+		// A cached preference another request has since cleared cannot grant the exception.
+		$lookups->profiles   = array();
+		$lookups->stale_read = array( 'gh' => 'lookup-profile' );
+		$this->expectException( InvalidArgumentException::class );
+		$exporter->export( array( 'gh' => array( 'package-profile', 'lookup-profile' ) ) );
 	}
 
 	public function test_identical_material_across_two_source_profiles_deduplicates_by_selected_package_associations(): void {
-		$plugin  = $this->package( 'plugin/profile-a.php', 'profile-a', 'profile-a-repository-id', credential_id: 'profile-a-canary' );
-		$theme   = $this->package( 'profile-b-theme', 'profile-b-theme', 'profile-b-repository-id', credential_id: 'profile-b-canary' );
-		$plugins = $this->createStub( PluginRepository::class );
-		$themes  = $this->createStub( ThemeRepository::class );
-		$path    = sys_get_temp_dir() . '/ran-booster-exporter-' . bin2hex( random_bytes( 8 ) ) . '.php';
-		$secrets = SecretsFileTestFactory::create( $path, array(), ShippedSecretPolicyCatalog::create() );
-		try {
-			foreach ( array( 'profile-a-canary', 'profile-b-canary' ) as $profile_id ) {
-				$secrets->save_credential(
-					'gh',
-					$profile_id,
-					array(
-						'label'         => 'Identical material characterization credential',
-						'kind'          => 'classic',
-						'configuration' => array(),
-					),
-					'identical-material-secret-canary'
-				);
-			}
-			$plugins->method( 'all_deployment_plugins' )->willReturn( array( 'plugin/profile-a.php' => $plugin ) );
-			$themes->method( 'all_deployment_themes' )->willReturn( array( 'profile-b-theme' => $theme ) );
-			$exporter = new ManagedPackageBlueprintExporter( $plugins, $themes, $secrets );
+		$secrets = $this->temp_secrets_file();
+		foreach ( array( 'profile-a-canary', 'profile-b-canary' ) as $profile_id ) {
+			$this->save_credential( $secrets, $profile_id, 'identical-material-secret-canary', 'Identical material characterization credential' );
+		}
 
-			$profile_a = $exporter->export(
-				array( 'gh' => array( 'profile-a-canary' ) ),
-				array(
-					array(
-						'type'       => 'plugin',
-						'identifier' => 'plugin/profile-a.php',
-					),
-				)
-			);
-			$profile_b = $exporter->export(
-				array( 'gh' => array( 'profile-b-canary' ) ),
-				array(
-					array(
-						'type'       => 'theme',
-						'identifier' => 'profile-b-theme',
-					),
-				)
-			);
-			$both      = $exporter->export( array( 'gh' => array( 'profile-a-canary', 'profile-b-canary' ) ) );
+		$exporter  = $this->exporter(
+			plugins: array( 'plugin/profile-a.php' => $this->package( 'plugin/profile-a.php', 'profile-a', 'profile-a-repository-id', credential_id: 'profile-a-canary' ) ),
+			themes: array( 'profile-b-theme' => $this->package( 'profile-b-theme', 'profile-b-theme', 'profile-b-repository-id', credential_id: 'profile-b-canary' ) ),
+			secrets: $secrets
+		);
+		$plugin_id = self::package_ref( 'plugin', 'plugin/profile-a.php' );
+		$theme_id  = self::package_ref( 'theme', 'profile-b-theme' );
 
-			self::assertCount( 1, $profile_a->credentials );
-			self::assertCount( 1, $profile_b->credentials );
-			self::assertCount( 1, $both->credentials );
+		$profile_a = $exporter->export( array( 'gh' => array( 'profile-a-canary' ) ), array( $plugin_id ) );
+		$profile_b = $exporter->export( array( 'gh' => array( 'profile-b-canary' ) ), array( $theme_id ) );
+		$both      = $exporter->export( array( 'gh' => array( 'profile-a-canary', 'profile-b-canary' ) ) );
 
-			$profile_arecord = $profile_a->credentials[0]->to_array();
-			$profile_brecord = $profile_b->credentials[0]->to_array();
-			$both_record     = $both->credentials[0]->to_array();
-			self::assertSame(
-				array(
-					array(
-						'type'       => 'plugin',
-						'identifier' => 'plugin/profile-a.php',
-					),
-				),
-				$profile_arecord['packages']
-			);
-			self::assertSame(
-				array(
-					array(
-						'type'       => 'theme',
-						'identifier' => 'profile-b-theme',
-					),
-				),
-				$profile_brecord['packages']
-			);
-			self::assertSame(
-				array(
-					array(
-						'type'       => 'plugin',
-						'identifier' => 'plugin/profile-a.php',
-					),
-					array(
-						'type'       => 'theme',
-						'identifier' => 'profile-b-theme',
-					),
-				),
-				$both_record['packages']
-			);
+		self::assertCount( 1, $profile_a->credentials );
+		self::assertCount( 1, $profile_b->credentials );
+		self::assertCount( 1, $both->credentials );
 
-			unset( $profile_arecord['packages'], $profile_brecord['packages'], $both_record['packages'] );
-			self::assertEquals( $profile_arecord, $profile_brecord );
-			self::assertEquals( $profile_arecord, $both_record );
-			foreach ( array( $profile_a, $profile_b, $both ) as $blueprint ) {
-				self::assertStringNotContainsString( 'profile-a-canary', $blueprint->canonical_json() );
-				self::assertStringNotContainsString( 'profile-b-canary', $blueprint->canonical_json() );
-			}
-		} finally {
-			foreach ( array( $path, $path . '.lock' ) as $file ) {
-				if ( is_file( $file ) ) {
-					// phpcs:ignore WordPress.WP.AlternativeFunctions.unlink_unlink -- Test cleanup removes only its unique temporary sidecar.
-					unlink( $file );
-				}
-			}
+		$profile_a_record = $profile_a->credentials[0]->to_array();
+		$profile_b_record = $profile_b->credentials[0]->to_array();
+		$both_record      = $both->credentials[0]->to_array();
+		self::assertSame( array( $plugin_id ), $profile_a_record['packages'] );
+		self::assertSame( array( $theme_id ), $profile_b_record['packages'] );
+		self::assertSame( array( $plugin_id, $theme_id ), $both_record['packages'] );
+
+		unset( $profile_a_record['packages'], $profile_b_record['packages'], $both_record['packages'] );
+		self::assertEquals( $profile_a_record, $profile_b_record );
+		self::assertEquals( $profile_a_record, $both_record );
+		foreach ( array( $profile_a, $profile_b, $both ) as $blueprint ) {
+			self::assertStringNotContainsString( 'profile-a-canary', $blueprint->canonical_json() );
+			self::assertStringNotContainsString( 'profile-b-canary', $blueprint->canonical_json() );
 		}
 	}
 
 	public function test_it_exports_only_the_exact_selected_packages(): void {
-		$plugin  = $this->package( 'plugin/example.php', 'example', 'plugin-repository-id' );
-		$theme   = $this->package( 'example-theme', 'example-theme', 'theme-repository-id' );
-		$plugins = $this->createStub( PluginRepository::class );
-		$themes  = $this->createStub( ThemeRepository::class );
-		$plugins->method( 'all_deployment_plugins' )->willReturn( array( 'plugin/example.php' => $plugin ) );
-		$themes->method( 'all_deployment_themes' )->willReturn( array( 'example-theme' => $theme ) );
-
-		$blueprint = ( new ManagedPackageBlueprintExporter( $plugins, $themes, new SecretsFile( null, array() ) ) )->export(
-			array(),
-			array(
-				array(
-					'type'       => 'theme',
-					'identifier' => 'example-theme',
-				),
-			)
-		);
+		$blueprint = $this->exporter(
+			plugins: array( 'plugin/example.php' => $this->package( 'plugin/example.php', 'example', 'plugin-repository-id' ) ),
+			themes: array( 'example-theme' => $this->package( 'example-theme', 'example-theme', 'theme-repository-id' ) )
+		)->export( array(), array( self::package_ref( 'theme', 'example-theme' ) ) );
 
 		self::assertSame( array( 'example-theme' ), array_column( $blueprint->packages, 'identifier' ) );
 	}
 
 	public function test_it_trims_shared_credential_associations_to_the_selection(): void {
-		$plugin  = $this->package( 'plugin/example.php', 'example', 'plugin-repository-id' );
-		$theme   = $this->package( 'example-theme', 'example-theme', 'theme-repository-id' );
-		$plugins = $this->createStub( PluginRepository::class );
-		$themes  = $this->createStub( ThemeRepository::class );
-		$path    = sys_get_temp_dir() . '/ran-booster-exporter-' . bin2hex( random_bytes( 8 ) ) . '.php';
-		$secrets = SecretsFileTestFactory::create( $path, array(), ShippedSecretPolicyCatalog::create() );
-		try {
-			$secrets->save_credential(
-				'gh',
-				'credential-id-canary',
-				array(
-					'label'         => 'Shared deployment token',
-					'kind'          => 'classic',
-					'configuration' => array(),
-				),
-				'secret-canary'
-			);
-			$plugins->method( 'all_deployment_plugins' )->willReturn( array( 'plugin/example.php' => $plugin ) );
-			$themes->method( 'all_deployment_themes' )->willReturn( array( 'example-theme' => $theme ) );
+		$secrets = $this->temp_secrets_file();
+		$this->save_credential( $secrets, 'credential-id-canary', 'secret-canary' );
+		$plugin_ref = self::package_ref( 'plugin', 'plugin/example.php' );
 
-			$blueprint = ( new ManagedPackageBlueprintExporter( $plugins, $themes, $secrets ) )->export(
-				array( 'gh' => array( 'credential-id-canary' ) ),
-				array(
-					array(
-						'type'       => 'plugin',
-						'identifier' => 'plugin/example.php',
-					),
-				)
-			);
+		$blueprint = $this->exporter(
+			plugins: array( 'plugin/example.php' => $this->package( 'plugin/example.php', 'example', 'plugin-repository-id' ) ),
+			themes: array( 'example-theme' => $this->package( 'example-theme', 'example-theme', 'theme-repository-id' ) ),
+			secrets: $secrets
+		)->export( array( 'gh' => array( 'credential-id-canary' ) ), array( $plugin_ref ) );
 
-			self::assertCount( 1, $blueprint->credentials );
-			self::assertSame(
-				array(
-					array(
-						'type'       => 'plugin',
-						'identifier' => 'plugin/example.php',
-					),
-				),
-				$blueprint->credentials[0]->packages
-			);
-		} finally {
-			foreach ( array( $path, $path . '.lock' ) as $file ) {
-				if ( is_file( $file ) ) {
-					// phpcs:ignore WordPress.WP.AlternativeFunctions.unlink_unlink -- Test cleanup removes only its unique temporary sidecar.
-					unlink( $file );
-				}
-			}
-		}
+		self::assertCount( 1, $blueprint->credentials );
+		self::assertSame( array( $plugin_ref ), $blueprint->credentials[0]->packages );
 	}
 
 	/** @param list<array{type:string,identifier:string}> $selection */
 	#[DataProvider( 'invalid_selections' )]
 	public function test_it_rejects_invalid_or_stale_selections( array $selection ): void {
-		$plugin  = $this->package( 'plugin/example.php', 'example', 'plugin-repository-id' );
-		$plugins = $this->createStub( PluginRepository::class );
-		$themes  = $this->createStub( ThemeRepository::class );
-		$plugins->method( 'all_deployment_plugins' )->willReturn( array( 'plugin/example.php' => $plugin ) );
-		$themes->method( 'all_deployment_themes' )->willReturn( array() );
-
 		$this->expectException( InvalidArgumentException::class );
-		( new ManagedPackageBlueprintExporter( $plugins, $themes, new SecretsFile( null, array() ) ) )->export( array(), $selection );
+		$this->exporter(
+			plugins: array( 'plugin/example.php' => $this->package( 'plugin/example.php', 'example', 'plugin-repository-id' ) )
+		)->export( array(), $selection );
 	}
 
 	/** @return iterable<string, array{list<array{type:string,identifier:string}>}> */
 	public static function invalid_selections(): iterable {
 		yield 'empty' => array( array() );
-		yield 'duplicate' => array(
-			array(
-				array(
-					'type'       => 'plugin',
-					'identifier' => 'plugin/example.php',
-				),
-				array(
-					'type'       => 'plugin',
-					'identifier' => 'plugin/example.php',
-				),
-			),
-		);
-		yield 'unknown' => array(
-			array(
-				array(
-					'type'       => 'plugin',
-					'identifier' => 'unknown/unknown.php',
-				),
-			),
-		);
-		yield 'wrong type' => array(
-			array(
-				array(
-					'type'       => 'theme',
-					'identifier' => 'plugin/example.php',
-				),
-			),
-		);
+		yield 'duplicate' => array( array( self::package_ref( 'plugin', 'plugin/example.php' ), self::package_ref( 'plugin', 'plugin/example.php' ) ) );
+		yield 'unknown' => array( array( self::package_ref( 'plugin', 'unknown/unknown.php' ) ) );
+		yield 'wrong type' => array( array( self::package_ref( 'theme', 'plugin/example.php' ) ) );
 	}
 
 	/** @param array<string, list<mixed>> $selection */
 	#[DataProvider( 'invalid_credential_selections' )]
 	public function test_it_rejects_invalid_stale_or_unrelated_credential_selections( array $selection ): void {
-		$plugin  = $this->package( 'plugin/example.php', 'example', 'plugin-repository-id' );
-		$plugins = $this->createStub( PluginRepository::class );
-		$themes  = $this->createStub( ThemeRepository::class );
-		$plugins->method( 'all_deployment_plugins' )->willReturn( array( 'plugin/example.php' => $plugin ) );
-		$themes->method( 'all_deployment_themes' )->willReturn( array() );
-
 		$this->expectException( InvalidArgumentException::class );
 		$this->expectExceptionMessage( 'The managed package credential selection is invalid.' );
-		( new ManagedPackageBlueprintExporter( $plugins, $themes, new SecretsFile( null, array() ) ) )->export( $selection );
+		$this->exporter(
+			plugins: array( 'plugin/example.php' => $this->package( 'plugin/example.php', 'example', 'plugin-repository-id' ) )
+		)->export( $selection );
 	}
 
 	/** @return iterable<string, array{array<string, list<mixed>>}> */
@@ -738,7 +511,7 @@ final class ManagedPackageBlueprintExporterTest extends TestCase {
 		yield 'boolean profile' => array( array( 'gh' => array( true ) ) );
 		yield 'null profile' => array( array( 'gh' => array( null ) ) );
 		yield 'array profile' => array( array( 'gh' => array( array() ) ) );
-		yield 'object profile' => array( array( 'gh' => array( new \stdClass() ) ) );
+		yield 'object profile' => array( array( 'gh' => array( new stdClass() ) ) );
 		yield 'unknown profile' => array( array( 'gh' => array( 'unknown-profile' ) ) );
 		yield 'wrong provider' => array( array( 'bb' => array( 'credential-id-canary' ) ) );
 		yield 'constant' => array( array( 'gh' => array( SecretsFile::CONSTANT_PROFILE ) ) );
@@ -746,6 +519,80 @@ final class ManagedPackageBlueprintExporterTest extends TestCase {
 		yield 'duplicate' => array( array( 'gh' => array( 'credential-id-canary', 'credential-id-canary' ) ) );
 		yield 'invalid provider' => array( array( 'GitHub' => array( 'credential-id-canary' ) ) );
 		yield 'invalid profile' => array( array( 'gh' => array( 'invalid profile' ) ) );
+	}
+
+	/**
+	 * @param array<int|string, Package> $plugins
+	 * @param array<int|string, Package> $themes
+	 */
+	private function exporter(
+		array $plugins = array(),
+		array $themes = array(),
+		?SecretsFile $secrets = null,
+		?ManagedReleaseStore $releases = null,
+		?InMemoryPublicRepositoryLookupProfileStore $lookups = null
+	): ManagedPackageBlueprintExporter {
+		$plugin_repo = $this->createStub( PluginRepository::class );
+		$theme_repo  = $this->createStub( ThemeRepository::class );
+		$plugin_repo->method( 'all_deployment_plugins' )->willReturn( $plugins );
+		$theme_repo->method( 'all_deployment_themes' )->willReturn( $themes );
+
+		return new ManagedPackageBlueprintExporter(
+			$plugin_repo,
+			$theme_repo,
+			$secrets ?? new SecretsFile( null, array() ),
+			$releases ?? new ManagedReleaseStore(),
+			public_lookup_profiles: $lookups ?? new PublicRepositoryLookupProfileStore()
+		);
+	}
+
+	private function unavailable_secrets(): SecretsFile {
+		return new SecretsFile(
+			constants: array(),
+			provider_policies: new ProviderSecretPolicyCatalog(),
+			availability: new SecretsRuntimeAvailability( false, false )
+		);
+	}
+
+	private function temp_secrets_file(): SecretsFile {
+		$path               = sys_get_temp_dir() . '/ran-booster-exporter-' . bin2hex( random_bytes( 8 ) ) . '.php';
+		$this->temp_files[] = $path;
+		$this->temp_files[] = $path . '.lock';
+
+		return SecretsFileTestFactory::create( $path, array(), ShippedSecretPolicyCatalog::create() );
+	}
+
+	/**
+	 * @param array<string, mixed> $configuration
+	 * @param array<string, mixed> $extra
+	 */
+	private function save_credential(
+		SecretsFile $secrets,
+		string $id,
+		string $secret,
+		string $label = 'Shared deployment token',
+		string $kind = 'classic',
+		array $configuration = array(),
+		array $extra = array()
+	): void {
+		$secrets->save_credential(
+			'gh',
+			$id,
+			array(
+				'label'         => $label,
+				'kind'          => $kind,
+				'configuration' => $configuration,
+			) + $extra,
+			$secret
+		);
+	}
+
+	/** @return array{type: string, identifier: string} */
+	private static function package_ref( string $type, string $identifier ): array {
+		return array(
+			'type'       => $type,
+			'identifier' => $identifier,
+		);
 	}
 
 	private function package(

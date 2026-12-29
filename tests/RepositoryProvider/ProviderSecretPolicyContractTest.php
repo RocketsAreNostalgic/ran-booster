@@ -2,7 +2,7 @@
 /**
  * Contract tests for repository provider secret policies, atomic registration, and redaction.
  *
- * @package RAN\Booster
+ * @package RAN\Booster\Tests
  */
 
 declare(strict_types=1);
@@ -48,6 +48,7 @@ use RAN\Tests\Support\CredentialUsageDatabase;
 use RAN\Tests\Support\InMemoryCredentialExpiryObservationStore;
 use RAN\Tests\Support\InMemoryPublicRepositoryLookupProfileStore;
 use RAN\Tests\Support\StubRepositoryProvider;
+use RAN\Tests\Support\TempDirectoryTrait;
 use ReflectionClass;
 use RuntimeException;
 
@@ -55,6 +56,7 @@ use RuntimeException;
  * Verifies provider secret-policy registration atomicity, redaction, identity freezing, and sidecar boundaries.
  */
 final class ProviderSecretPolicyContractTest extends TestCase {
+	use TempDirectoryTrait;
 
 	public function test_policy_failure_leaves_both_registry_and_catalog_unchanged(): void {
 		$catalog  = new ProviderSecretPolicyCatalog();
@@ -239,10 +241,8 @@ final class ProviderSecretPolicyContractTest extends TestCase {
 	public function test_external_provider_factory_failures_are_redacted_and_leave_registration_unchanged(): void {
 		$catalog     = new ProviderSecretPolicyCatalog();
 		$registry    = $this->create_credential_registry( $catalog );
-		$capture_dir = sys_get_temp_dir() . '/ran-booster-provider-factory-log-' . bin2hex( random_bytes( 6 ) );
-		// phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_mkdir -- Disposable log capture fixture.
-		self::assertTrue( mkdir( $capture_dir, 0700 ) );
-		$capture = new TemporaryDebugCapture( $capture_dir . '/secrets.json' );
+		$capture_dir = $this->make_temp_dir( 'ran-booster-provider-factory-log-' );
+		$capture     = new TemporaryDebugCapture( $capture_dir . '/secrets.json' );
 		$capture->start();
 		BoosterLogger::configure_capture( $capture );
 
@@ -273,7 +273,7 @@ final class ProviderSecretPolicyContractTest extends TestCase {
 		} finally {
 			BoosterLogger::configure_capture( null );
 			$capture->delete();
-			$this->remove_path( $capture_dir );
+			self::remove_tree( $capture_dir );
 		}
 
 		$this->assert_credential_policy_unavailable( $catalog, ProviderCode::parse( 'fixture' ) );
@@ -477,7 +477,7 @@ final class ProviderSecretPolicyContractTest extends TestCase {
 	}
 
 	public function test_credential_policy_identity_is_frozen_at_registration(): void {
-		$path     = sys_get_temp_dir() . '/ran-booster-policy-drift-' . bin2hex( random_bytes( 8 ) ) . '.php';
+		$path     = $this->make_temp_dir( 'ran-booster-policy-drift-' ) . '/secrets.php';
 		$catalog  = new ProviderSecretPolicyCatalog();
 		$policy   = new class() implements ProviderCredentialPolicy {
 			public int $provider_calls = 0;
@@ -552,13 +552,12 @@ final class ProviderSecretPolicyContractTest extends TestCase {
 			$this->assert_credential_policy_unavailable( $catalog, ProviderCode::parse( 'other-fixture' ) );
 			self::assertSame( $provider, $registry->get( 'fixture' ) );
 		} finally {
-			$this->remove_path( $path );
-			$this->remove_path( $path . '.lock' );
+			self::remove_tree( dirname( $path ) );
 		}
 	}
 
 	public function test_unknown_provider_access_fails_before_sidecar_inclusion(): void {
-		$path = sys_get_temp_dir() . '/ran-booster-explosive-' . bin2hex( random_bytes( 8 ) ) . '.php';
+		$path = $this->make_temp_dir( 'ran-booster-explosive-' ) . '/secrets.php';
 		// phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_file_put_contents -- Write only the local test-owned fixture bytes exercised by this contract.
 		file_put_contents( $path, "<?php throw new \\RuntimeException('explosive-sidecar-include');" );
 		// phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_chmod -- The test controls the local fixture permissions at the secrets boundary.
@@ -571,12 +570,12 @@ final class ProviderSecretPolicyContractTest extends TestCase {
 		} catch ( RuntimeException $exception ) {
 			self::assertSame( 'Credential provider is not supported.', $exception->getMessage() );
 		} finally {
-			$this->remove_path( $path );
+			self::remove_tree( dirname( $path ) );
 		}
 	}
 
 	public function test_deactivated_provider_records_remain_opaque_while_shipped_records_stay_usable(): void {
-		$path           = sys_get_temp_dir() . '/ran-booster-deactivated-' . bin2hex( random_bytes( 8 ) ) . '.php';
+		$path           = $this->make_temp_dir( 'ran-booster-deactivated-' ) . '/secrets.php';
 		$active_catalog = ShippedSecretPolicyCatalog::create();
 		$active_secrets = SecretsFileTestFactory::create( $path, array(), $active_catalog );
 		$registry       = $this->create_credential_registry( $active_catalog, $active_secrets );
@@ -630,8 +629,7 @@ final class ProviderSecretPolicyContractTest extends TestCase {
 			self::assertSame( $before, $after );
 			self::assertSame( 'GitHub renamed', $deactivated->credential_profiles( 'gh' )['github_primary']['label'] );
 		} finally {
-			$this->remove_path( $path );
-			$this->remove_path( $path . '.lock' );
+			self::remove_tree( dirname( $path ) );
 		}
 	}
 
@@ -752,31 +750,6 @@ final class ProviderSecretPolicyContractTest extends TestCase {
 
 	private function create_exploding_metadata_provider( string $message ): RepositoryProvider {
 		return new StubRepositoryProvider( static fn (): ProviderMetadata => throw new RuntimeException( $message ) );
-	}
-
-	private function remove_path( string $path ): void {
-		if ( is_link( $path ) || is_file( $path ) ) {
-			// phpcs:ignore WordPress.WP.AlternativeFunctions.unlink_unlink -- Remove only test-owned disposable fixtures during cleanup.
-			unlink( $path );
-			return;
-		}
-
-		if ( ! is_dir( $path ) ) {
-			return;
-		}
-
-		$entries = scandir( $path );
-		if ( is_array( $entries ) ) {
-			foreach ( $entries as $entry ) {
-				if ( '.' === $entry || '..' === $entry ) {
-					continue;
-				}
-				$this->remove_path( $path . '/' . $entry );
-			}
-		}
-
-		// phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_rmdir -- Remove only test-owned disposable directories during cleanup.
-		rmdir( $path );
 	}
 
 	private function assert_credential_policy_unavailable( ProviderSecretPolicyCatalog $catalog, ProviderCode $code ): void {

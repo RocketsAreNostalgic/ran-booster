@@ -2,7 +2,7 @@
 /**
  * Behavioral and real-subprocess tests for DeploymentCoordinator's scoped shutdown guard and peak_memory_mb logging.
  *
- * @package RAN\Booster
+ * @package RAN\Booster\Tests
  */
 
 declare(strict_types=1);
@@ -10,7 +10,6 @@ declare(strict_types=1);
 namespace RAN\Tests\Deployment;
 
 use DateTimeImmutable;
-use FilesystemIterator;
 use PHPUnit\Framework\Attributes\After;
 use PHPUnit\Framework\Attributes\Before;
 use PHPUnit\Framework\Attributes\DataProvider;
@@ -38,13 +37,13 @@ use RAN\Storage\PluginRepository;
 use RAN\Storage\RepositorySourceGuard;
 use RAN\Storage\ThemeRepository;
 use RAN\Tests\Support\StubRepositoryProvider;
+use RAN\Tests\Support\TempDirectoryTrait;
 use RAN\WordPress\WordPressUpdaterLock;
 use RAN\WPBranchUpdater\V1\Runtime\BranchFailure;
 use RAN\WPBranchUpdater\V1\Runtime\FailureReason;
 use ReflectionMethod;
 use ReflectionProperty;
 use RuntimeException;
-use SplFileInfo;
 use WeakReference;
 
 require_once __DIR__ . '/AttemptRepositoryDatabase.php';
@@ -59,6 +58,7 @@ require_once dirname( __DIR__ ) . '/Support/WordPressTestStubs.php';
  * lifecycle peak_memory_mb logging, and real PHP register_shutdown_function() settlement in subprocesses.
  */
 final class DeploymentCoordinatorShutdownGuardTest extends TestCase {
+	use TempDirectoryTrait;
 
 	private const ALPHA_TOKEN = 'gh:R_alpha:11111111-1111-4111-8111-111111111111';
 
@@ -101,10 +101,7 @@ final class DeploymentCoordinatorShutdownGuardTest extends TestCase {
 			$GLOBALS['ran_booster_activity_fired']
 		);
 		WordPressWorkerWakeupCron::reset();
-		if ( '' !== $this->capture_dir ) {
-			$this->remove_tree( $this->capture_dir );
-			$this->capture_dir = '';
-		}
+		$this->capture_dir = '';
 	}
 
 	/** @return iterable<string, array{bool}> */
@@ -619,7 +616,7 @@ PHP;
 			self::assertStringNotContainsString( $script_path, $lines );
 			self::assertStringNotContainsString( 'Allowed memory size', $lines );
 		} finally {
-			$this->remove_tree( $work_dir );
+			self::remove_tree( $work_dir );
 		}
 	}
 
@@ -644,14 +641,6 @@ PHP;
 			$this->createStub( Database::class ),
 			activity: $activity
 		);
-	}
-
-	private function make_temp_dir( string $prefix ): string {
-		$directory = sys_get_temp_dir() . '/' . $prefix . bin2hex( random_bytes( 8 ) );
-		// phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_mkdir -- Isolated test fixture directory.
-		mkdir( $directory, 0700, true );
-
-		return $directory;
 	}
 
 	private function arm_guard( DeploymentCoordinator $coordinator, DeploymentAttempt $attempt, bool $unattended ): void {
@@ -773,26 +762,5 @@ PHP;
 				),
 			)
 		)[0];
-	}
-
-	private function remove_tree( string $path ): void {
-		if ( '' === $path ) {
-			return;
-		}
-		if ( is_link( $path ) || is_file( $path ) ) {
-			// phpcs:ignore WordPress.WP.AlternativeFunctions.unlink_unlink -- Isolated test fixture cleanup.
-			unlink( $path );
-			return;
-		}
-		if ( ! is_dir( $path ) ) {
-			return;
-		}
-		foreach ( new FilesystemIterator( $path, FilesystemIterator::SKIP_DOTS ) as $entry ) {
-			if ( $entry instanceof SplFileInfo ) {
-				$this->remove_tree( $entry->getPathname() );
-			}
-		}
-		// phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_rmdir -- Isolated test fixture cleanup.
-		rmdir( $path );
 	}
 }

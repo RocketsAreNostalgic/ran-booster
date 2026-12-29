@@ -32,12 +32,14 @@ use RAN\RepositoryProvider\Support\StandardWebhookPolicy;
 use RAN\RepositoryProvider\WebhookNormalizer;
 use RAN\Secrets\SecretsFile;
 use RAN\Tests\Secrets\InMemorySiteKeyStore;
+use RAN\Tests\Support\TempDirectoryTrait;
 use RuntimeException;
 
 #[CoversClass( ProviderRegistry::class )]
 #[CoversClass( BlueprintRepositoryVerifier::class )]
 #[CoversClass( SecretsFile::class )]
 final class RepositoryWebUrlResolverTest extends TestCase {
+	use TempDirectoryTrait;
 
 	public function test_canonical_https_web_url_normalizes_ports_and_subpaths_and_rejects_unsafe_urls(): void {
 		self::assertSame( 'https://git.example.test/gitlab/group/subgroup/repo', ProviderRegistry::canonical_https_web_url( 'https://GIT.EXAMPLE.TEST:443/gitlab/group/subgroup/repo' ) );
@@ -112,39 +114,25 @@ final class RepositoryWebUrlResolverTest extends TestCase {
 		$policies = new ProviderSecretPolicyCatalog();
 		$policies->register( $code, new StandardCredentialPolicy( $code, array( $kind ) ), null );
 
-		$tmp_dir  = sys_get_temp_dir() . '/ran-booster-b16-test-' . bin2hex( random_bytes( 6 ) );
-		$tmp_path = $tmp_dir . '/secrets.json';
-		// phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_mkdir -- Create isolated temp directory for SecretsFile unit test.
-		mkdir( $tmp_dir, 0700, true );
-		try {
-			$secrets = new SecretsFile( $tmp_path, array(), $policies, new InMemorySiteKeyStore( $tmp_path ) );
-			$secrets->with_temporary_credential(
-				'gl',
-				array(
-					'label'         => 'Temp host token',
-					'kind'          => 'pat',
-					'configuration' => array( 'host_url' => 'https://git.internal.test/gitlab' ),
-				),
-				'temp-credential-canary',
-				static function ( string $temp_id ) use ( $secrets ): void {
-					self::assertSame( array(), $secrets->credential_profiles( 'gl' ), 'Saved admin profile listings must omit temporary credentials.' );
-					$bound_profiles = $secrets->credentials_for( 'gl' )->credential_profiles();
-					self::assertArrayHasKey( $temp_id, $bound_profiles );
-					self::assertSame( 'temporary', $bound_profiles[ $temp_id ]['source'] );
-					self::assertSame( 'https://git.internal.test/gitlab', $bound_profiles[ $temp_id ]['configuration']['host_url'] ?? null );
-				}
-			);
-			self::assertSame( array(), $secrets->credentials_for( 'gl' )->credential_profiles() );
-		} finally {
-			if ( file_exists( $tmp_path ) ) {
-				// phpcs:ignore WordPress.WP.AlternativeFunctions.unlink_unlink -- Remove test temp secrets file.
-				unlink( $tmp_path );
+		$tmp_path = $this->make_temp_dir( 'ran-booster-b16-test-' ) . '/secrets.json';
+		$secrets  = new SecretsFile( $tmp_path, array(), $policies, new InMemorySiteKeyStore( $tmp_path ) );
+		$secrets->with_temporary_credential(
+			'gl',
+			array(
+				'label'         => 'Temp host token',
+				'kind'          => 'pat',
+				'configuration' => array( 'host_url' => 'https://git.internal.test/gitlab' ),
+			),
+			'temp-credential-canary',
+			static function ( string $temp_id ) use ( $secrets ): void {
+				self::assertSame( array(), $secrets->credential_profiles( 'gl' ), 'Saved admin profile listings must omit temporary credentials.' );
+				$bound_profiles = $secrets->credentials_for( 'gl' )->credential_profiles();
+				self::assertArrayHasKey( $temp_id, $bound_profiles );
+				self::assertSame( 'temporary', $bound_profiles[ $temp_id ]['source'] );
+				self::assertSame( 'https://git.internal.test/gitlab', $bound_profiles[ $temp_id ]['configuration']['host_url'] ?? null );
 			}
-			if ( is_dir( $tmp_dir ) ) {
-				// phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_rmdir -- Remove test temp secrets directory.
-				rmdir( $tmp_dir );
-			}
-		}
+		);
+		self::assertSame( array(), $secrets->credentials_for( 'gl' )->credential_profiles() );
 	}
 
 	private function provider( string|RuntimeException|null $web_url_result, string|RuntimeException|null $webhook_url_result = null ): RepositoryProvider {

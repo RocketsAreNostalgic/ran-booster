@@ -1,4 +1,9 @@
 <?php
+/**
+ * Unit tests for PreparedArtifact digest custody and cleanup contracts.
+ *
+ * @package RAN\Booster\Tests
+ */
 
 declare(strict_types=1);
 
@@ -6,23 +11,12 @@ namespace RAN\Tests\Deployment;
 
 use PHPUnit\Framework\TestCase;
 use RAN\Deployment\PreparedArtifact;
+use RAN\Tests\Support\TempDirectoryTrait;
 use RuntimeException;
 
-
+/** Verifies PreparedArtifact custody verification, relaxed POSIX modes, and safe cleanup. */
 final class PreparedArtifactTest extends TestCase {
-
-	/** @var list<string> */
-	private array $paths = array();
-
-	// phpcs:ignore RANOwnedMethods.NamingConventions.ValidMethodName.NotSnakeCase -- PHPUnit requires this exact lifecycle override name.
-	protected function tearDown(): void {
-		foreach ( $this->paths as $path ) {
-			if ( file_exists( $path ) || is_link( $path ) ) {
-				// phpcs:ignore WordPress.WP.AlternativeFunctions.unlink_unlink -- Native I/O controls the isolated test fixture without requiring WordPress filesystem bootstrap.
-				unlink( $path );
-			}
-		}
-	}
+	use TempDirectoryTrait;
 
 	public function test_cleanup_deletes_the_exact_unchanged_artifact(): void {
 		$artifact = $this->artifact();
@@ -48,10 +42,8 @@ final class PreparedArtifactTest extends TestCase {
 	}
 
 	public function test_relaxed_posix_permissions_and_owned_directory_still_enforce_digest_custody(): void {
-		$directory = sys_get_temp_dir() . '/ran-booster-claim-dir-' . bin2hex( random_bytes( 8 ) );
-		// phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_mkdir -- Disposable test directory with non-0700 mode.
-		self::assertTrue( mkdir( $directory, 0755 ) );
-		$path = $directory . '/archive.zip';
+		$directory = $this->make_temp_dir( 'ran-booster-claim-dir-', 0755 );
+		$path      = $directory . '/archive.zip';
 		// phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_file_put_contents -- Disposable test artifact bytes.
 		file_put_contents( $path, 'relaxed mode artifact' );
 		// phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_chmod -- Exercise non-0600 mode on ACL/Windows/shared hosts.
@@ -80,9 +72,7 @@ final class PreparedArtifactTest extends TestCase {
 	}
 
 	private function artifact(): PreparedArtifact {
-		$path = tempnam( sys_get_temp_dir(), 'ran-booster-claim-' );
-		self::assertIsString( $path );
-		$this->paths[] = $path;
+		$path = $this->make_temp_dir( 'ran-booster-claim-' ) . '/artifact';
 		// phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_file_put_contents -- Native I/O controls the isolated test fixture without requiring WordPress filesystem bootstrap.
 		file_put_contents( $path, 'immutable Core artifact' );
 		// phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_chmod -- Native I/O controls the isolated test fixture without requiring WordPress filesystem bootstrap.

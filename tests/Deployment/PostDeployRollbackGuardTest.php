@@ -11,7 +11,6 @@ namespace RAN\Tests\Deployment;
 
 use Closure;
 use DateTimeImmutable;
-use FilesystemIterator;
 use LogicException;
 use PHPUnit\Framework\Attributes\{After, Before, PreserveGlobalState, RunInSeparateProcess};
 use PHPUnit\Framework\TestCase;
@@ -21,11 +20,10 @@ use RAN\Deployment\{CredentialShapedRef, DeploymentAttemptRepository, Deployment
 use RAN\PackageRemoval\{PackageRemovalGateway, PackageRemovalService};
 use RAN\RepositoryProvider\{PreparedArchive, ProviderCode, ProviderMetadata, ProviderRegistry, RepositoryProvider};
 use RAN\Storage\{Database, PackageMutationResult, PackageStorageOperation, PluginNotFound, PluginRepository, RepositorySourceGuard, ThemeNotFound, ThemeRepository};
-use RAN\Tests\Support\{AssertsExceptions, CapturesBoosterLog, RepositorySourceGuardDatabase};
+use RAN\Tests\Support\{AssertsExceptions, CapturesBoosterLog, RepositorySourceGuardDatabase, TempDirectoryTrait};
 use RAN\WordPress\WordPressUpdaterLock;
 use RAN\WPBranchUpdater\V1\WordPress\CorePackageExecutionResult;
 use RAN\WPBranchUpdater\V1\WordPress\WordPressCorePackageExecutor;
-use SplFileInfo;
 use Throwable;
 use ZipArchive;
 
@@ -36,6 +34,7 @@ use ZipArchive;
 final class PostDeployRollbackGuardTest extends TestCase {
 	use AssertsExceptions;
 	use CapturesBoosterLog;
+	use TempDirectoryTrait;
 
 	private const ADOPTION_TOKEN = 'gh:R_example:11111111-1111-4111-8111-111111111111';
 
@@ -60,12 +59,9 @@ final class PostDeployRollbackGuardTest extends TestCase {
 		require_once __DIR__ . '/../Settings/GeneralPreferenceStoreWordPressFunctions.php';
 		require_once __DIR__ . '/../Activity/ActivityWordPressFunctions.php';
 
-		$this->directory = sys_get_temp_dir() . '/post-deploy-rollback-' . bin2hex( random_bytes( 8 ) );
-		foreach ( array( $this->directory, ABSPATH . 'wp-admin/includes', WP_CONTENT_DIR, WP_PLUGIN_DIR, get_theme_root() ) as $path ) {
-			if ( ! is_dir( $path ) ) {
-				// phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_mkdir -- Create only isolated PHPUnit fixture directories.
-				self::assertTrue( mkdir( $path, 0700, true ) );
-			}
+		$this->directory = $this->make_temp_dir( 'post-deploy-rollback-' );
+		foreach ( array( ABSPATH . 'wp-admin/includes', WP_CONTENT_DIR, WP_PLUGIN_DIR, get_theme_root() ) as $path ) {
+			self::make_dir( $path );
 		}
 		// phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_file_put_contents -- Isolated empty WordPress bootstrap fixture.
 		file_put_contents( ABSPATH . 'wp-admin/includes/file.php', "<?php\n" );
@@ -85,7 +81,6 @@ final class PostDeployRollbackGuardTest extends TestCase {
 			$GLOBALS['ran_booster_admitted_download_fixture'],
 			$GLOBALS['wpdb']
 		);
-		$this->remove_tree( $this->directory );
 	}
 
 	#[RunInSeparateProcess]
@@ -606,22 +601,5 @@ final class PostDeployRollbackGuardTest extends TestCase {
 				return $this->database->insert( $table, $data );
 			}
 		};
-	}
-
-	private function remove_tree( string $path ): void {
-		if ( ! is_dir( $path ) ) {
-			return;
-		}
-		foreach ( new FilesystemIterator( $path ) as $item ) {
-			self::assertInstanceOf( SplFileInfo::class, $item );
-			if ( $item->isDir() && ! $item->isLink() ) {
-				$this->remove_tree( $item->getPathname() );
-			} else {
-				// phpcs:ignore WordPress.WP.AlternativeFunctions.unlink_unlink -- Remove only this test's private fixtures.
-				unlink( $item->getPathname() );
-			}
-		}
-		// phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_rmdir -- Remove only this test's private fixtures.
-		rmdir( $path );
 	}
 }

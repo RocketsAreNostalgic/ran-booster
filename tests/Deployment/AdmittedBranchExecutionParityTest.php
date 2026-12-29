@@ -1,5 +1,9 @@
 <?php
-/** Exercises admitted branch deployments against the shared runner. */
+/**
+ * Exercises admitted branch deployments against the shared runner.
+ *
+ * @package RAN\Booster\Tests
+ */
 
 declare(strict_types=1);
 
@@ -7,6 +11,7 @@ namespace RAN\Tests\Deployment;
 
 use PHPUnit\Framework\Assert;
 use PHPUnit\Framework\TestCase;
+use RAN\Tests\Support\TempDirectoryTrait;
 use RAN\WPBranchUpdater\V1\Archive\PreparedArchive;
 use RAN\WPBranchUpdater\V1\Contract\BranchHost;
 use RAN\WPBranchUpdater\V1\Contract\PreparedPackageArtifact;
@@ -21,55 +26,47 @@ use RuntimeException;
 
 /** Pins policy, mutation and adoption ordering at the host boundary. */
 final class AdmittedBranchExecutionParityTest extends TestCase {
+	use TempDirectoryTrait;
+
 	public function test_marker_appearing_at_final_preflight_refuses_under_lock_before_mutation(): void {
-		$root               = ParityAdmittedHost::fixture_root();
-		$host               = new ParityAdmittedHost( $root . '/plugins' );
+		$root               = $this->make_temp_dir( 'ran-parity-' );
+		$host               = $this->parity_host( $root . '/plugins' );
 		$host->on_preflight = static function () use ( $host, $root ): void {
 			if ( $host->locked ) {
-				ParityAdmittedHost::make_dir( $root . '/plugins/example' );
+				self::make_dir( $root . '/plugins/example' );
 				self::write_marker( $root . '/plugins/example', 'gitdir: absent' );
 			}
 		};
-		try {
-			self::assertSame( Outcome::POLICY_BLOCKED, $this->deploy( $host ) );
-			self::assertNotContains( 'mutation', $host->events );
-			self::assertNotContains( 'execute', $host->events );
-			self::assertSame( FailureReason::TARGET_IS_WORKING_COPY, $host->last_reason );
-			self::assertSame( array( 'preflight', 'target', 'lock:end', 'finish:policy_blocked' ), array_slice( $host->events, -4 ) );
-		} finally {
-			$clean = ParityAdmittedHost::remove_tree( $root );
-		}
-		self::assertTrue( $clean );
+		self::assertSame( Outcome::POLICY_BLOCKED, $this->deploy( $host ) );
+		self::assertNotContains( 'mutation', $host->events );
+		self::assertNotContains( 'execute', $host->events );
+		self::assertSame( FailureReason::TARGET_IS_WORKING_COPY, $host->last_reason );
+		self::assertSame( array( 'preflight', 'target', 'lock:end', 'finish:policy_blocked' ), array_slice( $host->events, -4 ) );
 	}
 
 	public function test_ancestor_vcs_checkout_succeeds_while_target_working_copy_is_refused(): void {
-		$root    = ParityAdmittedHost::fixture_root();
+		$root    = $this->make_temp_dir( 'ran-parity-' );
 		$plugins = $root . '/wp-content/plugins';
-		try {
-			ParityAdmittedHost::make_dir( $root . '/.git' );
-			ParityAdmittedHost::make_dir( $plugins . '/example' );
-			$allowed_host = new ParityAdmittedHost( $plugins );
-			self::assertSame( Outcome::DEPLOYED, $this->deploy( $allowed_host, allow_parent_vcs_checkout: true ) );
-			self::assertContains( 'execute', $allowed_host->events );
+		self::make_dir( $root . '/.git' );
+		self::make_dir( $plugins . '/example' );
+		$allowed_host = $this->parity_host( $plugins );
+		self::assertSame( Outcome::DEPLOYED, $this->deploy( $allowed_host, allow_parent_vcs_checkout: true ) );
+		self::assertContains( 'execute', $allowed_host->events );
 
-			$refused_parent = new ParityAdmittedHost( $plugins );
-			self::assertSame( Outcome::POLICY_BLOCKED, $this->deploy( $refused_parent, allow_parent_vcs_checkout: false ) );
-			self::assertSame( FailureReason::PARENT_VCS_CHECKOUT, $refused_parent->last_reason );
-			self::assertNotContains( 'execute', $refused_parent->events );
+		$refused_parent = $this->parity_host( $plugins );
+		self::assertSame( Outcome::POLICY_BLOCKED, $this->deploy( $refused_parent, allow_parent_vcs_checkout: false ) );
+		self::assertSame( FailureReason::PARENT_VCS_CHECKOUT, $refused_parent->last_reason );
+		self::assertNotContains( 'execute', $refused_parent->events );
 
-			self::write_marker( $plugins . '/example', 'gitdir: target' );
-			$refused_target = new ParityAdmittedHost( $plugins );
-			self::assertSame( Outcome::POLICY_BLOCKED, $this->deploy( $refused_target, allow_parent_vcs_checkout: true ) );
-			self::assertSame( FailureReason::TARGET_IS_WORKING_COPY, $refused_target->last_reason );
-			self::assertNotContains( 'execute', $refused_target->events );
-		} finally {
-			$clean = ParityAdmittedHost::remove_tree( $root );
-		}
-		self::assertTrue( $clean );
+		self::write_marker( $plugins . '/example', 'gitdir: target' );
+		$refused_target = $this->parity_host( $plugins );
+		self::assertSame( Outcome::POLICY_BLOCKED, $this->deploy( $refused_target, allow_parent_vcs_checkout: true ) );
+		self::assertSame( FailureReason::TARGET_IS_WORKING_COPY, $refused_target->last_reason );
+		self::assertNotContains( 'execute', $refused_target->events );
 	}
 
 	public function test_downgrade_is_blocked_before_mutation(): void {
-		$host                   = new ParityAdmittedHost();
+		$host                   = $this->parity_host();
 		$host->artifact_version = '0.9.0';
 
 		self::assertSame( Outcome::DOWNGRADE_BLOCKED, $this->deploy( $host ) );
@@ -79,7 +76,7 @@ final class AdmittedBranchExecutionParityTest extends TestCase {
 	}
 
 	public function test_policy_failure_is_projected_before_artifact_acquisition(): void {
-		$host                 = new ParityAdmittedHost();
+		$host                 = $this->parity_host();
 		$host->policy_failure = Outcome::POLICY_BLOCKED;
 
 		self::assertSame( Outcome::POLICY_BLOCKED, $this->deploy( $host ) );
@@ -90,7 +87,7 @@ final class AdmittedBranchExecutionParityTest extends TestCase {
 	}
 
 	public function test_mutation_start_durability_failure_prevents_core_execution_and_preserves_ambiguity(): void {
-		$host                         = new ParityAdmittedHost();
+		$host                         = $this->parity_host();
 		$host->mutation_start_failure = true;
 
 		try {
@@ -108,7 +105,7 @@ final class AdmittedBranchExecutionParityTest extends TestCase {
 	}
 
 	public function test_successful_install_uses_durable_adoption_after_verified_mutation(): void {
-		$host           = new ParityAdmittedHost();
+		$host           = $this->parity_host();
 		$host->baseline = null;
 
 		self::assertSame( Outcome::DEPLOYED, $this->deploy( $host, 'install' ) );
@@ -124,7 +121,7 @@ final class AdmittedBranchExecutionParityTest extends TestCase {
 	}
 
 	public function test_cleanup_failure_after_verified_mutation_keeps_the_deployed_outcome(): void {
-		$host                  = new ParityAdmittedHost();
+		$host                  = $this->parity_host();
 		$host->cleanup_failure = true;
 
 		self::assertSame( Outcome::DEPLOYED, $this->deploy( $host ) );
@@ -132,6 +129,10 @@ final class AdmittedBranchExecutionParityTest extends TestCase {
 		self::assertContains( 'mutation', $host->events );
 		self::assertContains( 'execute', $host->events );
 		self::assertContains( 'finish:deployed', $host->events );
+	}
+
+	private function parity_host( ?string $target_root = null ): ParityAdmittedHost {
+		return new ParityAdmittedHost( $target_root, fn (): string => $this->make_temp_dir( 'ran-parity-' ) );
 	}
 
 	/** Run the real deployment sequence with a recording Core executor. */
@@ -180,13 +181,7 @@ final class AdmittedBranchExecutionParityTest extends TestCase {
 			}
 		);
 
-		try {
-			$outcome = $runner->run( $target, $host );
-		} finally {
-			$clean = $host->cleanup_fixture_dir();
-		}
-		self::assertTrue( $clean );
-		return $outcome;
+		return $runner->run( $target, $host );
 	}
 
 	private static function write_marker( string $directory, string $contents ): void {
@@ -217,23 +212,16 @@ final class ParityAdmittedHost implements BranchHost {
 	public ?\Closure $on_preflight = null;
 	private ?string $archive_root  = null;
 
-	public function __construct( public readonly ?string $target_root = null ) {}
-
-	public static function fixture_root(): string {
-		$root = sys_get_temp_dir() . '/ran-parity-' . bin2hex( random_bytes( 8 ) );
-		self::make_dir( $root );
-		return $root;
-	}
-
-	public static function make_dir( string $path ): void {
-		// phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_mkdir -- Private disposable fixture directories.
-		Assert::assertTrue( mkdir( $path, 0700, true ) );
-	}
+	/** @param \Closure():string $make_temp_dir */
+	public function __construct(
+		public readonly ?string $target_root,
+		private readonly \Closure $make_temp_dir,
+	) {}
 
 	/** Register the root before packaging so failed validation also gets cleaned up. */
 	public function acquire_archive(): PreparedArchive {
 		$this->events[]     = 'acquire';
-		$this->archive_root = self::fixture_root();
+		$this->archive_root = ( $this->make_temp_dir )();
 		$source             = $this->archive_root . '/source.zip';
 		$zip                = new \ZipArchive();
 		$zip->open( $source, \ZipArchive::CREATE | \ZipArchive::OVERWRITE );
@@ -256,38 +244,8 @@ final class ParityAdmittedHost implements BranchHost {
 	/** Deny unlink in the staging directory during the runner's own cleanup. */
 	public function make_archive_cleanup_fail(): void {
 		Assert::assertNotNull( $this->archive_root );
-		Assert::assertTrue( ! is_link( $this->archive_root ) && self::set_mode( $this->archive_root . '/staging', 0500 ) );
-	}
-
-	private static function set_mode( string $path, int $mode ): bool {
-		// phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_chmod -- Simulate and restore POSIX archive cleanup permissions.
-		return ! is_link( $path ) && is_dir( $path ) && chmod( $path, $mode );
-	}
-
-	public function cleanup_fixture_dir(): bool {
-		$root               = $this->archive_root;
-		$this->archive_root = null;
-		return null === $root || self::remove_tree( $root );
-	}
-
-	/** Attempt every sibling and defer assertions until the test body succeeds. */
-	public static function remove_tree( string $path ): bool {
-		if ( is_link( $path ) || ! is_dir( $path ) ) {
-			// phpcs:ignore WordPress.WP.AlternativeFunctions.unlink_unlink -- Remove only fixture leaves, including links themselves.
-			return unlink( $path );
-		}
-		$clean = self::set_mode( $path, 0700 );
-		$items = scandir( $path );
-		if ( false === $items ) {
-			return false;
-		}
-		foreach ( $items as $item ) {
-			if ( '.' !== $item && '..' !== $item ) {
-				$clean = self::remove_tree( $path . '/' . $item ) && $clean;
-			}
-		}
-		// phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_rmdir -- Remove the empty fixture directory.
-		return rmdir( $path ) && $clean;
+		// phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_chmod -- Simulate read-only staging directory so runner cleanup fails.
+		Assert::assertTrue( ! is_link( $this->archive_root ) && ! is_link( $this->archive_root . '/staging' ) && is_dir( $this->archive_root . '/staging' ) && chmod( $this->archive_root . '/staging', 0500 ) );
 	}
 
 	public function verify_current_head(): void {

@@ -3,7 +3,7 @@
 /**
  * Verify provider composition and release limits across bundled and separately prefixed GitHub packages.
  *
- * @package RAN\Booster
+ * @package RAN\Booster\Tests
  */
 
 declare(strict_types=1);
@@ -36,6 +36,7 @@ use RAN\RepositoryProvider\RepositoryBrowseRequest;
 use RAN\RepositoryProvider\RepositoryReference;
 use RAN\RepositoryProvider\RepositoryReleaseSupport;
 use RAN\RepositoryProvider\RepositoryWebhookLifecycle;
+use RAN\Tests\Support\TempDirectoryTrait;
 use RAN\WordPress\ManagedReleaseSourceBridge;
 use RAN\WordPress\ManagedReleaseUpdaterRegistrar;
 use RuntimeException;
@@ -44,6 +45,8 @@ require_once dirname( __DIR__ ) . '/Support/WordPressTestStubs.php';
 
 /** Exercise both suppliers against the same public provider contracts. */
 final class GitHubExternalExtensionParityTest extends TestCase {
+	use TempDirectoryTrait;
+
 	private const ARTIFACT_LIMIT = 67_108_864;
 
 	#[RunInSeparateProcess]
@@ -104,7 +107,7 @@ final class GitHubExternalExtensionParityTest extends TestCase {
 			$this->assert_no_private_booster_imports( $extension );
 			$this->assert_self_update_is_provider_independent();
 		} finally {
-			$this->remove_tree( $extension );
+			self::remove_tree( $extension );
 		}
 	}
 
@@ -325,7 +328,7 @@ final class GitHubExternalExtensionParityTest extends TestCase {
 	}
 
 	private function materialize_external_extension(): string {
-		$root = sys_get_temp_dir() . '/ran-booster-github-extension-' . bin2hex( random_bytes( 6 ) );
+		$root = $this->make_temp_dir( 'ran-booster-github-extension-' );
 		$this->copy_tree(
 			dirname( __DIR__ ) . '/fixtures/ran-booster-github-provider-extension',
 			$root
@@ -396,7 +399,7 @@ PHP;
 
 	private function copy_tree( string $source, string $destination ): void {
 		self::assertDirectoryExists( $source );
-		$this->ensure_directory( $destination );
+		self::make_dir( $destination );
 
 		$iterator = new \RecursiveIteratorIterator(
 			new \RecursiveDirectoryIterator( $source, \FilesystemIterator::SKIP_DOTS ),
@@ -407,7 +410,7 @@ PHP;
 			$relative = substr( $item->getPathname(), strlen( $source ) + 1 );
 			$target   = $destination . '/' . $relative;
 			if ( $item->isDir() ) {
-				$this->ensure_directory( $target );
+				self::make_dir( $target );
 			} else {
 				self::assertTrue( copy( $item->getPathname(), $target ) );
 			}
@@ -424,30 +427,6 @@ PHP;
 	private function write_file_bytes( string $path, string $contents ): void {
 		// phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_file_put_contents -- Write only copied fixture files.
 		self::assertSame( strlen( $contents ), file_put_contents( $path, $contents ) );
-	}
-
-	private function ensure_directory( string $directory ): void {
-		// phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_mkdir -- Create only private fixture directories.
-		self::assertTrue( is_dir( $directory ) || mkdir( $directory, 0700, true ) );
-	}
-
-	/** Remove fixture entries without following even a dangling root link. */
-	private function remove_tree( string $root ): void {
-		if ( is_link( $root ) || is_file( $root ) ) {
-			// phpcs:ignore WordPress.WP.AlternativeFunctions.unlink_unlink -- Delete only fixture files and links.
-			unlink( $root );
-			return;
-		}
-		if ( ! is_dir( $root ) ) {
-			return;
-		}
-		foreach ( new \DirectoryIterator( $root ) as $item ) {
-			if ( ! $item->isDot() ) {
-				$this->remove_tree( $item->getPathname() );
-			}
-		}
-		// phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_rmdir -- Remove the empty fixture directory.
-		rmdir( $root );
 	}
 
 	/**

@@ -6,7 +6,7 @@
  * credential validation, diagnostics, archive head checks, and webhook flows
  * against the standalone fixture provider plugin in isolated processes.
  *
- * @package RAN\Tests\RepositoryProvider
+ * @package RAN\Booster\Tests
  */
 
 declare(strict_types=1);
@@ -43,6 +43,7 @@ use RAN\Secrets\SecretsFile;
 use RAN\Storage\CredentialUsageReader;
 use RAN\Tests\Secrets\SecretsFileTestFactory;
 use RAN\Tests\Support\CredentialUsageDatabase;
+use RAN\Tests\Support\TempDirectoryTrait;
 use RAN\Tests\Support\StubRepositoryProvider;
 use RAN_Booster_FixtureProvider\Provider;
 
@@ -52,6 +53,7 @@ require_once dirname( __DIR__ ) . '/Support/WordPressTestStubs.php';
  * Verifies the external fixture provider plugin across Provider API 17 boundaries.
  */
 final class ExternalFixturePluginTest extends TestCase {
+	use TempDirectoryTrait;
 
 	#[RunInSeparateProcess]
 	#[PreserveGlobalState( false )]
@@ -97,7 +99,7 @@ final class ExternalFixturePluginTest extends TestCase {
 
 			self::assertArrayNotHasKey( 'webhook_assistance', $projection );
 		} finally {
-			$this->clean_sidecar( $path );
+			self::remove_tree( dirname( $path ) );
 		}
 	}
 
@@ -114,7 +116,7 @@ final class ExternalFixturePluginTest extends TestCase {
 			$this->run_registration_hook( $registry );
 			self::assertInstanceOf( Provider::class, $registry->get( 'fixture-provider' ) );
 		} finally {
-			$this->clean_sidecar( $path );
+			self::remove_tree( dirname( $path ) );
 		}
 	}
 
@@ -241,7 +243,7 @@ final class ExternalFixturePluginTest extends TestCase {
 				}
 			}
 		} finally {
-			$this->clean_sidecar( $path );
+			self::remove_tree( dirname( $path ) );
 		}
 	}
 
@@ -257,7 +259,7 @@ final class ExternalFixturePluginTest extends TestCase {
 			$this->run_registration_hook( $registry );
 			self::assertFalse( class_exists( Provider::class, false ) );
 		} finally {
-			$this->clean_sidecar( $path );
+			self::remove_tree( dirname( $path ) );
 		}
 	}
 
@@ -288,7 +290,7 @@ final class ExternalFixturePluginTest extends TestCase {
 
 	/** @return array{ProviderRegistry, SecretsFile, string} */
 	private function registry(): array {
-		$path            = sys_get_temp_dir() . '/ran-booster-external-fixture-' . bin2hex( random_bytes( 8 ) ) . '.php';
+		$path            = $this->make_temp_dir( 'ran-booster-external-fixture-' ) . '/secrets.php';
 		$secret_policies = new ProviderSecretPolicyCatalog();
 		$secrets         = SecretsFileTestFactory::create( $path, array(), $secret_policies );
 		$registry        = new ProviderRegistry(
@@ -345,14 +347,5 @@ final class ExternalFixturePluginTest extends TestCase {
 		$callbacks = $GLOBALS['ran_booster_external_fixture_actions']['ran_booster_register_providers'] ?? array();
 		self::assertCount( 1, $callbacks );
 		$callbacks[0]( $registry );
-	}
-
-	private function clean_sidecar( string $path ): void {
-		foreach ( array( $path, $path . '.lock' ) as $candidate ) {
-			if ( is_file( $candidate ) && ! is_link( $candidate ) ) {
-				// phpcs:ignore WordPress.WP.AlternativeFunctions.unlink_unlink -- Remove only this test-owned temporary fixture during cleanup.
-				unlink( $candidate );
-			}
-		}
 	}
 }

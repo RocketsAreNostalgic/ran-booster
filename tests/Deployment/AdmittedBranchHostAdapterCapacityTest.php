@@ -13,7 +13,7 @@ require_once __DIR__ . '/AdmittedBranchHostAdapterWordPressFunctions.php';
 
 use PHPUnit\Framework\TestCase;
 use RAN\Deployment\{AdmittedBranchHostAdapter, DeploymentOutcome};
-use RAN\Tests\Support\AssertsExceptions;
+use RAN\Tests\Support\{AssertsExceptions, TempDirectoryTrait};
 use RAN\WPBranchUpdater\V1\Archive\PreparedArchive;
 use RAN\WPBranchUpdater\V1\Runtime\{BranchFailure, BranchTarget};
 use RuntimeException;
@@ -22,34 +22,18 @@ use ZipArchive;
 /** Verifies AdmittedBranchHostAdapter expanded-byte capacity checks without constructor bypasses. */
 final class AdmittedBranchHostAdapterCapacityTest extends TestCase {
 	use AssertsExceptions;
-
-	/** @var list<string> */
-	private array $directories = array();
-	/** @var list<string> */
-	private array $files = array();
+	use TempDirectoryTrait;
 
 	// phpcs:ignore RANOwnedMethods.NamingConventions.ValidMethodName.NotSnakeCase -- PHPUnit requires this exact lifecycle override name.
 	protected function setUp(): void {
-		$this->ensure_directory( WP_CONTENT_DIR );
-		$this->ensure_directory( WP_PLUGIN_DIR );
+		self::make_dir( WP_CONTENT_DIR );
+		self::make_dir( WP_PLUGIN_DIR );
 		unset( $GLOBALS['ran_booster_admitted_disk_free_space'] );
 	}
 
 	// phpcs:ignore RANOwnedMethods.NamingConventions.ValidMethodName.NotSnakeCase -- PHPUnit requires this exact lifecycle override name.
 	protected function tearDown(): void {
 		unset( $GLOBALS['ran_booster_admitted_disk_free_space'] );
-		foreach ( $this->files as $file ) {
-			if ( file_exists( $file ) || is_link( $file ) ) {
-				// phpcs:ignore WordPress.WP.AlternativeFunctions.unlink_unlink -- Native I/O controls the isolated test fixture without requiring WordPress filesystem bootstrap.
-				unlink( $file );
-			}
-		}
-		foreach ( array_reverse( $this->directories ) as $directory ) {
-			if ( is_dir( $directory ) ) {
-				// phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_rmdir -- Native I/O controls the isolated test fixture without requiring WordPress filesystem bootstrap.
-				rmdir( $directory );
-			}
-		}
 	}
 
 	public function test_adapter_consumes_package_expanded_byte_fact_without_rescanning_zip(): void {
@@ -95,38 +79,30 @@ final class AdmittedBranchHostAdapterCapacityTest extends TestCase {
 
 	/** @param callable(PreparedArchive, BranchTarget, int): void $assertion */
 	private function with_prepared_artifact( callable $assertion ): void {
-		$source = sys_get_temp_dir() . '/ran-booster-capacity-source-' . bin2hex( random_bytes( 8 ) ) . '.zip';
+		$root   = $this->make_temp_dir( 'ran-booster-capacity-' );
+		$source = $root . '/source.zip';
 		$zip    = new ZipArchive();
 		if ( true !== $zip->open( $source, ZipArchive::CREATE | ZipArchive::OVERWRITE ) ) {
 			throw new RuntimeException( 'Unable to create the capacity ZIP fixture.' );
 		}
 		$zip->addFromString( 'example/example.php', "<?php\n/*\nPlugin Name: Example\nVersion: 2.0.0\n*/\n" );
 		$zip->close();
-		$this->files[] = $source;
 
-		$directory           = sys_get_temp_dir() . '/ran-booster-capacity-' . bin2hex( random_bytes( 8 ) );
-		$this->directories[] = $directory;
-		$target              = new BranchTarget( 'plugin', 'example', 'install' );
-		$download            = static function ( string $destination, int $maximum_artifact_bytes ) use ( $source ): void {
+		$directory = $root . '/staging';
+		$target    = new BranchTarget( 'plugin', 'example', 'install' );
+		$download  = static function ( string $destination, int $maximum_artifact_bytes ) use ( $source ): void {
 			if ( $maximum_artifact_bytes < 1 || ! copy( $source, $destination ) ) {
 				throw new RuntimeException( 'Unable to copy the capacity ZIP fixture.' );
 			}
 		};
-		$artifact            = PreparedArchive::download_and_validate( str_repeat( 'a', 40 ), $download, $target, $directory, 1048576 );
-		$expanded            = $artifact->expanded_bytes;
-		$required            = ( $expanded * 2 ) + intdiv( $expanded + 9, 10 );
+		$artifact  = PreparedArchive::download_and_validate( str_repeat( 'a', 40 ), $download, $target, $directory, 1048576 );
+		$expanded  = $artifact->expanded_bytes;
+		$required  = ( $expanded * 2 ) + intdiv( $expanded + 9, 10 );
 
 		try {
 			$assertion( $artifact, $target, $required );
 		} finally {
 			$artifact->cleanup();
-		}
-	}
-
-	private function ensure_directory( string $path ): void {
-		// phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_mkdir -- Native I/O controls the isolated test fixture without requiring WordPress filesystem bootstrap.
-		if ( ! is_dir( $path ) && ! mkdir( $path, 0777, true ) && ! is_dir( $path ) ) {
-			throw new RuntimeException( 'Unable to create the capacity test directory.' );
 		}
 	}
 }

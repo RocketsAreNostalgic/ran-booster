@@ -4,7 +4,7 @@
  *
  * Direct local filesystem operations verify the provider-owned sidecar contract.
  *
- * @package RAN\Booster
+ * @package RAN\Booster\Tests
  */
 
 declare(strict_types=1);
@@ -55,15 +55,17 @@ use RAN\Tests\Support\CredentialUsageDatabase;
 use RAN\Tests\Support\InMemoryCredentialExpiryObservationStore;
 use RAN\Tests\Support\InMemoryPublicRepositoryLookupProfileStore;
 use RAN\Tests\Support\StubRepositoryProvider;
+use RAN\Tests\Support\TempDirectoryTrait;
 use ReflectionClass;
 use RuntimeException;
 use Throwable;
 use TypeError;
 
 final class ProviderDiagnosticsContractTest extends TestCase {
+	use TempDirectoryTrait;
 
 	public function test_novel_provider_supplies_diagnostics_and_supports_the_manual_package_path(): void {
-		$path = sys_get_temp_dir() . '/ran-booster-fixture-' . bin2hex( random_bytes( 8 ) ) . '.php';
+		$path = $this->make_temp_dir( 'ran-booster-fixture-' ) . '/secrets.php';
 
 		try {
 			$secret_policies = new ProviderSecretPolicyCatalog();
@@ -144,8 +146,7 @@ final class ProviderDiagnosticsContractTest extends TestCase {
 			self::assertSame( 'https://fixtures.example.test/group/subgroup/package/' . $resolved_ref . '.zip', $archive->get_url() );
 			self::assertFalse( ( new ReflectionClass( $provider ) )->implementsInterface( WebhookNormalizer::class ) );
 		} finally {
-			$this->delete_fixture_file( $path );
-			$this->delete_fixture_file( $path . '.lock' );
+			self::remove_tree( dirname( $path ) );
 		}
 	}
 
@@ -662,12 +663,5 @@ final class ProviderDiagnosticsContractTest extends TestCase {
 		$this->expectException( UnsupportedProviderCapability::class );
 
 		$registry->require_capability( 'fixture', WebhookNormalizer::class );
-	}
-
-	private function delete_fixture_file( string $path ): void {
-		if ( is_link( $path ) || is_file( $path ) ) {
-			// phpcs:ignore WordPress.WP.AlternativeFunctions.unlink_unlink -- Remove only this test-owned temporary fixture during cleanup.
-			unlink( $path );
-		}
 	}
 }

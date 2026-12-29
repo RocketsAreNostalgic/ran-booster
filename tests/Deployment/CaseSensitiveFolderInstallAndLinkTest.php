@@ -18,7 +18,7 @@ use RAN\PackageRemoval\{PackageRemovalGateway, PackageRemovalService};
 use RAN\RepositoryProvider\ProviderRegistry;
 use RAN\Storage\{Database, PackageStorageFailure, PluginNotFound, PluginRepository, RepositorySourceGuard, ThemeRepository};
 use RAN\Tests\Storage\StorageTestWpdb;
-use RAN\Tests\Support\AssertsExceptions;
+use RAN\Tests\Support\{AssertsExceptions, TempDirectoryTrait};
 use RAN\WordPress\WordPressUpdaterLock;
 use RAN\WPBranchUpdater\V1\Runtime\BranchFailure;
 use Throwable;
@@ -30,14 +30,15 @@ use Throwable;
 final class CaseSensitiveFolderInstallAndLinkTest extends TestCase {
 
 	use AssertsExceptions;
+	use TempDirectoryTrait;
 
 	private string $base;
 
 	#[Before]
 	protected function prepare_fixture(): void {
-		$this->base = sys_get_temp_dir() . '/ran-booster-cs-gaps-' . bin2hex( random_bytes( 8 ) );
+		$this->base = $this->make_temp_dir( 'ran-booster-cs-gaps-' );
 		foreach ( array( '/wp/wp-admin/includes', '/plugins', '/themes', '/secondary' ) as $directory ) {
-			$this->make_dir( $directory, true );
+			self::make_dir( $this->base . $directory );
 		}
 		// phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_file_put_contents -- Minimal WordPress include stub for PluginRepository.
 		file_put_contents( $this->base . '/wp/wp-admin/includes/plugin.php', "<?php\n" );
@@ -58,15 +59,14 @@ final class CaseSensitiveFolderInstallAndLinkTest extends TestCase {
 	#[After]
 	protected function clean_fixture(): void {
 		unset( $GLOBALS['wpdb'] );
-		$this->remove_directory( $this->base );
 	}
 
 	#[RunInSeparateProcess]
 	#[PreserveGlobalState( false )]
 	public function test_fresh_install_and_already_managed_enforce_mixed_case_folder_boundaries(): void {
 		// 1. Fresh install refuses an unmanaged mixed-case plugin or theme folder.
-		$this->make_dir( '/plugins/My-Plugin' );
-		$this->make_dir( '/secondary/My-Theme' );
+		self::make_dir( $this->base . '/plugins/My-Plugin' );
+		self::make_dir( $this->base . '/secondary/My-Theme' );
 		$GLOBALS['ran_booster_cs_theme_roots']['My-Theme'] = $this->base . '/secondary';
 		$GLOBALS['ran_booster_cs_theme_roots_map']         = array( 'My-Theme' => '/secondary' );
 
@@ -85,10 +85,10 @@ final class CaseSensitiveFolderInstallAndLinkTest extends TestCase {
 		}
 
 		// 2. Frozen target and service report already-managed for mixed-case plugin and theme.
-		$this->remove_directory( $this->base . '/secondary/My-Theme' );
+		self::remove_tree( $this->base . '/secondary/My-Theme' );
 		$this->reset_scenario_state();
 
-		$this->make_dir( '/themes/My-Theme' );
+		self::make_dir( $this->base . '/themes/My-Theme' );
 		$GLOBALS['ran_booster_cs_plugins'] = array( 'My-Plugin/main.php' => $this->plugin_headers( 'My Plugin' ) );
 		$GLOBALS['ran_booster_cs_themes']  = array( 'My-Theme' => new \WP_Theme( 'My-Theme' ) );
 		$this->seed_managed_row( 1, 'My-Plugin/main.php', 'owner/My-Plugin', 'R_plugin' );
@@ -220,11 +220,6 @@ final class CaseSensitiveFolderInstallAndLinkTest extends TestCase {
 		$GLOBALS['ran_booster_cs_theme_roots_map']            = '/themes';
 		// phpcs:ignore WordPress.WP.GlobalVariablesOverride.Prohibited -- Replace the database global with the isolated storage double for this process.
 		$GLOBALS['wpdb'] = StorageTestWpdb::create();
-	}
-
-	private function make_dir( string $relative, bool $recursive = false ): void {
-		// phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_mkdir -- Isolated disposable test filesystem tree.
-		mkdir( $this->base . $relative, 0700, $recursive );
 	}
 
 	private function assert_install_target_fails(
@@ -400,28 +395,5 @@ final class CaseSensitiveFolderInstallAndLinkTest extends TestCase {
 		self::assertSame( 'already-managed', $result['status'], $message );
 		self::assertInstanceOf( Package::class, $result['package'] ?? null, $message );
 		self::assertSame( $expected_id, $result['package']->get_identifier(), $message );
-	}
-
-	private function remove_directory( string $directory ): void {
-		if ( ! is_dir( $directory ) ) {
-			return;
-		}
-		$entries = scandir( $directory );
-		if ( is_array( $entries ) ) {
-			foreach ( $entries as $entry ) {
-				if ( '.' === $entry || '..' === $entry ) {
-					continue;
-				}
-				$path = $directory . '/' . $entry;
-				if ( is_dir( $path ) && ! is_link( $path ) ) {
-					$this->remove_directory( $path );
-				} else {
-					// phpcs:ignore WordPress.WP.AlternativeFunctions.unlink_unlink -- Remove only disposable test fixture files.
-					unlink( $path );
-				}
-			}
-		}
-		// phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_rmdir -- Remove only disposable test fixture directories.
-		rmdir( $directory );
 	}
 }

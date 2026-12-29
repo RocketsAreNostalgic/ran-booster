@@ -12,13 +12,13 @@ namespace RAN\Tests\Deployment;
 require_once __DIR__ . '/AdmittedBranchHostAdapterWordPressFunctions.php';
 
 use DateTimeImmutable;
-use PHPUnit\Framework\Attributes\{After, Before, PreserveGlobalState, RunInSeparateProcess};
+use PHPUnit\Framework\Attributes\{Before, PreserveGlobalState, RunInSeparateProcess};
 use PHPUnit\Framework\TestCase;
 use RAN\{ManagedRepository, PackageSource, Plugin, Theme};
 use RAN\Deployment\{AdmittedBranchHostAdapter, DeploymentAttemptRepository, DeploymentOutcome, DeploymentPolicy, DeploymentRequest, PackageMutationGuard, ReleaseArtifactCleanupFailure, ReleaseArtifactCustodian};
 use RAN\RepositoryProvider\ProviderRegistry;
 use RAN\Storage\{Database, PluginRepository, RepositorySourceGuard, ThemeRepository};
-use RAN\Tests\Support\{AssertsExceptions, RepositorySourceGuardDatabase, TestReleaseArtifactCustody};
+use RAN\Tests\Support\{AssertsExceptions, RepositorySourceGuardDatabase, TempDirectoryTrait, TestReleaseArtifactCustody};
 use RAN\WordPress\WordPressUpdaterLock;
 use RAN\WPBranchUpdater\V1\Runtime\{BranchFailure, BranchTarget};
 use RuntimeException;
@@ -26,6 +26,7 @@ use RuntimeException;
 /** Theme roots, exact managed identity and archive temp paths (#1188). */
 final class AdmittedBranchPathsTest extends TestCase {
 	use AssertsExceptions;
+	use TempDirectoryTrait;
 
 	private string $base;
 
@@ -33,20 +34,13 @@ final class AdmittedBranchPathsTest extends TestCase {
 	protected function set_up_admitted_branch_paths_fixture(): void {
 		require_once __DIR__ . '/AdmittedBranchPathsWordPressFunctions.php';
 		require_once dirname( __DIR__ ) . '/Support/WpThemeStub.php';
-		$this->base = sys_get_temp_dir() . '/ran-booster-admitted-paths-' . bin2hex( random_bytes( 8 ) );
-		$this->make_dir( $this->base . '/secondary/registered', true );
-		$this->make_dir( $this->base . '/themes' );
+		$this->base = $this->make_temp_dir( 'ran-booster-admitted-paths-' );
+		self::make_dir( $this->base . '/secondary/registered' );
+		self::make_dir( $this->base . '/themes' );
 		$GLOBALS['ran_booster_paths_theme_roots'] = array(
 			''           => $this->base . '/themes',
 			'registered' => $this->base . '/secondary',
 		);
-	}
-
-	#[After]
-	protected function tear_down_admitted_branch_paths_fixture(): void {
-		foreach ( array( '/secondary/registered', '/secondary', '/themes', '' ) as $directory ) {
-			$this->remove_dir( $this->base . $directory );
-		}
 	}
 
 	#[RunInSeparateProcess]
@@ -67,8 +61,8 @@ final class AdmittedBranchPathsTest extends TestCase {
 		self::assertFalse( PackageMutationGuard::install_destination_exists( 'theme', 'absent' ) );
 
 		// Theme destination collision detects mixed-case folders across default and secondary roots.
-		$this->make_dir( $this->base . '/themes/Mixed-Default' );
-		$this->make_dir( $this->base . '/secondary/Mixed-Secondary' );
+		self::make_dir( $this->base . '/themes/Mixed-Default' );
+		self::make_dir( $this->base . '/secondary/Mixed-Secondary' );
 		$GLOBALS['ran_booster_paths_theme_roots']['Mixed-Secondary'] = $this->base . '/secondary';
 		// Irreducible private-method boundary: on case-insensitive filesystems, file_exists() short-circuits root_has_destination_entry() before this scandir() check runs.
 		$scan = new \ReflectionMethod( PackageMutationGuard::class, 'directory_has_colliding_entry' );
@@ -90,8 +84,8 @@ final class AdmittedBranchPathsTest extends TestCase {
 			self::assertFalse( PackageMutationGuard::install_destination_exists( 'theme', 'mixed-secondary-child' ) );
 		} finally {
 			unset( $GLOBALS['ran_booster_paths_theme_roots_map'], $GLOBALS['wp_theme_directories'], $GLOBALS['ran_booster_paths_theme_roots']['Mixed-Secondary'] );
-			$this->remove_dir( $this->base . '/themes/Mixed-Default' );
-			$this->remove_dir( $this->base . '/secondary/Mixed-Secondary' );
+			self::remove_tree( $this->base . '/themes/Mixed-Default' );
+			self::remove_tree( $this->base . '/secondary/Mixed-Secondary' );
 		}
 
 		// A managed plugin in a shared folder is resolved by its exact identifier.
@@ -108,9 +102,7 @@ final class AdmittedBranchPathsTest extends TestCase {
 
 		// Local readiness accepts non-direct WP_Filesystem when initialized and rejects unavailable.
 		$wp_includes = ABSPATH . 'wp-admin/includes';
-		if ( ! is_dir( $wp_includes ) ) {
-			$this->make_dir( $wp_includes, true );
-		}
+		self::make_dir( $wp_includes );
 		if ( ! file_exists( $wp_includes . '/file.php' ) ) {
 			$this->write_file( $wp_includes . '/file.php', "<?php\n" );
 		}
@@ -155,12 +147,12 @@ final class AdmittedBranchPathsTest extends TestCase {
 		$sentinel                   = $replacement . '/sentinel.txt';
 		$swapped                    = null;
 		$destination_open_attempted = false;
-		$this->make_dir( $replacement );
+		self::make_dir( $replacement );
 		$this->write_file( $sentinel, 'keep' );
 		$this->write_file( $source, 'release bytes' );
 
 		$GLOBALS['ran_booster_admitted_temp_root'] = $temp_root;
-		$GLOBALS['ran_booster_paths_before_fopen'] = function ( string $filename, string $mode ) use ( $source, $temp_root, $replacement, &$swapped, &$destination_open_attempted ): void {
+		$GLOBALS['ran_booster_paths_before_fopen'] = static function ( string $filename, string $mode ) use ( $source, $temp_root, $replacement, &$swapped, &$destination_open_attempted ): void {
 			if ( 'x+b' === $mode ) {
 				$destination_open_attempted = true;
 				return;
@@ -172,7 +164,8 @@ final class AdmittedBranchPathsTest extends TestCase {
 			if ( ! is_array( $directories ) || 1 !== count( $directories ) ) {
 				return;
 			}
-			if ( $this->remove_dir( $directories[0] ) && symlink( $replacement, $directories[0] ) ) {
+			self::remove_tree( $directories[0] );
+			if ( symlink( $replacement, $directories[0] ) ) {
 				$swapped = $directories[0];
 			}
 		};
@@ -193,26 +186,7 @@ final class AdmittedBranchPathsTest extends TestCase {
 			self::assertFileDoesNotExist( $source );
 		} finally {
 			unset( $GLOBALS['ran_booster_paths_before_fopen'] );
-			foreach ( array_filter( array( $swapped, $replacement . '/archive.zip', $sentinel, $source ) ) as $path ) {
-				if ( is_link( $path ) || file_exists( $path ) ) {
-					// phpcs:ignore WordPress.WP.AlternativeFunctions.unlink_unlink -- Clean up disposable test files and symlinks.
-					unlink( $path );
-				}
-			}
-			if ( is_dir( $replacement ) ) {
-				$this->remove_dir( $replacement );
-			}
 		}
-	}
-
-	private function make_dir( string $path, bool $recursive = false ): void {
-		// phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_mkdir -- Create disposable test-owned fixture directories.
-		mkdir( $path, 0700, $recursive );
-	}
-
-	private function remove_dir( string $path ): bool {
-		// phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_rmdir -- Remove disposable test-owned fixture directories.
-		return rmdir( $path );
 	}
 
 	private function write_file( string $path, string $contents ): void {

@@ -21,6 +21,7 @@ use RAN\Secrets\SecretsFile;
 use RAN\Storage\{Database, PluginRepository, ThemeRepository};
 use RAN\Tests\Activity\ActivityConnection;
 use RAN\Tests\RepositoryProvider\Support\{EmptyAuthenticatedWebhookDeliveryEvidenceReader, InertWebhookPolicy};
+use RAN\Tests\Support\TempDirectoryTrait;
 use RAN\Webhook\{SignedWebhookVerifier, WebhookProcessor};
 use RAN\WordPress\WordPressUpdaterLock;
 use ReflectionMethod;
@@ -28,6 +29,7 @@ use stdClass;
 
 /** Which signed pushes match a package, and the reason recorded when none does. */
 final class UnmatchedPushTest extends TestCase {
+	use TempDirectoryTrait;
 
 	private const SECRET = 'unmatched-push-test-webhook-secret-01';
 
@@ -182,10 +184,9 @@ final class UnmatchedPushTest extends TestCase {
 		self::assertFalse( defined( 'DISALLOW_FILE_MODS' ) );
 
 		// Phase 1: Working-copy matching runs before DISALLOW_FILE_MODS or ActivityWordPressFunctions are active.
-		$root = sys_get_temp_dir() . '/ran-booster-push-wc-' . bin2hex( random_bytes( 8 ) );
+		$root = $this->make_temp_dir( 'ran-booster-push-wc-' );
 		foreach ( array( '/working/.git', '/clean' ) as $suffix ) {
-			// phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_mkdir -- Create disposable plugin directories for working-copy push test.
-			self::assertTrue( mkdir( $root . $suffix, 0700, true ) );
+			self::make_dir( $root . $suffix );
 		}
 		// phpcs:ignore WordPress.NamingConventions.PrefixAllGlobals.NonPrefixedConstantFound -- Isolated process defines WP_PLUGIN_DIR for working-copy push test.
 		define( 'WP_PLUGIN_DIR', $root );
@@ -195,12 +196,7 @@ final class UnmatchedPushTest extends TestCase {
 			self::assertSame( array( 0, 'working_copy' ), $this->match( array( $this->package( 'working/working.php' ) ), $wc_event ) );
 			self::assertSame( 1, $this->match( array( $this->package( 'clean/clean.php' ) ), $wc_event )[0] );
 		} finally {
-			foreach ( array( '/working/.git', '/working', '/clean', '' ) as $suffix ) {
-				if ( is_dir( $root . $suffix ) ) {
-					// phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_rmdir -- Remove disposable working-copy fixture directories.
-					rmdir( $root . $suffix );
-				}
-			}
+			self::remove_tree( $root );
 		}
 		self::assertDirectoryDoesNotExist( $root );
 

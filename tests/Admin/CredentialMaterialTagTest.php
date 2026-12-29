@@ -67,7 +67,7 @@ final class CredentialMaterialTagTest extends TestCase {
 	#[DataProvider( 'rotation_orders' )]
 	public function test_a_replacement_during_validation_keeps_its_own_expiry_and_deadline( string $order, array $stale_outcome ): void {
 		$this->save( 'original-secret' );
-		$stale = $this->validation( '2027-01-01' );
+		$stale = $this->validation( '2097-01-01' );
 		if ( 'before' === $order ) {
 			$this->replace();
 		} elseif ( 'during' === $order ) {
@@ -78,18 +78,18 @@ final class CredentialMaterialTagTest extends TestCase {
 			$this->replace();
 		}
 
-		self::assertSame( array( true, true ), $this->validation( '2027-06-01' )() );
-		self::assertSame( '2027-06-01T00:00:00Z', $this->observations->get( 'gh', 'cred_1' )['provider_expires_at'] ?? null );
-		self::assertSame( '2027-06-01', $this->profile()['destroy_on'] );
+		self::assertSame( array( true, true ), $this->validation( '2097-06-01' )() );
+		self::assertSame( '2097-06-01T00:00:00Z', $this->observations->get( 'gh', 'cred_1' )['provider_expires_at'] ?? null );
+		self::assertSame( '2097-06-01', $this->profile()['destroy_on'] );
 		// A later validation of the unchanged replacement refreshes only the check time; the sidecar is not rewritten.
 		$before = hash_file( 'sha256', $this->path );
-		self::assertSame( array( true, true ), $this->validation( '2027-06-01', '2026-11-28T00:00:00Z' )() );
+		self::assertSame( array( true, true ), $this->validation( '2097-06-01', '2026-11-28T00:00:00Z' )() );
 		self::assertSame( $before, hash_file( 'sha256', $this->path ) );
 		self::assertSame(
 			array(
 				'event_generation'    => 1,
 				'provider_checked_at' => '2026-11-28T00:00:00Z',
-				'provider_expires_at' => '2027-06-01T00:00:00Z',
+				'provider_expires_at' => '2097-06-01T00:00:00Z',
 			),
 			$this->observations->get( 'gh', 'cred_1' )
 		);
@@ -106,13 +106,13 @@ final class CredentialMaterialTagTest extends TestCase {
 	public function test_cleanup_keeps_only_the_current_material_observation( string $cleanup ): void {
 		$this->save( 'original-secret' );
 		// A past provider date makes the original due for removal by the purger.
-		$this->validation( 'purge racing' === $cleanup ? '2020-01-01' : '2027-01-01' )();
+		$this->validation( 'purge racing' === $cleanup ? '2020-01-01' : '2097-01-01' )();
 		$this->observations->set_manual_expiry( 'gh', 'cred_1', '2026-12-01' );
 		$renew = function () use ( $cleanup ): void {
 			if ( 'purge racing' === $cleanup ) {
 				$this->save( 'new-secret' );
 			}
-			self::assertSame( array( true, true ), $this->validation( '2027-06-01' )() );
+			self::assertSame( array( true, true ), $this->validation( '2097-06-01' )() );
 		};
 		if ( 'purge racing' === $cleanup ) {
 			$this->observations->before_write = $renew;
@@ -138,7 +138,7 @@ final class CredentialMaterialTagTest extends TestCase {
 		self::assertSame(
 			( 'purge racing' === $cleanup ? array() : array( 'event_generation' => 1 ) ) + array(
 				'provider_checked_at' => '2026-11-27T00:00:00Z',
-				'provider_expires_at' => '2027-06-01T00:00:00Z',
+				'provider_expires_at' => '2097-06-01T00:00:00Z',
 			),
 			$this->observations->get( 'gh', 'cred_1' )
 		);
@@ -159,22 +159,22 @@ final class CredentialMaterialTagTest extends TestCase {
 		$latest->document       = &$older->document;
 		$record                 = static fn ( InMemoryCredentialExpiryObservationStore $store, string $tag, string $date ): bool => $store->record_provider_expiry( 'gh', SecretsFile::CONSTANT_PROFILE, CredentialExpiryReport::known( $date . 'T00:00:00Z' ), '2026-11-27T00:00:00Z', $tag );
 
-		self::assertTrue( $newer_first ? $record( $newer, $new_tag, '2027-06-01' ) : $record( $older, $old_tag, '2027-01-01' ) );
-		self::assertTrue( $newer_first ? $record( $older, $old_tag, '2027-01-01' ) : $record( $newer, $new_tag, '2027-06-01' ) );
-		self::assertSame( '2027-06-01T00:00:00Z', $newer->get( 'gh', SecretsFile::CONSTANT_PROFILE )['provider_expires_at'] ?? null );
-		self::assertSame( '2027-01-01T00:00:00Z', $older->get( 'gh', SecretsFile::CONSTANT_PROFILE )['provider_expires_at'] ?? null );
+		self::assertTrue( $newer_first ? $record( $newer, $new_tag, '2097-06-01' ) : $record( $older, $old_tag, '2097-01-01' ) );
+		self::assertTrue( $newer_first ? $record( $older, $old_tag, '2097-01-01' ) : $record( $newer, $new_tag, '2097-06-01' ) );
+		self::assertSame( '2097-06-01T00:00:00Z', $newer->get( 'gh', SecretsFile::CONSTANT_PROFILE )['provider_expires_at'] ?? null );
+		self::assertSame( '2097-01-01T00:00:00Z', $older->get( 'gh', SecretsFile::CONSTANT_PROFILE )['provider_expires_at'] ?? null );
 		// Refreshing the first-written entry protects it: a third constant evicts the least recently written.
-		self::assertTrue( $newer_first ? $record( $newer, $new_tag, '2027-06-01' ) : $record( $older, $old_tag, '2027-01-01' ) );
-		self::assertTrue( $record( $latest, $third_tag, '2028-01-01' ) );
+		self::assertTrue( $newer_first ? $record( $newer, $new_tag, '2097-06-01' ) : $record( $older, $old_tag, '2097-01-01' ) );
+		self::assertTrue( $record( $latest, $third_tag, '2098-01-01' ) );
 		self::assertSame( array( $newer_first ? $new_tag : $old_tag, $third_tag ), array_keys( $older->document['profiles']['gh'][ SecretsFile::CONSTANT_PROFILE ]['provider_observations'] ) );
 	}
 
 	/** @return iterable<string, array{string, string, string, string}> */
 	public static function provider_dates(): iterable {
-		yield 'later date first' => array( '2030-01-01', '2027-05-01', '2027-04-01', '2027-04-01' );
-		yield 'earlier date first' => array( '2030-01-01', '2027-04-01', '2027-05-01', '2027-04-01' );
-		yield 'repeated date' => array( '2030-01-01', '2027-04-01', '2027-04-01', '2027-04-01' );
-		yield 'earlier manual date' => array( '2027-03-01', '2027-05-01', '2027-04-01', '2027-03-01' );
+		yield 'later date first' => array( '2099-01-01', '2097-05-01', '2097-04-01', '2097-04-01' );
+		yield 'earlier date first' => array( '2099-01-01', '2097-04-01', '2097-05-01', '2097-04-01' );
+		yield 'repeated date' => array( '2099-01-01', '2097-04-01', '2097-04-01', '2097-04-01' );
+		yield 'earlier manual date' => array( '2097-03-01', '2097-05-01', '2097-04-01', '2097-03-01' );
 	}
 
 	#[DataProvider( 'provider_dates' )]
@@ -193,10 +193,10 @@ final class CredentialMaterialTagTest extends TestCase {
 
 	public function test_the_store_returns_provider_fields_only_for_the_current_tag_and_fails_closed(): void {
 		$this->save( 'original-secret' );
-		$this->validation( '2027-01-01' )();
+		$this->validation( '2097-01-01' )();
 		$this->observations->set_manual_expiry( 'gh', 'cred_1', '2026-12-01' );
 		$current = $this->observations->get( 'gh', 'cred_1' );
-		self::assertSame( '2027-01-01T00:00:00Z', $current['provider_expires_at'] ?? null );
+		self::assertSame( '2097-01-01T00:00:00Z', $current['provider_expires_at'] ?? null );
 		self::assertArrayNotHasKey( 'material_tag', $current );
 
 		$unbound           = new InMemoryCredentialExpiryObservationStore();
@@ -249,7 +249,7 @@ final class CredentialMaterialTagTest extends TestCase {
 			$this->tag()          => $observation,
 			str_repeat( 'a', 32 ) => $observation,
 		);
-		$this->validation( '2027-06-01' )();
+		$this->validation( '2097-06-01' )();
 		self::assertSame( array( $this->tag() ), array_keys( $this->observations->document['profiles']['gh']['cred_1']['provider_observations'] ) );
 	}
 
@@ -267,7 +267,7 @@ final class CredentialMaterialTagTest extends TestCase {
 		$this->strip_tag();
 		self::assertNull( $this->secrets->credential_material_tag( 'gh', 'cred_1' ) );
 		$before = hash_file( 'sha256', $this->path );
-		self::assertFalse( $this->secrets->record_credential_provider_expiry( 'gh', 'cred_1', '2027-01-01', $tag ) );
+		self::assertFalse( $this->secrets->record_credential_provider_expiry( 'gh', 'cred_1', '2097-01-01', $tag ) );
 		self::assertSame( $before, hash_file( 'sha256', $this->path ) );
 		$this->save( null, 'Tagged again' );
 		self::assertMatchesRegularExpression( '/\A[0-9a-f]{32}\z/', $this->tag() );
@@ -281,8 +281,8 @@ final class CredentialMaterialTagTest extends TestCase {
 			self::assertNotSame( substr( $unkeyed, 0, 32 ), $tag );
 		}
 
-		self::assertTrue( $store->record_provider_expiry( 'gh', SecretsFile::CONSTANT_PROFILE, CredentialExpiryReport::known( '2027-01-01T00:00:00Z' ), '2026-11-27T00:00:00Z', $tag ) );
-		self::assertSame( '2027-01-01T00:00:00Z', $store->get( 'gh', SecretsFile::CONSTANT_PROFILE )['provider_expires_at'] ?? null );
+		self::assertTrue( $store->record_provider_expiry( 'gh', SecretsFile::CONSTANT_PROFILE, CredentialExpiryReport::known( '2097-01-01T00:00:00Z' ), '2026-11-27T00:00:00Z', $tag ) );
+		self::assertSame( '2097-01-01T00:00:00Z', $store->get( 'gh', SecretsFile::CONSTANT_PROFILE )['provider_expires_at'] ?? null );
 		self::assertFileDoesNotExist( $this->path );
 		// Rotating the site's salts makes the observation stale: the fail-safe direction.
 		$GLOBALS['ran_booster_test_wp_salt'] = 'rotated-site-salt';
@@ -322,7 +322,7 @@ final class CredentialMaterialTagTest extends TestCase {
 		$this->observations->reset_for_replacement( 'gh', 'cred_1' );
 	}
 
-	private function save( ?string $secret, string $label = 'Fixture', string $destroy_on = '2030-01-01' ): void {
+	private function save( ?string $secret, string $label = 'Fixture', string $destroy_on = '2099-01-01' ): void {
 		$this->secrets->save_credential(
 			'gh',
 			'cred_1',

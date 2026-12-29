@@ -516,8 +516,6 @@ final class PackageAdoptionAndConnectTest extends PackageOperationServiceTestCas
 
 	/** @return array{admin: Plugin, transporter: Plugin, admin_operation: PackageOperation, transporter_operation: PackageOperation} */
 	private function adopt_via_admin_and_transporter( string $repository_id ): array {
-		// Unmanaged installed plugin fixture (no repository or adoption token).
-		$admin_plugin          = $this->installed_plugin();
 		$admin_operation       = $this->connect_operation(
 			'install-plugin',
 			array(
@@ -530,8 +528,9 @@ final class PackageAdoptionAndConnectTest extends PackageOperationServiceTestCas
 			'example/example.php'
 		);
 		$transporter_operation = self::typed_install( repository_id: $repository_id, credential_id: 'deploy-profile', is_private: true, subdirectory: 'packages/example' );
-		$admin_result          = $this->service_for_plugin( new OperationPluginRepository( $admin_plugin ) )->execute( $admin_operation );
-		$transporter_result    = $this->service_for_plugin( new OperationPluginRepository( clone $admin_plugin ) )->execute( $transporter_operation );
+		// Construct separate unmanaged installed plugin fixtures before either adoption mutates in place.
+		$admin_result       = $this->service_for_plugin( new OperationPluginRepository( $this->installed_plugin() ) )->execute( $admin_operation );
+		$transporter_result = $this->service_for_plugin( new OperationPluginRepository( $this->installed_plugin() ) )->execute( $transporter_operation );
 
 		self::assertSame( array( 'linked', 'linked' ), array( $admin_result['status'], $transporter_result['status'] ), $repository_id );
 		self::assertInstanceOf( Plugin::class, $admin_result['package'] ?? null );

@@ -12,6 +12,8 @@ namespace RAN\Tests\Admin;
 require_once dirname( __DIR__, 2 ) . '/RAN/Admin/Component/AdminActionRenderer.php';
 require_once dirname( __DIR__ ) . '/Support/WordPressTestStubs.php';
 
+use PHPUnit\Framework\Attributes\After;
+use PHPUnit\Framework\Attributes\Before;
 use PHPUnit\Framework\Attributes\DataProvider;
 use PHPUnit\Framework\Attributes\PreserveGlobalState;
 use PHPUnit\Framework\Attributes\RunInSeparateProcess;
@@ -28,16 +30,16 @@ use RAN\Secrets\SecretsFile;
 use RAN\Storage\CredentialUsageReader;
 
 final class UnavailableProviderPackageViewTest extends TestCase {
-	// phpcs:ignore RANOwnedMethods.NamingConventions.ValidMethodName.NotSnakeCase -- PHPUnit lifecycle override.
-	protected function setUp(): void {
+	#[Before]
+	protected function reset_view_globals(): void {
 		$_GET                                       = array();
 		$_POST                                      = array();
 		$GLOBALS['ran_booster_bulk_active_plugins'] = array();
 		$GLOBALS['ran_booster_test_capabilities']   = array( 'manage_options' => true );
 	}
 
-	// phpcs:ignore RANOwnedMethods.NamingConventions.ValidMethodName.NotSnakeCase -- PHPUnit lifecycle override.
-	protected function tearDown(): void {
+	#[After]
+	protected function clear_view_globals(): void {
 		$_GET  = array();
 		$_POST = array();
 		unset( $GLOBALS['ran_booster_bulk_active_plugins'], $GLOBALS['ran_booster_test_capabilities'], $GLOBALS['ran_booster_package_view_multisite'] );
@@ -73,8 +75,7 @@ final class UnavailableProviderPackageViewTest extends TestCase {
 			$package_providers = ( new ProviderSettingsPresenter( $registry, $secrets, new CredentialUsageReader( new \RAN\Tests\Support\CredentialUsageDatabase(), 'wp_ran_booster_packages' ), new \RAN\Tests\Support\InMemoryPublicRepositoryLookupProfileStore(), new \RAN\Tests\Support\InMemoryCredentialExpiryObservationStore() ) )->build_package_list();
 			$packages          = array( $this->package( true, $selected ) );
 			$packages[0]->set_repository( new ManagedRepository( 'temporarily-offline', 'owner/exact-repository', 'stable-provider-id', 'release/<script>', true, $selected ) );
-			$package_view = PackagePagePresenter::plugin();
-			$captured     = array();
+			$captured = array();
 			foreach ( array( 'ran_booster_admin_package_management_rows', 'ran_booster_admin_package_management_actions' ) as $hook ) {
 				$GLOBALS['ran_booster_admin_view_filters'][ $hook ] = array(
 					static function ( array $value, mixed ...$arguments ) use ( &$captured ): array {
@@ -83,7 +84,7 @@ final class UnavailableProviderPackageViewTest extends TestCase {
 					},
 				);
 			}
-			$package_view->index(
+			PackagePagePresenter::plugin()->index(
 				$packages,
 				$package_providers,
 				array(
@@ -99,62 +100,33 @@ final class UnavailableProviderPackageViewTest extends TestCase {
 			// phpcs:ignore WordPress.PHP.DiscouragedPHPFunctions.serialize_serialize -- Inspect callback arguments for leakage; never deserialized.
 			self::assertStringNotContainsString( 'configuration-canary', serialize( $captured ) );
 			unset( $GLOBALS['ran_booster_admin_view_filters']['ran_booster_admin_package_management_rows'], $GLOBALS['ran_booster_admin_view_filters']['ran_booster_admin_package_management_actions'] );
-			ob_start();
-			require dirname( __DIR__, 2 ) . '/views/packages/index.php';
-			$html = (string) ob_get_clean();
-			self::assertStringContainsString( $expected, $html );
-			self::assertStringContainsString( 'release/&lt;script&gt;', $html );
-			self::assertStringNotContainsString( '<script>', $html );
-			self::assertStringNotContainsString( 'configuration-canary', $html );
-			self::assertStringNotContainsString( '<0>', $html );
+			self::assert_html( $this->render_index( $packages, $package_providers ), array( $expected, 'release/&lt;script&gt;' ), array( '<script>', 'configuration-canary', '<0>' ) );
 		}
 	}
 
 	public function test_edit_view_preserves_unknown_provider_identity_escapes_fields_and_gates_save(): void {
 		$package = $this->package();
 		$package->set_repository( new ManagedRepository( 'temporarily-offline', 'owner/<script>', 'id<unsafe>', 'release' ) );
-		$package_view              = PackagePagePresenter::plugin();
-		$package_provider_settings = array(
-			'default_provider' => 'temporarily-offline',
-			'providers'        => array( $this->provider_option( 'gh', true ), $this->provider_option( 'temporarily-offline', false ) ),
+		$providers = array( $this->provider_option( 'gh', true ), $this->provider_option( 'temporarily-offline', false ) );
+
+		$html = $this->render_edit( $package, $providers );
+		self::assert_html(
+			$html,
+			array( '<code>temporarily-offline</code>', '<code>owner/&lt;script&gt;</code>', '<code>id&lt;unsafe&gt;</code>', 'href="https://example.test/wp-admin/plugins.php">Plugins</a>', '<fieldset  disabled="disabled"', 'name="ran_booster[credential_id]" value=""', 'name="ran_booster[branch]" value="release"', 'value="unlink-plugin"', 'value="unlink-delete-plugin"', 'name="_ran_booster_reinstall_nonce"' ),
+			array( '<script>', 'page=ran-booster-extensions', 'tab=temporarily-offline', 'href="https://github.com/owner/' )
 		);
-
-		ob_start();
-		require dirname( __DIR__, 2 ) . '/views/packages/edit.php';
-		$html = (string) ob_get_clean();
-
-		self::assertStringContainsString( '<code>temporarily-offline</code>', $html );
-		self::assertStringContainsString( '<code>owner/&lt;script&gt;</code>', $html );
-		self::assertStringContainsString( '<code>id&lt;unsafe&gt;</code>', $html );
-		self::assertStringNotContainsString( '<script>', $html );
-		self::assertStringContainsString( 'href="https://example.test/wp-admin/plugins.php">Plugins</a>', $html );
-		self::assertStringNotContainsString( 'page=ran-booster-extensions', $html );
-		self::assertStringNotContainsString( 'tab=temporarily-offline', $html );
-		self::assertStringNotContainsString( 'href="https://github.com/owner/', $html );
-		self::assertStringContainsString( '<fieldset  disabled="disabled"', $html );
-		self::assertStringContainsString( 'name="ran_booster[credential_id]" value=""', $html );
-		self::assertStringContainsString( 'name="ran_booster[branch]" value="release"', $html );
-		self::assertMatchesRegularExpression( '/<option value="disabled"\s*>Disabled/', $html );
-		self::assertMatchesRegularExpression( '/<option value="manual"[^>]*disabled="disabled"/', $html );
-		self::assertMatchesRegularExpression( '/<option value="automatic"[^>]*disabled="disabled"/', $html );
-		self::assertMatchesRegularExpression( '/<button[^>]*data-ran-booster-package-settings-save(?![^>]*disabled="disabled")[^>]*data-ran-booster-disable-updates-only="1"/', $html );
-		self::assertStringContainsString( 'value="unlink-plugin"', $html );
-		self::assertStringContainsString( 'value="unlink-delete-plugin"', $html );
+		foreach ( array( '/<option value="disabled"\s*>Disabled/', '/<option value="manual"[^>]*disabled="disabled"/', '/<option value="automatic"[^>]*disabled="disabled"/', '/<button[^>]*data-ran-booster-package-settings-save(?![^>]*disabled="disabled")[^>]*data-ran-booster-disable-updates-only="1"/' ) as $pattern ) {
+			self::assertMatchesRegularExpression( $pattern, $html );
+		}
 		self::assertSame( 2, substr_count( $html, 'name="ran_booster[confirm_package_removal]" value="1" required' ) );
 		self::assertSame( 3, substr_count( $html, 'name="ran_booster[expected_source_revision]" value="1"' ) );
-		self::assertStringContainsString( 'name="_ran_booster_reinstall_nonce"', $html );
 
 		// When Updates is already Disabled, Save stays disabled and omits disable-updates-only.
 		$package->set_deployment_policy( DeploymentPolicy::DISABLED );
-		$package_provider_settings['providers'][1]['unavailable_message'] = 'GitHub unavailable because <alpha> failed.';
-		ob_start();
-		require dirname( __DIR__, 2 ) . '/views/packages/edit.php';
-		$disabled_html = (string) ob_get_clean();
+		$providers[1]['unavailable_message'] = 'GitHub unavailable because <alpha> failed.';
+		$disabled_html                       = $this->render_edit( $package, $providers );
 		self::assertMatchesRegularExpression( '/<button[^>]*data-ran-booster-package-settings-save[^>]*disabled="disabled"/', $disabled_html );
-		self::assertStringNotContainsString( 'data-ran-booster-disable-updates-only="1"', $disabled_html );
-		self::assertStringContainsString( 'GitHub unavailable because &lt;alpha&gt; failed.', $disabled_html );
-		self::assertStringNotContainsString( '<alpha>', $disabled_html );
-		self::assertStringNotContainsString( 'until its Git provider is registered again', $disabled_html );
+		self::assert_html( $disabled_html, array( 'GitHub unavailable because &lt;alpha&gt; failed.' ), array( 'data-ran-booster-disable-updates-only="1"', '<alpha>', 'until its Git provider is registered again' ) );
 	}
 
 	/** @return array<string, array{bool, string}> */
@@ -176,51 +148,22 @@ final class UnavailableProviderPackageViewTest extends TestCase {
 			'page' => 'ran-booster',
 			'tab'  => 'gh',
 		) : array( 'page' => 'ran-booster-extensions' );
-		$href                      = ( $multisite ? 'https://example.test/wp-admin/network/admin.php' : 'https://example.test/wp-admin/admin.php' ) . '?' . str_replace( '&', '&amp;', $target );
-		$package                   = $this->package();
-		$package_view              = PackagePagePresenter::plugin();
-		$package_provider_settings = array(
-			'default_provider' => '',
-			'providers'        => array(),
-			'restore_args'     => $restore_args,
-		);
+		$href    = ( $multisite ? 'https://example.test/wp-admin/network/admin.php' : 'https://example.test/wp-admin/admin.php' ) . '?' . str_replace( '&', '&amp;', $target );
+		$package = $this->package();
 
-		ob_start();
-		require dirname( __DIR__, 2 ) . '/views/packages/create.php';
-		$create_html = (string) ob_get_clean();
-		self::assertStringContainsString( '<a href="' . $href . '">Restore one</a>', $create_html );
+		$create_html = $this->render_create( $restore_args );
+		self::assert_html( $create_html, array( '<a href="' . $href . '">Restore one</a>' ), array( '<form' ) );
 		self::assertSame( 1, substr_count( $create_html, '<a ' ) );
-		self::assertStringNotContainsString( '<form', $create_html );
 
 		$GLOBALS['ran_booster_test_capabilities'] = array( 'manage_options' => false );
-		ob_start();
-		require dirname( __DIR__, 2 ) . '/views/packages/create.php';
-		self::assertStringNotContainsString( '<a ', (string) ob_get_clean() );
+		self::assertStringNotContainsString( '<a ', $this->render_create( $restore_args ) );
 		$GLOBALS['ran_booster_test_capabilities'] = array( 'manage_options' => true );
 
-		$package_provider_settings = array(
-			'default_provider' => 'temporarily-offline',
-			'providers'        => array( $this->provider_option( 'temporarily-offline', false ) ),
-			'restore_args'     => $restore_args,
-		);
-		ob_start();
-		require dirname( __DIR__, 2 ) . '/views/packages/edit.php';
-		self::assertStringContainsString( '<a href="' . $href . '">registered again</a>', (string) ob_get_clean() );
-
-		$packages              = array( $package );
-		$package_providers     = array();
-		$provider_restore_args = array( 'temporarily-offline' => $restore_args );
-		ob_start();
-		require dirname( __DIR__, 2 ) . '/views/packages/index.php';
-		self::assertStringContainsString( '<a href="' . $href . '">Restore it</a>', (string) ob_get_clean() );
+		self::assertStringContainsString( '<a href="' . $href . '">registered again</a>', $this->render_edit( $package, array( $this->provider_option( 'temporarily-offline', false ) ), $restore_args ) );
+		self::assertStringContainsString( '<a href="' . $href . '">Restore it</a>', $this->render_index( array( $package ), array(), array( 'temporarily-offline' => $restore_args ) ) );
 
 		if ( $multisite && 'page=ran-booster-extensions' === $target ) {
-			$provider_restore_args = array();
-			ob_start();
-			require dirname( __DIR__, 2 ) . '/views/packages/index.php';
-			$detached_list = (string) ob_get_clean();
-			self::assertStringContainsString( '<a href="https://example.test/wp-admin/network/plugins.php">Plugins</a>', $detached_list );
-			self::assertStringNotContainsString( 'https://example.test/wp-admin/plugins.php', $detached_list );
+			self::assert_html( $this->render_index( array( $package ) ), array( '<a href="https://example.test/wp-admin/network/plugins.php">Plugins</a>' ), array( 'https://example.test/wp-admin/plugins.php' ) );
 		}
 	}
 
@@ -230,49 +173,20 @@ final class UnavailableProviderPackageViewTest extends TestCase {
 		$registry = new ProviderRegistry();
 		( new \ReflectionProperty( ProviderRegistry::class, 'bundled_github_factory' ) )->setValue( $registry, static fn (): null => null );
 		( new \ReflectionProperty( ProviderRegistry::class, 'sealed' ) )->setValue( $registry, true );
-		$notice                    = new GitHubSupplierNotice( $registry );
-		$package_view              = PackagePagePresenter::plugin();
-		$package_provider_settings = array(
-			'default_provider' => '',
-			'providers'        => array(),
-			'restore_args'     => array( 'page' => 'ran-booster-extensions' ),
-		);
-
-		$GLOBALS['ran_booster_test_capabilities'] = array(
-			'manage_options'   => true,
-			'activate_plugins' => true,
-		);
-		ob_start();
-		require dirname( __DIR__, 2 ) . '/views/packages/create.php';
-		$full_html = (string) ob_get_clean();
+		$notice = new GitHubSupplierNotice( $registry );
 		self::assertNotNull( $notice->sentence() );
-		self::assertStringContainsString( 'plugins.php?s=RAN%20Booster">Plugins</a>', $full_html );
-		self::assertStringNotContainsString( 'panel=installation', $full_html );
-		self::assertStringNotContainsString( 'panel=support-report', $full_html );
-		self::assertStringNotContainsString( 'ran-booster-extensions', $full_html );
-		self::assertStringNotContainsString( '<form', $full_html );
 
-		// Grant manage_options while denying activate_plugins.
-		$GLOBALS['ran_booster_test_capabilities'] = array(
-			'manage_options'   => true,
-			'activate_plugins' => false,
-		);
-		ob_start();
-		require dirname( __DIR__, 2 ) . '/views/packages/create.php';
-		$no_activate = (string) ob_get_clean();
-		self::assertStringNotContainsString( 'plugins.php', $no_activate );
-		self::assertStringContainsString( 'in Plugins, or run', $no_activate );
-
-		// Grant activate_plugins while denying manage_options.
-		$GLOBALS['ran_booster_test_capabilities'] = array(
-			'manage_options'   => false,
-			'activate_plugins' => true,
-		);
-		ob_start();
-		require dirname( __DIR__, 2 ) . '/views/packages/create.php';
-		$no_manage = (string) ob_get_clean();
-		self::assertStringContainsString( 'plugins.php?s=RAN%20Booster">Plugins</a>', $no_manage );
-		self::assertStringNotContainsString( 'panel=installation', $no_manage );
+		foreach ( array(
+			array( true, true, array( 'plugins.php?s=RAN%20Booster">Plugins</a>' ), array( 'panel=installation', 'panel=support-report', 'ran-booster-extensions', '<form' ) ),
+			array( true, false, array( 'in Plugins, or run' ), array( 'plugins.php' ) ),
+			array( false, true, array( 'plugins.php?s=RAN%20Booster">Plugins</a>' ), array( 'panel=installation' ) ),
+		) as list( $can_manage, $can_activate, $contains, $omits ) ) {
+			$GLOBALS['ran_booster_test_capabilities'] = array(
+				'manage_options'   => $can_manage,
+				'activate_plugins' => $can_activate,
+			);
+			self::assert_html( $this->render_create( array( 'page' => 'ran-booster-extensions' ) ), $contains, $omits );
+		}
 
 		// Conflict surfaces claimant names and direct Plugins link instead of tab=gh Restore-one loop.
 		$GLOBALS['ran_booster_test_capabilities'] = array(
@@ -281,19 +195,75 @@ final class UnavailableProviderPackageViewTest extends TestCase {
 		);
 		$conflict_registry                        = \RAN\Tests\Admin\Support\GitHubSupplierState::apply( new ProviderRegistry(), ProviderRegistry::GITHUB_SUPERSEDE_CONFLICT, array( 'supplier-a', 'supplier-b' ) );
 		$conflict_registry->seal();
-		$conflict_notice                           = new GitHubSupplierNotice( $conflict_registry );
-		$package_provider_settings['restore_args'] = array(
-			'page' => 'ran-booster',
-			'tab'  => 'gh',
+		$conflict_notice = new GitHubSupplierNotice( $conflict_registry );
+		self::assertNotNull( $conflict_notice->sentence() );
+		self::assert_html(
+			$this->render_create(
+				array(
+					'page' => 'ran-booster',
+					'tab'  => 'gh',
+				)
+			),
+			array( 'supplier-a, supplier-b', 'wp-admin/plugins.php">WordPress → Plugins</a>' ),
+			array( 'tab=gh', '<form' )
+		);
+	}
+
+	/** @param array<string, string> $restore_args */
+	private function render_create( array $restore_args ): string {
+		$package_view              = PackagePagePresenter::plugin();
+		$package_provider_settings = array(
+			'default_provider' => '',
+			'providers'        => array(),
+			'restore_args'     => $restore_args,
 		);
 		ob_start();
 		require dirname( __DIR__, 2 ) . '/views/packages/create.php';
-		$conflict_html = (string) ob_get_clean();
-		self::assertNotNull( $conflict_notice->sentence() );
-		self::assertStringContainsString( 'supplier-a, supplier-b', $conflict_html );
-		self::assertStringContainsString( 'wp-admin/plugins.php">WordPress → Plugins</a>', $conflict_html );
-		self::assertStringNotContainsString( 'tab=gh', $conflict_html );
-		self::assertStringNotContainsString( '<form', $conflict_html );
+		return (string) ob_get_clean();
+	}
+
+	/**
+	 * @param list<array<string, mixed>> $providers
+	 * @param array<string, string>      $restore_args
+	 */
+	private function render_edit( AbstractPackage $target, array $providers, array $restore_args = array() ): string {
+		$package                   = $target;
+		$package_view              = PackagePagePresenter::plugin();
+		$package_provider_settings = array(
+			'default_provider' => 'temporarily-offline',
+			'providers'        => $providers,
+		) + ( array() === $restore_args ? array() : array( 'restore_args' => $restore_args ) );
+		ob_start();
+		require dirname( __DIR__, 2 ) . '/views/packages/edit.php';
+		return (string) ob_get_clean();
+	}
+
+	/**
+	 * @param list<AbstractPackage>                $items
+	 * @param list<array<string, mixed>>           $providers
+	 * @param array<string, array<string, string>> $restore_args
+	 */
+	private function render_index( array $items, array $providers = array(), array $restore_args = array() ): string {
+		$packages              = $items;
+		$package_providers     = $providers;
+		$package_view          = PackagePagePresenter::plugin();
+		$provider_restore_args = $restore_args;
+		ob_start();
+		require dirname( __DIR__, 2 ) . '/views/packages/index.php';
+		return (string) ob_get_clean();
+	}
+
+	/**
+	 * @param list<string> $contains
+	 * @param list<string> $omits
+	 */
+	private static function assert_html( string $html, array $contains, array $omits = array() ): void {
+		foreach ( $contains as $needle ) {
+			self::assertStringContainsString( $needle, $html );
+		}
+		foreach ( $omits as $needle ) {
+			self::assertStringNotContainsString( $needle, $html );
+		}
 	}
 
 	/** @return array<string, mixed> */
@@ -312,23 +282,20 @@ final class UnavailableProviderPackageViewTest extends TestCase {
 		);
 	}
 
-	private function package( bool $is_private = false, string $credential_id = '' ): UnavailableProviderPackage {
-		$package = new UnavailableProviderPackage();
+	private function package( bool $is_private = false, string $credential_id = '' ): AbstractPackage {
+		$package = new class() extends AbstractPackage {
+			public string $name = 'Exact package';
+
+			public function get_identifier(): string {
+				return 'exact/exact.php';
+			}
+
+			protected function runtime_slug(): string {
+				return 'exact';
+			}
+		};
 		$package->set_repository( new ManagedRepository( 'temporarily-offline', 'owner/exact-repository', 'stable-provider-id', 'release', $is_private, '' === $credential_id ? null : $credential_id ) );
 		$package->set_deployment_policy( DeploymentPolicy::AUTOMATIC );
 		return $package;
-	}
-}
-
-// phpcs:ignore Generic.Files.OneObjectStructurePerFile.MultipleFound -- Focused package fake stays beside its view tests.
-final class UnavailableProviderPackage extends AbstractPackage {
-	public string $name = 'Exact package';
-
-	public function get_identifier(): string {
-		return 'exact/exact.php';
-	}
-
-	protected function runtime_slug(): string {
-		return 'exact';
 	}
 }

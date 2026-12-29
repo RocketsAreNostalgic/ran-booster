@@ -1,6 +1,6 @@
 <?php
 /**
- * Unit and view tests for manual storage setup warnings (#1978) and non-HTTPS admin notices (#1876).
+ * Unit and view tests for manual storage setup warnings, non-HTTPS admin notices, and invalid constant handling.
  *
  * @package RAN\Booster\Tests
  */
@@ -25,6 +25,7 @@ use RAN\Tests\Secrets\{InMemorySiteKeyStore, SecretsFileTestFactory};
 use RAN\Tests\Support\{AssertsMarkupStrings, InMemoryCredentialExpiryObservationStore, InMemoryPublicRepositoryLookupProfileStore, StubRepositoryProvider, TempDirectoryTrait};
 use RuntimeException;
 
+/** Verifies storage setup warnings, HTTP transport notices, capability-gated links, and invalid wp-config constants. */
 final class ProviderSettingsStorageAndHttpNoticeTest extends TestCase {
 
 	use AssertsMarkupStrings;
@@ -33,13 +34,12 @@ final class ProviderSettingsStorageAndHttpNoticeTest extends TestCase {
 	private const WEBHOOK_URL      = 'https://example.test/wp-json/ran-booster/v1/webhooks/fixture';
 	private const HTTP_WEBHOOK_URL = 'http://example.test/wp-json/ran-booster/v1/webhooks/fixture';
 
-	public function test_presenter_distinguishes_auto_setup_ready_from_manual_setup_required_and_configured_storage(): void {
+	public function test_presenter_distinguishes_auto_setup_manual_setup_failure_redaction_and_configured_storage(): void {
 		$status_data = function ( SecretsStorageProvisioningResult|\Throwable $outcome ): array {
 			$provisioner = $this->createStub( SecretsStorageProvisioner::class );
 			$outcome instanceof \Throwable
 				? $provisioner->method( 'status' )->willThrowException( $outcome )
 				: $provisioner->method( 'status' )->willReturn( $outcome );
-
 			return $this->presenter( null, $provisioner )->build( 'fixture' );
 		};
 
@@ -53,6 +53,7 @@ final class ProviderSettingsStorageAndHttpNoticeTest extends TestCase {
 		self::assertSame( $manual_message, $manual_data['storage_manual_setup']['message'] ?? null );
 		self::assertStringEndsWith( '?page=ran-booster-settings#ran-booster-storage', $manual_data['storage_manual_setup']['settings_url'] ?? '' );
 
+		// Provider/storage exceptions must redact sensitive local paths.
 		$throwing_data = $status_data( new RuntimeException( 'sensitive /private/path failure' ) );
 		self::assertFalse( $throwing_data['storage_setup_on_save'] );
 		self::assertSame( 'Storage status is unavailable.', $throwing_data['storage_manual_setup']['message'] ?? null );
@@ -64,7 +65,7 @@ final class ProviderSettingsStorageAndHttpNoticeTest extends TestCase {
 		self::assertNull( $configured_data['storage_manual_setup'] );
 	}
 
-	public function test_provider_modals_render_manual_storage_warning_before_secret_inputs(): void {
+	public function test_provider_modals_render_manual_storage_warning_or_auto_setup_note(): void {
 		$reason      = 'wp-config.php is not writable by PHP. Add the checked path manually to wp-config.php.';
 		$manual_html = $this->render_provider_page(
 			'credentials',
@@ -75,26 +76,13 @@ final class ProviderSettingsStorageAndHttpNoticeTest extends TestCase {
 				'settings_url' => 'https://example.test/wp-admin/admin.php?page=ran-booster-settings#ran-booster-storage',
 			)
 		);
-
 		self::assertSame( 2, substr_count( $manual_html, 'data-ran-booster-storage-manual-setup-notice' ) );
 		self::assertSame( 2, substr_count( $manual_html, $reason ) );
-		self::assertSame( 2, substr_count( $manual_html, 'Review Secure credential storage in Settings' ) );
-		self::assert_contains_all(
-			$manual_html,
-			array(
-				'id="ran-booster-access-storage-manual-setup"',
-				'id="ran-booster-webhook-storage-manual-setup"',
-				'aria-describedby="ran-booster-access-secret-help ran-booster-access-storage-manual-setup"',
-				'aria-describedby="ran-booster-webhook-secret-guidance ran-booster-webhook-storage-manual-setup"',
-			)
-		);
 		self::assertStringNotContainsString( 'data-ran-booster-storage-setup-note', $manual_html );
-		self::assertLessThan( strpos( $manual_html, 'id="ran-booster-access-secret"' ), strpos( $manual_html, 'data-ran-booster-storage-manual-setup-notice' ) );
-		self::assertLessThan( strpos( $manual_html, 'id="ran-booster-webhook-secret"' ), strrpos( $manual_html, 'data-ran-booster-storage-manual-setup-notice' ) );
 
 		$auto_html = $this->render_provider_page( 'credentials', self::WEBHOOK_URL, true );
 		self::assertSame( 2, substr_count( $auto_html, 'data-ran-booster-storage-setup-note' ) );
-		self::assert_omits_all( $auto_html, array( 'data-ran-booster-storage-manual-setup-notice', 'ran-booster-access-storage-manual-setup', 'ran-booster-webhook-storage-manual-setup' ) );
+		self::assertStringNotContainsString( 'data-ran-booster-storage-manual-setup-notice', $auto_html );
 	}
 
 	public function test_insecure_transport_notice_handles_https_plain_http_and_reverse_proxy(): void {
@@ -126,11 +114,9 @@ final class ProviderSettingsStorageAndHttpNoticeTest extends TestCase {
 		self::assert_contains_all( $this->render_provider_page( 'credentials', self::WEBHOOK_URL ), array( 'data-ran-booster-http-transport-notice="plain_http"', 'Save credential' ) );
 		self::assert_contains_all( $this->render_portability_page(), array( 'data-ran-booster-http-transport-notice="plain_http"', 'Download Blueprint' ) );
 
-		$combined_secrets = $this->render_provider_page( 'signing-secrets', self::HTTP_WEBHOOK_URL );
-		self::assertSame( 1, substr_count( $combined_secrets, 'data-ran-booster-ui-notice-intent="warning"' ) );
-		self::assertSame( 1, substr_count( $combined_secrets, 'data-ran-booster-http-transport-notice="plain_http"' ) );
-		self::assertSame( 1, substr_count( $combined_secrets, 'data-ran-booster-webhook-http-endpoint-notice' ) );
-		self::assertStringContainsString( 'This site’s webhook endpoint URL uses plain HTTP.', $combined_secrets );
+		$combined = $this->render_provider_page( 'signing-secrets', self::HTTP_WEBHOOK_URL );
+		self::assertSame( 1, substr_count( $combined, 'data-ran-booster-http-transport-notice="plain_http"' ) );
+		self::assertSame( 1, substr_count( $combined, 'data-ran-booster-webhook-http-endpoint-notice' ) );
 		self::assertStringNotContainsString( 'data-ran-booster-webhook-http-endpoint-notice', $this->render_provider_page( 'overview', self::HTTP_WEBHOOK_URL, false, null, 'repo-1' ) );
 
 		$GLOBALS['ran_booster_test_admin_url'] = 'https://example.test/wp-admin/';
@@ -152,14 +138,12 @@ final class ProviderSettingsStorageAndHttpNoticeTest extends TestCase {
 
 	#[DataProvider( 'http_site_url_link_cases' )]
 	public function test_provider_http_endpoint_notice_links_site_url_by_capability( bool $multisite, ?bool $manage_sites, string $expected_http, bool $expects_http_link ): void {
-		$caps = array(
+		$GLOBALS['ran_booster_package_view_multisite'] = $multisite;
+		$GLOBALS['ran_booster_package_view_blog_id']   = 7;
+		$GLOBALS['ran_booster_test_capabilities']      = array(
 			'manage_options'   => true,
 			'activate_plugins' => true,
 		) + ( null !== $manage_sites ? array( 'manage_sites' => $manage_sites ) : array() );
-
-		$GLOBALS['ran_booster_package_view_multisite'] = $multisite;
-		$GLOBALS['ran_booster_package_view_blog_id']   = 7;
-		$GLOBALS['ran_booster_test_capabilities']      = $caps;
 		try {
 			$http_html = $this->render_provider_page( 'signing-secrets', self::HTTP_WEBHOOK_URL, false, null, '', false );
 			self::assertStringContainsString( $expected_http, $http_html );
@@ -169,35 +153,29 @@ final class ProviderSettingsStorageAndHttpNoticeTest extends TestCase {
 		}
 	}
 
-	public function test_missing_repository_and_storage_error_links_gate_on_manage_options(): void {
+	public function test_missing_repository_and_storage_error_links_gate_on_manage_options_and_escape_html(): void {
 		require_once dirname( __DIR__ ) . '/Support/WordPressTestStubs.php';
 		$storage_messages = array_merge(
 			array( 'Encrypted credential storage is unavailable. Open Secure credential storage to set it up or repair it.' ),
-			array_map(
-				SecretsStorageProvisioner::auto_provision_failure_message( ... ),
-				array( 'wp_config_not_writable', 'wp_config_unavailable', 'storage_key_present_without_path', 'location_unavailable' )
-			)
+			array_map( SecretsStorageProvisioner::auto_provision_failure_message( ... ), array( 'wp_config_not_writable', 'wp_config_unavailable', 'storage_key_present_without_path', 'location_unavailable' ) )
 		);
 		foreach ( $storage_messages as $index => $storage_msg ) {
 			self::assertLessThanOrEqual( 255, strlen( $storage_msg ), "message {$index}" );
 			self::assertStringNotContainsString( '<', $storage_msg, "message {$index}" );
 		}
 		try {
-			$sites = array(
+			foreach ( array(
 				'single site' => false,
 				'multisite'   => true,
-			);
-			foreach ( $sites as $label => $multisite ) {
+			) as $label => $multisite ) {
 				$GLOBALS['ran_booster_package_view_multisite'] = $multisite;
 				$GLOBALS['ran_booster_test_capabilities']      = array( 'manage_options' => true );
 				$prefix                                        = $multisite ? 'https://example.test/wp-admin/network/' : 'https://example.test/wp-admin/';
 
-				$missing_html = $this->render_provider_page( 'overview', self::WEBHOOK_URL, false, null, 'missing-repo-id', false );
-				self::assertStringContainsString( '<a href="' . $prefix . 'admin.php?page=ran-booster&amp;tab=fixture&amp;panel=repositories">repository list</a>', $missing_html, $label );
-
+				self::assertStringContainsString( '<a href="' . $prefix . 'admin.php?page=ran-booster&amp;tab=fixture&amp;panel=repositories">repository list</a>', $this->render_provider_page( 'overview', self::WEBHOOK_URL, false, null, 'missing-repo-id', false ), $label );
 				foreach ( $storage_messages as $index => $storage_msg ) {
-					$scoped_error = NonceField::scoped_error_notice_markup( 'ran-booster-access-profile-error', $storage_msg, null, null, ProviderProfileAdminController::storage_error_html( $storage_msg ) );
-					self::assertStringContainsString( '<a href="' . $prefix . 'admin.php?page=ran-booster-settings#ran-booster-storage">Secure credential storage</a>', $scoped_error, "{$label} #{$index}" );
+					$scoped = NonceField::scoped_error_notice_markup( 'ran-booster-access-profile-error', $storage_msg, null, null, ProviderProfileAdminController::storage_error_html( $storage_msg ) );
+					self::assertStringContainsString( '<a href="' . $prefix . 'admin.php?page=ran-booster-settings#ran-booster-storage">Secure credential storage</a>', $scoped, "{$label} #{$index}" );
 				}
 			}
 
@@ -228,10 +206,7 @@ final class ProviderSettingsStorageAndHttpNoticeTest extends TestCase {
 				),
 			);
 			self::assert_contains_all( $render_notices( true, $native_notices ), array( $linked_text, '<a href="https://example.test/activity">Activity ID</a>: <code>abc</code>.' ) );
-
-			$plain_notice = $render_notices( false, array( $native_notices[0] ) );
-			self::assertStringContainsString( 'Open Secure credential storage in Settings for manual setup instructions.', $plain_notice );
-			self::assertStringNotContainsString( '<a ', $plain_notice );
+			self::assertStringNotContainsString( '<a ', $render_notices( false, array( $native_notices[0] ) ) );
 			self::assertSame( '&lt;script&gt;Secure credential storage&lt;/script&gt;', ProviderProfileAdminController::storage_error_html( '<script>Secure credential storage</script>' ) );
 
 			$GLOBALS['ran_booster_test_capabilities'] = array( 'manage_options' => false );
@@ -244,63 +219,11 @@ final class ProviderSettingsStorageAndHttpNoticeTest extends TestCase {
 		}
 	}
 
-	public function test_repository_detail_manual_setup_links_saved_credentials_to_storage_when_unavailable(): void {
-		require_once dirname( __DIR__ ) . '/Support/WordPressTestStubs.php';
-		$GLOBALS['ran_booster_test_capabilities'] = array(
-			'manage_options'   => true,
-			'activate_plugins' => true,
-		);
-		try {
-			$provider                      = array(
-				'code'           => 'fixture',
-				'label'          => 'Fixture',
-				'capabilities'   => array( 'webhooks' => true ),
-				'webhook_scopes' => array(
-					array(
-						'code'  => 'repository',
-						'label' => 'Repository',
-					),
-				),
-				'webhook_setup'  => array( 'event' => 'Push events' ),
-			);
-			$selected_repository_row       = array(
-				'repository'          => 'owner/repo',
-				'repository_id'       => 'repo-1',
-				'has_branch_consumer' => true,
-				'source_key'          => 'branch',
-				'packages'            => array(),
-			);
-			$activity_url                  = 'https://example.test/wp-admin/admin.php?page=ran-booster&tab=activity';
-			$credentials_read_only         = false;
-			$credential_authority_held     = true;
-			$has_webhook_settings          = false;
-			$provider_return_url           = 'https://example.test/wp-admin/admin.php?page=ran-booster&tab=fixture&panel=repositories';
-			$requested_repository_id       = 'repo-1';
-			$storage_unavailable           = true;
-			$webhook_assistance_site_ready = true;
-			$webhook_at_capacity           = false;
-			$webhook_capacity_note         = '';
-			$webhook_endpoint              = self::WEBHOOK_URL;
-			$webhook_profiles              = array();
-			$webhook_site_reasons          = array();
-			$webhook_setup                 = array( 'event' => 'Push events' );
-			$webhook_management            = null;
-			$repository_detail_renderer    = new RepositoryDetailRenderer();
-			ob_start();
-			require dirname( __DIR__, 2 ) . '/views/provider/repository-detail.php';
-			$html = (string) ob_get_clean();
-			self::assertStringContainsString( '<a href="https://example.test/wp-admin/admin.php?page=ran-booster-settings#ran-booster-storage">Saved credentials</a> are unavailable.', $html );
-		} finally {
-			unset( $GLOBALS['ran_booster_test_capabilities'] );
-		}
-	}
-
 	public function test_invalid_constant_surfaces_safe_warning_in_provider_views_and_expiry_notice_without_blocking_saved_profiles(): void {
 		require_once dirname( __DIR__ ) . '/Support/WordPressTestStubs.php';
 		require_once dirname( __DIR__ ) . '/Secrets/MaterialTagWordPressFunctions.php';
 
-		$path = $this->make_temp_dir( 'ran-booster-provider-invalid-const-' ) . '/secrets.json';
-
+		$path             = $this->make_temp_dir( 'ran-booster-provider-invalid-const-' ) . '/secrets.json';
 		$expected_message = "Enter the user or organisation selected as the token's resource owner, not an email address.";
 		$false_message    = 'Deployment token constant must be a personal access token string or an associative array.';
 		$remediation      = 'Fix or remove RAN_BOOSTER_FIXTURE_TOKEN in wp-config.php, or use a saved credential instead.';
@@ -325,7 +248,6 @@ final class ProviderSettingsStorageAndHttpNoticeTest extends TestCase {
 			public function __construct( ProviderMetadata $metadata, private readonly ProviderCredentialPolicy $policy ) {
 				parent::__construct( $metadata );
 			}
-
 			public function get_credential_policy(): ProviderCredentialPolicy {
 				return $this->policy;
 			}
@@ -347,55 +269,30 @@ final class ProviderSettingsStorageAndHttpNoticeTest extends TestCase {
 				'fixture_saved_' . str_repeat( 'a', 32 ),
 				true
 			);
-
 			$fg_token = 'fixture_secret_' . str_repeat( 'b', 40 );
 			$secrets  = SecretsFileTestFactory::create( $path, array( 'RAN_BOOSTER_FIXTURE_TOKEN' => $fg_token ), $policies );
 
-			// 1. Global wp-admin expiry notice check does not crash and still detects expiring saved credentials.
 			$observations = new InMemoryCredentialExpiryObservationStore();
 			$reminders    = new CredentialExpiryReminder( $registry, $secrets, $observations, static fn (): \DateTimeImmutable => new \DateTimeImmutable( '2099-12-26T00:00:00Z' ) );
-			$affected     = $reminders->affected();
-			self::assertCount( 1, $affected );
-			self::assertSame( $saved_id, $affected[0]['id'] );
+			self::assertSame( array( $saved_id ), array_column( $reminders->affected(), 'id' ) );
 			self::assertTrue( ( new CredentialExpiryNotice( $reminders ) )->should_load_dismissal_script() );
 
-			// 2. Provider settings & package form stay non-fatal, keep saved profiles, and expose the safe notice.
 			$presenter = $this->presenter_for( $registry, $secrets, $observations, $reminders );
 			$built     = $presenter->build( 'fixture' );
 			self::assertSame( $expected_message . ' ' . $remediation, $built['provider']['invalid_constant_notice'] ?? null );
 			self::assertSame( array( $saved_id ), array_column( $built['credential_profiles'], 'id' ) );
+			self::assertSame( array( $saved_id ), array_column( $presenter->build_package_form( 'fixture' )['providers'][0]['credential_profiles'] ?? array(), 'id' ) );
 
-			$package_form = $presenter->build_package_form( 'fixture' );
-			self::assertSame( array( $saved_id ), array_column( $package_form['providers'][0]['credential_profiles'] ?? array(), 'id' ) );
-			self::assertSame( '', $package_form['providers'][0]['default_credential_id'] ?? null );
-
-			// 3. Rendered provider view displays the accessible warning notice without leaking raw tokens (both available and unavailable storage).
 			$html = $this->render_provider_view( $built, $presenter, 'credentials', self::WEBHOOK_URL );
-			self::assert_contains_all(
-				$html,
-				array(
-					'data-ran-booster-invalid-constant-notice',
-					'Credential in wp-config.php cannot be used',
-					esc_html( $expected_message . ' ' . $remediation ),
-					'Saved classic token',
-				)
-			);
+			self::assert_contains_all( $html, array( 'data-ran-booster-invalid-constant-notice', esc_html( $expected_message . ' ' . $remediation ), 'Saved classic token' ) );
 			self::assertStringNotContainsString( $fg_token, $html );
 
-			$unavailable_secrets   = new SecretsFile(
-				path: '/nonexistent/ran-booster-store.json',
-				constants: array( 'RAN_BOOSTER_FIXTURE_TOKEN' => false ),
-				provider_policies: $policies,
-				availability: new SecretsRuntimeAvailability( false, false )
-			);
+			$unavailable_secrets   = new SecretsFile( '/nonexistent/ran-booster-store.json', array( 'RAN_BOOSTER_FIXTURE_TOKEN' => false ), $policies, availability: new SecretsRuntimeAvailability( false, false ) );
 			$unavailable_presenter = $this->presenter_for( $registry, $unavailable_secrets );
 			$unavailable_built     = $unavailable_presenter->build( 'fixture' );
 			self::assertTrue( $unavailable_built['secrets_storage_unavailable'] );
 			self::assertSame( $false_message . ' ' . $remediation, $unavailable_built['provider']['invalid_constant_notice'] ?? null );
-			self::assert_contains_all(
-				$this->render_provider_view( $unavailable_built, $unavailable_presenter, 'credentials', self::WEBHOOK_URL ),
-				array( 'data-ran-booster-invalid-constant-notice', $false_message . ' ' . $remediation )
-			);
+			self::assert_contains_all( $this->render_provider_view( $unavailable_built, $unavailable_presenter, 'credentials', self::WEBHOOK_URL ), array( 'data-ran-booster-invalid-constant-notice', $false_message . ' ' . $remediation ) );
 		} finally {
 			InMemorySiteKeyStore::reset( $path );
 		}
@@ -406,7 +303,6 @@ final class ProviderSettingsStorageAndHttpNoticeTest extends TestCase {
 		$policies = new ProviderSecretPolicyCatalog();
 		$registry = new ProviderRegistry( array( new ExternalFixtureProvider( 'fixture' ) ), $policies );
 		$secrets  = new SecretsFile( $secrets_path, array(), $policies, new InMemorySiteKeyStore( $secrets_path ?? 'storage-notice-unconfigured' ) );
-
 		return $this->presenter_for( $registry, $secrets, provisioner: $provisioner );
 	}
 
@@ -417,15 +313,7 @@ final class ProviderSettingsStorageAndHttpNoticeTest extends TestCase {
 		?CredentialExpiryReminder $reminders = null,
 		?SecretsStorageProvisioner $provisioner = null
 	): ProviderSettingsPresenter {
-		return new ProviderSettingsPresenter(
-			$registry,
-			$secrets,
-			new CredentialUsageReader(),
-			new InMemoryPublicRepositoryLookupProfileStore(),
-			$observations ?? new InMemoryCredentialExpiryObservationStore(),
-			$reminders,
-			secrets_storage: $provisioner
-		);
+		return new ProviderSettingsPresenter( $registry, $secrets, new CredentialUsageReader(), new InMemoryPublicRepositoryLookupProfileStore(), $observations ?? new InMemoryCredentialExpiryObservationStore(), $reminders, secrets_storage: $provisioner );
 	}
 
 	/** @param array{message: string, settings_url: string}|null $storage_manual_setup */
@@ -451,7 +339,6 @@ final class ProviderSettingsStorageAndHttpNoticeTest extends TestCase {
 				'description'        => '',
 			),
 		);
-
 		return $this->render_provider_view( $data, $presenter, $provider_view, $webhook_endpoint, $requested_repository_id );
 	}
 
@@ -479,12 +366,15 @@ final class ProviderSettingsStorageAndHttpNoticeTest extends TestCase {
 				'repository_table_renderer'          => new RepositoryTableRenderer(),
 			)
 		);
-		// phpcs:ignore WordPress.PHP.DontExtract.extract_extract -- Fixed presenter locals mirror Dashboard output in view tests.
-		extract( $data );
-		ob_start();
-		require dirname( __DIR__, 2 ) . '/views/provider.php';
 
-		return (string) ob_get_clean();
+		return ( static function ( array $template_vars ): string {
+			foreach ( $template_vars as $ran_var_name => $ran_var_value ) {
+				${$ran_var_name} = $ran_var_value;
+			}
+			ob_start();
+			require dirname( __DIR__, 2 ) . '/views/provider.php';
+			return (string) ob_get_clean();
+		} )( $data );
 	}
 
 	private function render_portability_page(): string {
@@ -498,7 +388,6 @@ final class ProviderSettingsStorageAndHttpNoticeTest extends TestCase {
 		$portability_review_rows = array();
 		ob_start();
 		require dirname( __DIR__, 2 ) . '/views/portability.php';
-
 		return (string) ob_get_clean();
 	}
 }

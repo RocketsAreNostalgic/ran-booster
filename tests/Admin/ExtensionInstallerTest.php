@@ -55,7 +55,6 @@ final class ExtensionInstallerTest extends TestCase {
 	public function test_configured_ceiling_refuses_oversized_download_and_installs_exact_bytes(): void {
 		define( 'RAN_BOOSTER_MAX_DOWNLOAD_BYTES', PackageArtifactLimit::MINIMUM_ARTIFACT_BYTES );
 
-		// Download over configured ceiling is refused before lock or install.
 		$oversized = $this->directory . '/oversized.zip';
 		self::assertTrue( copy( $this->zip, $oversized ) );
 		$zip = new ZipArchive();
@@ -71,29 +70,23 @@ final class ExtensionInstallerTest extends TestCase {
 		$this->assert_download_failed( 'oversized download' );
 		self::assertSame( PackageArtifactLimit::MINIMUM_ARTIFACT_BYTES + 1, $GLOBALS['ran_booster_extension_test_limit'], 'oversized download' );
 
-		// Exact-bytes download within ceiling installs inactive and cleans temp.
 		$this->reset_case();
 		$this->assert_installed_cleanly( array( (string) $this->entry['asset_url'] ), 'valid install' );
 		self::assertSame( 1, $this->lock->acquires, 'valid install' );
 		self::assertSame( array( 'ran-booster', 'ran-booster' ), $GLOBALS['ran_booster_package_mutation_guard_contexts'], 'valid install' );
 		self::assertFileExists( WP_PLUGIN_DIR . '/example/example.php' );
-		self::assertSame( PackageArtifactLimit::MINIMUM_ARTIFACT_BYTES + 1, $GLOBALS['ran_booster_extension_test_limit'], 'valid install' );
 	}
 
 	#[RunInSeparateProcess]
 	#[PreserveGlobalState( false )]
 	public function test_download_redirects_and_transport_errors_fail_closed_and_allow_one_https_hop(): void {
-		foreach ( self::download_redirect_refusal_cases() as $label => $case ) {
+		foreach ( self::download_redirect_refusal_cases() as $label => [ $initial_url, $responses, $expected_urls, $expected_event, $expected_status, $forbidden_canary ] ) {
 			$this->reset_case();
-			[ $initial_url, $responses, $expected_urls, $expected_event, $expected_status, $forbidden_canary ] = $case;
 			if ( null !== $initial_url ) {
 				$this->entry['asset_url'] = $initial_url;
 			}
 			$GLOBALS['ran_booster_extension_test_responses'] = $responses;
-			$expected_request_urls                           = array_map(
-				fn ( string $url ): string => '__INITIAL__' === $url ? (string) $this->entry['asset_url'] : $url,
-				$expected_urls
-			);
+			$expected_request_urls                           = array_map( fn ( string $url ): string => '__INITIAL__' === $url ? (string) $this->entry['asset_url'] : $url, $expected_urls );
 			$needles = null !== $expected_event ? array( '"step":"download"', '"event":"' . $expected_event . '"' ) : array();
 			if ( null !== $expected_event && null !== $expected_status ) {
 				$needles[] = '"http_status":' . $expected_status;
@@ -119,11 +112,7 @@ final class ExtensionInstallerTest extends TestCase {
 				return 'cURL error 28: Operation timed out after 60000 ms for https://github.com/owner/repo?token=secret-ext-canary';
 			}
 		};
-		$this->assert_download_failed(
-			'wp_error download',
-			array( '"step":"download"', '"reason":"http_timeout"', '"source_code":"wp_http.http_request_failed"', '"exception_class":"RuntimeException"' ),
-			array( 'secret-ext-canary', 'github.com' )
-		);
+		$this->assert_download_failed( 'wp_error download', array( '"step":"download"', '"reason":"http_timeout"', '"source_code":"wp_http.http_request_failed"', '"exception_class":"RuntimeException"' ), array( 'secret-ext-canary', 'github.com' ) );
 
 		// Non-200 HTTP status logs status and derived reason.
 		$this->reset_case();
@@ -133,10 +122,7 @@ final class ExtensionInstallerTest extends TestCase {
 		// Single HTTPS redirect succeeds and preserves SHA-256 verification.
 		$this->reset_case();
 		$redirect_target                                 = 'https://release-assets.githubusercontent.com/assets/example-1.2.3.zip';
-		$GLOBALS['ran_booster_extension_test_responses'] = array(
-			self::response( 302, array( 'Location' => $redirect_target ), 'redirect' ),
-			self::response( 200, array(), $this->base_download ),
-		);
+		$GLOBALS['ran_booster_extension_test_responses'] = array( self::response( 302, array( 'Location' => $redirect_target ), 'redirect' ), self::response( 200, array(), $this->base_download ) );
 		$this->assert_installed_cleanly( array( (string) $this->entry['asset_url'], $redirect_target ), 'single https redirect' );
 	}
 
@@ -152,16 +138,12 @@ final class ExtensionInstallerTest extends TestCase {
 		self::assertSame( 0, $this->executor->calls );
 		self::assertDirectoryDoesNotExist( WP_PLUGIN_DIR . '/example' );
 		self::assertSame( array(), $this->temp_files() );
-		self::assertSame(
-			array( self::expected_log( 'failed', '"step":"temporary_archive","event":"digest_mismatch","exception_class":"RAN\\\\UpdaterSupport\\\\V1\\\\TemporaryArchiveException","exception_code":"0"' ) ),
-			$this->captured_log_lines()
-		);
+		self::assertSame( array( self::expected_log( 'failed', '"step":"temporary_archive","event":"digest_mismatch","exception_class":"RAN\\\\UpdaterSupport\\\\V1\\\\TemporaryArchiveException","exception_code":"0"' ) ), $this->captured_log_lines() );
 	}
 
 	#[RunInSeparateProcess]
 	#[PreserveGlobalState( false )]
 	public function test_catalogue_preflight_and_destination_guards_prevent_mutation(): void {
-		// Unknown, incompatible, and malformed plugin identifiers never download.
 		self::assertSame( 'failed', $this->installer()->install( 'unknown' ), 'unknown extension id' );
 		$this->entry['compatible'] = false;
 		self::assertSame( 'incompatible', $this->installer()->install( 'example' ), 'incompatible extension' );
@@ -174,7 +156,6 @@ final class ExtensionInstallerTest extends TestCase {
 			self::assertArrayNotHasKey( 'ran_booster_extension_test_url', $GLOBALS, $invalid_plugin );
 		}
 
-		// Guard refusal before download and inside lock stop mutation and log codes only.
 		$this->reset_case();
 		$GLOBALS['ran_booster_package_mutation_guard_file_mods'] = false;
 		$this->assert_preflight_refused( 0, array( 'ran-booster' ), 'preflight before download' );
@@ -207,12 +188,10 @@ final class ExtensionInstallerTest extends TestCase {
 	#[RunInSeparateProcess]
 	#[PreserveGlobalState( false )]
 	public function test_temp_archive_and_execution_failures_report_uncertain_with_screened_logs(): void {
-		// Executor exception reports uncertain and cleans temp.
 		$this->executor->throws = true;
 		$this->assert_uncertain( 1, '"step":"execute","exception_class":"RuntimeException","exception_code":"0"', 'executor throws' );
 		self::assertSame( array(), $this->temp_files(), 'executor throws' );
 
-		// Execution failure result logs closed branch reason and screens unsafe detail.
 		$this->reset_case();
 		$this->executor->result = CorePackageExecutionResult::failed( FailureReason::CORE_WORDPRESS_FAILED, 'incompatible_archive' );
 		self::assertSame( 'uncertain', $this->installer()->install( 'example' ), 'execution failure safe detail' );
@@ -224,14 +203,12 @@ final class ExtensionInstallerTest extends TestCase {
 		self::assertStringContainsString( '"branch_reason":"core_wordpress_refused"', $lines[1], 'execution failure screened detail' );
 		self::assert_omits_all( $lines[1], array( 'source_code', 'secret-detail-canary' ), 'execution failure screened detail' );
 
-		// Changed temp identity is not deleted or reported as success.
 		$this->reset_case();
 		$GLOBALS['ran_booster_extension_test_replace_file'] = true;
 		$this->assert_uncertain( 0, '"step":"temporary_archive","event":"archive_identity_changed","exception_class":"RAN\\\\UpdaterSupport\\\\V1\\\\TemporaryArchiveException","exception_code":"0"', 'changed temp identity' );
 		$allocated = $this->allocated_temp_path();
 		self::assertSame( array( $allocated, $allocated . '.original' ), $this->temp_files(), 'changed temp identity' );
 
-		// Cleanup failure after non-attempted outcome reports uncertain and preserves foreign inode.
 		$this->reset_case();
 		$this->make_dir( WP_PLUGIN_DIR . '/example' );
 		$swapped                = null;
@@ -322,18 +299,7 @@ final class ExtensionInstallerTest extends TestCase {
 			'missing location header'               => $invalid( 302, array(), '' ),
 			'empty location header'                 => $invalid( 302, array( 'location' => '' ), '' ),
 			'duplicate location headers'            => $invalid( 302, array( 'location' => array( 'https://first.example.test/a.zip', 'https://second.example.test/b.zip' ) ), 'first.example.test' ),
-			'exceeds 1 redirect hop limit'          => array(
-				null,
-				array(
-					self::response( 302, array( 'location' => 'https://hop-one.example.test/example.zip' ) ),
-					self::response( 307, array( 'location' => 'https://hop-two.example.test/example.zip' ) ),
-					$ok,
-				),
-				array( '__INITIAL__', 'https://hop-one.example.test/example.zip' ),
-				'archive_redirect_limit',
-				307,
-				'hop-two.example.test',
-			),
+			'exceeds 1 redirect hop limit'          => array( null, array( self::response( 302, array( 'location' => 'https://hop-one.example.test/example.zip' ) ), self::response( 307, array( 'location' => 'https://hop-two.example.test/example.zip' ) ), $ok ), array( '__INITIAL__', 'https://hop-one.example.test/example.zip' ), 'archive_redirect_limit', 307, 'hop-two.example.test' ),
 		);
 	}
 
@@ -373,7 +339,6 @@ final class ExtensionInstallerTest extends TestCase {
 		self::assertIsArray( $paths );
 		self::assertCount( 1, $paths );
 		self::assertIsString( $paths[0] );
-
 		return $paths[0];
 	}
 

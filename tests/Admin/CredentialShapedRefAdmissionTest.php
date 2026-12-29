@@ -17,40 +17,17 @@ use PHPUnit\Framework\TestCase;
 use RAN\Activity\ActivityStore;
 use RAN\Admin\PackageAdminController;
 use RAN\Dashboard;
-use RAN\Deployment\DeploymentAttemptRepository;
-use RAN\Deployment\DeploymentCoordinator;
-use RAN\Deployment\DeploymentPolicy;
-use RAN\Deployment\DeploymentStorageFailure;
-use RAN\Deployment\WordPressWorkerWakeup;
-use RAN\Logging\BoosterLogger;
-use RAN\Logging\TemporaryDebugCapture;
-use RAN\ManagedRepository;
-use RAN\PackageOperation;
-use RAN\PackageOperationService;
-use RAN\PackageRemoval\PackageRemovalGateway;
-use RAN\PackageRemoval\PackageRemovalService;
-use RAN\PackageSource;
-use RAN\Plugin;
-use RAN\RepositoryProvider\ProviderCode;
-use RAN\RepositoryProvider\ProviderDiagnostics;
-use RAN\RepositoryProvider\ProviderMetadata;
-use RAN\RepositoryProvider\ProviderRegistry;
-use RAN\RepositoryProvider\PushEvent;
-use RAN\RepositoryProvider\RepositoryProvider;
-use RAN\RepositoryProvider\WebhookEnvelope;
-use RAN\RepositoryProvider\WebhookNormalizer;
+use RAN\Deployment\{DeploymentAttemptRepository, DeploymentCoordinator, DeploymentPolicy, DeploymentStorageFailure, WordPressWorkerWakeup};
+use RAN\Logging\{BoosterLogger, TemporaryDebugCapture};
+use RAN\{ManagedRepository, PackageOperation, PackageOperationService, PackageSource, Plugin};
+use RAN\PackageRemoval\{PackageRemovalGateway, PackageRemovalService};
+use RAN\RepositoryProvider\{ProviderCode, ProviderDiagnostics, ProviderMetadata, ProviderRegistry, PushEvent, RepositoryProvider, WebhookEnvelope, WebhookNormalizer};
 use RAN\Secrets\SecretsFile;
-use RAN\Storage\Database;
-use RAN\Storage\PluginRepository;
-use RAN\Storage\ThemeRepository;
-use RAN\Tests\Deployment\AttemptRepositoryDatabase;
-use RAN\Tests\Deployment\DeploymentRequestTest;
+use RAN\Storage\{Database, PluginRepository, ThemeRepository};
+use RAN\Tests\Deployment\{AttemptRepositoryDatabase, DeploymentRequestTest};
 use RAN\Tests\RepositoryProvider\Support\InertWebhookPolicy;
-use RAN\Tests\Support\AssertsExceptions;
-use RAN\Tests\Support\AssertsMarkupStrings;
-use RAN\Tests\Support\TempDirectoryTrait;
-use RAN\Webhook\SignedWebhookVerifier;
-use RAN\Webhook\WebhookProcessor;
+use RAN\Tests\Support\{AssertsExceptions, AssertsMarkupStrings, TempDirectoryTrait};
+use RAN\Webhook\{SignedWebhookVerifier, WebhookProcessor};
 use RAN\WordPress\WordPressUpdaterLock;
 use WP_Error;
 
@@ -142,11 +119,7 @@ final class CredentialShapedRefAdmissionTest extends TestCase {
 			self::assertEquals( $before, $this->package, $label );
 			$entries = $this->capture->snapshot()['entries'];
 			self::assertCount( 1, $entries, $label );
-			self::assertSame(
-				'[ran-booster] Webhook intake {"step":"webhook","event":"intake","reason":"configured_ref_refused"}',
-				$entries[0]['line'],
-				$label
-			);
+			self::assertSame( '[ran-booster] Webhook intake {"step":"webhook","event":"intake","reason":"configured_ref_refused"}', $entries[0]['line'], $label );
 			$sinks = wp_json_encode( array( $notice, $response->get_data(), $this->database->rows, $this->database->queries, $this->capture->snapshot() ), JSON_UNESCAPED_SLASHES );
 			self::assertIsString( $sinks, $label );
 			self::assert_omits_all( $sinks, array( $ref, 'ref-canary-840' ), $label );
@@ -169,11 +142,7 @@ final class CredentialShapedRefAdmissionTest extends TestCase {
 		self::assertSame( 'feature/token-cleanup', $this->attempts->find_exact( $id )?->get_request()->configured_branch );
 		$this->database->rows[ $row_key ]['request_json'] = str_replace( 'feature/token-cleanup', 'token=ref-canary-840', (string) $this->database->rows[ $row_key ]['request_json'] );
 
-		$failure = self::assert_throws(
-			DeploymentStorageFailure::class,
-			fn () => $this->attempts->find_exact( $id ),
-			'Corrupt stored requests must not become executable.'
-		);
+		$failure = self::assert_throws( DeploymentStorageFailure::class, fn () => $this->attempts->find_exact( $id ), 'Corrupt stored requests must not become executable.' );
 		self::assertNull( $failure->getPrevious() );
 		self::assertStringNotContainsString( 'ref-canary-840', $failure->getMessage() );
 	}
@@ -202,17 +171,7 @@ final class CredentialShapedRefAdmissionTest extends TestCase {
 			self::isInstanceOf( \InvalidArgumentException::class ),
 			self::MANUAL_CONTEXT
 		);
-		self::assertFalse(
-			$this->controller()->perform(
-				$dashboard,
-				'update-plugin',
-				$this->manual_request(),
-				array(),
-				static function (): void {
-					self::fail( 'Generic failures retain their existing path.' );
-				}
-			)
-		);
+		self::assertFalse( $this->controller()->perform( $dashboard, 'update-plugin', $this->manual_request(), array(), static fn () => self::fail( 'Generic failures retain their existing path.' ) ) );
 		self::assertSame( array(), $this->database->rows );
 	}
 
@@ -244,20 +203,14 @@ final class CredentialShapedRefAdmissionTest extends TestCase {
 		$this->forbid_call( $this->plugins, 'adopt', $label );
 		$this->forbid_call( $this->themes, 'adopt', $label );
 		$this->capture->start();
+
 		$this->package = Plugin::from_wp_array(
 			'example/example.php',
-			array(
-				'Name'        => 'Example',
-				'PluginURI'   => '',
-				'Version'     => '1.0.0',
-				'Description' => '',
-				'Author'      => '',
-				'AuthorURI'   => '',
-				'TextDomain'  => '',
-				'DomainPath'  => '',
-				'Network'     => false,
-				'Title'       => 'Example',
-				'AuthorName'  => '',
+			array_fill_keys( array( 'PluginURI', 'Description', 'Author', 'AuthorURI', 'TextDomain', 'DomainPath', 'AuthorName' ), '' ) + array(
+				'Name'    => 'Example',
+				'Version' => '1.0.0',
+				'Network' => false,
+				'Title'   => 'Example',
 			)
 		);
 		$this->package->set_repository( new ManagedRepository( 'gh', 'owner/example', 'R_example', $ref ) );
@@ -278,9 +231,7 @@ final class CredentialShapedRefAdmissionTest extends TestCase {
 			$this->forbid_call( $provider, 'prepare_archive', $label );
 		}
 		$provider->method( 'get_webhook_policy' )->willReturn( new InertWebhookPolicy( $gh, array( 'x-fixture-signature' ) ) );
-		$provider->method( 'normalize_webhook' )->willReturnCallback(
-			static fn (): WebhookEnvelope => WebhookEnvelope::events( new PushEvent( $gh, 'owner/example', 'R_example', $ref, str_repeat( 'a', 40 ), 'delivery-840' ) )
-		);
+		$provider->method( 'normalize_webhook' )->willReturnCallback( static fn (): WebhookEnvelope => WebhookEnvelope::events( new PushEvent( $gh, 'owner/example', 'R_example', $ref, str_repeat( 'a', 40 ), 'delivery-840' ) ) );
 		self::assertInstanceOf( RepositoryProvider::class, $provider );
 		$this->registry = new ProviderRegistry( array( $provider ) );
 		$this->registry->seal();
@@ -289,24 +240,10 @@ final class CredentialShapedRefAdmissionTest extends TestCase {
 		$this->forbid_call( $activity_db, 'query', $label );
 		$this->forbid_call( $activity_db, 'insert', $label );
 		$this->forbid_call( $activity_db, 'get_results', $label );
-		$this->attempts = new DeploymentAttemptRepository(
-			$this->database,
-			'wp_attempts',
-			static fn (): DateTimeImmutable => new DateTimeImmutable( '2026-11-17 00:00:00 UTC' ),
-			database_lifecycle: $this->createStub( Database::class ),
-			activity: $guard_activity ? new ActivityStore( $activity_db, 'wp_activity' ) : null
-		);
+		$this->attempts = new DeploymentAttemptRepository( $this->database, 'wp_attempts', static fn (): DateTimeImmutable => new DateTimeImmutable( '2026-11-17 00:00:00 UTC' ), database_lifecycle: $this->createStub( Database::class ), activity: $guard_activity ? new ActivityStore( $activity_db, 'wp_activity' ) : null );
 		$lock           = $this->createStub( WordPressUpdaterLock::class );
 		$lock->method( 'acquire' )->willThrowException( new \RuntimeException( 'Isolated execution is intentionally unavailable.' ) );
-		$this->coordinator = new DeploymentCoordinator(
-			$this->attempts,
-			$this->plugins,
-			$this->themes,
-			$this->registry,
-			new WordPressWorkerWakeup( $this->attempts ),
-			'/unused/maintenance',
-			$lock
-		);
+		$this->coordinator = new DeploymentCoordinator( $this->attempts, $this->plugins, $this->themes, $this->registry, new WordPressWorkerWakeup( $this->attempts ), '/unused/maintenance', $lock );
 	}
 
 	private function forbid_call( MockObject $mock, string $method, ?string $label ): void {
@@ -343,9 +280,8 @@ final class CredentialShapedRefAdmissionTest extends TestCase {
 	}
 
 	private function controller(): PackageAdminController {
-		$lock     = $this->createStub( WordPressUpdaterLock::class );
-		$removals = new PackageRemovalService( $this->plugins, $this->themes, $this->createStub( PackageRemovalGateway::class ), $this->attempts, $lock );
-		return new PackageAdminController( operations: new PackageOperationService( $this->plugins, $this->themes, $this->coordinator, $removals, $lock ) );
+		$lock = $this->createStub( WordPressUpdaterLock::class );
+		return new PackageAdminController( operations: new PackageOperationService( $this->plugins, $this->themes, $this->coordinator, new PackageRemovalService( $this->plugins, $this->themes, $this->createStub( PackageRemovalGateway::class ), $this->attempts, $lock ), $lock ) );
 	}
 
 	private function webhook(): \RAN\Webhook\WebhookResponse {
@@ -360,8 +296,7 @@ final class CredentialShapedRefAdmissionTest extends TestCase {
 				),
 			)
 		);
-		$processor = new WebhookProcessor( $this->registry, $this->coordinator, new SignedWebhookVerifier( $secrets ) );
-		return $processor->handle(
+		return ( new WebhookProcessor( $this->registry, $this->coordinator, new SignedWebhookVerifier( $secrets ) ) )->handle(
 			'gh',
 			static fn (): array => array(
 				'body'    => '{}',

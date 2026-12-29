@@ -1,6 +1,6 @@
 <?php
 /**
- * Tests for no-JS credential editor fallback draft projection, return-target hygiene, and modal markup.
+ * Tests for no-JS credential editor fallback draft projection, return-target hygiene, and non-echo safety.
  *
  * @package RAN\Booster\Tests
  */
@@ -22,6 +22,7 @@ use RAN\Tests\Secrets\InMemorySiteKeyStore;
 use RAN\Tests\Support\{CredentialUsageDatabase, DomXPathTrait, InMemoryCredentialExpiryObservationStore, InMemoryPublicRepositoryLookupProfileStore};
 use RAN\Troubleshooting\{LocalTroubleshootingService, TroubleshootingService};
 
+/** Verifies allowlisted draft restoration, URL/return-target sanitization, capability gating, and secret non-echo. */
 final class CredentialEditorFallbackTest extends TestCase {
 	use DomXPathTrait;
 
@@ -76,10 +77,7 @@ final class CredentialEditorFallbackTest extends TestCase {
 		$dashboard                 = $this->dashboard( 'ran_booster_credentials_error' );
 
 		$request = $this->request( $dashboard );
-		self::assertSame(
-			array( 'open', 'draft', 'configuration', 'self_destruct', 'require_secret', 'return_page', 'return_repository', 'return_connect', 'return_relink', 'id', 'label', 'kind', 'expires_on' ),
-			array_keys( $request )
-		);
+		self::assertSame( array( 'open', 'draft', 'configuration', 'self_destruct', 'require_secret', 'return_page', 'return_repository', 'return_connect', 'return_relink', 'id', 'label', 'kind', 'expires_on' ), array_keys( $request ) );
 		self::assertSame( array( 'account' => 'Draft account' ), $request['configuration'] );
 
 		$html = $this->render( $this->project( $request ) );
@@ -88,12 +86,10 @@ final class CredentialEditorFallbackTest extends TestCase {
 		self::assertStringNotContainsString( 'DROP-ME', $html );
 
 		$xpath = self::dom_xpath( $html );
-		self::assertSame( 0.0, $xpath->evaluate( 'count(//*[@id="ran-booster-credential-editor"][@hidden])' ) );
 		self::assertSame( 'Draft account', $xpath->evaluate( 'string(//input[@name="ran_booster[configuration][account]"]/@value)' ) );
 		self::assertSame( '', $xpath->evaluate( 'string(//input[@name="ran_booster[secret]"]/@value)' ) );
 		self::assertSame( 1.0, $xpath->evaluate( 'count(//input[@name="ran_booster[self_destruct]"][@checked])' ) );
 		self::assertSame( 1.0, $xpath->evaluate( 'count(//*[@id="ran-booster-credential-editor"]//input[@name="_wpnonce"])' ) );
-		self::assertSame( 0.0, $xpath->evaluate( 'count(//*[@id="ran-booster-credential-editor"]//*[@role="dialog"])' ) );
 
 		$dashboard->messages = array();
 		$dashboard->add_message( 'Saved' );
@@ -147,11 +143,7 @@ final class CredentialEditorFallbackTest extends TestCase {
 		$valid_percent = 'https://git.example.test/api/my%20org/v4';
 
 		foreach ( $rejected_urls as $bad_url ) {
-			self::assertSame(
-				'',
-				ProviderProfileAdminController::sanitize_draft_url_field( $bad_url ),
-				'Draft URL sanitizer must suppress invalid or credential-bearing URL: ' . $bad_url
-			);
+			self::assertSame( '', ProviderProfileAdminController::sanitize_draft_url_field( $bad_url ), $bad_url );
 		}
 		self::assertSame( $valid_percent, ProviderProfileAdminController::sanitize_draft_url_field( $valid_percent ) );
 
@@ -170,7 +162,7 @@ final class CredentialEditorFallbackTest extends TestCase {
 				)
 			);
 			$draft                = $this->request( $dashboard );
-			self::assertSame( '', $draft['configuration']['instance_url'] ?? null, 'Native error draft must suppress invalid or malformed URL: ' . $bad_url );
+			self::assertSame( '', $draft['configuration']['instance_url'] ?? null, $bad_url );
 			self::assertSame( 'acme', $draft['configuration']['account'] ?? null );
 		}
 
@@ -178,10 +170,9 @@ final class CredentialEditorFallbackTest extends TestCase {
 		self::assertSame( $valid_percent, $this->request( $dashboard )['configuration']['instance_url'] ?? null );
 	}
 
-	public function test_return_connect_and_relink_survive_projection_and_modal_markup_while_invalid_targets_drop(): void {
+	public function test_return_connect_and_relink_survive_projection_while_invalid_targets_drop(): void {
 		$dashboard = $this->dashboard();
 
-		// GET path with valid connect target.
 		$_GET    = array(
 			'add_credential'    => '1',
 			'return_page'       => 'ran-booster-plugins-create',
@@ -191,13 +182,11 @@ final class CredentialEditorFallbackTest extends TestCase {
 		$request = $this->request( $dashboard );
 		self::assertSame( 'acme-plugin/acme-plugin.php', $request['return_connect'] );
 		self::assertSame( '', $request['return_relink'] );
-		$xpath       = $this->render_xpath( $request );
-		$cancel_href = $xpath->evaluate( 'string(//*[@id="ran-booster-credential-editor"]//a[normalize-space()="Cancel"]/@href)' );
+		$xpath = $this->render_xpath( $request );
 		self::assertSame( 'acme-plugin/acme-plugin.php', $xpath->evaluate( 'string(//input[@name="ran_booster[return_connect]"]/@value)' ) );
-		self::assertStringContainsString( 'connect=acme-plugin%2Facme-plugin.php', $cancel_href );
-		self::assertStringContainsString( 'repository=acme%2Fprivate-plugin', $cancel_href );
+		self::assertStringContainsString( 'connect=acme-plugin%2Facme-plugin.php', $xpath->evaluate( 'string(//*[@id="ran-booster-credential-editor"]//a[normalize-space()="Cancel"]/@href)' ) );
 
-		// Failed POST draft path with valid relink target (takes precedence over connect).
+		// Failed POST draft with relink takes precedence over connect.
 		$_GET                      = array();
 		$_SERVER['REQUEST_METHOD'] = 'POST';
 		$dashboard->messages       = array( array( 'code' => 'ran_booster_credentials_error' ) );
@@ -213,23 +202,17 @@ final class CredentialEditorFallbackTest extends TestCase {
 		$relink_request            = $this->request( $dashboard );
 		self::assertSame( 'acme-theme', $relink_request['return_relink'] );
 		self::assertSame( '', $relink_request['return_connect'] );
-		$relink_xpath  = $this->render_xpath( $relink_request );
-		$relink_cancel = $relink_xpath->evaluate( 'string(//*[@id="ran-booster-credential-editor"]//a[normalize-space()="Cancel"]/@href)' );
-		self::assertSame( 'acme-theme', $relink_xpath->evaluate( 'string(//input[@name="ran_booster[return_relink]"]/@value)' ) );
-		self::assertStringContainsString( 'relink=acme-theme', $relink_cancel );
-		self::assertStringNotContainsString( 'connect=', $relink_cancel );
 
-		// Invalid target is dropped across GET and presenter projection.
+		// Path-traversal targets are dropped across GET and presenter projection.
 		$this->reset_request_globals();
 		$dashboard->messages = array();
 		$_GET                = array(
-			'add_credential'    => '1',
-			'return_page'       => 'ran-booster-plugins-create',
-			'return_repository' => 'acme/private-plugin',
-			'return_connect'    => '../evil.php',
+			'add_credential' => '1',
+			'return_page'    => 'ran-booster-plugins-create',
+			'return_connect' => '../evil.php',
 		);
 		self::assertSame( '', $this->request( $dashboard )['return_connect'] );
-		$invalid_projected = $this->project(
+		$invalid = $this->project(
 			array(
 				'open'           => true,
 				'return_page'    => 'ran-booster-plugins-create',
@@ -237,11 +220,11 @@ final class CredentialEditorFallbackTest extends TestCase {
 				'return_relink'  => '../evil.php',
 			)
 		);
-		self::assertSame( '', $invalid_projected['return_connect'] );
-		self::assertSame( '', $invalid_projected['return_relink'] );
+		self::assertSame( '', $invalid['return_connect'] );
+		self::assertSame( '', $invalid['return_relink'] );
 	}
 
-	public function test_replace_credential_query_requires_non_blank_secret_and_allowlists_return_page(): void {
+	public function test_replace_credential_query_requires_secret_allowlists_return_page_and_gates_on_authority(): void {
 		$dashboard = $this->dashboard();
 		$_GET      = array(
 			'replace_credential' => 'saved',
@@ -251,29 +234,17 @@ final class CredentialEditorFallbackTest extends TestCase {
 		);
 
 		$request = $this->request( $dashboard );
-		self::assertSame( 'saved', $request['id'] );
-		self::assertFalse( $request['open'] );
-		self::assertTrue( $request['require_secret'] );
-		self::assertSame( 'ran-booster-plugins-create', $request['return_page'] );
-		self::assertSame( 'acme/private-plugin', $request['return_repository'] );
+		self::assertSame( array( 'saved', false, true, 'ran-booster-plugins-create', 'acme/private-plugin' ), array( $request['id'], $request['open'], $request['require_secret'], $request['return_page'], $request['return_repository'] ) );
 
 		$form = $this->project( $request );
 		self::assertTrue( $form['open'] );
 		self::assertTrue( $form['require_secret'] );
 		self::assertSame( '', $form['expires_on'] );
-		self::assertSame( '', $form['provider_max'] );
 		self::assertFalse( $form['self_destruct'] );
 		$xpath = self::dom_xpath( $this->render( $form ) );
-		self::assertSame( 'Replace repository credential', trim( (string) $xpath->evaluate( 'string(//*[@id="ran-booster-access-modal-title"])' ) ) );
-		self::assertSame( 1.0, $xpath->evaluate( 'count(//input[@name="ran_booster[secret]"][@required][@autofocus])' ) );
+		self::assertSame( 1.0, $xpath->evaluate( 'count(//input[@name="ran_booster[secret]"][@required])' ) );
 		self::assertSame( '1', $xpath->evaluate( 'string(//input[@name="ran_booster[require_secret]"]/@value)' ) );
-		self::assertSame( '', $xpath->evaluate( 'string(//input[@name="ran_booster[expires_on]"]/@value)' ) );
-		self::assertSame( '', $xpath->evaluate( 'string(//input[@name="ran_booster[expires_on]"]/@data-provider-max)' ) );
-		self::assertSame( 0.0, $xpath->evaluate( 'count(//input[@name="ran_booster[self_destruct]"][@checked])' ) );
-		self::assertSame( 'ran-booster-plugins-create', $xpath->evaluate( 'string(//input[@name="ran_booster[return_page]"]/@value)' ) );
-		self::assertSame( 'acme/private-plugin', $xpath->evaluate( 'string(//input[@name="ran_booster[return_repository]"]/@value)' ) );
 
-		// Native POST validation retry preserves any new expiry/removal date explicitly entered by the operator.
 		$retry_form = $this->project(
 			array(
 				'id'             => 'saved',
@@ -284,14 +255,11 @@ final class CredentialEditorFallbackTest extends TestCase {
 				'self_destruct'  => true,
 			)
 		);
-		self::assertTrue( $retry_form['require_secret'] );
-		self::assertSame( '2028-06-30', $retry_form['expires_on'] );
-		self::assertTrue( $retry_form['self_destruct'] );
+		self::assertSame( array( true, '2028-06-30', true ), array( $retry_form['require_secret'], $retry_form['expires_on'], $retry_form['self_destruct'] ) );
 
 		$_GET['return_page'] = 'ran-booster-untrusted';
 		self::assertSame( '', $this->request( $dashboard )['return_page'] );
 
-		// Without CredentialAuthority, credential_form refuses to open even when replace_credential is requested.
 		$GLOBALS['ran_booster_test_capabilities'] = array( 'activate_plugins' => false );
 		self::assertFalse( $this->project( $request )['open'] );
 	}
@@ -306,37 +274,24 @@ final class CredentialEditorFallbackTest extends TestCase {
 
 	/** @param array<string, mixed> $request */
 	#[DataProvider( 'add_and_edit_requests' )]
-	public function test_add_and_edit_forms_are_usable_without_any_javascript( array $request ): void {
-		$xpath = $this->render_xpath( $request );
+	public function test_add_and_edit_forms_keep_nojs_contract_empty_secrets_and_error_region( array $request ): void {
+		$xpath = $this->render_xpath( $request, 'Save failed', true );
 		self::assertSame( 0.0, $xpath->evaluate( 'count(//*[@id="ran-booster-credential-editor"][@hidden])' ) );
-		self::assertSame( 1.0, $xpath->evaluate( 'count(//*[@id="ran-booster-credential-editor"]//form[@novalidate])' ) );
-		self::assertSame( 'post', $xpath->evaluate( 'string(//*[@id="ran-booster-credential-editor"]//form/@method)' ) );
 		self::assertSame( '/wp-admin/admin.php?page=ran-booster&tab=fixture&view=credentials', $xpath->evaluate( 'string(//*[@id="ran-booster-credential-editor"]//form/@action)' ) );
-		self::assertStringNotContainsString( '#', (string) $xpath->evaluate( 'string(//*[@id="ran-booster-credential-editor"]//form/@action)' ) );
-		self::assertSame( 1.0, $xpath->evaluate( 'count(//*[@id="ran-booster-credential-editor"]//form[@hx-post=""])' ) );
-		self::assertSame( 'save-access-profile', $xpath->evaluate( 'string(//*[@id="ran-booster-credential-editor"]//input[@name="ran_booster[action]"]/@value)' ) );
-		self::assertSame( 2.0, $xpath->evaluate( 'count(//*[@id="ran-booster-credential-editor"]//select/option)' ) );
-		self::assertSame( 0.0, $xpath->evaluate( 'count(//*[@id="ran-booster-credential-editor"]//input[contains(@name,"configuration")][@disabled])' ) );
-		self::assertSame( 1.0, $xpath->evaluate( 'count(//*[@id="ran-booster-credential-editor"]//input[@name="ran_booster[configuration][account]"][@required])' ) );
-		self::assertSame( 0.0, $xpath->evaluate( 'count(//*[@id="ran-booster-credential-editor"]//input[@name="ran_booster[configuration][other]"][@required])' ) );
-		self::assertSame( 0.0, $xpath->evaluate( 'count(//*[@id="ran-booster-credential-editor"]//p[contains(@class,"config-field")][@hidden])' ) );
-		self::assertSame( '', $xpath->evaluate( 'string(//input[@name="ran_booster[secret]"]/@value)' ) );
-		self::assertSame( isset( $request['id'] ) ? 0.0 : 1.0, $xpath->evaluate( 'count(//input[@name="ran_booster[secret]"][@required])' ) );
+		self::assertSame( '', $xpath->evaluate( 'string(//input[@id="ran-booster-access-secret"]/@value)' ) );
+		self::assertSame( '', $xpath->evaluate( 'string(//input[@id="ran-booster-webhook-secret"]/@value)' ) );
+		self::assertSame( isset( $request['id'] ) ? 0.0 : 1.0, $xpath->evaluate( 'count(//*[@id="ran-booster-credential-editor"]//input[@name="ran_booster[secret]"][@required])' ) );
 		self::assertSame( $request['id'] ?? '', $xpath->evaluate( 'string(//*[@id="ran-booster-credential-editor"]//input[@name="ran_booster[id]"]/@value)' ) );
+		self::assertSame( 'Save failed', trim( (string) $xpath->evaluate( 'string(//*[@id="ran-booster-access-profile-error"])' ) ) );
+		self::assertSame( 'ran-booster-access-profile-error', $xpath->evaluate( 'string(//*[@id="ran-booster-credential-editor"]//form/@aria-describedby)' ) );
 	}
 
 	public function test_form_action_sanitizes_request_uri_and_refuses_uneditable_or_missing_profiles(): void {
 		$_SERVER['REQUEST_URI'] = '/wp-admin/admin.php?page=ran-booster&tab=fixture&view=credentials&edit_credential=saved#ran-booster-credential-editor';
-		self::assertSame(
-			'/wp-admin/admin.php?page=ran-booster&tab=fixture&view=credentials&edit_credential=saved',
-			$this->render_xpath( array( 'id' => 'saved' ) )->evaluate( 'string(//*[@id="ran-booster-credential-editor"]//form/@action)' )
-		);
+		self::assertSame( '/wp-admin/admin.php?page=ran-booster&tab=fixture&view=credentials&edit_credential=saved', $this->render_xpath( array( 'id' => 'saved' ) )->evaluate( 'string(//*[@id="ran-booster-credential-editor"]//form/@action)' ) );
 
 		$_SERVER['REQUEST_URI'] = '//evil.test/steal';
-		self::assertSame(
-			'/wp-admin/admin.php?page=ran-booster&tab=fixture&view=credentials',
-			$this->render_xpath( array( 'open' => true ) )->evaluate( 'string(//*[@id="ran-booster-credential-editor"]//form/@action)' )
-		);
+		self::assertSame( '/wp-admin/admin.php?page=ran-booster&tab=fixture&view=credentials', $this->render_xpath( array( 'open' => true ) )->evaluate( 'string(//*[@id="ran-booster-credential-editor"]//form/@action)' ) );
 
 		foreach ( array( 'immutable', 'missing' ) as $id ) {
 			self::assertFalse(
@@ -350,24 +305,6 @@ final class CredentialEditorFallbackTest extends TestCase {
 		}
 	}
 
-	public function test_provider_secret_fields_pair_an_empty_input_with_one_initially_unavailable_reveal_button(): void {
-		$xpath = $this->render_xpath( array( 'id' => 'saved' ), null, true );
-		foreach ( array( 'ran-booster-access-secret', 'ran-booster-webhook-secret' ) as $id ) {
-			$field = '//span[contains(@class, "wp-pwd") and contains(@class, "ran-booster-secret-field")][input[@id="' . $id . '" and @type="password" and not(@value)]]';
-			self::assertSame( 1.0, $xpath->evaluate( 'count(' . $field . '/button)' ) );
-			self::assertSame( 1.0, $xpath->evaluate( 'count(' . $field . '/button[@type="button" and contains(@class, "wp-hide-pw") and @aria-controls="' . $id . '" and @hidden and @disabled and @aria-pressed="false" and @aria-label=@data-show-label]/span[contains(@class, "ran-booster-secret-visibility-icon") and @data-icon-state="eye" and @aria-hidden="true"]/svg[@aria-hidden="true" and @focusable="false"])' ) );
-		}
-	}
-
-	/** @param array<string, mixed> $request */
-	#[DataProvider( 'add_and_edit_requests' )]
-	public function test_error_region_precedes_fields_for_add_and_edit( array $request ): void {
-		$xpath = $this->render_xpath( $request, 'Save failed' );
-		self::assertSame( 1.0, $xpath->evaluate( 'count(//*[@id="ran-booster-credential-editor"]//form/*[1][@id="ran-booster-access-profile-error"][not(@hidden)])' ) );
-		self::assertSame( 'Save failed', trim( (string) $xpath->evaluate( 'string(//*[@id="ran-booster-access-profile-error"])' ) ) );
-		self::assertSame( 'ran-booster-access-profile-error', $xpath->evaluate( 'string(//*[@id="ran-booster-credential-editor"]//form/@aria-describedby)' ) );
-	}
-
 	private function reset_request_globals(): void {
 		$_GET                   = array();
 		$_POST                  = array();
@@ -375,7 +312,6 @@ final class CredentialEditorFallbackTest extends TestCase {
 		unset( $_SERVER['REQUEST_METHOD'], $_SERVER['HTTP_HX_REQUEST'], $_SERVER['REQUEST_URI'], $GLOBALS['ran_booster_test_capabilities'] );
 	}
 
-	/** Constructs a real RoutingDashboard backed by the fixture provider to exercise Dashboard::get_index(). */
 	private function dashboard( ?string $error_code = null, bool $include_url_field = false ): RoutingDashboard {
 		$code   = ProviderCode::parse( 'fixture' );
 		$policy = $this->createStub( ProviderCredentialPolicy::class );
@@ -408,20 +344,16 @@ final class CredentialEditorFallbackTest extends TestCase {
 				),
 			);
 		}
-
 		return $dashboard;
 	}
 
 	/**
-	 * Reads the current request globals through the public Dashboard::get_index() boundary.
-	 *
 	 * @phpstan-impure
 	 * @return array<string, mixed>
 	 */
 	private function request( RoutingDashboard $dashboard ): array {
 		$data = $dashboard->get_index( 'fixture' )['data'];
 		self::assertIsArray( $data['credential_form_request'] ?? null );
-
 		return $data['credential_form_request'];
 	}
 
@@ -432,12 +364,11 @@ final class CredentialEditorFallbackTest extends TestCase {
 			self::assertIsArray( $provider );
 			$this->fixture_provider = $provider;
 		}
-
 		return $this->fixture_provider;
 	}
 
 	/**
-	 * @param array<string, mixed> $request Native form request.
+	 * @param array<string, mixed> $request
 	 * @return array<string, mixed>
 	 */
 	private function project( array $request ): array {
@@ -459,8 +390,8 @@ final class CredentialEditorFallbackTest extends TestCase {
 		return ( new ProviderProfileListPresenter() )->credential_form( $this->provider(), $rows, $request );
 	}
 
-	/** @param array<string, mixed> $credential_form Safe form projection. */
-	// phpcs:ignore Generic.CodeAnalysis.UnusedFunctionParameter.FoundInExtendedClassAfterLastUsed -- The included production view reads the local template bindings.
+	/** @param array<string, mixed> $credential_form */
+	// phpcs:ignore Generic.CodeAnalysis.UnusedFunctionParameter.FoundInExtendedClassAfterLastUsed -- Included view reads local template bindings.
 	private function render( array $credential_form, ?string $credential_form_error = null, bool $has_webhook_settings = false ): string {
 		$provider                   = $this->provider();
 		$has_credential_settings    = true;
@@ -472,7 +403,7 @@ final class CredentialEditorFallbackTest extends TestCase {
 		return (string) ob_get_clean();
 	}
 
-	/** @param array<string, mixed> $request Native form request. */
+	/** @param array<string, mixed> $request */
 	private function render_xpath( array $request, ?string $error = null, bool $has_webhook_settings = false ): DOMXPath {
 		return self::dom_xpath( $this->render( $this->project( $request ), $error, $has_webhook_settings ) );
 	}

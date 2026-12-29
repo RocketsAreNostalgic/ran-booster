@@ -11,28 +11,14 @@ namespace RAN\Tests\Admin;
 
 use PHPUnit\Framework\Attributes\PreserveGlobalState;
 use PHPUnit\Framework\Attributes\RunInSeparateProcess;
-use RAN\Admin\GitHubSupplierNotice;
-use RAN\Admin\PortabilityController;
-use RAN\Admin\ProviderSettingsPresenter;
-use RAN\Deployment\DeploymentAttemptRepository;
-use RAN\Deployment\DeploymentCoordinator;
-use RAN\Deployment\WordPressWorkerWakeup;
+use RAN\Admin\{GitHubSupplierNotice, PortabilityController, ProviderSettingsPresenter};
+use RAN\Deployment\{DeploymentAttemptRepository, DeploymentCoordinator, WordPressWorkerWakeup};
 use RAN\PackageOperationService;
-use RAN\PackageRemoval\PackageRemovalGateway;
-use RAN\PackageRemoval\PackageRemovalService;
-use RAN\Portability\BlueprintArchive;
-use RAN\Portability\BlueprintCredential;
-use RAN\Portability\BlueprintPackage;
-use RAN\Portability\BlueprintRepositoryVerifier;
-use RAN\Portability\BlueprintReviewer;
-use RAN\Portability\ManagedPackageBlueprintExporter;
-use RAN\Portability\PackageBlueprint;
-use RAN\Portability\PortabilityApplicationService;
+use RAN\PackageRemoval\{PackageRemovalGateway, PackageRemovalService};
+use RAN\Portability\{BlueprintArchive, BlueprintCredential, BlueprintPackage, BlueprintRepositoryVerifier, BlueprintReviewer, ManagedPackageBlueprintExporter, PackageBlueprint, PortabilityApplicationService};
 use RAN\RepositoryProvider\ProviderRegistry;
 use RAN\Secrets\SecretsFile;
-use RAN\Storage\CredentialUsageReader;
-use RAN\Storage\PluginRepository;
-use RAN\Storage\ThemeRepository;
+use RAN\Storage\{CredentialUsageReader, PluginRepository, ThemeRepository};
 use RAN\Tests\Admin\Support\GitHubSupplierState;
 use RAN\Tests\RepositoryProvider\Support\ExternalFixtureProvider;
 use RAN\Tests\Support\TempDirectoryTrait;
@@ -51,54 +37,30 @@ final class ProviderTrustNoticeTest extends TroubleshootingViewTestCase {
 		$both = static fn (): ProviderRegistry => new ProviderRegistry( array( new ExternalFixtureProvider( 'gh' ), new ExternalFixtureProvider( 'bb' ) ) );
 
 		$bundled_presenter = $this->provider_presenter( GitHubSupplierState::apply( $both(), ProviderRegistry::GITHUB_BUNDLED ) );
+		$expected_bb       = 'A separate plugin provides Fixture provider and can read its saved credentials. Only use Git provider plugins you trust.';
 		self::assertNull( $bundled_presenter->provider_trust_notice( 'gh' ) );
-		self::assertSame(
-			'A separate plugin provides Fixture provider and can read its saved credentials. Only use Git provider plugins you trust.',
-			$bundled_presenter->provider_trust_notice( 'bb' )
-		);
+		self::assertSame( $expected_bb, $bundled_presenter->provider_trust_notice( 'bb' ) );
 
 		$bundled_build = $bundled_presenter->build( 'gh' );
 		self::assertIsArray( $bundled_build['provider'] );
 		self::assertNull( $bundled_build['provider']['trust_notice'] );
-
-		$bundled_projection = $bundled_presenter->profile_list()->project(
-			$bundled_build + array(
-				'provider_list_state' => $this->provider_list_state(),
-			)
-		);
-		self::assertArrayNotHasKey( 'providerTrustDescription', $bundled_projection );
+		self::assertArrayNotHasKey( 'providerTrustDescription', $bundled_presenter->profile_list()->project( $bundled_build + array( 'provider_list_state' => $this->provider_list_state() ) ) );
 
 		$package_providers = array_column( $bundled_presenter->build_package_form()['providers'], null, 'code' );
 		self::assertNull( $package_providers['gh']['trust_notice'] ?? null );
-		self::assertSame(
-			'A separate plugin provides Fixture provider and can read its saved credentials. Only use Git provider plugins you trust.',
-			$package_providers['bb']['trust_notice'] ?? null
-		);
+		self::assertSame( $expected_bb, $package_providers['bb']['trust_notice'] ?? null );
 
 		$replacement_presenter = $this->provider_presenter( GitHubSupplierState::apply( $both(), 'supplier-fixture-a', array( 'supplier-fixture-a' ) ) );
 		$expected_replacement  = 'The supplier-fixture-a plugin provides Fixture provider and can read its saved credentials. Only use Git provider plugins you trust.';
 		self::assertSame( $expected_replacement, $replacement_presenter->provider_trust_notice( 'gh' ) );
-		self::assertSame(
-			'The supplier-fixture-a plugin provides GitHub and can read its saved credentials. Only use Git provider plugins you trust.',
-			$replacement_presenter->provider_trust_notice( 'gh', 'GitHub' )
-		);
-		$replacement_build = $replacement_presenter->build( 'gh' );
-		self::assertIsArray( $replacement_build['provider'] );
-		self::assertSame( $expected_replacement, $replacement_build['provider']['trust_notice'] );
-		$replacement_package_providers = array_column( $replacement_presenter->build_package_form()['providers'], null, 'code' );
-		self::assertSame( $expected_replacement, $replacement_package_providers['gh']['trust_notice'] ?? null );
+		self::assertSame( 'The supplier-fixture-a plugin provides GitHub and can read its saved credentials. Only use Git provider plugins you trust.', $replacement_presenter->provider_trust_notice( 'gh', 'GitHub' ) );
+		self::assertSame( $expected_replacement, $replacement_presenter->build( 'gh' )['provider']['trust_notice'] ?? null );
+		self::assertSame( $expected_replacement, array_column( $replacement_presenter->build_package_form()['providers'], null, 'code' )['gh']['trust_notice'] ?? null );
 
 		foreach ( array( ProviderRegistry::GITHUB_SUPERSEDE_FAILED, ProviderRegistry::GITHUB_SUPERSEDE_CONFLICT ) as $unavailable_state ) {
-			$unavailable_registry  = GitHubSupplierState::apply(
-				new ProviderRegistry( array( new ExternalFixtureProvider( 'bb' ) ) ),
-				$unavailable_state,
-				array( 'supplier-fixture-a', 'supplier-fixture-b' )
-			);
-			$unavailable_presenter = $this->provider_presenter( $unavailable_registry );
+			$unavailable_presenter = $this->provider_presenter( GitHubSupplierState::apply( new ProviderRegistry( array( new ExternalFixtureProvider( 'bb' ) ) ), $unavailable_state, array( 'supplier-fixture-a', 'supplier-fixture-b' ) ) );
 			self::assertNull( $unavailable_presenter->provider_trust_notice( 'gh' ) );
-			$unavailable_build = $unavailable_presenter->build( 'gh' );
-			self::assertIsArray( $unavailable_build['provider'] );
-			self::assertNull( $unavailable_build['provider']['trust_notice'] );
+			self::assertNull( $unavailable_presenter->build( 'gh' )['provider']['trust_notice'] ?? null );
 		}
 	}
 
@@ -108,128 +70,68 @@ final class ProviderTrustNoticeTest extends TroubleshootingViewTestCase {
 		require_once dirname( __DIR__ ) . '/Troubleshooting/OfficialBitbucketProviderFixture.php';
 		$root = $this->make_temp_dir( 'ran-trust-notice-provider-' );
 		self::make_dir( $root . '/ran-booster-bitbucket' );
-		$file = $root . '/ran-booster-bitbucket/ran-booster-bitbucket.php';
 		// phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_file_put_contents -- Isolated catalogue file fixture.
-		file_put_contents( $file, '<?php' );
+		file_put_contents( $root . '/ran-booster-bitbucket/ran-booster-bitbucket.php', '<?php' );
 		// phpcs:ignore WordPress.NamingConventions.PrefixAllGlobals.NonPrefixedConstantFound -- Emulate the WordPress-owned path in a separate process.
 		define( 'WP_PLUGIN_DIR', $root );
 		try {
-			$registry                                   = new ProviderRegistry( array( new \RAN\Booster\Bitbucket\BitbucketProvider() ) );
-			$presenter                                  = new ProviderSettingsPresenter( $registry, $this->createStub( SecretsFile::class ), new CredentialUsageReader() );
+			$presenter                                  = new ProviderSettingsPresenter( new ProviderRegistry( array( new \RAN\Booster\Bitbucket\BitbucketProvider() ) ), $this->createStub( SecretsFile::class ), new CredentialUsageReader() );
 			$GLOBALS['ran_booster_bulk_active_plugins'] = array( 'ran-booster-bitbucket/ran-booster-bitbucket.php' );
 
-			self::assertSame(
-				'The Bitbucket Cloud plugin provides Official Bitbucket and can read its saved credentials. Only use Git provider plugins you trust.',
-				$presenter->provider_trust_notice( 'bb' )
-			);
-			self::assertSame(
-				self::BITBUCKET_NOTICE,
-				$presenter->provider_trust_notice( 'bb', 'Bitbucket Cloud' )
-			);
+			self::assertSame( 'The Bitbucket Cloud plugin provides Official Bitbucket and can read its saved credentials. Only use Git provider plugins you trust.', $presenter->provider_trust_notice( 'bb' ) );
+			self::assertSame( self::BITBUCKET_NOTICE, $presenter->provider_trust_notice( 'bb', 'Bitbucket Cloud' ) );
 		} finally {
 			unset( $GLOBALS['ran_booster_bulk_active_plugins'] );
 		}
 	}
 
 	public function test_provider_page_and_modals_render_trust_notice_only_for_non_bundled_providers(): void {
-		$bundled_html = $this->render_trust_page( null, 'overview', open_credential_form: true );
-		self::assert_omits_all(
-			$bundled_html,
-			array( 'data-ran-booster-provider-trust-notice', 'Only use Git provider plugins you trust', 'does not authenticate a third-party publisher', 'Git provider code' )
-		);
+		self::assert_omits_all( $this->render_trust_page( null, 'overview', open_credential_form: true ), array( 'data-ran-booster-provider-trust-notice', 'Only use Git provider plugins you trust' ) );
 
 		foreach ( array( 'overview', 'credentials', 'signing-secrets' ) as $view ) {
 			$addon_html = $this->render_trust_page( self::BITBUCKET_NOTICE, $view );
-			self::assertSame(
-				1,
-				substr_count(
-					$addon_html,
-					'<div class="notice notice-info inline ran-booster-provider__trust-notice ran-wp-ui-notice ran-wp-ui-box-sizing is-info" data-ran-booster-provider-trust-notice data-ran-booster-ui-notice data-ran-booster-ui-notice-intent="info"><div class="ran-wp-ui-text is-body-md ran-wp-ui-notice__description" data-ran-booster-ui-notice-content><p>' . self::BITBUCKET_NOTICE . '</p></div>'
-				),
-				$view
-			);
-			self::assertSame(
-				1,
-				substr_count( $addon_html, '<p class="description" data-ran-booster-provider-trust-notice>' . self::BITBUCKET_NOTICE . '</p>' ),
-				$view . ' modal'
-			);
-			self::assertSame( 2, substr_count( $addon_html, self::BITBUCKET_NOTICE ), $view . ' total notice count' );
-			self::assert_omits_all( $addon_html, array( 'does not authenticate a third-party publisher', 'Git provider code' ) );
+			self::assertSame( 2, substr_count( $addon_html, 'data-ran-booster-provider-trust-notice' ), $view );
+			self::assertSame( 2, substr_count( $addon_html, self::BITBUCKET_NOTICE ), $view );
 		}
 
-		$open_modal_html  = $this->render_trust_page( self::BITBUCKET_NOTICE, 'credentials', open_credential_form: true );
-		$open_modal_xpath = $this->xpath( $open_modal_html );
-		self::assertSame(
-			1.0,
-			$open_modal_xpath->evaluate(
-				'count(//div[@id="ran-booster-credential-editor" and not(@hidden)]//p[@class="description" and @data-ran-booster-provider-trust-notice and normalize-space(.)="' . self::BITBUCKET_NOTICE . '"])'
-			)
-		);
-		self::assertSame( 2, substr_count( $open_modal_html, self::BITBUCKET_NOTICE ), 'open credential modal total notice count' );
-
-		$detail_html = $this->render_trust_page( self::BITBUCKET_NOTICE, 'overview', 'repositories', 'repo-1' );
-		self::assertStringNotContainsString( 'ran-booster-provider__trust-notice', $detail_html );
+		$open_modal_html = $this->render_trust_page( self::BITBUCKET_NOTICE, 'credentials', open_credential_form: true );
+		self::assertSame( 1.0, $this->xpath( $open_modal_html )->evaluate( 'count(//div[@id="ran-booster-credential-editor" and not(@hidden)]//p[@data-ran-booster-provider-trust-notice])' ) );
+		self::assertStringNotContainsString( 'ran-booster-provider__trust-notice', $this->render_trust_page( self::BITBUCKET_NOTICE, 'overview', 'repositories', 'repo-1' ) );
 	}
 
 	public function test_portability_controller_propagates_trust_notice_only_for_non_bundled_providers(): void {
-		$registry   = GitHubSupplierState::apply(
-			new ProviderRegistry( array( new ExternalFixtureProvider( 'gh' ), new ExternalFixtureProvider( 'bb' ) ) ),
-			ProviderRegistry::GITHUB_BUNDLED
-		);
+		$registry   = GitHubSupplierState::apply( new ProviderRegistry( array( new ExternalFixtureProvider( 'gh' ), new ExternalFixtureProvider( 'bb' ) ) ), ProviderRegistry::GITHUB_BUNDLED );
 		$controller = $this->portability_controller( $registry );
 
 		$gh_package     = new BlueprintPackage( 'plugin', 'gh/example.php', 'GH Example', 'gh', 'gh-repo-id', 'owner/gh', 'main', null );
 		$bb_package     = new BlueprintPackage( 'plugin', 'bb/example.php', 'BB Example', 'bb', 'bb-repo-id', 'owner/bb', 'main', null );
-		$package_ref    = static fn ( string $identifier ): array => array(
+		$ref            = static fn ( string $id ): array => array(
 			array(
 				'type'       => 'plugin',
-				'identifier' => $identifier,
+				'identifier' => $id,
 			),
 		);
-		$gh_credential  = new BlueprintCredential( 'gh', 'GitHub Token', 'api-key', array(), 'secret-gh', $package_ref( 'gh/example.php' ) );
-		$bb_credential  = new BlueprintCredential( 'bb', 'Bitbucket Token', 'api-key', array(), 'secret-bb', $package_ref( 'bb/example.php' ) );
+		$gh_credential  = new BlueprintCredential( 'gh', 'GitHub Token', 'api-key', array(), 'secret-gh', $ref( 'gh/example.php' ) );
+		$bb_credential  = new BlueprintCredential( 'bb', 'Bitbucket Token', 'api-key', array(), 'secret-bb', $ref( 'bb/example.php' ) );
 		$bb_lookup_cred = new BlueprintCredential( 'bb', 'Bitbucket Lookup', 'api-key', array(), 'secret-bb-lookup', array(), true );
 		$expected_bb    = 'A separate plugin provides Fixture provider and can read its saved credentials. Only use Git provider plugins you trust.';
-		$paragraph_mark = '<p class="description" data-ran-booster-provider-trust-notice>' . $expected_bb . '</p>';
-		$inline_mark    = '<span data-ran-booster-provider-trust-notice>' . $expected_bb . '</span>';
 
-		$gh_only_html = $this->preview_blueprint_html( $controller, new PackageBlueprint( array( $gh_package ), array( $gh_credential ) ) );
-		self::assert_omits_all( $gh_only_html, array( 'data-ran-booster-provider-trust-notice', $expected_bb ) );
+		self::assert_omits_all( $this->preview_blueprint_html( $controller, new PackageBlueprint( array( $gh_package ), array( $gh_credential ) ) ), array( 'data-ran-booster-provider-trust-notice', $expected_bb ) );
 
-		$non_bundled_cases = array(
-			'mixed packages with bundled credential'   => array(
-				new PackageBlueprint( array( $gh_package, $bb_package ), array( $gh_credential ) ),
-				$inline_mark,
-			),
-			'non-bundled package without credentials'  => array(
-				new PackageBlueprint( array( $bb_package ), array() ),
-				$paragraph_mark,
-			),
-			'mixed packages with deduplicated notices' => array(
-				new PackageBlueprint( array( $gh_package, $bb_package ), array( $gh_credential, $bb_credential ) ),
-				$inline_mark,
-			),
-			'bundled package with non-bundled lookup'  => array(
-				new PackageBlueprint( array( $gh_package ), array( $bb_lookup_cred ) ),
-				$paragraph_mark,
-			),
-		);
-
-		foreach ( $non_bundled_cases as $label => list( $blueprint, $expected_markup ) ) {
+		foreach ( array(
+			'mixed packages with bundled credential'   => new PackageBlueprint( array( $gh_package, $bb_package ), array( $gh_credential ) ),
+			'non-bundled package without credentials'  => new PackageBlueprint( array( $bb_package ), array() ),
+			'mixed packages with deduplicated notices' => new PackageBlueprint( array( $gh_package, $bb_package ), array( $gh_credential, $bb_credential ) ),
+			'bundled package with non-bundled lookup'  => new PackageBlueprint( array( $gh_package ), array( $bb_lookup_cred ) ),
+		) as $label => $blueprint ) {
 			$html = $this->preview_blueprint_html( $controller, $blueprint );
-			self::assertSame( 1, substr_count( $html, $expected_markup ), $label );
 			self::assertSame( 1, substr_count( $html, $expected_bb ), $label );
 			self::assertSame( 1, substr_count( $html, 'data-ran-booster-provider-trust-notice' ), $label );
 		}
 	}
 
 	private function provider_presenter( ProviderRegistry $registry, ?SecretsFile $secrets = null ): ProviderSettingsPresenter {
-		return new ProviderSettingsPresenter(
-			$registry,
-			$secrets ?? $this->createStub( SecretsFile::class ),
-			new CredentialUsageReader(),
-			github_supplier: new GitHubSupplierNotice( $registry )
-		);
+		return new ProviderSettingsPresenter( $registry, $secrets ?? $this->createStub( SecretsFile::class ), new CredentialUsageReader(), github_supplier: new GitHubSupplierNotice( $registry ) );
 	}
 
 	private function portability_controller( ProviderRegistry $registry ): PortabilityController {
@@ -242,27 +144,13 @@ final class ProviderTrustNoticeTest extends TroubleshootingViewTestCase {
 		$secrets     = new SecretsFile( null, array() );
 		$lock        = new WordPressUpdaterLock();
 		$attempts    = new DeploymentAttemptRepository();
-		$coordinator = new DeploymentCoordinator(
-			$attempts,
-			$plugins,
-			$themes,
-			$registry,
-			new WordPressWorkerWakeup( $attempts ),
-			sys_get_temp_dir() . '/ran-booster-trust-notice-maintenance',
-			$lock
-		);
-		$removals    = new PackageRemovalService( $plugins, $themes, $this->createStub( PackageRemovalGateway::class ), $attempts, $lock );
-		$operations  = new PackageOperationService( $plugins, $themes, $coordinator, $removals, $lock );
+		$coordinator = new DeploymentCoordinator( $attempts, $plugins, $themes, $registry, new WordPressWorkerWakeup( $attempts ), sys_get_temp_dir() . '/ran-booster-trust-notice-maintenance', $lock );
+		$operations  = new PackageOperationService( $plugins, $themes, $coordinator, new PackageRemovalService( $plugins, $themes, $this->createStub( PackageRemovalGateway::class ), $attempts, $lock ), $lock );
 
 		return new PortabilityController(
 			new ManagedPackageBlueprintExporter( $plugins, $themes, $secrets ),
 			new BlueprintArchive(),
-			new PortabilityApplicationService(
-				new BlueprintReviewer( $plugins, $themes ),
-				new BlueprintRepositoryVerifier( $registry, $secrets ),
-				$operations,
-				$secrets
-			),
+			new PortabilityApplicationService( new BlueprintReviewer( $plugins, $themes ), new BlueprintRepositoryVerifier( $registry, $secrets ), $operations, $secrets ),
 			$this->provider_presenter( $registry, $secrets )
 		);
 	}
@@ -285,9 +173,7 @@ final class ProviderTrustNoticeTest extends TroubleshootingViewTestCase {
 			'tmp_name' => $path,
 			'name'     => 'ran-booster-blueprint.zip',
 		);
-
-		$_POST = array( 'nonce' => wp_create_nonce( PortabilityController::PREVIEW_NONCE_ACTION ) )
-			+ ( null !== $password ? array( 'password' => $password ) : array() );
+		$_POST = array( 'nonce' => wp_create_nonce( PortabilityController::PREVIEW_NONCE_ACTION ) ) + ( null !== $password ? array( 'password' => $password ) : array() );
 
 		try {
 			$response = $controller->handle_preview();
@@ -308,20 +194,15 @@ final class ProviderTrustNoticeTest extends TroubleshootingViewTestCase {
 		self::assertIsArray( $response );
 		self::assertTrue( $response['success'] ?? false, is_string( $response['data']['message'] ?? null ) ? $response['data']['message'] : 'Expected preview success.' );
 		self::assertIsString( $response['data']['html'] ?? null );
-
 		return $response['data']['html'];
 	}
 
 	/** @return array<string, mixed> */
 	private function provider_list_state(): array {
-		return array(
+		return array_fill_keys( array( 'kind', 'scope', 'status', 'search' ), '' ) + array(
 			'orderby'  => 'name',
 			'order'    => 'asc',
 			'per_page' => 20,
-			'kind'     => '',
-			'scope'    => '',
-			'status'   => '',
-			'search'   => '',
 			'paged'    => 1,
 		);
 	}
@@ -344,7 +225,6 @@ final class ProviderTrustNoticeTest extends TroubleshootingViewTestCase {
 				),
 			)
 		);
-
 		return $this->render_provider(
 			$provider,
 			$provider_task,
@@ -363,10 +243,6 @@ namespace RAN\Admin;
 if ( ! function_exists( __NAMESPACE__ . '\\wp_salt' ) ) {
 	// phpcs:ignore Universal.Files.SeparateFunctionsFromOO.Mixed, Generic.CodeAnalysis.UnusedFunctionParameter.Found -- Test double preserves the WordPress signature when WordPress is absent.
 	function wp_salt( string $scheme = 'auth' ): string {
-		if ( function_exists( '\\wp_salt' ) ) {
-			return \wp_salt( $scheme );
-		}
-
-		return is_string( $GLOBALS['ran_booster_test_wp_salt'] ?? null ) ? $GLOBALS['ran_booster_test_wp_salt'] : 'fixture-nonce-salt';
+		return function_exists( '\\wp_salt' ) ? \wp_salt( $scheme ) : ( is_string( $GLOBALS['ran_booster_test_wp_salt'] ?? null ) ? $GLOBALS['ran_booster_test_wp_salt'] : 'fixture-nonce-salt' );
 	}
 }

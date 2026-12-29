@@ -25,17 +25,14 @@ use RAN\Logging\TemporaryDebugCapture;
 use RAN\ManagedRepository;
 use RAN\Package;
 use RAN\RepositoryProvider\ProviderCode;
-use RAN\RepositoryProvider\ProviderDiagnosticResult;
 use RAN\RepositoryProvider\ProviderMetadata;
 use RAN\RepositoryProvider\ProviderRegistry;
 use RAN\RepositoryProvider\ProviderWebhookPolicy;
-use RAN\RepositoryProvider\PushEvent;
 use RAN\RepositoryProvider\RepositoryProvider;
 use RAN\RepositoryProvider\SignedWebhookVerification;
 use RAN\RepositoryProvider\UnknownProvider;
 use RAN\RepositoryProvider\UnsupportedProviderCapability;
 use RAN\RepositoryProvider\WebhookEnvelope;
-use RAN\RepositoryProvider\WebhookNormalizer;
 use RAN\RepositoryProvider\WebhookRejected;
 use RAN\RepositoryProvider\WebhookRequest;
 use RAN\RepositoryProvider\WebhookVerificationSchemePolicy;
@@ -51,16 +48,17 @@ use RAN\Webhook\WebhookProcessor;
 use RAN\Webhook\WebhookResponse;
 use RAN\Webhook\WebhookStateStore;
 use RuntimeException;
+use SensitiveParameter;
 use Throwable;
 
 require_once dirname( __DIR__ ) . '/Support/WordPressTestStubs.php';
 
 /** Verifies inbound webhook intake, authentication, passive verification, replay protection, and log/warning isolation. */
 final class WebhookProcessorTest extends TestCase {
+	use WebhookTestFixtures;
 
 	public const WEBHOOK_SECRET = 'processor-test-webhook-secret-0001';
-
-	private const STANDARD_NOW = 1700000000;
+	private const STANDARD_NOW  = 1700000000;
 
 	public function test_unknown_and_unsupported_providers_fail_closed(): void {
 		$request_calls = 0;
@@ -72,9 +70,6 @@ final class WebhookProcessorTest extends TestCase {
 				'headers' => array(),
 			);
 		};
-
-		self::assertSame( 404, $this->processor( new ProviderRegistry() )->handle( 'bb', $request )->get_status() );
-
 		$metadata_only = new class() implements RepositoryProvider {
 			use SuppliesProviderDiagnostics;
 
@@ -83,21 +78,17 @@ final class WebhookProcessorTest extends TestCase {
 			}
 		};
 
+		self::assertSame( 404, $this->processor( new ProviderRegistry() )->handle( 'bb', $request )->get_status() );
 		self::assertSame( 404, $this->processor( new ProviderRegistry( array( $metadata_only ) ) )->handle( 'gh', $request )->get_status() );
 		self::assertSame( 0, $request_calls );
 	}
 
 	#[DataProvider( 'callback_failure_provider' )]
 	public function test_callback_failure_reports_current_availability( Throwable $failure, int $expected ): void {
-		$secrets     = self::secrets_file();
-		$coordinator = self::coordinator();
+		$secrets     = self::default_secrets();
+		$coordinator = self::stub_deployment_coordinator();
 		$processor   = new WebhookProcessor( self::envelope_registry( WebhookEnvelope::probe() ), $coordinator, new SignedWebhookVerifier( $secrets ) );
-		$response    = $processor->handle(
-			'gh',
-			static function () use ( $failure ): array {
-				throw $failure;
-			}
-		);
+		$response    = $processor->handle( 'gh', static fn (): array => throw $failure );
 
 		self::assertSame( $expected, $response->get_status() );
 		self::assertSame( 0, $secrets->calls );
@@ -123,22 +114,20 @@ final class WebhookProcessorTest extends TestCase {
 					throw new WebhookRejected( $status, $failure );
 				}
 			),
-			materials: array( $profile => self::profile( self::WEBHOOK_SECRET, 'owner', 'synthetic-target' ) )
+			materials: array( $profile => self::webhook_profile( self::WEBHOOK_SECRET, 'owner', 'synthetic-target' ) )
 		);
 
 		$this->with_debug_capture(
 			'ran-webhook-rejection',
 			static function ( TemporaryDebugCapture $capture, Closure $advance_clock ) use ( $processor, $body, &$failure, $expected, $message ): void {
 				self::assertTrue( BoosterLogger::log( 'capture control' ) );
-				$messages = array(
+				foreach ( array(
 					'alpha'  => 'synthetic-failure-alpha',
 					'canary' => 'synthetic-failure-beta ' . self::WEBHOOK_SECRET . ' ' . hash( 'sha256', $body ) . ' https://fake:password@example.invalid/',
-				);
-				foreach ( $messages as $label => $failure ) {
+				) as $label => $failure ) {
 					$capture->start();
 					$advance_clock();
-					$response = $processor->handle( 'gh', self::request( $body, self::signed_headers( $body ) ) );
-					self::assert_response( $response, $expected, $message, $label );
+					self::assert_webhook_response( $processor->handle( 'gh', self::signed_request( $body ) ), $expected, $message, $label );
 					self::assertSame( array( self::intake_log_line( 'rejected' ) ), self::capture_lines( $capture ), $label );
 				}
 			}
@@ -160,40 +149,29 @@ final class WebhookProcessorTest extends TestCase {
 		$details   = self::WEBHOOK_SECRET . ' ' . $body . ' ' . hash( 'sha256', $body ) . ' token-canary db-canary';
 		$processor = $this->processor(
 			self::envelope_registry( WebhookEnvelope::probe() ),
-			materials: array( 'synthetic-profile-text' => self::profile( self::WEBHOOK_SECRET, 'owner', 'synthetic-profile-text' ) )
+			materials: array( 'synthetic-profile-text' => self::webhook_profile( self::WEBHOOK_SECRET, 'owner', 'synthetic-profile-text' ) )
 		);
-		$request   = self::request( $body, self::signed_headers( $body ) );
-		$throw_cb  = static function ( Throwable $failure ): Closure {
-			return static function () use ( $failure ): array {
-				throw $failure;
-			};
-		};
-		$throw_env = function ( Throwable $failure ): WebhookProcessor {
-			return $this->processor(
-				self::registry(
-					static function () use ( $failure ): WebhookEnvelope {
-						throw $failure;
-					}
-				)
-			);
-		};
-		$event     = self::push_event( 'other/repository', 'other-id' );
+		$request   = self::signed_request( $body );
+		$gh        = static fn ( callable $req ): Closure => static fn (): WebhookResponse => $processor->handle( 'gh', $req );
+		$throw_cb  = static fn ( Throwable $failure ): Closure => static fn (): array => throw $failure;
+		$throw_env = fn ( Throwable $failure ): WebhookProcessor => $this->processor( self::registry( static fn (): WebhookEnvelope => throw $failure ) );
+		$event     = self::webhook_push_event( 'other/repository', 'other-id' );
 		$denied    = $this->processor( self::envelope_registry( WebhookEnvelope::events( $event ) ) );
 		$fanout    = $this->processor( self::envelope_registry( WebhookEnvelope::events( ...array_fill( 0, 33, $event ) ) ) );
 
 		$cases = array(
 			'unknown provider'     => array( static fn () => $processor->handle( 'bb', $request ), 404, 'Webhook provider not found.', 'provider_not_found' ),
 			'invalid provider'     => array( static fn () => $processor->handle( 'INVALID!', $request ), 404, 'Webhook provider not found.', 'provider_not_found' ),
-			'invalid input'        => array( static fn () => $processor->handle( 'gh', $throw_cb( new InvalidArgumentException( $details ) ) ), 400, 'Invalid webhook request.', 'invalid_request' ),
-			'callback failure'     => array( static fn () => $processor->handle( 'gh', $throw_cb( new RuntimeException( $details ) ) ), 500, 'Webhook processing failed.', 'processing_failure' ),
+			'invalid input'        => array( $gh( $throw_cb( new InvalidArgumentException( $details ) ) ), 400, 'Invalid webhook request.', 'invalid_request' ),
+			'callback failure'     => array( $gh( $throw_cb( new RuntimeException( $details ) ) ), 500, 'Webhook processing failed.', 'processing_failure' ),
 			'provider runtime'     => array( static fn () => $throw_env( new RuntimeException( $details ) )->handle( 'gh', $request ), 500, 'Webhook processing failed.', 'processing_failure' ),
 			'provider 403 mapped'  => array( static fn () => $throw_env( new WebhookRejected( 403, $details ) )->handle( 'gh', $request ), 401, 'Webhook authentication failed.', 'rejected' ),
-			'configured ref'       => array( static fn () => $processor->handle( 'gh', $throw_cb( new CredentialShapedRef() ) ), 400, 'Invalid webhook request.', 'configured_ref_refused' ),
-			'bad signature'        => array( static fn () => $processor->handle( 'gh', self::request( $body, array( 'X-Hub-Signature-256' => 'sha256=' . str_repeat( '0', 64 ) ) ) ), 401, 'Webhook authentication failed.', 'signature_mismatch' ),
-			'oversized body'       => array( static fn () => $processor->handle( 'gh', self::request( $body . str_repeat( 'x', 524289 ), array() ) ), 413, 'Webhook request is too large.', 'request_too_large' ),
-			'ambiguous headers'    => array( static fn () => $processor->handle( 'gh', self::request( $body, array( 'X-GitHub-Event' => array( 'push', 'ping' ) ) ) ), 400, 'Invalid webhook request.', 'invalid_request' ),
-			'signature_missing'    => array( static fn () => $processor->handle( 'gh', self::request( $body, array() ) ), 401, 'Webhook authentication failed.', 'signature_missing' ),
-			'signature_malformed'  => array( static fn () => $processor->handle( 'gh', self::request( $body, array( 'X-Hub-Signature-256' => $details ) ) ), 401, 'Webhook authentication failed.', 'signature_malformed' ),
+			'configured ref'       => array( $gh( $throw_cb( new CredentialShapedRef() ) ), 400, 'Invalid webhook request.', 'configured_ref_refused' ),
+			'bad signature'        => array( $gh( self::webhook_request_callback( $body, array( 'X-Hub-Signature-256' => 'sha256=' . str_repeat( '0', 64 ) ) ) ), 401, 'Webhook authentication failed.', 'signature_mismatch' ),
+			'oversized body'       => array( $gh( self::webhook_request_callback( $body . str_repeat( 'x', 524289 ), array() ) ), 413, 'Webhook request is too large.', 'request_too_large' ),
+			'ambiguous headers'    => array( $gh( self::webhook_request_callback( $body, array( 'X-GitHub-Event' => array( 'push', 'ping' ) ) ) ), 400, 'Invalid webhook request.', 'invalid_request' ),
+			'signature_missing'    => array( $gh( self::webhook_request_callback( $body, array() ) ), 401, 'Webhook authentication failed.', 'signature_missing' ),
+			'signature_malformed'  => array( $gh( self::webhook_request_callback( $body, array( 'X-Hub-Signature-256' => $details ) ) ), 401, 'Webhook authentication failed.', 'signature_malformed' ),
 			'authorization denied' => array( static fn () => $denied->handle( 'gh', $request ), 401, 'Webhook authentication failed.', 'scope_mismatch' ),
 			'excess fan-out'       => array( static fn () => $fanout->handle( 'gh', $request ), 400, 'Invalid webhook request.', 'event_fanout_exceeded' ),
 		);
@@ -205,13 +183,13 @@ final class WebhookProcessorTest extends TestCase {
 			'storage unavailable' => array( DeploymentStorageFailure::unavailable(), 500, 'Webhook processing failed.', 'storage_failure' ),
 			'storage throwable'   => array( new RuntimeException( $details ), 500, 'Webhook processing failed.', 'processing_failure' ),
 		) as $label => [ $failure, $status, $message, $reason ] ) {
-			$event_processor = $this->event_processor( self::coordinator( failure: $failure ) );
+			$event_processor = $this->event_processor( self::stub_deployment_coordinator( failure: $failure ) );
 			$cases[ $label ] = array( static fn () => $event_processor->handle( 'gh', $request ), $status, $message, $reason );
 		}
 
 		foreach ( array(
 			'profiles_missing' => array(),
-			'secret_invalid'   => array( 'private-profile' => self::profile( 'short' ) ),
+			'secret_invalid'   => array( 'private-profile' => self::webhook_profile( 'short' ) ),
 		) as $reason => $materials ) {
 			$invalid          = $this->processor( self::envelope_registry( WebhookEnvelope::probe() ), materials: $materials );
 			$cases[ $reason ] = array( static fn () => $invalid->handle( 'gh', $request ), 401, 'Webhook authentication failed.', $reason );
@@ -224,14 +202,9 @@ final class WebhookProcessorTest extends TestCase {
 			$rejected                       = $throw_env( new WebhookRejected( 400, $details, $reason ) );
 			$unavail                        = 'secret_store_unavailable' === $reason;
 			$cases[ 'ignored:' . $suffix ]  = array( static fn () => $ignored->handle( 'gh', $request ), 202, 'Webhook accepted.', $is_known ? $reason : 'ignored' );
-			$cases[ 'rejected:' . $suffix ] = array(
-				static fn () => $rejected->handle( 'gh', $request ),
-				$unavail ? 503 : 400,
-				$unavail ? 'Webhook processing is temporarily unavailable.' : 'Invalid webhook request.',
-				$is_known ? $reason : 'rejected',
-			);
+			$cases[ 'rejected:' . $suffix ] = array( static fn () => $rejected->handle( 'gh', $request ), $unavail ? 503 : 400, $unavail ? 'Webhook processing is temporarily unavailable.' : 'Invalid webhook request.', $is_known ? $reason : 'rejected' );
 		}
-		$cases['verified probe'] = array( static fn () => $processor->handle( 'gh', $request ), 200, 'Webhook verified.', 'probe_verified' );
+		$cases['verified probe'] = array( $gh( $request ), 200, 'Webhook verified.', 'probe_verified' );
 
 		$this->with_debug_capture(
 			'ran-webhook-boundaries',
@@ -240,7 +213,6 @@ final class WebhookProcessorTest extends TestCase {
 				self::emit_native_log( 'synthetic-direct-log-control' );
 				$direct_baseline = self::read_file_contents( $php_log );
 				self::assertStringContainsString( 'synthetic-direct-log-control', $direct_baseline );
-
 				self::assertTrue( BoosterLogger::log( 'capture control' ) );
 				self::assertTrue( BoosterLogger::capture_webhook( 'rejected' ) );
 				self::assertTrue( BoosterLogger::capture_webhook( 'rejected' ) );
@@ -250,7 +222,7 @@ final class WebhookProcessorTest extends TestCase {
 					$capture->start();
 					self::assertTrue( BoosterLogger::log( 'capture control' ) );
 					$advance_clock();
-					self::assert_response( $invoke(), $status, $message, $label );
+					self::assert_webhook_response( $invoke(), $status, $message, $label );
 					self::assertSame( array( '[ran-booster] capture control []', self::intake_log_line( $reason ) ), self::capture_lines( $capture ), $label );
 					self::assertSame( $direct_baseline, self::read_file_contents( $php_log ), $label );
 				}
@@ -268,10 +240,7 @@ final class WebhookProcessorTest extends TestCase {
 	#[RunInSeparateProcess]
 	#[PreserveGlobalState( false )]
 	public function test_intake_capture_is_private_and_storage_warnings_stay_isolated_when_wordpress_debug_log_is_enabled(): void {
-		// Phase 1: Intake capture stays private even when WP_DEBUG_LOG is enabled.
 		$this->assert_intake_capture_privacy( true );
-
-		// Phase 2: Capture storage warnings cannot escape into the webhook response or native PHP log.
 		$this->assert_capture_storage_warnings_isolated();
 	}
 
@@ -291,19 +260,19 @@ final class WebhookProcessorTest extends TestCase {
 				self::assertCount( 1, $capture->snapshot()['entries'] );
 
 				$capture->start();
-				$processor = $this->event_processor( self::coordinator( failure: DeploymentStorageFailure::delivery_conflict() ) );
+				$processor = $this->event_processor( self::stub_deployment_coordinator( failure: DeploymentStorageFailure::delivery_conflict() ) );
 				$body      = '{"private":"body-canary"}';
 				$headers   = headers_list();
 				ob_start();
 				try {
-					$response = $processor->handle( 'gh', self::request( $body, self::signed_headers( $body ) ) );
+					$response = $processor->handle( 'gh', self::signed_request( $body ) );
 				} finally {
 					$output = ob_get_clean();
 				}
 
 				self::assertSame( '', $output );
 				self::assertSame( $headers, headers_list() );
-				self::assert_response( $response, 409, 'Webhook delivery conflict.' );
+				self::assert_webhook_response( $response, 409, 'Webhook delivery conflict.' );
 				$entries = $capture->snapshot()['entries'];
 				self::assertCount( 1, $entries );
 				self::assertSame( self::intake_log_line( 'delivery_conflict' ), $entries[0]['line'] );
@@ -311,8 +280,7 @@ final class WebhookProcessorTest extends TestCase {
 				self::assertSame( $baseline, self::read_file_contents( $php_log ) );
 
 				$capture->start();
-				$accepted = $this->event_processor()->handle( 'gh', self::request( $body, self::signed_headers( $body ) ) );
-				self::assertSame( 202, $accepted->get_status() );
+				self::assertSame( 202, $this->event_processor()->handle( 'gh', self::signed_request( $body ) )->get_status() );
 				self::assertSame( array(), $capture->snapshot()['entries'] );
 			},
 			isolate_error_log: true,
@@ -321,7 +289,8 @@ final class WebhookProcessorTest extends TestCase {
 	}
 
 	private function assert_capture_storage_warnings_isolated(): void {
-		self::set_error_reporting_level( E_ALL );
+		// phpcs:ignore WordPress.PHP.DevelopmentFunctions.prevent_path_disclosure_error_reporting, WordPress.PHP.DiscouragedPHPFunctions.runtime_configuration_error_reporting -- Enable native warning disclosure in the isolated subprocess.
+		error_reporting( E_ALL );
 		self::set_ini_values(
 			array(
 				'log_errors'     => '1',
@@ -334,7 +303,6 @@ final class WebhookProcessorTest extends TestCase {
 			'lock open warning'                    => false,
 			'missing capture directory after lock' => true,
 		) as $label => $temporary_file_failure ) {
-			// Clear any prior phase or iteration capture before arming the next isolated storage-warning fixture.
 			BoosterLogger::configure_capture( null );
 			$directory         = sys_get_temp_dir() . '/ran-webhook-warning-' . bin2hex( random_bytes( 8 ) );
 			$capture_directory = $directory . '/capture';
@@ -360,7 +328,6 @@ final class WebhookProcessorTest extends TestCase {
 			self::make_directory( $directory );
 			try {
 				self::make_directory( $capture_directory );
-
 				/** @var bool $armed The clock reads this shared flag after start() returns and the test arms the failure. */
 				$armed   = false;
 				$capture = new TemporaryDebugCapture(
@@ -398,9 +365,9 @@ final class WebhookProcessorTest extends TestCase {
 				}
 
 				$processor             = $this->processor( self::envelope_registry( WebhookEnvelope::probe() ) );
-				[ $response, $output ] = $run_isolated( static fn (): WebhookResponse => $processor->handle( 'gh', self::request( '{}', array() ) ) );
+				[ $response, $output ] = $run_isolated( static fn (): WebhookResponse => $processor->handle( 'gh', self::webhook_request_callback( '{}', array() ) ) );
 
-				self::assert_response( $response, 401, 'Webhook authentication failed.', $label );
+				self::assert_webhook_response( $response, 401, 'Webhook authentication failed.', $label );
 				self::assertSame( '', $output, $label );
 				self::assertSame( $baseline, self::read_file_contents( $php_log ), $label );
 				self::assertSame( array(), $diagnostics, $label );
@@ -428,29 +395,24 @@ final class WebhookProcessorTest extends TestCase {
 	}
 
 	public function test_pre_intake_boundaries_never_invoke_coordinator(): void {
-		$coordinator = self::coordinator();
-		$signed      = self::request( '{}', self::signed_headers( '{}' ) );
+		$coordinator = self::stub_deployment_coordinator();
+		$signed      = self::signed_request( '{}' );
 
-		// Probe and ignored envelopes bypass deployment intake.
 		self::assertSame( 200, $this->processor( self::envelope_registry( WebhookEnvelope::probe() ), $coordinator )->handle( 'gh', $signed )->get_status() );
 		self::assertSame( 202, $this->processor( self::envelope_registry( WebhookEnvelope::ignored() ), $coordinator )->handle( 'gh', $signed )->get_status() );
+		self::assertSame( 400, $this->processor( self::envelope_registry( WebhookEnvelope::ignored() ), $coordinator )->handle( 'gh', self::webhook_request_callback( '{}', array( 'X-GitHub-Event' => array( 'push', 'ping' ) ) ) )->get_status() );
 
-		// Ambiguous retained headers fail closed before normalization.
-		self::assertSame( 400, $this->processor( self::envelope_registry( WebhookEnvelope::ignored() ), $coordinator )->handle( 'gh', self::request( '{}', array( 'X-GitHub-Event' => array( 'push', 'ping' ) ) ) )->get_status() );
-
-		// Normalized event outside the matched secret's scope fails closed before intake.
 		$out_of_scope = $this->processor(
-			self::envelope_registry( WebhookEnvelope::events( self::push_event( 'other/repository', 'other-id' ) ) ),
+			self::envelope_registry( WebhookEnvelope::events( self::webhook_push_event( 'other/repository', 'other-id' ) ) ),
 			$coordinator,
-			array( 'allowed-profile' => self::profile( self::WEBHOOK_SECRET, 'repository', 'owner/repository', 'allowed-id' ) )
+			array( 'allowed-profile' => self::webhook_profile( self::WEBHOOK_SECRET, 'repository', 'owner/repository', 'allowed-id' ) )
 		);
 		self::assertSame( 401, $out_of_scope->handle( 'gh', $signed )->get_status() );
 
-		// False signature across 16 configured profiles stops before normalization and intake.
 		$normalizer_calls = 0;
 		$materials        = array();
 		foreach ( range( 1, 16 ) as $index ) {
-			$materials[ 'profile-' . $index ] = self::profile( sprintf( 'processor-test-webhook-secret-%04d', $index ) );
+			$materials[ 'profile-' . $index ] = self::webhook_profile( sprintf( 'processor-test-webhook-secret-%04d', $index ) );
 		}
 		$false_sig = $this->processor(
 			self::registry(
@@ -463,26 +425,19 @@ final class WebhookProcessorTest extends TestCase {
 			$coordinator,
 			$materials
 		);
-		self::assertSame( 401, $false_sig->handle( 'gh', self::request( '{}', array( 'X-Hub-Signature-256' => 'sha256=' . str_repeat( '0', 64 ) ) ) )->get_status() );
+		self::assertSame( 401, $false_sig->handle( 'gh', self::webhook_request_callback( '{}', array( 'X-Hub-Signature-256' => 'sha256=' . str_repeat( '0', 64 ) ) ) )->get_status() );
 		self::assertSame( 0, $normalizer_calls );
 		self::assertSame( 0, $coordinator->calls );
 	}
 
-	/**
-	 * @param array{
-	 *     status: 'accepted'|'duplicate',
-	 *     correlation_id: string,
-	 *     accepted_targets: int,
-	 *     runner_status: 'scheduled'|'already_scheduled'|'unavailable'|'not_required'
-	 * } $admission
-	 */
+	/** @param array{status: 'accepted'|'duplicate', correlation_id: string, accepted_targets: int, runner_status: 'scheduled'|'already_scheduled'|'unavailable'|'not_required'} $admission */
 	#[DataProvider( 'accepted_admission_provider' )]
 	public function test_admission_outcomes_return_only_the_safe_202_receipt( array $admission ): void {
 		$body        = '{"secret-canary":"raw-body-canary"}';
-		$coordinator = self::coordinator( result: $admission );
-		$response    = $this->event_processor( $coordinator )->handle( 'gh', self::request( $body, self::signed_headers( $body ) ) );
+		$coordinator = self::stub_deployment_coordinator( result: $admission );
+		$response    = $this->event_processor( $coordinator )->handle( 'gh', self::signed_request( $body ) );
 
-		self::assert_response( $response, 202, 'Webhook accepted.' );
+		self::assert_webhook_response( $response, 202, 'Webhook accepted.' );
 		self::assertSame( 1, $coordinator->calls );
 		$rendered = implode( ' ', array_map( 'strval', $response->get_data() ) );
 		foreach ( array( 'secret-canary', 'raw-body-canary', self::WEBHOOK_SECRET ) as $canary ) {
@@ -490,14 +445,7 @@ final class WebhookProcessorTest extends TestCase {
 		}
 	}
 
-	/**
-	 * @return iterable<string, array{array{
-	 *     status: 'accepted'|'duplicate',
-	 *     correlation_id: string,
-	 *     accepted_targets: int,
-	 *     runner_status: 'scheduled'|'already_scheduled'|'unavailable'|'not_required'
-	 * }}>
-	 */
+	/** @return iterable<string, array{array{status: 'accepted'|'duplicate', correlation_id: string, accepted_targets: int, runner_status: 'scheduled'|'already_scheduled'|'unavailable'|'not_required'}}> */
 	public static function accepted_admission_provider(): iterable {
 		yield 'accepted scheduled' => array( self::admission_result( 'accepted', str_repeat( 'a', 32 ), 1, 'scheduled' ) );
 		yield 'exact duplicate already scheduled' => array( self::admission_result( 'duplicate', str_repeat( 'b', 32 ), 1, 'already_scheduled' ) );
@@ -506,76 +454,61 @@ final class WebhookProcessorTest extends TestCase {
 		yield 'duplicate zero targets' => array( self::admission_result( 'duplicate', str_repeat( 'f', 32 ), 0, 'not_required' ) );
 	}
 
-	public function test_only_operator_fixable_refusals_are_recorded_and_only_an_unreadable_store_answers503(): void {
-		$event  = self::push_event( 'other/repository', 'other-id' );
-		$signed = self::signed_headers( '{}' );
-		$ok     = array( 'ok' => self::profile() );
-		$cases  = array(
-			'secret_store_unavailable' => array( null, $signed, 503, 'Webhook processing is temporarily unavailable.', true ),
-			'profile_invalid'          => array( array( '' => self::profile() ), $signed, 401, 'Webhook authentication failed.', true ),
-			'secret_invalid'           => array( array( 'short' => self::profile( 'too-short' ) ), $signed, 401, 'Webhook authentication failed.', true ),
-			'profiles_missing'         => array( array(), $signed, 401, 'Webhook authentication failed.', false ),
-			'signature_mismatch'       => array( $ok, array( 'X-Hub-Signature-256' => 'sha256=' . str_repeat( '0', 64 ) ), 401, 'Webhook authentication failed.', false ),
-			'signature_missing'        => array( $ok, array(), 401, 'Webhook authentication failed.', false ),
-			'signature_malformed'      => array( $ok, array( 'X-Hub-Signature-256' => 'sha256=xyz' ), 401, 'Webhook authentication failed.', false ),
-			'scope_mismatch'           => array( array( 'ok' => self::profile( self::WEBHOOK_SECRET, 'repository', 'owner/repository' ) ), $signed, 401, 'Webhook authentication failed.', false ),
-		);
+	/**
+	 * @param array<string, array{scope: string, target: string, authority_id: string, secret: string}>|Throwable $materials_or_failure
+	 * @param array<string, string>                                                                               $headers
+	 */
+	#[DataProvider( 'operator_fixable_refusal_provider' )]
+	public function test_only_operator_fixable_refusals_are_recorded_and_only_an_unreadable_store_answers503( string $reason, array|Throwable $materials_or_failure, array $headers, int $status, string $message, bool $recorded ): void {
+		$registry    = self::envelope_registry( WebhookEnvelope::events( self::webhook_push_event( 'other/repository', 'other-id' ) ) );
+		$coordinator = self::stub_deployment_coordinator();
+		$processor   = new WebhookProcessor( $registry, $coordinator, new SignedWebhookVerifier( self::stub_secrets_file( $materials_or_failure ) ) );
 
-		foreach ( $cases as $reason => list( $materials, $headers, $status, $message, $recorded ) ) {
-			$registry    = self::envelope_registry( WebhookEnvelope::events( $event ) );
-			$coordinator = self::coordinator();
-			$processor   = null === $materials
-				? new WebhookProcessor( $registry, $coordinator, new SignedWebhookVerifier( self::secrets_file( failure: new RuntimeException( 'secret-canary' ) ) ) )
-				: $this->processor( $registry, $coordinator, $materials );
+		self::assert_webhook_response( $processor->handle( 'gh', self::webhook_request_callback( '{}', $headers ) ), $status, $message, $reason );
+		self::assertSame( $recorded ? array( array( 'gh', $reason ) ) : array(), $coordinator->rejected, $reason );
+		self::assertSame( 0, $coordinator->calls, $reason );
+	}
 
-			$response = $processor->handle( 'gh', self::request( '{}', $headers ) );
+	/** @return iterable<string, array{string, array<string, array{scope: string, target: string, authority_id: string, secret: string}>|Throwable, array<string, string>, int, string, bool}> */
+	public static function operator_fixable_refusal_provider(): iterable {
+		$signed = self::signed_hub_headers( '{}', self::WEBHOOK_SECRET );
+		$ok     = array( 'ok' => self::webhook_profile( self::WEBHOOK_SECRET ) );
 
-			self::assert_response( $response, $status, $message, $reason );
-			self::assertSame( $recorded ? array( array( 'gh', $reason ) ) : array(), $coordinator->rejected, $reason );
-			self::assertSame( 0, $coordinator->calls, $reason );
-		}
+		yield 'secret_store_unavailable' => array( 'secret_store_unavailable', new RuntimeException( 'secret-canary' ), $signed, 503, 'Webhook processing is temporarily unavailable.', true );
+		yield 'profile_invalid' => array( 'profile_invalid', array( '' => self::webhook_profile( self::WEBHOOK_SECRET ) ), $signed, 401, 'Webhook authentication failed.', true );
+		yield 'secret_invalid' => array( 'secret_invalid', array( 'short' => self::webhook_profile( 'too-short' ) ), $signed, 401, 'Webhook authentication failed.', true );
+		yield 'profiles_missing' => array( 'profiles_missing', array(), $signed, 401, 'Webhook authentication failed.', false );
+		yield 'signature_mismatch' => array( 'signature_mismatch', $ok, array( 'X-Hub-Signature-256' => 'sha256=' . str_repeat( '0', 64 ) ), 401, 'Webhook authentication failed.', false );
+		yield 'signature_missing' => array( 'signature_missing', $ok, array(), 401, 'Webhook authentication failed.', false );
+		yield 'signature_malformed' => array( 'signature_malformed', $ok, array( 'X-Hub-Signature-256' => 'sha256=xyz' ), 401, 'Webhook authentication failed.', false );
+		yield 'scope_mismatch' => array( 'scope_mismatch', array( 'ok' => self::webhook_profile( self::WEBHOOK_SECRET, 'repository', 'owner/repository' ) ), $signed, 401, 'Webhook authentication failed.', false );
 	}
 
 	public function test_oversized_git_hub_request_does_not_load_secrets_or_invoke_intake(): void {
-		$secrets     = self::secrets_file( array() );
+		$secrets     = self::stub_secrets_file( array() );
 		$normalizer  = new GitHubWebhookNormalizer( new EmptyAuthenticatedWebhookDeliveryEvidenceReader() );
-		$coordinator = self::coordinator();
-		$state_store = self::state_store();
-		$processor   = new WebhookProcessor(
-			self::registry( static fn ( WebhookRequest $request ): WebhookEnvelope => $normalizer->normalize_webhook( $request ) ),
-			$coordinator,
-			new SignedWebhookVerifier( $secrets ),
-			$state_store['store']
-		);
+		$coordinator = self::stub_deployment_coordinator();
+		$state       = self::state_store();
+		$processor   = new WebhookProcessor( self::registry( static fn ( WebhookRequest $request ): WebhookEnvelope => $normalizer->normalize_webhook( $request ) ), $coordinator, new SignedWebhookVerifier( $secrets ), $state->store );
 
-		$response = $processor->handle( 'gh', self::request( str_repeat( 'x', 524289 ), array() ) );
-
-		self::assert_response( $response, 413, 'Webhook request is too large.' );
+		self::assert_webhook_response( $processor->handle( 'gh', self::webhook_request_callback( str_repeat( 'x', 524289 ), array() ) ), 413, 'Webhook request is too large.' );
 		self::assertSame( 0, $secrets->calls );
 		self::assertSame( 0, $coordinator->calls );
 		self::assertSame( array(), $coordinator->rejected );
-		self::assertSame( 1, ( $state_store['writes'] )() );
-		self::assertSame( 'request_too_large', $state_store['store']->find_rejection( 'gh' )['reason'] ?? null );
+		self::assertSame( 1, $state->writes );
+		self::assertSame( 'request_too_large', $state->store->find_rejection( 'gh' )['reason'] ?? null );
 
 		// A signed delivery at the exact 512 KiB (524288-byte) cap is accepted without triggering 413.
-		$at_limit_body     = str_repeat( 'a', 524288 );
-		$at_limit_response = $this->processor( self::envelope_registry( WebhookEnvelope::probe() ), $coordinator )
-			->handle( 'gh', self::request( $at_limit_body, self::signed_headers( $at_limit_body ) ) );
-
-		self::assert_response( $at_limit_response, 200, 'Webhook verified.' );
+		self::assert_webhook_response( $this->processor( self::envelope_registry( WebhookEnvelope::probe() ), $coordinator )->handle( 'gh', self::signed_request( str_repeat( 'a', 524288 ) ) ), 200, 'Webhook verified.' );
 	}
 
 	public function test_normalized_event_fan_out_is_bounded_before_intake(): void {
-		$events = array();
-		foreach ( range( 1, 33 ) as $index ) {
-			$events[] = self::push_event( 'owner/example', '4001', 'branch-' . $index );
-		}
-		$coordinator = self::coordinator();
-		$request     = self::request( '{}', self::signed_headers( '{}' ) );
+		$events      = array_map( static fn ( int $index ) => self::webhook_push_event( 'owner/example', '4001', 'branch-' . $index ), range( 1, 33 ) );
+		$coordinator = self::stub_deployment_coordinator();
+		$request     = self::signed_request( '{}' );
 
 		self::assertSame( 400, $this->processor( self::envelope_registry( WebhookEnvelope::events( ...$events ) ), $coordinator )->handle( 'gh', $request )->get_status() );
 		self::assertSame( 0, $coordinator->calls );
-
 		self::assertSame( 202, $this->processor( self::envelope_registry( WebhookEnvelope::events( ...array_slice( $events, 0, 32 ) ) ), $coordinator )->handle( 'gh', $request )->get_status() );
 		self::assertSame( 1, $coordinator->calls );
 		self::assertCount( 32, $coordinator->events );
@@ -583,60 +516,56 @@ final class WebhookProcessorTest extends TestCase {
 
 	public function test_intake_receives_only_events_and_body_digest(): void {
 		$body        = '{"body-canary":"must-not-cross-intake"}';
-		$event       = self::push_event();
-		$coordinator = self::coordinator();
+		$event       = self::webhook_push_event();
+		$coordinator = self::stub_deployment_coordinator();
 		$materials   = array(
-			'zeta-profile'  => self::profile(),
-			'alpha-profile' => self::profile(),
+			'zeta-profile'  => self::webhook_profile( self::WEBHOOK_SECRET ),
+			'alpha-profile' => self::webhook_profile( self::WEBHOOK_SECRET ),
 		);
-		$response    = $this->processor( self::envelope_registry( WebhookEnvelope::events( $event ) ), $coordinator, $materials )
-			->handle( 'gh', self::request( $body, self::signed_headers( $body ) ) );
+		$response    = $this->processor( self::envelope_registry( WebhookEnvelope::events( $event ) ), $coordinator, $materials )->handle( 'gh', self::signed_request( $body ) );
 
 		self::assertSame( 202, $response->get_status() );
 		self::assertSame( 1, $coordinator->calls );
 		self::assertSame( hash( 'sha256', $body ), $coordinator->authenticated_body_digest );
 		self::assertSame( array( $event ), $coordinator->events );
 		$captured = implode( '|', array_merge( $event->to_array(), array( $coordinator->authenticated_body_digest ) ) );
-		self::assertStringNotContainsString( $body, $captured );
-		self::assertStringNotContainsString( self::WEBHOOK_SECRET, $captured );
-		self::assertStringNotContainsString( 'X-Hub-Signature-256', $captured );
+		foreach ( array( $body, self::WEBHOOK_SECRET, 'X-Hub-Signature-256' ) as $canary ) {
+			self::assertStringNotContainsString( $canary, $captured, $canary );
+		}
 	}
 
 	public function test_a_signed_delivery_records_passive_verification_for_booster_and_manual_hooks(): void {
 		$body    = '{"zen":"Keep it logically awesome."}';
-		$request = self::request( $body, self::signed_headers( $body ) );
+		$request = self::signed_request( $body );
 		$probe   = static fn ( ?string $repository_id, ?string $repository = null ): ProviderRegistry => self::envelope_registry( WebhookEnvelope::probe( $repository_id, $repository ) );
 		$managed = array( self::managed_repo( '4001', 'owner/example' ) );
 
-		// Booster-created hook with secret provenance preserves secret fields while setting last_verified_at and last_verified_secret_id.
-		$existing = self::state_store(
-			array( 'gh:4001' => self::verified_record( null, null, 'wh_0123456789abcdef01234567', 2 ) )
-		);
-		self::assertSame( 200, $this->processor( $probe( '4001' ), state: $existing['store'], managed_repositories: $managed )->handle( 'gh', $request )->get_status() );
-		self::assert_verified_row( $existing['store']->find( 'gh', '4001' ), 'test-profile', 'wh_0123456789abcdef01234567', 2, 'booster-created hook' );
-		self::assertSame( 1, ( $existing['writes'] )() );
+		// Booster-created hook preserves secret provenance; hand-made hook creates a row on push.
+		$existing = self::state_store( array( 'gh:4001' => self::verified_record( null, null, 'wh_0123456789abcdef01234567', 2 ) ) );
+		self::assertSame( 200, $this->processor( $probe( '4001' ), state: $existing->store, managed_repositories: $managed )->handle( 'gh', $request )->get_status() );
+		self::assert_verified_row( $existing->store->find( 'gh', '4001' ), 'test-profile', 'wh_0123456789abcdef01234567', 2, 'booster-created hook' );
+		self::assertSame( 1, $existing->writes );
 
-		// Hand-made hook with no prior row also records passive last_verified_at and last_verified_secret_id on push.
 		$manual = self::state_store();
-		self::assertSame( 202, $this->event_processor( state: $manual['store'], managed: $managed )->handle( 'gh', $request )->get_status() );
-		self::assert_verified_row( $manual['store']->find( 'gh', '4001' ), 'test-profile', null, null, 'manual hook' );
+		self::assertSame( 202, $this->event_processor( state: $manual->store, managed: $managed )->handle( 'gh', $request )->get_status() );
+		self::assert_verified_row( $manual->store->find( 'gh', '4001' ), 'test-profile', null, null, 'manual hook' );
 
 		// Two-secret push & ping disambiguation: distinct bytes record whichever signed, mismatched repos are excluded, identical covering bytes leave secret ID null.
 		$owner_secret = str_repeat( 'a', 40 );
 		$repo_secret  = str_repeat( 'b', 40 );
 		$distinct     = array(
-			'owner_profile' => self::profile( $owner_secret ),
-			'repo_profile'  => self::profile( $repo_secret, 'repository', 'owner/example', '4001' ),
+			'owner_profile' => self::webhook_profile( $owner_secret ),
+			'repo_profile'  => self::webhook_profile( $repo_secret, 'repository', 'owner/example', '4001' ),
 		);
 		$same_bytes   = array(
-			'owner_profile' => self::profile( $owner_secret ),
-			'repo_profile'  => self::profile( $owner_secret, 'repository', 'owner/example', '4001' ),
+			'owner_profile' => self::webhook_profile( $owner_secret ),
+			'repo_profile'  => self::webhook_profile( $owner_secret, 'repository', 'owner/example', '4001' ),
 		);
 		$other_repo   = array(
-			'other_repo_profile' => self::profile( $owner_secret, 'repository', 'other/unrelated', '9999' ),
-			'owner_profile'      => self::profile( $owner_secret ),
+			'other_repo_profile' => self::webhook_profile( $owner_secret, 'repository', 'other/unrelated', '9999' ),
+			'owner_profile'      => self::webhook_profile( $owner_secret ),
 		);
-		$event_reg    = self::envelope_registry( WebhookEnvelope::events( self::push_event( 'owner/example', '4001', 'main', '', 'delivery-two' ) ) );
+		$event_reg    = self::envelope_registry( WebhookEnvelope::events( self::webhook_push_event( 'owner/example', '4001', 'main', '', 'delivery-two' ) ) );
 
 		foreach ( array(
 			'push by repo'           => array( $event_reg, $distinct, $repo_secret, 202, 'repo_profile' ),
@@ -647,42 +576,34 @@ final class WebhookProcessorTest extends TestCase {
 			'ping excludes bad repo' => array( $probe( '4001' ), $other_repo, $owner_secret, 200, 'owner_profile' ),
 			'ping ambiguous bytes'   => array( $probe( '4001' ), $same_bytes, $owner_secret, 200, null ),
 		) as $label => [ $registry, $materials, $secret, $expected_status, $expected_secret_id ] ) {
-			$store    = self::state_store();
-			$response = $this->processor( $registry, materials: $materials, state: $store['store'], managed_repositories: $managed )
-				->handle( 'gh', self::request( $body, self::signed_headers( $body, $secret ) ) );
-			self::assertSame( $expected_status, $response->get_status(), $label );
-			self::assert_verified_row( $store['store']->find( 'gh', '4001' ), $expected_secret_id, null, null, $label );
+			$state = self::state_store();
+			self::assertSame( $expected_status, $this->processor( $registry, materials: $materials, state: $state->store, managed_repositories: $managed )->handle( 'gh', self::signed_request( $body, $secret ) )->get_status(), $label );
+			self::assert_verified_row( $state->store->find( 'gh', '4001' ), $expected_secret_id, null, null, $label );
 		}
 
-		// Unmanaged repository push under an owner-scoped secret admits cleanly but writes zero verification records.
-		$unmanaged_store    = self::state_store();
-		$unmanaged_coord    = self::coordinator();
-		$unmanaged_reg      = self::envelope_registry( WebhookEnvelope::events( self::push_event( 'owner/unmanaged-repo', '9999', 'main', '', 'delivery-unmanaged' ) ) );
-		$unmanaged_response = $this->processor( $unmanaged_reg, $unmanaged_coord, array( 'owner_profile' => self::profile( $owner_secret ) ), $unmanaged_store['store'], $managed )
-			->handle( 'gh', self::request( $body, self::signed_headers( $body, $owner_secret ) ) );
-		self::assertSame( 202, $unmanaged_response->get_status() );
-		self::assertCount( 1, $unmanaged_coord->events );
-		self::assertSame( 0, ( $unmanaged_store['writes'] )() );
-		self::assertNull( $unmanaged_store['store']->find( 'gh', '9999' ) );
+		// Unmanaged repository push admits cleanly with zero verification writes.
+		$unmanaged = self::state_store();
+		$coord     = self::stub_deployment_coordinator();
+		$un_reg    = self::envelope_registry( WebhookEnvelope::events( self::webhook_push_event( 'owner/unmanaged-repo', '9999', 'main', '', 'delivery-unmanaged' ) ) );
+		self::assertSame( 202, $this->processor( $un_reg, $coord, array( 'owner_profile' => self::webhook_profile( $owner_secret ) ), $unmanaged->store, $managed )->handle( 'gh', self::signed_request( $body, $owner_secret ) )->get_status() );
+		self::assertCount( 1, $coord->events );
+		self::assertSame( 0, $unmanaged->writes );
+		self::assertNull( $unmanaged->store->find( 'gh', '9999' ) );
 
-		// Probe without repository_id or unsigned delivery writes nothing to repository verification.
+		// Null repository_id, unsigned delivery, and store write failure preserve bounded responses.
 		$no_repo = self::state_store();
-		self::assertSame( 200, $this->processor( $probe( null ), state: $no_repo['store'], managed_repositories: $managed )->handle( 'gh', $request )->get_status() );
-		self::assertSame( 0, ( $no_repo['writes'] )() );
+		self::assertSame( 200, $this->processor( $probe( null ), state: $no_repo->store, managed_repositories: $managed )->handle( 'gh', $request )->get_status() );
+		self::assertSame( 0, $no_repo->writes );
 
-		$unsigned          = self::state_store();
-		$unsigned_response = $this->processor( $probe( '4001' ), state: $unsigned['store'], managed_repositories: $managed )
-			->handle( 'gh', self::request( $body, array( 'X-Hub-Signature-256' => 'sha256=' . str_repeat( '0', 64 ) ) ) );
-		self::assertSame( 401, $unsigned_response->get_status() );
-		self::assertSame( array(), $unsigned['store']->all() );
-		self::assertSame( 'signature_mismatch', $unsigned['store']->find_rejection( 'gh' )['reason'] ?? null );
-		self::assertSame( 1, ( $unsigned['writes'] )() );
+		$unsigned = self::state_store();
+		self::assertSame( 401, $this->processor( $probe( '4001' ), state: $unsigned->store, managed_repositories: $managed )->handle( 'gh', self::webhook_request_callback( $body, array( 'X-Hub-Signature-256' => 'sha256=' . str_repeat( '0', 64 ) ) ) )->get_status() );
+		self::assertSame( array(), $unsigned->store->all() );
+		self::assertSame( 'signature_mismatch', $unsigned->store->find_rejection( 'gh' )['reason'] ?? null );
+		self::assertSame( 1, $unsigned->writes );
 
-		// Store write failures never affect the webhook HTTP response.
 		$failing = self::state_store( array(), false );
-		$failed  = $this->processor( $probe( '4001' ), state: $failing['store'], managed_repositories: $managed )->handle( 'gh', $request );
-		self::assert_response( $failed, 200, 'Webhook verified.' );
-		self::assertNull( $failing['store']->find( 'gh', '4001' ) );
+		self::assert_webhook_response( $this->processor( $probe( '4001' ), state: $failing->store, managed_repositories: $managed )->handle( 'gh', $request ), 200, 'Webhook verified.' );
+		self::assertNull( $failing->store->find( 'gh', '4001' ) );
 	}
 
 	public function test_probe_deliveries_require_authorized_secret_scope_before_recording_verification(): void {
@@ -690,23 +611,18 @@ final class WebhookProcessorTest extends TestCase {
 		$repo_secret  = str_repeat( 'r', 40 );
 		$owner_secret = str_repeat( 'o', 40 );
 		$materials    = array(
-			'repo_profile'  => self::profile( $repo_secret, 'repository', 'owner-a/repo-one', '4001' ),
-			'owner_profile' => self::profile( $owner_secret, 'owner', 'owner-a' ),
+			'repo_profile'  => self::webhook_profile( $repo_secret, 'repository', 'owner-a/repo-one', '4001' ),
+			'owner_profile' => self::webhook_profile( $owner_secret, 'owner', 'owner-a' ),
 		);
-		$managed      = array(
-			self::managed_repo( '4001', 'owner-a/repo-one' ),
-			self::managed_repo( '9999', 'owner-b/unrelated' ),
-		);
+		$managed      = array( self::managed_repo( '4001', 'owner-a/repo-one' ), self::managed_repo( '9999', 'owner-b/unrelated' ) );
 		$probe        = static fn ( ?string $repository_id, ?string $repository = null, ?ProviderWebhookPolicy $policy = null ): ProviderRegistry => self::envelope_registry( WebhookEnvelope::probe( $repository_id, $repository ), $policy );
 
 		$this->with_debug_capture(
 			'ran-webhook-probe-scope',
 			function ( TemporaryDebugCapture $capture ) use ( $body, $repo_secret, $owner_secret, $materials, $managed, $probe ): void {
-				$existing_state = array(
-					'gh:9999' => self::verified_record( null, null, 'wh_0123456789abcdef01234567', 1 ),
-				);
+				$existing_state = array( 'gh:9999' => self::verified_record( null, null, 'wh_0123456789abcdef01234567', 1 ) );
 
-				// 1. Unauthorized probes fail closed with 401 scope_mismatch, leave repository verification unchanged, and retain only the bounded provider rejection reason.
+				// 1. Unauthorized probes fail closed with 401 scope_mismatch and leave repository verification unchanged.
 				foreach ( array(
 					'repo secret targeting unrelated repo with locator' => array( '9999', 'owner-b/unrelated', $repo_secret ),
 					'repo secret targeting unrelated repo without locator' => array( '9999', null, $repo_secret ),
@@ -719,69 +635,51 @@ final class WebhookProcessorTest extends TestCase {
 					'locator only without repository id' => array( null, 'owner-a/repo-one', $owner_secret ),
 				) as $label => list( $repository_id, $repository, $secret ) ) {
 					$capture->start();
-					[ $response, $store ] = $this->send_probe( $probe( $repository_id, $repository ), $body, $secret, $materials, $managed, $existing_state );
-					self::assert_scope_mismatch_rejection( $response, $store, $existing_state, $label );
-					self::assertNull( $store['store']->find( 'gh', '9999' )['last_verified_at'] ?? null, $label );
+					[ $response, $state ] = $this->send_probe( $probe( $repository_id, $repository ), $body, $secret, $materials, $managed, $existing_state );
+					self::assert_scope_mismatch_rejection( $response, $state, $existing_state, $label );
+					self::assertNull( $state->store->find( 'gh', '9999' )['last_verified_at'] ?? null, $label );
 					self::assertSame( array( self::intake_log_line( 'scope_mismatch' ) ), self::capture_lines( $capture ), $label );
 				}
 
-				// 2. Real locked GitHub WebhookNormalizer authorizes owner-scoped and repo-scoped pings via Core's trusted managed storage and rejects out-of-scope or spoofed pings.
+				// 2. Real locked GitHub WebhookNormalizer authorizes owner/repo pings via Core's trusted managed storage and rejects spoofed/unmanaged pings.
 				$github_normalizer = new GitHubWebhookNormalizer( new EmptyAuthenticatedWebhookDeliveryEvidenceReader() );
-				$github_registry   = self::registry(
-					static fn ( WebhookRequest $request ): WebhookEnvelope => $github_normalizer->normalize_webhook( $request ),
-					$github_normalizer->get_webhook_policy()
-				);
+				$github_registry   = self::registry( static fn ( WebhookRequest $request ): WebhookEnvelope => $github_normalizer->normalize_webhook( $request ), $github_normalizer->get_webhook_policy() );
 				foreach ( array(
 					'github owner ok'        => array( 4001, 'owner-a/repo-one', $owner_secret, array(), 200, 'owner_profile' ),
 					'github owner spoofed'   => array( 9999, 'owner-a/spoofed-name', $owner_secret, $existing_state, 401, null ),
 					'github owner unmanaged' => array( 8888, 'owner-a/unmanaged', $owner_secret, array(), 401, null ),
 					'github repo ok'         => array( 4001, 'owner-a/repo-one', $repo_secret, array(), 200, 'repo_profile' ),
 				) as $label => [ $repo_id, $full_name, $secret, $initial_state, $expected_status, $expected_secret_id ] ) {
-					$ping_body = (string) wp_json_encode(
-						array(
-							'zen'        => 'Keep it logically awesome.',
-							'repository' => array(
-								'id'        => $repo_id,
-								'full_name' => $full_name,
-							),
-						)
-					);
-					$store     = self::state_store( $initial_state );
-					$headers   = array_merge(
-						array(
-							'X-GitHub-Event'    => 'ping',
-							'X-GitHub-Delivery' => 'delivery-ping-' . $repo_id,
-						),
-						self::signed_headers( $ping_body, $secret )
-					);
-					$response  = $this->processor( $github_registry, materials: $materials, state: $store['store'], managed_repositories: $managed )
-						->handle( 'gh', self::request( $ping_body, $headers ) );
+					$ping_body = '{"zen":"Keep it logically awesome.","repository":{"id":' . $repo_id . ',"full_name":"' . $full_name . '"}}';
+					$state     = self::state_store( $initial_state );
+					$headers   = array(
+						'X-GitHub-Event'    => 'ping',
+						'X-GitHub-Delivery' => 'delivery-ping-' . $repo_id,
+					) + self::signed_hub_headers( $ping_body, $secret );
+					$response  = $this->processor( $github_registry, materials: $materials, state: $state->store, managed_repositories: $managed )->handle( 'gh', self::webhook_request_callback( $ping_body, $headers ) );
 					if ( 200 === $expected_status ) {
-						self::assert_verified_write( $response, $store, (string) $repo_id, $expected_secret_id, $label );
+						self::assert_verified_write( $response, $state, (string) $repo_id, $expected_secret_id, $label );
 					} else {
-						self::assert_scope_mismatch_rejection( $response, $store, $initial_state, $label );
+						self::assert_scope_mismatch_rejection( $response, $state, $initial_state, $label );
 						if ( array() !== $initial_state ) {
-							self::assertNull( $store['store']->find( 'gh', '9999' )['last_verified_at'] ?? null, $label );
+							self::assertNull( $state->store->find( 'gh', '9999' )['last_verified_at'] ?? null, $label );
 						}
 					}
 				}
 
-				// 3. Managed probes with matching scope authorize (with or without locator for repo secret; with locator for owner secret).
+				// 3. Managed probes with matching scope authorize.
 				foreach ( array(
 					'repo secret with matching managed locator' => array( 'owner-a/repo-one', $repo_secret, 'repo_profile' ),
 					'repo secret without locator (managed)' => array( null, $repo_secret, 'repo_profile' ),
 					'owner secret with matching managed locator' => array( 'owner-a/repo-one', $owner_secret, 'owner_profile' ),
 				) as $label => [ $repository, $secret, $expected_secret_id ] ) {
-					[ $response, $store ] = $this->send_probe( $probe( '4001', $repository ), $body, $secret, $materials, $managed );
-					self::assert_verified_write( $response, $store, '4001', $expected_secret_id, $label );
+					[ $response, $state ] = $this->send_probe( $probe( '4001', $repository ), $body, $secret, $materials, $managed );
+					self::assert_verified_write( $response, $state, '4001', $expected_secret_id, $label );
 				}
 
-				// 4-6. Unmanaged locator-less probes, conflicting managed locators across owners, storage failures, and empty managed lookups all fail closed with 401 scope_mismatch.
+				// 4-6. Unmanaged locator-less probes, conflicting managed locators, storage failures, and empty managed lookups fail closed.
 				$failing_plugins     = $this->plugin_repo_stub( new RuntimeException( 'database offline' ) );
-				$conflicting_managed = array(
-					self::managed_repo( '4001', 'owner-a/repo-one', 'plugin' ),
-					self::managed_repo( '4001', 'owner-b/transferred-repo', 'theme' ),
-				);
+				$conflicting_managed = array( self::managed_repo( '4001', 'owner-a/repo-one', 'plugin' ), self::managed_repo( '4001', 'owner-b/transferred-repo', 'theme' ) );
 				foreach ( array(
 					'repo secret without locator (unmanaged)' => array( $repo_secret, array(), null, null ),
 					'conflicting managed locators'    => array( $owner_secret, $conflicting_managed, null, null ),
@@ -789,13 +687,14 @@ final class WebhookProcessorTest extends TestCase {
 					'repo secret on storage failure'  => array( $repo_secret, array(), $failing_plugins, null ),
 					'empty managed repository lookup' => array( $repo_secret, array(), $this->plugin_repo_stub( array() ), $this->theme_repo_stub( array() ) ),
 				) as $label => [ $secret, $repos, $plugins_stub, $themes_stub ] ) {
-					[ $response, $store ] = $this->send_probe( $probe( '4001' ), $body, $secret, $materials, $repos, array(), $plugins_stub, $themes_stub );
-					self::assert_scope_mismatch_rejection( $response, $store, array(), $label );
+					[ $response, $state ] = $this->send_probe( $probe( '4001' ), $body, $secret, $materials, $repos, array(), $plugins_stub, $themes_stub );
+					self::assert_scope_mismatch_rejection( $response, $state, array(), $label );
 				}
 
-				// 7. Distinct-case opaque provider locators are preserved verbatim (never lowercased or trimmed) so case-sensitive providers decide equivalence themselves.
-				$seen_locators              = array();
-				$case_sensitive_policy      = self::webhook_policy(
+				// 7. Distinct-case opaque provider locators are preserved verbatim so case-sensitive providers decide equivalence themselves.
+				$seen_locators           = array();
+				$case_sensitive_policy   = self::scheme_webhook_policy(
+					retained_headers: array( 'x-github-event', 'x-github-delivery', 'x-hub-signature-256' ),
 					authorize: static function ( SignedWebhookVerification $verification, string $repository_authority_id, string $repository ) use ( &$seen_locators ): bool {
 						unset( $repository_authority_id );
 						$seen_locators[] = $repository;
@@ -809,56 +708,46 @@ final class WebhookProcessorTest extends TestCase {
 					},
 					target_matches: static fn ( string $target, string $repository_locator ): bool => $target === $repository_locator
 				);
-				[ $case_resp, $case_store ] = $this->send_probe(
+				[ $case_resp, $case_st ] = $this->send_probe(
 					$probe( '4001', 'TenantA/OpaqueRepo', $case_sensitive_policy ),
 					$body,
 					$owner_secret,
-					array( 'case_owner' => self::profile( $owner_secret, 'owner', 'TenantA' ) ),
-					array(
-						self::managed_repo( '4001', 'TenantA/OpaqueRepo', 'plugin' ),
-						self::managed_repo( '4001', 'tenanta/OpaqueRepo', 'theme' ),
-					)
+					array( 'case_owner' => self::webhook_profile( $owner_secret, 'owner', 'TenantA' ) ),
+					array( self::managed_repo( '4001', 'TenantA/OpaqueRepo', 'plugin' ), self::managed_repo( '4001', 'tenanta/OpaqueRepo', 'theme' ) )
 				);
-				self::assert_scope_mismatch_rejection( $case_resp, $case_store, array(), 'case-sensitive opaque locators' );
+				self::assert_scope_mismatch_rejection( $case_resp, $case_st, array(), 'case-sensitive opaque locators' );
 				self::assertSame( array( 'TenantA/OpaqueRepo', 'tenanta/OpaqueRepo' ), $seen_locators );
 
-				// 8. Defensive guard: even if a batch authorize_webhook() call returned true while zero individual profiles authorized, refuse with 401 and write nothing.
-				$inconsistent_policy                  = self::webhook_policy(
-					authorize: static function ( SignedWebhookVerification $verification, string $repository_authority_id, string $repository ): bool {
-						unset( $repository_authority_id, $repository );
-
-						return count( $verification->get_profiles() ) > 1;
-					}
+				// 8. Defensive guard: even if a batch authorize_webhook() call returned true while zero individual profiles authorized, refuse with 401.
+				$inconsistent_policy   = self::scheme_webhook_policy(
+					retained_headers: array( 'x-github-event', 'x-github-delivery', 'x-hub-signature-256' ),
+					authorize: static fn ( SignedWebhookVerification $verification ): bool => count( $verification->get_profiles() ) > 1
 				);
-				[ $defensive_resp, $defensive_store ] = $this->send_probe(
+				[ $def_resp, $def_st ] = $this->send_probe(
 					$probe( '9999', 'owner-b/unrelated', $inconsistent_policy ),
 					$body,
 					$repo_secret,
 					array(
-						'first_profile'  => self::profile( $repo_secret, 'repository', 'owner-a/repo-one', '4001' ),
-						'second_profile' => self::profile( $repo_secret, 'owner', 'owner-a' ),
+						'first_profile'  => self::webhook_profile( $repo_secret, 'repository', 'owner-a/repo-one', '4001' ),
+						'second_profile' => self::webhook_profile( $repo_secret, 'owner', 'owner-a' ),
 					),
 					$managed
 				);
-				self::assert_scope_mismatch_rejection( $defensive_resp, $defensive_store, array(), 'inconsistent batch authorizer' );
+				self::assert_scope_mismatch_rejection( $def_resp, $def_st, array(), 'inconsistent batch authorizer' );
 			}
 		);
 	}
 
 	public function test_marking_a_delivery_verified_logs_one_bounded_line(): void {
-		$body    = '{"zen":"Keep it logically awesome."}';
-		$request = self::request( $body, self::signed_headers( $body ) );
+		$request = self::signed_request( '{"zen":"Keep it logically awesome."}' );
 		$probe   = self::envelope_registry( WebhookEnvelope::probe( '4001' ) );
 		$managed = array( self::managed_repo( '4001', 'owner/example' ) );
 
 		$this->with_debug_capture(
 			'ran-webhook-verified-log',
 			function ( TemporaryDebugCapture $capture ) use ( $probe, $managed, $request ): void {
-				$ok      = self::state_store();
-				$failing = self::state_store( array(), false );
-				$this->processor( $probe, state: $ok['store'], managed_repositories: $managed )->handle( 'gh', $request );
-				$this->processor( $probe, state: $failing['store'], managed_repositories: $managed )->handle( 'gh', $request );
-
+				$this->processor( $probe, state: self::state_store()->store, managed_repositories: $managed )->handle( 'gh', $request );
+				$this->processor( $probe, state: self::state_store( array(), false )->store, managed_repositories: $managed )->handle( 'gh', $request );
 				$lines = array_values( array_filter( self::capture_lines( $capture ), static fn ( string $line ): bool => str_contains( $line, 'Webhook delivery' ) ) );
 				self::assertSame(
 					array(
@@ -874,41 +763,37 @@ final class WebhookProcessorTest extends TestCase {
 	public function test_standard_webhooks_processor_keeps_failures_indistinguishable_and_prevents_replay_poisoning(): void {
 		self::with_standard_webhooks(
 			'processor-standard-webhook-key32',
-			static function ( OptionsLeaseDatabase $database, ProviderWebhookPolicy $policy, SignedWebhookVerifier $verifier, string $secret, string $body ): void {
-				$wrong_secret    = self::standard_webhook_secret( 'processor-standard-wrong-key0032' );
+			static function ( OptionsLeaseDatabase $database, ProviderWebhookPolicy $policy, SignedWebhookVerifier $verifier, string $raw_key, string $body ): void {
 				$webhook_id      = 'msg_processor_01';
 				$normalizer_runs = 0;
-				$coordinator     = self::coordinator();
+				$coordinator     = self::stub_deployment_coordinator();
 				$processor       = new WebhookProcessor( self::standard_webhook_registry( $policy, $normalizer_runs ), $coordinator, $verifier );
 
-				// 1-3. Wrong signature, expired timestamp, and missing header fail with 401 and never poison webhook_id.
 				foreach ( array(
-					'wrong signature'   => self::standard_headers( $webhook_id, self::STANDARD_NOW, $body, $wrong_secret ),
-					'expired timestamp' => self::standard_headers( $webhook_id, self::STANDARD_NOW - 301, $body, $secret ),
+					'wrong signature'   => self::standard_webhook_headers( $webhook_id, self::STANDARD_NOW, $body, 'processor-standard-wrong-key0032' ),
+					'expired timestamp' => self::standard_webhook_headers( $webhook_id, self::STANDARD_NOW - 301, $body, $raw_key ),
 					'missing signature' => array(
 						'webhook-id'        => $webhook_id,
 						'webhook-timestamp' => (string) self::STANDARD_NOW,
 					),
 				) as $label => $headers ) {
-					self::assert_response( $processor->handle( 'gh', self::request( $body, $headers ) ), 401, 'Webhook authentication failed.', $label );
+					self::assert_webhook_response( $processor->handle( 'gh', self::webhook_request_callback( $body, $headers ) ), 401, 'Webhook authentication failed.', $label );
 				}
 				self::assertSame( 0, $normalizer_runs );
 				self::assertSame( 0, $coordinator->calls );
 				self::assertSame( array(), $database->rows );
 
-				// 4. Genuine signed delivery with the SAME webhook_id succeeds because unauthenticated attempts did not poison it.
-				$valid_headers = self::standard_headers( $webhook_id, self::STANDARD_NOW, $body, $secret );
-				self::assertSame( 202, $processor->handle( 'gh', self::request( $body, $valid_headers ) )->get_status() );
+				$valid_req = self::webhook_request_callback( $body, self::standard_webhook_headers( $webhook_id, self::STANDARD_NOW, $body, $raw_key ) );
+				self::assertSame( 202, $processor->handle( 'gh', $valid_req )->get_status() );
 				self::assertSame( 1, $normalizer_runs );
 				self::assertSame( 1, $coordinator->calls );
 
-				// 5-6. Replaying the valid delivery or declaring an unsupported scheme fails with the exact same 401 response.
-				self::assert_response( $processor->handle( 'gh', self::request( $body, $valid_headers ) ), 401, 'Webhook authentication failed.', 'replayed delivery' );
+				self::assert_webhook_response( $processor->handle( 'gh', $valid_req ), 401, 'Webhook authentication failed.', 'replayed delivery' );
 				self::assertSame( 1, $normalizer_runs );
 				self::assertSame( 1, $coordinator->calls );
 
-				$unsupported = new WebhookProcessor( self::envelope_registry( WebhookEnvelope::probe(), self::standard_scheme_policy( 'hmac-sha512' ) ), $coordinator, $verifier );
-				self::assert_response( $unsupported->handle( 'gh', self::request( $body, $valid_headers ) ), 401, 'Webhook authentication failed.', 'unsupported scheme' );
+				$unsupported = new WebhookProcessor( self::envelope_registry( WebhookEnvelope::probe(), self::scheme_webhook_policy( 'hmac-sha512', 'webhook-signature', self::STANDARD_WEBHOOK_HEADERS ) ), $coordinator, $verifier );
+				self::assert_webhook_response( $unsupported->handle( 'gh', $valid_req ), 401, 'Webhook authentication failed.', 'unsupported scheme' );
 			}
 		);
 	}
@@ -916,8 +801,7 @@ final class WebhookProcessorTest extends TestCase {
 	public function test_standard_webhooks_pre_admission_retryable_failures_release_claim_for_retry(): void {
 		self::with_standard_webhooks(
 			'processor-retry-release-key-0032',
-			function ( OptionsLeaseDatabase $database, ProviderWebhookPolicy $policy, SignedWebhookVerifier $verifier, string $secret, string $body ): void {
-				// 1. Pre-admission coordinator and scope-lookup storage failures release the claim so retries succeed and post-admission replays fail.
+			function ( OptionsLeaseDatabase $database, ProviderWebhookPolicy $policy, SignedWebhookVerifier $verifier, string $raw_key, string $body ): void {
 				foreach ( array(
 					'capacity_exhausted'         => array( 503, DeploymentStorageFailure::capacity_exhausted(), null ),
 					'unsupported_database'       => array( 503, DeploymentStorageFailure::unsupported_database(), null ),
@@ -927,37 +811,34 @@ final class WebhookProcessorTest extends TestCase {
 					'scope_unsupported_database' => array( 503, null, PackageStorageFailure::unsupported_database() ),
 				) as $label => [ $expected_status, $coordinator_failure, $plugin_failure ] ) {
 					$database->rows  = array();
-					$headers         = self::standard_headers( 'msg_retry_' . $label, self::STANDARD_NOW, $body, $secret );
+					$request         = self::webhook_request_callback( $body, self::standard_webhook_headers( 'msg_retry_' . $label, self::STANDARD_NOW, $body, $raw_key ) );
 					$normalizer_runs = 0;
 					$registry        = self::standard_webhook_registry( $policy, $normalizer_runs );
-					$store           = self::state_store();
-					$failing_coord   = self::coordinator( failure: $coordinator_failure );
+					$state           = self::state_store();
+					$failing_coord   = self::stub_deployment_coordinator( failure: $coordinator_failure );
 					$failing_plugins = null !== $plugin_failure ? $this->plugin_repo_stub( $plugin_failure ) : null;
 
-					$failed = ( new WebhookProcessor( $registry, $failing_coord, $verifier, $store['store'], $failing_plugins ) )
-						->handle( 'gh', self::request( $body, $headers ) );
-					self::assertSame( $expected_status, $failed->get_status(), $label );
-					self::assertSame( 0, ( $store['writes'] )(), $label );
+					self::assertSame( $expected_status, ( new WebhookProcessor( $registry, $failing_coord, $verifier, $state->store, $failing_plugins ) )->handle( 'gh', $request )->get_status(), $label );
+					self::assertSame( 0, $state->writes, $label );
 					if ( null !== $plugin_failure ) {
 						self::assertSame( 0, $failing_coord->calls, $label );
 					}
 					self::assertSame( array(), $database->rows, $label . ' must release its replay claim.' );
 
-					$recovered_coord = self::coordinator();
-					$recovered       = new WebhookProcessor( $registry, $recovered_coord, $verifier, $store['store'], $this->plugin_repo_stub( array() ) );
-					self::assertSame( 202, $recovered->handle( 'gh', self::request( $body, $headers ) )->get_status(), $label . ' retry must succeed.' );
+					$recovered_coord = self::stub_deployment_coordinator();
+					$recovered       = new WebhookProcessor( $registry, $recovered_coord, $verifier, $state->store, $this->plugin_repo_stub( array() ) );
+					self::assertSame( 202, $recovered->handle( 'gh', $request )->get_status(), $label . ' retry must succeed.' );
 					self::assertSame( 1, $recovered_coord->calls, $label );
 					self::assertCount( 1, $database->rows, $label . ' accepted retry must retain its replay claim.' );
-					self::assert_response( $recovered->handle( 'gh', self::request( $body, $headers ) ), 401, 'Webhook authentication failed.', $label . ' post-admission replay' );
+					self::assert_webhook_response( $recovered->handle( 'gh', $request ), 401, 'Webhook authentication failed.', $label . ' post-admission replay' );
 				}
 
-				// 2. Replay-store DB failure itself fails closed with retryable 500 without running normalizer/coordinator.
 				$database->rows        = array();
 				$database->fail_writes = true;
 				$normalizer_runs       = 0;
-				$coordinator           = self::coordinator();
+				$coordinator           = self::stub_deployment_coordinator();
 				$processor             = new WebhookProcessor( self::standard_webhook_registry( $policy, $normalizer_runs ), $coordinator, $verifier );
-				self::assertSame( 500, $processor->handle( 'gh', self::request( $body, self::standard_headers( 'msg_replay_db_down', self::STANDARD_NOW, $body, $secret ) ) )->get_status() );
+				self::assertSame( 500, $processor->handle( 'gh', self::webhook_request_callback( $body, self::standard_webhook_headers( 'msg_replay_db_down', self::STANDARD_NOW, $body, $raw_key ) ) )->get_status() );
 				self::assertSame( 0, $normalizer_runs );
 				self::assertSame( 0, $coordinator->calls );
 			}
@@ -967,30 +848,23 @@ final class WebhookProcessorTest extends TestCase {
 	public function test_standard_webhooks_uncertain_post_admission_and_non_retryable_outcomes_retain_claim(): void {
 		self::with_standard_webhooks(
 			'processor-retain-claim-key-00032',
-			static function ( OptionsLeaseDatabase $database, ProviderWebhookPolicy $policy, SignedWebhookVerifier $verifier, string $secret, string $body ): void {
+			static function ( OptionsLeaseDatabase $database, ProviderWebhookPolicy $policy, SignedWebhookVerifier $verifier, string $raw_key, string $body ): void {
 				$runs    = 0;
 				$default = self::standard_webhook_registry( $policy, $runs );
-
-				$cases = array(
-					'msg_commit_uncertain'  => array( $default, self::coordinator( failure: DeploymentStorageFailure::transaction_commit_failed() ), 500 ),
-					'msg_post_commit_throw' => array( $default, self::coordinator( failure: new RuntimeException( 'worker wakeup threw' ), committed_before_failure: true ), 500 ),
-					'msg_delivery_conflict' => array( $default, self::coordinator( failure: DeploymentStorageFailure::delivery_conflict() ), 409 ),
-					'msg_ignored_event'     => array( self::envelope_registry( WebhookEnvelope::ignored( 'ignored_type' ), $policy ), self::coordinator(), 202 ),
-					'msg_scope_mismatch'    => array(
-						self::registry( static fn ( WebhookRequest $request ): WebhookEnvelope => WebhookEnvelope::events( self::push_event( 'other/repository', '9999', 'main', str_repeat( 'b', 40 ), (string) $request->get_header( 'webhook-id' ) ) ), $policy ),
-						self::coordinator(),
-						401,
-					),
-				);
-
-				foreach ( $cases as $webhook_id => [ $registry, $coordinator, $expected_status ] ) {
+				foreach ( array(
+					'msg_commit_uncertain'  => array( $default, self::stub_deployment_coordinator( failure: DeploymentStorageFailure::transaction_commit_failed() ), 500 ),
+					'msg_post_commit_throw' => array( $default, self::stub_deployment_coordinator( failure: new RuntimeException( 'worker wakeup threw' ), committed_before_failure: true ), 500 ),
+					'msg_delivery_conflict' => array( $default, self::stub_deployment_coordinator( failure: DeploymentStorageFailure::delivery_conflict() ), 409 ),
+					'msg_ignored_event'     => array( self::envelope_registry( WebhookEnvelope::ignored( 'ignored_type' ), $policy ), self::stub_deployment_coordinator(), 202 ),
+					'msg_scope_mismatch'    => array( self::registry( static fn ( WebhookRequest $request ): WebhookEnvelope => WebhookEnvelope::events( self::webhook_push_event( 'other/repository', '9999', 'main', str_repeat( 'b', 40 ), (string) $request->get_header( 'webhook-id' ) ) ), $policy ), self::stub_deployment_coordinator(), 401 ),
+				) as $webhook_id => [ $registry, $coordinator, $expected_status ] ) {
 					$database->rows = array();
-					$headers        = self::standard_headers( $webhook_id, self::STANDARD_NOW, $body, $secret );
+					$request        = self::webhook_request_callback( $body, self::standard_webhook_headers( $webhook_id, self::STANDARD_NOW, $body, $raw_key ) );
 					$processor      = new WebhookProcessor( $registry, $coordinator, $verifier );
 
-					self::assertSame( $expected_status, $processor->handle( 'gh', self::request( $body, $headers ) )->get_status(), $webhook_id );
+					self::assertSame( $expected_status, $processor->handle( 'gh', $request )->get_status(), $webhook_id );
 					self::assertCount( 1, $database->rows, $webhook_id );
-					self::assertSame( 401, $processor->handle( 'gh', self::request( $body, $headers ) )->get_status(), $webhook_id );
+					self::assertSame( 401, $processor->handle( 'gh', $request )->get_status(), $webhook_id );
 				}
 			}
 		);
@@ -999,25 +873,22 @@ final class WebhookProcessorTest extends TestCase {
 	public function test_standard_webhooks_rejects_concurrent_in_flight_duplicate_while_first_request_holds_claim(): void {
 		self::with_standard_webhooks(
 			'processor-in-flight-race-key0032',
-			static function ( OptionsLeaseDatabase $database, ProviderWebhookPolicy $policy, SignedWebhookVerifier $verifier, string $secret, string $body ): void {
+			static function ( OptionsLeaseDatabase $database, ProviderWebhookPolicy $policy, SignedWebhookVerifier $verifier, string $raw_key, string $body ): void {
 				unset( $database );
-				$headers = self::standard_headers( 'msg_in_flight_01', self::STANDARD_NOW, $body, $secret );
-
+				$request = self::webhook_request_callback( $body, self::standard_webhook_headers( 'msg_in_flight_01', self::STANDARD_NOW, $body, $raw_key ) );
 				/** @var WebhookResponse|null $concurrent_response */
 				$concurrent_response = null;
 				/** @var WebhookProcessor|null $processor */
 				$processor   = null;
-				$coordinator = self::coordinator();
+				$coordinator = self::stub_deployment_coordinator();
 				$processor   = new WebhookProcessor(
 					self::registry(
-						static function ( WebhookRequest $request ) use ( &$processor, &$concurrent_response, $body, $headers ): WebhookEnvelope {
+						static function ( WebhookRequest $webhook_request ) use ( &$processor, &$concurrent_response, $request ): WebhookEnvelope {
 							if ( null === $concurrent_response && null !== $processor ) {
-								$concurrent_response = $processor->handle( 'gh', self::request( $body, $headers ) );
+								$concurrent_response = $processor->handle( 'gh', $request );
 							}
 
-							return WebhookEnvelope::events(
-								self::push_event( 'owner/repository', '1001', 'main', '', (string) $request->get_header( 'webhook-id' ) )
-							);
+							return WebhookEnvelope::events( self::webhook_push_event( 'owner/repository', '1001', 'main', '', (string) $webhook_request->get_header( 'webhook-id' ) ) );
 						},
 						$policy
 					),
@@ -1025,9 +896,9 @@ final class WebhookProcessorTest extends TestCase {
 					$verifier
 				);
 
-				self::assertSame( 202, $processor->handle( 'gh', self::request( $body, $headers ) )->get_status() );
+				self::assertSame( 202, $processor->handle( 'gh', $request )->get_status() );
 				self::assertInstanceOf( WebhookResponse::class, $concurrent_response );
-				self::assert_response( $concurrent_response, 401, 'Webhook authentication failed.' );
+				self::assert_webhook_response( $concurrent_response, 401, 'Webhook authentication failed.' );
 				self::assertSame( 1, $coordinator->calls );
 			}
 		);
@@ -1036,20 +907,19 @@ final class WebhookProcessorTest extends TestCase {
 	public function test_standard_webhooks_malformed_empty_whitespace_and_duplicate_auth_headers_return_fixed_401(): void {
 		self::with_standard_webhooks(
 			'processor-malformed-header-key32',
-			static function ( OptionsLeaseDatabase $database, ProviderWebhookPolicy $policy, SignedWebhookVerifier $verifier, string $secret, string $body ): void {
+			static function ( OptionsLeaseDatabase $database, ProviderWebhookPolicy $policy, SignedWebhookVerifier $verifier, string $raw_key, string $body ): void {
 				unset( $database );
-				$wrong_secret    = self::standard_webhook_secret( 'processor-malformed-wrong-key032' );
 				$id              = 'msg_malformed_01';
 				$ts              = (string) self::STANDARD_NOW;
-				$valid_base      = self::standard_headers( $id, self::STANDARD_NOW, $body, $secret );
+				$valid_base      = self::standard_webhook_headers( $id, self::STANDARD_NOW, $body, $raw_key );
 				$valid_sig       = $valid_base['webhook-signature'];
-				$wrong_sig       = self::standard_webhook_signature( $id, $ts, $body, $wrong_secret );
+				$wrong_sig       = 'v1,' . self::standard_webhook_signature( $id, $ts, $body, 'processor-malformed-wrong-key032' );
 				$normalizer_runs = 0;
-				$coordinator     = self::coordinator();
+				$coordinator     = self::stub_deployment_coordinator();
 				$processor       = new WebhookProcessor( self::standard_webhook_registry( $policy, $normalizer_runs ), $coordinator, $verifier );
 
-				$baseline = $processor->handle( 'gh', self::request( $body, array_merge( $valid_base, array( 'webhook-signature' => $wrong_sig ) ) ) );
-				self::assert_response( $baseline, 401, 'Webhook authentication failed.' );
+				$baseline = $processor->handle( 'gh', self::webhook_request_callback( $body, array_merge( $valid_base, array( 'webhook-signature' => $wrong_sig ) ) ) );
+				self::assert_webhook_response( $baseline, 401, 'Webhook authentication failed.' );
 
 				foreach ( array(
 					'empty webhook-id'                 => array( 'webhook-id' => '' ),
@@ -1069,7 +939,7 @@ final class WebhookProcessorTest extends TestCase {
 					'conflicting webhook-signature'    => array( 'webhook-signature' => array( $valid_sig, $wrong_sig ) ),
 					'alias conflicting signature'      => array( 'WEBHOOK_SIGNATURE' => $wrong_sig ),
 				) as $label => $overrides ) {
-					$response = $processor->handle( 'gh', self::request( $body, array_merge( $valid_base, $overrides ) ) );
+					$response = $processor->handle( 'gh', self::webhook_request_callback( $body, array_merge( $valid_base, $overrides ) ) );
 					self::assertSame( $baseline->get_status(), $response->get_status(), $label );
 					self::assertSame( $baseline->get_data(), $response->get_data(), $label );
 				}
@@ -1085,29 +955,21 @@ final class WebhookProcessorTest extends TestCase {
 	 * @param array<string, string> $request_headers
 	 */
 	#[DataProvider( 'auto_retain_signature_header_provider' )]
-	public function test_processor_auto_retains_signature_header_when_omitted_from_retained_headers(
-		string $scheme,
-		string $signature_header,
-		array $retained_headers,
-		array $request_headers,
-		string $delivery_id
-	): void {
+	public function test_processor_auto_retains_signature_header_when_omitted_from_retained_headers( string $scheme, string $signature_header, array $retained_headers, array $request_headers, string $delivery_id ): void {
 		$secret          = 'auto-retain-signature-header-secret-01';
-		$body            = '{"ref":"refs/heads/main"}';
-		$policy          = self::webhook_policy( $scheme, $signature_header, $retained_headers );
+		$policy          = self::scheme_webhook_policy( $scheme, $signature_header, $retained_headers );
 		$normalizer_runs = 0;
-		$coordinator     = self::coordinator();
+		$coordinator     = self::stub_deployment_coordinator();
 		$registry        = self::registry(
 			static function () use ( &$normalizer_runs, $delivery_id ): WebhookEnvelope {
 				++$normalizer_runs;
 
-				return WebhookEnvelope::events( self::push_event( 'owner/repository', '1001', 'main', '', $delivery_id ) );
+				return WebhookEnvelope::events( self::webhook_push_event( 'owner/repository', '1001', 'main', '', $delivery_id ) );
 			},
 			$policy
 		);
-		$processor       = self::repo_processor( $registry, $secret, $coordinator );
 
-		self::assertSame( 202, $processor->handle( 'gh', self::request( $body, $request_headers ) )->get_status() );
+		self::assertSame( 202, self::repo_processor( $registry, $secret, $coordinator )->handle( 'gh', self::webhook_request_callback( '{"ref":"refs/heads/main"}', $request_headers ) )->get_status() );
 		self::assertSame( 1, $normalizer_runs );
 		self::assertSame( 1, $coordinator->calls );
 	}
@@ -1116,29 +978,19 @@ final class WebhookProcessorTest extends TestCase {
 	public static function auto_retain_signature_header_provider(): iterable {
 		$secret = 'auto-retain-signature-header-secret-01';
 		$body   = '{"ref":"refs/heads/main"}';
-		$hub    = 'sha256=' . hash_hmac( 'sha256', $body, $secret );
+		$hub    = self::signed_hub_headers( $body, $secret );
 
 		yield 'hub-hmac omitted lowercase' => array(
 			WebhookVerificationSchemePolicy::HUB_HMAC_SHA256,
 			'x-hub-signature-256',
 			array( 'x-github-event', 'x-github-delivery' ),
 			array(
-				'X-GitHub-Event'      => 'push',
-				'X-GitHub-Delivery'   => 'delivery-hub-omitted',
-				'X-Hub-Signature-256' => $hub,
-			),
+				'X-GitHub-Event'    => 'push',
+				'X-GitHub-Delivery' => 'delivery-hub-omitted',
+			) + $hub,
 			'delivery-hub-omitted',
 		);
-		yield 'hub-hmac mixed case already kept' => array(
-			WebhookVerificationSchemePolicy::HUB_HMAC_SHA256,
-			'X-Hub-Signature-256',
-			array( 'x-github-event', 'x-hub-signature-256' ),
-			array(
-				'X-GitHub-Event'      => 'push',
-				'X-Hub-Signature-256' => $hub,
-			),
-			'delivery-hub-kept',
-		);
+		yield 'hub-hmac mixed case already kept' => array( WebhookVerificationSchemePolicy::HUB_HMAC_SHA256, 'X-Hub-Signature-256', array( 'x-github-event', 'x-hub-signature-256' ), array( 'X-GitHub-Event' => 'push' ) + $hub, 'delivery-hub-kept' );
 		yield 'raw-hmac omitted mixed case' => array(
 			WebhookVerificationSchemePolicy::RAW_HMAC_SHA256,
 			'X-Forgejo-Signature',
@@ -1163,77 +1015,78 @@ final class WebhookProcessorTest extends TestCase {
 
 	public function test_processor_rejects_sensitive_signature_header_even_when_auto_retained(): void {
 		$secret      = 'sensitive-signature-header-secret-0001';
-		$policy      = self::webhook_policy( WebhookVerificationSchemePolicy::SHARED_TOKEN, 'Authorization', array( 'x-gitlab-event' ) );
-		$coordinator = self::coordinator();
+		$policy      = self::scheme_webhook_policy( WebhookVerificationSchemePolicy::SHARED_TOKEN, 'Authorization', array( 'x-gitlab-event' ) );
+		$coordinator = self::stub_deployment_coordinator();
 		$processor   = self::repo_processor( self::envelope_registry( WebhookEnvelope::probe(), $policy ), $secret, $coordinator );
-		$headers     = array(
-			'X-Gitlab-Event' => 'Push Hook',
-			'Authorization'  => $secret,
-		);
-		$response    = $processor->handle( 'gh', self::request( '{}', $headers ) );
 
-		self::assertSame( 400, $response->get_status() );
+		self::assertSame(
+			400,
+			$processor->handle(
+				'gh',
+				self::webhook_request_callback(
+					'{}',
+					array(
+						'X-Gitlab-Event' => 'Push Hook',
+						'Authorization'  => $secret,
+					)
+				)
+			)->get_status()
+		);
 		self::assertSame( 0, $coordinator->calls );
 	}
 
-	public function test_processor_enforces_scope_and_fail_closed_checks_for_raw_hmac_and_shared_token(): void {
-		$secret = 'processor-new-schemes-webhook-secret-1';
-		$body   = '{"object_kind":"push"}';
+	#[DataProvider( 'scheme_scope_and_fail_closed_provider' )]
+	public function test_processor_enforces_scope_and_fail_closed_checks_for_raw_hmac_and_shared_token( string $scheme, string $header, string $valid_value, string $wrong_value, string $malformed_value ): void {
+		$secret          = 'processor-new-schemes-webhook-secret-1';
+		$body            = '{"object_kind":"push"}';
+		$policy          = self::scheme_webhook_policy( $scheme, $header, array( 'x-event' ) );
+		$normalizer_runs = 0;
+		$coordinator     = self::stub_deployment_coordinator();
+		$registry        = self::registry(
+			static function () use ( &$normalizer_runs ): WebhookEnvelope {
+				++$normalizer_runs;
+
+				return WebhookEnvelope::events( self::webhook_push_event( 'owner/other-repo', '9999', 'main', str_repeat( 'b', 40 ), 'delivery-scope-check' ) );
+			},
+			$policy
+		);
+		$processor       = self::repo_processor( $registry, $secret, $coordinator );
 
 		foreach ( array(
-			'raw-hmac'     => array(
-				WebhookVerificationSchemePolicy::RAW_HMAC_SHA256,
-				'x-forgejo-signature',
-				hash_hmac( 'sha256', $body, $secret ),
-				str_repeat( '0', 64 ),
-				'sha256=' . hash_hmac( 'sha256', $body, $secret ),
-			),
-			'shared-token' => array(
-				WebhookVerificationSchemePolicy::SHARED_TOKEN,
-				'x-gitlab-token',
-				$secret,
-				str_repeat( 'z', strlen( $secret ) ),
-				'too-short-token',
-			),
-		) as $case => [ $scheme, $header, $valid_value, $wrong_value, $malformed_value ] ) {
-			$policy          = self::webhook_policy( $scheme, $header, array( 'x-event' ) );
-			$normalizer_runs = 0;
-			$coordinator     = self::coordinator();
-			$registry        = self::registry(
-				static function () use ( &$normalizer_runs ): WebhookEnvelope {
-					++$normalizer_runs;
-
-					return WebhookEnvelope::events( self::push_event( 'owner/other-repo', '9999', 'main', str_repeat( 'b', 40 ), 'delivery-scope-check' ) );
-				},
-				$policy
-			);
-			$processor       = self::repo_processor( $registry, $secret, $coordinator );
-
-			foreach ( array(
-				'wrong'     => $wrong_value,
-				'malformed' => $malformed_value,
-			) as $variant => $bad_value ) {
-				self::assert_response( $processor->handle( 'gh', self::request( $body, array( $header => $bad_value ) ) ), 401, 'Webhook authentication failed.', $case . ':' . $variant );
-			}
-			self::assertSame( 0, $normalizer_runs, $case );
-
-			self::assertSame( 400, $processor->handle( 'gh', self::request( $body, array( $header => '' ) ) )->get_status(), $case );
-			self::assertSame( 0, $normalizer_runs, $case );
-
-			self::assert_response( $processor->handle( 'gh', self::request( $body, array( $header => $valid_value ) ) ), 401, 'Webhook authentication failed.', $case . ':scope' );
-			self::assertSame( 1, $normalizer_runs, $case );
-			self::assertSame( 0, $coordinator->calls, $case );
+			'wrong'     => $wrong_value,
+			'malformed' => $malformed_value,
+		) as $variant => $bad_value ) {
+			self::assert_webhook_response( $processor->handle( 'gh', self::webhook_request_callback( $body, array( $header => $bad_value ) ) ), 401, 'Webhook authentication failed.', $variant );
 		}
+		self::assertSame( 0, $normalizer_runs );
+		self::assertSame( 400, $processor->handle( 'gh', self::webhook_request_callback( $body, array( $header => '' ) ) )->get_status() );
+		self::assertSame( 0, $normalizer_runs );
+		self::assert_webhook_response( $processor->handle( 'gh', self::webhook_request_callback( $body, array( $header => $valid_value ) ) ), 401, 'Webhook authentication failed.', 'scope' );
+		self::assertSame( 1, $normalizer_runs );
+		self::assertSame( 0, $coordinator->calls );
+	}
 
-		// Shared-token header boundary: 256 bytes verifies through WebhookRequest, while 257 bytes fails closed as 400 invalid_request.
+	/** @return iterable<string, array{string, string, string, string, string}> */
+	public static function scheme_scope_and_fail_closed_provider(): iterable {
+		$secret = 'processor-new-schemes-webhook-secret-1';
+		$body   = '{"object_kind":"push"}';
+		$digest = hash_hmac( 'sha256', $body, $secret );
+
+		yield 'raw-hmac' => array( WebhookVerificationSchemePolicy::RAW_HMAC_SHA256, 'x-forgejo-signature', $digest, str_repeat( '0', 64 ), 'sha256=' . $digest );
+		yield 'shared-token' => array( WebhookVerificationSchemePolicy::SHARED_TOKEN, 'x-gitlab-token', $secret, str_repeat( 'z', strlen( $secret ) ), 'too-short-token' );
+	}
+
+	public function test_processor_enforces_shared_token_256_byte_header_boundary(): void {
+		$body            = '{"object_kind":"push"}';
 		$max_token       = str_repeat( 't', 256 );
-		$token_policy    = self::webhook_policy( WebhookVerificationSchemePolicy::SHARED_TOKEN, 'x-gitlab-token', array( 'x-gitlab-event' ) );
-		$token_coord     = self::coordinator();
-		$token_registry  = self::envelope_registry( WebhookEnvelope::events( self::push_event( 'owner/repository', '1001', 'main', str_repeat( 'c', 40 ), 'delivery-token-cap' ) ), $token_policy );
+		$token_policy    = self::scheme_webhook_policy( WebhookVerificationSchemePolicy::SHARED_TOKEN, 'x-gitlab-token', array( 'x-gitlab-event' ) );
+		$token_coord     = self::stub_deployment_coordinator();
+		$token_registry  = self::envelope_registry( WebhookEnvelope::events( self::webhook_push_event( 'owner/repository', '1001', 'main', str_repeat( 'c', 40 ), 'delivery-token-cap' ) ), $token_policy );
 		$token_processor = self::repo_processor( $token_registry, $max_token, $token_coord );
-		self::assertSame( 202, $token_processor->handle( 'gh', self::request( $body, array( 'X-Gitlab-Token' => $max_token ) ) )->get_status() );
+
+		self::assertSame( 202, $token_processor->handle( 'gh', self::webhook_request_callback( $body, array( 'X-Gitlab-Token' => $max_token ) ) )->get_status() );
 		self::assertSame( 1, $token_coord->calls );
-		self::assertSame( 400, $token_processor->handle( 'gh', self::request( $body, array( 'X-Gitlab-Token' => $max_token . 'x' ) ) )->get_status() );
+		self::assertSame( 400, $token_processor->handle( 'gh', self::webhook_request_callback( $body, array( 'X-Gitlab-Token' => $max_token . 'x' ) ) )->get_status() );
 		self::assertSame( 1, $token_coord->calls );
 	}
 
@@ -1242,65 +1095,54 @@ final class WebhookProcessorTest extends TestCase {
 		$owner_a_secret   = str_repeat( 'a', 40 );
 		$new_owner_secret = str_repeat( 'n', 40 );
 		$materials        = array(
-			'owner_a_profile'   => self::profile( $owner_a_secret, 'owner', 'owner-a' ),
-			'new_owner_profile' => self::profile( $new_owner_secret, 'owner', 'new-owner' ),
+			'owner_a_profile'   => self::webhook_profile( $owner_a_secret, 'owner', 'owner-a' ),
+			'new_owner_profile' => self::webhook_profile( $new_owner_secret, 'owner', 'new-owner' ),
 		);
-		$managed          = array(
-			self::managed_repo( '9999', 'owner-b/victim-repo' ),
-			self::managed_repo( '123', 'owner-a/old-name' ),
-			self::managed_repo( '456', 'old-owner/repo' ),
-		);
+		$managed          = array( self::managed_repo( '9999', 'owner-b/victim-repo' ), self::managed_repo( '123', 'owner-a/old-name' ), self::managed_repo( '456', 'old-owner/repo' ) );
 
 		$this->with_debug_capture(
 			'ran-webhook-push-scope',
 			function ( TemporaryDebugCapture $capture ) use ( $body, $owner_a_secret, $new_owner_secret, $materials, $managed ): void {
-				$spoof_event    = self::push_event( 'owner-a/anything', '9999', 'main', str_repeat( '1', 40 ), 'delivery-spoof' );
-				$renamed_event  = self::push_event( 'owner-a/new-name', '123', 'main', str_repeat( '2', 40 ), 'delivery-renamed' );
-				$transfer_event = self::push_event( 'new-owner/repo', '456', 'main', str_repeat( '3', 40 ), 'delivery-transfer' );
+				$spoof_event    = self::webhook_push_event( 'owner-a/anything', '9999', 'main', str_repeat( '1', 40 ), 'delivery-spoof' );
+				$renamed_event  = self::webhook_push_event( 'owner-a/new-name', '123', 'main', str_repeat( '2', 40 ), 'delivery-renamed' );
+				$transfer_event = self::webhook_push_event( 'new-owner/repo', '456', 'main', str_repeat( '3', 40 ), 'delivery-transfer' );
 				$renamed_reg    = self::envelope_registry( WebhookEnvelope::events( $renamed_event ) );
 
-				// 1, 3, 4. Spoofed payload name, cross-owner transfer, and mixed authorized+spoofed envelopes fail closed with 401 scope_mismatch, 0 coordinator calls, and 0 passive verification writes.
 				foreach ( array(
 					'spoofed repo id'      => array( array( $spoof_event ), $owner_a_secret, '9999', true ),
 					'cross-owner transfer' => array( array( $transfer_event ), $new_owner_secret, '456', true ),
 					'mixed multi-event'    => array( array( $renamed_event, $spoof_event ), $owner_a_secret, '123', false ),
 				) as $label => [ $events, $secret, $checked_id, $assert_capture ] ) {
-					$coordinator = self::coordinator();
-					$store       = self::state_store();
+					$coordinator = self::stub_deployment_coordinator();
+					$state       = self::state_store();
 					$capture->start();
-					$resp = $this->processor( self::envelope_registry( WebhookEnvelope::events( ...$events ) ), $coordinator, $materials, $store['store'], $managed )
-						->handle( 'gh', self::request( $body, self::signed_headers( $body, $secret ) ) );
-					self::assert_scope_mismatch_rejection( $resp, $store, array(), $label );
+					$resp = $this->processor( self::envelope_registry( WebhookEnvelope::events( ...$events ) ), $coordinator, $materials, $state->store, $managed )->handle( 'gh', self::signed_request( $body, $secret ) );
+					self::assert_scope_mismatch_rejection( $resp, $state, array(), $label );
 					self::assertSame( 0, $coordinator->calls, $label );
-					self::assertNull( $store['store']->find( 'gh', $checked_id ), $label );
+					self::assertNull( $state->store->find( 'gh', $checked_id ), $label );
 					if ( $assert_capture ) {
 						self::assertSame( array( self::intake_log_line( 'scope_mismatch' ) ), self::capture_lines( $capture ), $label );
 					}
 				}
 
-				// 2. Legitimately renamed repository under same owner succeeds, dispatches deployment, and records passive verification under owner_a_profile.
-				$renamed_coord = self::coordinator();
-				$renamed_store = self::state_store();
-				$renamed_resp  = $this->processor( $renamed_reg, $renamed_coord, $materials, $renamed_store['store'], $managed )
-					->handle( 'gh', self::request( $body, self::signed_headers( $body, $owner_a_secret ) ) );
-				self::assert_verified_write( $renamed_resp, $renamed_store, '123', 'owner_a_profile', 'renamed push', 202 );
+				$renamed_coord = self::stub_deployment_coordinator();
+				$renamed_state = self::state_store();
+				self::assert_verified_write( $this->processor( $renamed_reg, $renamed_coord, $materials, $renamed_state->store, $managed )->handle( 'gh', self::signed_request( $body, $owner_a_secret ) ), $renamed_state, '123', 'owner_a_profile', 'renamed push', 202 );
 				self::assertSame( 1, $renamed_coord->calls );
 				self::assertCount( 1, $renamed_coord->events );
 				self::assertSame( '123', $renamed_coord->events[0]->provider_repository_id );
 
-				// 5. Managed-package storage read failures on push fail closed with retryable 500/503 before coordinator admission or passive verification.
 				foreach ( array(
 					'plugin storage failure'     => array( $this->plugin_repo_stub( new RuntimeException( 'database offline' ) ), null, 500, 'Webhook processing failed.', 'storage_failure' ),
 					'theme database unsupported' => array( null, $this->theme_repo_stub( PackageStorageFailure::unsupported_database() ), 503, 'Webhook processing is temporarily unavailable.', 'database_unsupported' ),
 				) as $label => [ $plugins_stub, $themes_stub, $expected_status, $expected_message, $expected_reason ] ) {
-					$coordinator = self::coordinator();
-					$store       = self::state_store();
+					$coordinator = self::stub_deployment_coordinator();
+					$state       = self::state_store();
 					$capture->start();
-					$resp = $this->processor( $renamed_reg, $coordinator, $materials, $store['store'], array(), $plugins_stub, $themes_stub )
-						->handle( 'gh', self::request( $body, self::signed_headers( $body, $owner_a_secret ) ) );
-					self::assert_response( $resp, $expected_status, $expected_message, $label );
+					$resp = $this->processor( $renamed_reg, $coordinator, $materials, $state->store, array(), $plugins_stub, $themes_stub )->handle( 'gh', self::signed_request( $body, $owner_a_secret ) );
+					self::assert_webhook_response( $resp, $expected_status, $expected_message, $label );
 					self::assertSame( 0, $coordinator->calls, $label );
-					self::assertSame( 0, ( $store['writes'] )(), $label );
+					self::assertSame( 0, $state->writes, $label );
 					self::assertSame( array( self::intake_log_line( $expected_reason ) ), self::capture_lines( $capture ), $label );
 				}
 			}
@@ -1314,23 +1156,22 @@ final class WebhookProcessorTest extends TestCase {
 		$t0        = '2026-09-03T10:00:00Z';
 
 		// 1. Every closed WebhookRejected::REASONS code is accepted with UTC timestamp and zero extra fields.
-		$all_reasons_store = self::state_store();
-		$base_epoch        = 1788429600;
+		$all_reasons = self::state_store();
 		foreach ( WebhookRejected::REASONS as $index => $reason ) {
-			$timestamp = gmdate( 'Y-m-d\TH:i:s\Z', $base_epoch + ( $index * WebhookStateStore::REJECTION_THROTTLE_SECONDS ) );
-			self::assertSame( $applied, $all_reasons_store['store']->record_rejected( 'gh', $reason, $timestamp ), $reason );
+			$timestamp = gmdate( 'Y-m-d\TH:i:s\Z', 1788429600 + ( $index * WebhookStateStore::REJECTION_THROTTLE_SECONDS ) );
+			self::assertSame( $applied, $all_reasons->store->record_rejected( 'gh', $reason, $timestamp ), $reason );
 			self::assertSame(
 				array(
 					'schema_version' => WebhookStateStore::SCHEMA_VERSION,
 					'reason'         => $reason,
 					'rejected_at'    => $timestamp,
 				),
-				$all_reasons_store['store']->find_rejection( 'gh' ),
+				$all_reasons->store->find_rejection( 'gh' ),
 				$reason
 			);
 		}
-		self::assertSame( array( 'gh' ), array_keys( $all_reasons_store['store']->all_rejections() ) );
-		self::assertSame( array(), $all_reasons_store['store']->all() );
+		self::assertSame( array( 'gh' ), array_keys( $all_reasons->store->all_rejections() ) );
+		self::assertSame( array(), $all_reasons->store->all() );
 
 		// 2. Arbitrary/unknown reasons, invalid dates, and invalid provider codes are refused with zero writes.
 		$reject_invalid = self::state_store();
@@ -1341,17 +1182,17 @@ final class WebhookProcessorTest extends TestCase {
 			'invalid format'   => array( 'gh', 'signature_missing', 'not-a-timestamp' ),
 			'invalid provider' => array( '@bad', 'signature_missing', $t0 ),
 		) as $label => [ $provider_code, $reason, $timestamp ] ) {
-			self::assertSame( $failed, $reject_invalid['store']->record_rejected( $provider_code, $reason, $timestamp ), $label );
+			self::assertSame( $failed, $reject_invalid->store->record_rejected( $provider_code, $reason, $timestamp ), $label );
 		}
-		self::assertSame( 0, ( $reject_invalid['writes'] )() );
-		self::assertSame( array(), $reject_invalid['store']->all_rejections() );
+		self::assertSame( 0, $reject_invalid->writes );
+		self::assertSame( array(), $reject_invalid->store->all_rejections() );
 
 		// 3. Per-provider 60-second write-rate throttle bounds writes to 1 within the window and preserves repo rows.
 		$throttled = self::state_store();
-		$store     = $throttled['store'];
+		$store     = $throttled->store;
 		self::assertSame( $applied, $store->record_verified( 'gh', '4001', '2026-09-03T09:50:00Z', 'owner_hook' ) );
 		self::assertSame( $applied, $store->record_rejected( 'gh', 'signature_missing', '2026-09-03T10:00:00.000001Z' ) );
-		self::assertSame( 2, ( $throttled['writes'] )() );
+		self::assertSame( 2, $throttled->writes );
 		foreach ( array(
 			'same microsecond'   => array( 'signature_mismatch', '2026-09-03T10:00:00.000001Z' ),
 			'59.999999s elapsed' => array( 'signature_malformed', '2026-09-03T10:01:00.000000Z' ),
@@ -1359,19 +1200,19 @@ final class WebhookProcessorTest extends TestCase {
 		) as $label => [ $reason, $timestamp ] ) {
 			self::assertSame( $unchanged, $store->record_rejected( 'gh', $reason, $timestamp ), $label );
 		}
-		self::assertSame( 2, ( $throttled['writes'] )() );
+		self::assertSame( 2, $throttled->writes );
 		self::assertSame( 'signature_missing', $store->find_rejection( 'gh' )['reason'] ?? null );
 		self::assertSame( $applied, $store->record_rejected( 'bb', 'signature_mismatch', '2026-09-03T10:00:10Z' ) );
-		self::assertSame( 3, ( $throttled['writes'] )() );
+		self::assertSame( 3, $throttled->writes );
 		self::assertSame( $applied, $store->record_rejected( 'gh', 'signature_mismatch', '2026-09-03T10:01:00.000001Z' ) );
-		self::assertSame( 4, ( $throttled['writes'] )() );
+		self::assertSame( 4, $throttled->writes );
 		self::assertSame( 'signature_mismatch', $store->find_rejection( 'gh' )['reason'] ?? null );
 		self::assertSame( 'signature_mismatch', $store->find_rejection( 'bb' )['reason'] ?? null );
 		self::assertSame( 'owner_hook', $store->find( 'gh', '4001' )['last_verified_secret_id'] ?? null );
 		self::assertSame( $applied, $store->delete( 'gh', '4001' ) );
 		self::assertSame( 'signature_mismatch', $store->find_rejection( 'gh' )['reason'] ?? null );
 
-		// A newer verified delivery clears that provider's rejection slot in the same write without clearing other providers or newer rejections.
+		// A newer verified delivery clears that provider's rejection slot without clearing other providers or newer rejections.
 		self::assertSame( $applied, $store->record_verified( 'gh', '4001', '2026-09-03T10:02:00Z', 'owner_hook' ) );
 		self::assertNull( $store->find_rejection( 'gh' ) );
 		self::assertSame( 'signature_mismatch', $store->find_rejection( 'bb' )['reason'] ?? null );
@@ -1397,57 +1238,62 @@ final class WebhookProcessorTest extends TestCase {
 		// 3c. MAX_REJECTION_RECORDS (32) cap, single-attempt CAS conflict loser, and >1000 repo-row fail-closed refusal.
 		$capped = self::state_store();
 		for ( $i = 1; $i <= 32; ++$i ) {
-			self::assertSame( $applied, $capped['store']->record_rejected( 'p' . $i, 'signature_missing', $t0 ), 'slot ' . $i );
+			self::assertSame( $applied, $capped->store->record_rejected( 'p' . $i, 'signature_missing', $t0 ), 'slot ' . $i );
 		}
-		self::assertSame( 32, ( $capped['writes'] )() );
-		self::assertSame( $failed, $capped['store']->record_rejected( 'p33', 'signature_missing', $t0 ) );
-		self::assertSame( 32, ( $capped['writes'] )() );
-		self::assertCount( 32, $capped['store']->all_rejections() );
+		self::assertSame( 32, $capped->writes );
+		self::assertSame( $failed, $capped->store->record_rejected( 'p33', 'signature_missing', $t0 ) );
+		self::assertSame( 32, $capped->writes );
+		self::assertCount( 32, $capped->store->all_rejections() );
 
-		$conflict_store = self::state_store( array(), false );
-		self::assertSame( $failed, $conflict_store['store']->record_rejected( 'gh', 'signature_missing', $t0 ) );
-		self::assertSame( 1, ( $conflict_store['writes'] )() );
+		$conflict = self::state_store( array(), false );
+		self::assertSame( $failed, $conflict->store->record_rejected( 'gh', 'signature_missing', $t0 ) );
+		self::assertSame( 1, $conflict->writes );
 
 		$oversized_repos = array();
 		for ( $i = 1; $i <= 1001; ++$i ) {
 			$oversized_repos[ 'gh:' . $i ] = self::verified_record( '2026-09-03T09:00:00Z', 'owner_hook' );
 		}
-		$oversized_store = self::state_store( $oversized_repos );
-		self::assertSame( $failed, $oversized_store['store']->record_rejected( 'gh', 'signature_missing', $t0 ) );
-		self::assertSame( 0, ( $oversized_store['writes'] )() );
-		self::assertCount( 1001, ( $oversized_store['get'] )() );
+		$oversized = self::state_store( $oversized_repos );
+		self::assertSame( $failed, $oversized->store->record_rejected( 'gh', 'signature_missing', $t0 ) );
+		self::assertSame( 0, $oversized->writes );
+		self::assertCount( 1001, $oversized->records );
 
 		// 4. End-to-end WebhookProcessor 401 flood is throttled to 1 write and leaks zero payload/header/signature/secret/IP data.
 		$secret_canary    = 'super-secret-signing-key-canary-' . str_repeat( 's', 16 );
 		$payload_canary   = '{"secret_payload":"payload-canary-987654","ip":"203.0.113.42"}';
 		$signature_canary = 'sha256=' . str_repeat( 'a', 64 );
-		$intake_store     = self::state_store();
+		$intake           = self::state_store();
 		$processor        = $this->processor(
 			self::envelope_registry( WebhookEnvelope::probe( '4001', 'owner/repo' ) ),
-			materials: array( 'repo_secret' => self::profile( $secret_canary, 'repository', 'owner/repo', '4001' ) ),
-			state: $intake_store['store']
+			materials: array( 'repo_secret' => self::webhook_profile( $secret_canary, 'repository', 'owner/repo', '4001' ) ),
+			state: $intake->store
 		);
 
-		$missing_headers  = array(
-			'X-Forwarded-For' => '203.0.113.42',
-			'X-Custom-Header' => 'header-canary-value',
+		self::assertSame(
+			401,
+			$processor->handle(
+				'gh',
+				self::webhook_request_callback(
+					$payload_canary,
+					array(
+						'X-Forwarded-For' => '203.0.113.42',
+						'X-Custom-Header' => 'header-canary-value',
+					)
+				)
+			)->get_status()
 		);
-		$missing_response = $processor->handle( 'gh', self::request( $payload_canary, $missing_headers ) );
-		self::assertSame( 401, $missing_response->get_status() );
-		self::assertSame( 1, ( $intake_store['writes'] )() );
-		self::assertSame( 'signature_missing', $intake_store['store']->find_rejection( 'gh' )['reason'] ?? null );
+		self::assertSame( 1, $intake->writes );
+		self::assertSame( 'signature_missing', $intake->store->find_rejection( 'gh' )['reason'] ?? null );
 
 		for ( $attempt = 0; $attempt < 5; ++$attempt ) {
-			$burst_headers = array( 'X-Hub-Signature-256' => 0 === $attempt % 2 ? $signature_canary : 'malformed-signature-canary' );
-			self::assertSame( 401, $processor->handle( 'gh', self::request( $payload_canary, $burst_headers ) )->get_status(), 'burst ' . $attempt );
+			self::assertSame( 401, $processor->handle( 'gh', self::webhook_request_callback( $payload_canary, array( 'X-Hub-Signature-256' => 0 === $attempt % 2 ? $signature_canary : 'malformed-signature-canary' ) ) )->get_status(), 'burst ' . $attempt );
 		}
-		self::assertSame( 1, ( $intake_store['writes'] )() );
+		self::assertSame( 1, $intake->writes );
+		self::assertSame( 404, $processor->handle( 'unknown-provider', self::webhook_request_callback( $payload_canary, array() ) )->get_status() );
+		self::assertSame( 1, $intake->writes );
+		self::assertNull( $intake->store->find_rejection( 'unknown-provider' ) );
 
-		self::assertSame( 404, $processor->handle( 'unknown-provider', self::request( $payload_canary, array() ) )->get_status() );
-		self::assertSame( 1, ( $intake_store['writes'] )() );
-		self::assertNull( $intake_store['store']->find_rejection( 'unknown-provider' ) );
-
-		$persisted_text = self::flatten_persisted_strings( ( $intake_store['get'] )() );
+		$persisted_text = self::flatten_persisted_strings( $intake->records );
 		foreach ( array( $secret_canary, $payload_canary, 'payload-canary-987654', '203.0.113.42', 'header-canary-value', $signature_canary, 'malformed-signature-canary', 'X-Hub-Signature-256' ) as $canary ) {
 			self::assertStringNotContainsString( $canary, $persisted_text, $canary );
 		}
@@ -1456,12 +1302,7 @@ final class WebhookProcessorTest extends TestCase {
 	/**
 	 * @param 'accepted'|'duplicate'                                     $status
 	 * @param 'scheduled'|'already_scheduled'|'unavailable'|'not_required' $runner_status
-	 * @return array{
-	 *     status: 'accepted'|'duplicate',
-	 *     correlation_id: string,
-	 *     accepted_targets: int,
-	 *     runner_status: 'scheduled'|'already_scheduled'|'unavailable'|'not_required'
-	 * }
+	 * @return array{status: 'accepted'|'duplicate', correlation_id: string, accepted_targets: int, runner_status: 'scheduled'|'already_scheduled'|'unavailable'|'not_required'}
 	 */
 	public static function admission_result( string $status, string $correlation_id, int $accepted_targets, string $runner_status ): array {
 		return array(
@@ -1472,25 +1313,7 @@ final class WebhookProcessorTest extends TestCase {
 		);
 	}
 
-	/** @return array{scope: string, target: string, authority_id: string, secret: string} */
-	public static function profile( string $secret = self::WEBHOOK_SECRET, string $scope = 'owner', string $target = 'owner', string $authority_id = '' ): array {
-		return array(
-			'scope'        => $scope,
-			'target'       => $target,
-			'authority_id' => $authority_id,
-			'secret'       => $secret,
-		);
-	}
-
-	/**
-	 * @return array{
-	 *     schema_version: int,
-	 *     last_verified_at: string|null,
-	 *     last_verified_secret_id: string|null,
-	 *     created_secret_id: string|null,
-	 *     created_secret_revision: int|null
-	 * }
-	 */
+	/** @return array{schema_version: int, last_verified_at: string|null, last_verified_secret_id: string|null, created_secret_id: string|null, created_secret_revision: int|null} */
 	private static function verified_record( ?string $last_verified_at = null, ?string $last_verified_secret_id = null, ?string $created_secret_id = null, ?int $created_secret_revision = null ): array {
 		return array(
 			'schema_version'          => WebhookStateStore::SCHEMA_VERSION,
@@ -1513,131 +1336,27 @@ final class WebhookProcessorTest extends TestCase {
 		);
 	}
 
+	/** @param callable(WebhookRequest): WebhookEnvelope $normalizer */
 	private static function registry( callable $normalizer, ?ProviderWebhookPolicy $policy = null ): ProviderRegistry {
-		$provider = new class( Closure::fromCallable( $normalizer ), $policy ) implements RepositoryProvider, WebhookNormalizer {
-			use SuppliesProviderDiagnostics;
-
-			public function __construct( private Closure $normalizer, private ?ProviderWebhookPolicy $policy ) {
-			}
-
-			public function get_metadata(): ProviderMetadata {
-				return new ProviderMetadata( ProviderCode::parse( 'gh' ), 'GitHub', 'https://github.com/', 'Owner' );
-			}
-
-			public function normalize_webhook( WebhookRequest $request ): WebhookEnvelope {
-				return ( $this->normalizer )( $request );
-			}
-
-			public function get_webhook_policy(): ProviderWebhookPolicy {
-				return $this->policy ?? new GitHubWebhookPolicy();
-			}
-
-			public function diagnose_webhook_readiness(): ProviderDiagnosticResult {
-				return new ProviderDiagnosticResult( ProviderDiagnosticResult::WARNING, 'test.webhook.delivery_unverified', 'Test webhook delivery is not verified.', 'Use a provider test delivery.' );
-			}
-		};
-
-		return new ProviderRegistry( array( $provider ) );
+		return self::webhook_provider_registry( $normalizer, $policy ?? new GitHubWebhookPolicy() );
 	}
 
 	private static function envelope_registry( WebhookEnvelope $envelope, ?ProviderWebhookPolicy $policy = null ): ProviderRegistry {
-		return self::registry( static fn (): WebhookEnvelope => $envelope, $policy );
+		return self::webhook_provider_registry( $envelope, $policy ?? new GitHubWebhookPolicy() );
 	}
 
-	/**
-	 * @param array{status: string, correlation_id: string, accepted_targets: int, runner_status: string}|null $result
-	 * @return DeploymentCoordinator&object{
-	 *     calls: int,
-	 *     events: list<PushEvent>,
-	 *     authenticated_body_digest: string,
-	 *     rejected: list<array{string, string}>
-	 * }
-	 */
-	private static function coordinator( ?array $result = null, ?Throwable $failure = null, bool $committed_before_failure = false ): DeploymentCoordinator {
-		return new class( $result, $failure, $committed_before_failure ) extends DeploymentCoordinator {
-			public int $calls = 0;
-			/** @var list<PushEvent> */
-			public array $events                     = array();
-			public string $authenticated_body_digest = '';
-			/** @var list<array{string, string}> */
-			public array $rejected  = array();
-			private bool $committed = false;
-
-			/** @param array{status: string, correlation_id: string, accepted_targets: int, runner_status: string}|null $result */
-			public function __construct( private ?array $result, private ?Throwable $failure, private bool $committed_before_failure ) {
-			}
-
-			public function accept_webhook( array $events, string $authenticated_body_digest ): array {
-				$this->committed = false;
-				++$this->calls;
-				$this->events                    = $events;
-				$this->authenticated_body_digest = $authenticated_body_digest;
-				if ( null !== $this->failure ) {
-					$this->committed = $this->committed_before_failure;
-					throw $this->failure;
-				}
-				$this->committed = true;
-
-				return $this->result ?? WebhookProcessorTest::admission_result( 'accepted', str_repeat( 'a', 32 ), 1, 'scheduled' );
-			}
-
-			public function last_webhook_admission_committed(): bool {
-				return $this->committed;
-			}
-
-			public function record_rejected_delivery( string $provider, string $reason ): void {
-				$this->rejected[] = array( $provider, $reason );
-			}
-		};
+	/** @return SecretsFile&object{calls: int, last_intake: ?bool} */
+	private static function default_secrets(): SecretsFile {
+		return self::stub_secrets_file( array( 'test-profile' => self::webhook_profile( self::WEBHOOK_SECRET ) ) );
 	}
 
-	/**
-	 * @param array<string, array{scope: string, target: string, authority_id: string, secret: string}>|null $materials
-	 * @return SecretsFile&object{calls: int}
-	 */
-	private static function secrets_file( ?array $materials = null, ?Throwable $failure = null ): SecretsFile {
-		return new class( $materials, $failure ) extends SecretsFile {
-			public int $calls = 0;
-
-			/** @var array<string, array{scope: string, target: string, authority_id: string, secret: string}> */
-			private array $materials;
-
-			/** @param array<string, array{scope: string, target: string, authority_id: string, secret: string}>|null $materials */
-			public function __construct( ?array $materials, private ?Throwable $failure ) {
-				parent::__construct( '/unused/processor-secrets.php', array() );
-				$this->materials = $materials ?? array( 'test-profile' => WebhookProcessorTest::profile() );
-			}
-
-			public function webhook_materials( ProviderCode|string $provider, bool $intake = false ): array {
-				unset( $provider, $intake );
-				++$this->calls;
-				if ( null !== $this->failure ) {
-					throw $this->failure;
-				}
-
-				return $this->materials;
-			}
-		};
+	/** @return Closure(): array{body: string, headers: array<string, string|list<string>>} */
+	private static function signed_request( string $body, #[SensitiveParameter] string $secret = self::WEBHOOK_SECRET ): Closure {
+		return self::webhook_request_callback( $body, self::signed_hub_headers( $body, $secret ) );
 	}
 
-	/** @return SecretsFile&object{calls: int} */
-	private static function repo_secrets( string $secret ): SecretsFile {
-		return self::secrets_file(
-			array( 'repo-profile' => self::profile( $secret, 'repository', 'owner/repository', '1001' ) )
-		);
-	}
-
-	private static function push_event( string $repository = 'owner/example', string $repository_id = '4001', string $branch = 'main', string $commit = '', string $delivery_id = 'delivery-one' ): PushEvent {
-		return new PushEvent( ProviderCode::parse( 'gh' ), $repository, $repository_id, $branch, '' !== $commit ? $commit : str_repeat( 'a', 40 ), $delivery_id );
-	}
-
-	private static function assert_response( WebhookResponse $response, int $status, string $message, string $label = '' ): void {
-		self::assertSame( $status, $response->get_status(), $label );
-		self::assertSame( array( 'message' => $message ), $response->get_data(), $label );
-	}
-
-	private static function repo_processor( ProviderRegistry $registry, string $secret, ?DeploymentCoordinator $coordinator = null ): WebhookProcessor {
-		return new WebhookProcessor( $registry, $coordinator ?? self::coordinator(), new SignedWebhookVerifier( self::repo_secrets( $secret ) ) );
+	private static function repo_processor( ProviderRegistry $registry, #[SensitiveParameter] string $secret, ?DeploymentCoordinator $coordinator = null ): WebhookProcessor {
+		return new WebhookProcessor( $registry, $coordinator ?? self::stub_deployment_coordinator(), new SignedWebhookVerifier( self::stub_secrets_file( array( 'repo-profile' => self::webhook_profile( $secret, 'repository', 'owner/repository', '1001' ) ) ) ) );
 	}
 
 	private static function intake_log_line( string $reason ): string {
@@ -1649,11 +1368,11 @@ final class WebhookProcessorTest extends TestCase {
 		return array_column( $capture->snapshot()['entries'], 'line' );
 	}
 
-	/** @param array{store: WebhookStateStore, get: Closure(): array<string, array<string, mixed>>, writes: Closure(): int} $store */
-	private static function assert_verified_write( WebhookResponse $response, array $store, string $repository_id, ?string $expected_secret_id, string $label = '', int $expected_status = 200 ): void {
+	/** @param object{store: WebhookStateStore, records: array<string, array<string, mixed>>, writes: int} $state */
+	private static function assert_verified_write( WebhookResponse $response, object $state, string $repository_id, ?string $expected_secret_id, string $label = '', int $expected_status = 200 ): void {
 		self::assertSame( $expected_status, $response->get_status(), $label );
-		self::assertSame( 1, ( $store['writes'] )(), $label );
-		self::assertSame( $expected_secret_id, $store['store']->find( 'gh', $repository_id )['last_verified_secret_id'] ?? null, $label );
+		self::assertSame( 1, $state->writes, $label );
+		self::assertSame( $expected_secret_id, $state->store->find( 'gh', $repository_id )['last_verified_secret_id'] ?? null, $label );
 	}
 
 	/** @param array<string, mixed>|null $row */
@@ -1664,14 +1383,14 @@ final class WebhookProcessorTest extends TestCase {
 	}
 
 	/**
-	 * @param array{store: WebhookStateStore, get: Closure(): array<string, array<string, mixed>>, writes: Closure(): int} $store
-	 * @param array<string, array<string, mixed>>                                                                          $expected_all
+	 * @param object{store: WebhookStateStore, records: array<string, array<string, mixed>>, writes: int} $state
+	 * @param array<string, array<string, mixed>>                                                         $expected_all
 	 */
-	private static function assert_scope_mismatch_rejection( WebhookResponse $response, array $store, array $expected_all = array(), string $label = '' ): void {
-		self::assert_response( $response, 401, 'Webhook authentication failed.', $label );
-		self::assertSame( $expected_all, $store['store']->all(), $label );
-		self::assertSame( 'scope_mismatch', $store['store']->find_rejection( 'gh' )['reason'] ?? null, $label );
-		self::assertSame( 1, ( $store['writes'] )(), $label );
+	private static function assert_scope_mismatch_rejection( WebhookResponse $response, object $state, array $expected_all = array(), string $label = '' ): void {
+		self::assert_webhook_response( $response, 401, 'Webhook authentication failed.', $label );
+		self::assertSame( $expected_all, $state->store->all(), $label );
+		self::assertSame( 'scope_mismatch', $state->store->find_rejection( 'gh' )['reason'] ?? null, $label );
+		self::assertSame( 1, $state->writes, $label );
 	}
 
 	/** @param array<array-key, mixed> $data */
@@ -1703,7 +1422,6 @@ final class WebhookProcessorTest extends TestCase {
 			$capture       = new TemporaryDebugCapture(
 				$directory . '/secrets.json',
 				static function () use ( &$now ): int {
-					// Every clock read advances enough that duplicate emissions cannot hide behind sampling.
 					$now += 5;
 
 					return $now;
@@ -1731,15 +1449,7 @@ final class WebhookProcessorTest extends TestCase {
 	 * @param array<string, array{scope: string, target: string, authority_id: string, secret: string}>|null    $materials
 	 * @param list<array{provider?: string, repository_id: string, repository: string, type?: 'plugin'|'theme'}> $managed_repositories
 	 */
-	private function processor(
-		ProviderRegistry $registry,
-		?DeploymentCoordinator $coordinator = null,
-		?array $materials = null,
-		?WebhookStateStore $state = null,
-		array $managed_repositories = array(),
-		?PluginRepository $plugins = null,
-		?ThemeRepository $themes = null
-	): WebhookProcessor {
+	private function processor( ProviderRegistry $registry, ?DeploymentCoordinator $coordinator = null, ?array $materials = null, ?WebhookStateStore $state = null, array $managed_repositories = array(), ?PluginRepository $plugins = null, ?ThemeRepository $themes = null ): WebhookProcessor {
 		if ( array() !== $managed_repositories ) {
 			$plugin_packages = array();
 			$theme_packages  = array();
@@ -1759,7 +1469,9 @@ final class WebhookProcessorTest extends TestCase {
 			$themes  ??= $this->theme_repo_stub( $theme_packages );
 		}
 
-		return new WebhookProcessor( $registry, $coordinator ?? self::coordinator(), new SignedWebhookVerifier( self::secrets_file( $materials ) ), $state, $plugins, $themes );
+		$secrets = null !== $materials ? self::stub_secrets_file( $materials ) : self::default_secrets();
+
+		return new WebhookProcessor( $registry, $coordinator ?? self::stub_deployment_coordinator(), new SignedWebhookVerifier( $secrets ), $state, $plugins, $themes );
 	}
 
 	/** @param array<string, Package>|Throwable $result */
@@ -1782,134 +1494,75 @@ final class WebhookProcessorTest extends TestCase {
 
 	/**
 	 * @param array<string, array<string, mixed>> $initial
-	 * @return array{store: WebhookStateStore, get: Closure(): array<string, array<string, mixed>>, writes: Closure(): int}
+	 * @return object{store: WebhookStateStore, records: array<string, array<string, mixed>>, writes: int}
 	 */
-	private static function state_store( array $initial = array(), bool $succeed = true ): array {
-		$exists  = array() !== $initial;
-		$records = $initial;
-		$writes  = 0;
+	private static function state_store( array $initial = array(), bool $succeed = true ): object {
+		return new class( $initial, $succeed ) {
+			public WebhookStateStore $store;
+			/** @var array<string, array<string, mixed>> */
+			public array $records;
+			public int $writes = 0;
+			private bool $exists;
 
-		$store = new WebhookStateStore(
-			static function ( string $option, mixed $expected, mixed $replacement, bool $was_present ) use ( &$exists, &$records, &$writes, $succeed ): bool {
-				unset( $option, $expected, $was_present );
-				++$writes;
-				if ( ! $succeed || ! is_array( $replacement ) ) {
-					return false;
-				}
-				$exists  = true;
-				$records = $replacement;
+			/** @param array<string, array<string, mixed>> $initial */
+			public function __construct( array $initial, bool $succeed ) {
+				$this->exists  = array() !== $initial;
+				$this->records = $initial;
+				$this->store   = new WebhookStateStore(
+					function ( string $option, mixed $expected, mixed $replacement, bool $was_present ) use ( $succeed ): bool {
+						unset( $option, $expected, $was_present );
+						++$this->writes;
+						if ( ! $succeed || ! is_array( $replacement ) ) {
+							return false;
+						}
+						$this->exists = true;
+						/** @var array<string, array<string, mixed>> $replacement */
+						$this->records = $replacement;
 
-				return true;
-			},
-			static function () use ( &$exists, &$records ): array {
-				return array(
-					'exists' => $exists,
-					'value'  => $records,
+						return true;
+					},
+					fn (): array => array(
+						'exists' => $this->exists,
+						'value'  => $this->records,
+					)
 				);
 			}
-		);
-
-		return array(
-			'store'  => $store,
-			'get'    => static function () use ( &$records ): array {
-				return $records;
-			},
-			'writes' => static function () use ( &$writes ): int {
-				return $writes;
-			},
-		);
+		};
 	}
 
 	/**
 	 * @param array<string, array{scope: string, target: string, authority_id: string, secret: string}>          $materials
 	 * @param list<array{provider?: string, repository_id: string, repository: string, type?: 'plugin'|'theme'}> $managed
 	 * @param array<string, array<string, mixed>>                                                                $initial
-	 * @return array{WebhookResponse, array{store: WebhookStateStore, get: Closure(): array<string, array<string, mixed>>, writes: Closure(): int}}
+	 * @return array{WebhookResponse, object{store: WebhookStateStore, records: array<string, array<string, mixed>>, writes: int}}
 	 */
-	private function send_probe(
-		ProviderRegistry $registry,
-		string $body,
-		string $secret,
-		array $materials,
-		array $managed,
-		array $initial = array(),
-		?PluginRepository $plugins = null,
-		?ThemeRepository $themes = null
-	): array {
-		$store    = self::state_store( $initial );
-		$response = $this->processor( $registry, materials: $materials, state: $store['store'], managed_repositories: $managed, plugins: $plugins, themes: $themes )
-			->handle( 'gh', self::request( $body, self::signed_headers( $body, $secret ) ) );
+	private function send_probe( ProviderRegistry $registry, string $body, #[SensitiveParameter] string $secret, array $materials, array $managed, array $initial = array(), ?PluginRepository $plugins = null, ?ThemeRepository $themes = null ): array {
+		$state = self::state_store( $initial );
 
-		return array( $response, $store );
+		return array( $this->processor( $registry, materials: $materials, state: $state->store, managed_repositories: $managed, plugins: $plugins, themes: $themes )->handle( 'gh', self::signed_request( $body, $secret ) ), $state );
 	}
 
 	/** @param list<array{provider?: string, repository_id: string, repository: string}> $managed */
 	private function event_processor( ?DeploymentCoordinator $coordinator = null, ?WebhookStateStore $state = null, array $managed = array() ): WebhookProcessor {
-		return $this->processor( self::envelope_registry( WebhookEnvelope::events( self::push_event() ) ), $coordinator, null, $state, $managed );
-	}
-
-	/**
-	 * @param array<string, string|list<string>> $headers
-	 * @return callable(): array{body: string, headers: array<string, string|list<string>>}
-	 */
-	private static function request( string $body, array $headers ): callable {
-		return static fn (): array => array(
-			'body'    => $body,
-			'headers' => $headers,
-		);
-	}
-
-	/** @return array<string, string> */
-	private static function signed_headers( string $body, string $secret = self::WEBHOOK_SECRET ): array {
-		return array(
-			'X-Hub-Signature-256' => 'sha256=' . hash_hmac( 'sha256', $body, $secret ),
-		);
+		return $this->processor( self::envelope_registry( WebhookEnvelope::events( self::webhook_push_event() ) ), $coordinator, null, $state, $managed );
 	}
 
 	/** @param callable(OptionsLeaseDatabase, ProviderWebhookPolicy, SignedWebhookVerifier, string, string): void $callback */
-	private static function with_standard_webhooks( string $raw_secret, callable $callback ): void {
+	private static function with_standard_webhooks( #[SensitiveParameter] string $raw_secret, callable $callback ): void {
 		$had_wpdb      = array_key_exists( 'wpdb', $GLOBALS );
 		$previous_wpdb = $GLOBALS['wpdb'] ?? null;
 		$database      = new OptionsLeaseDatabase();
-		self::set_wpdb( $database );
+		self::set_global_wpdb( $database );
 		try {
-			$secret   = self::standard_webhook_secret( $raw_secret );
-			$policy   = self::standard_scheme_policy( WebhookVerificationSchemePolicy::STANDARD_WEBHOOKS );
-			$verifier = new SignedWebhookVerifier( self::repo_secrets( $secret ), static fn (): int => self::STANDARD_NOW );
-			$callback( $database, $policy, $verifier, $secret, '{"object_kind":"push"}' );
+			$secrets = self::stub_secrets_file( array( 'repo-profile' => self::webhook_profile( self::standard_webhook_secret( $raw_secret ), 'repository', 'owner/repository', '1001' ) ) );
+			$callback( $database, self::standard_webhook_policy( 'gh' ), new SignedWebhookVerifier( $secrets, static fn (): int => self::STANDARD_NOW ), $raw_secret, '{"object_kind":"push"}' );
 		} finally {
 			if ( $had_wpdb ) {
-				self::set_wpdb( $previous_wpdb );
+				self::set_global_wpdb( $previous_wpdb );
 			} elseif ( array_key_exists( 'wpdb', $GLOBALS ) ) {
 				unset( $GLOBALS['wpdb'] );
 			}
 		}
-	}
-
-	private static function set_wpdb( mixed $database ): void {
-		// phpcs:ignore WordPress.WP.GlobalVariablesOverride.Prohibited -- Install or restore the isolated wp_options CAS lease database double for this test.
-		$GLOBALS['wpdb'] = $database;
-	}
-
-	private static function standard_webhook_secret( string $raw_bytes ): string {
-		return 'whsec_' . sodium_bin2base64( $raw_bytes, SODIUM_BASE64_VARIANT_ORIGINAL );
-	}
-
-	private static function standard_webhook_signature( string $id, string $ts, string $payload, string $key ): string {
-		$raw = sodium_base642bin( substr( $key, 6 ), SODIUM_BASE64_VARIANT_ORIGINAL );
-
-		return 'v1,' . sodium_bin2base64( hash_hmac( 'sha256', $id . '.' . $ts . '.' . $payload, $raw, true ), SODIUM_BASE64_VARIANT_ORIGINAL );
-	}
-
-	/** @return array{webhook-id: string, webhook-timestamp: string, webhook-signature: string} */
-	private static function standard_headers( string $id, int $timestamp, string $body, string $secret ): array {
-		$ts = (string) $timestamp;
-
-		return array(
-			'webhook-id'        => $id,
-			'webhook-timestamp' => $ts,
-			'webhook-signature' => self::standard_webhook_signature( $id, $ts, $body, $secret ),
-		);
 	}
 
 	private static function standard_webhook_registry( ProviderWebhookPolicy $policy, int &$normalizer_runs ): ProviderRegistry {
@@ -1917,97 +1570,10 @@ final class WebhookProcessorTest extends TestCase {
 			static function ( WebhookRequest $request ) use ( &$normalizer_runs ): WebhookEnvelope {
 				++$normalizer_runs;
 
-				return WebhookEnvelope::events(
-					self::push_event( 'owner/repository', '1001', 'main', '', (string) $request->get_header( 'webhook-id' ) )
-				);
+				return WebhookEnvelope::events( self::webhook_push_event( 'owner/repository', '1001', 'main', '', (string) $request->get_header( 'webhook-id' ) ) );
 			},
 			$policy
 		);
-	}
-
-	private static function standard_scheme_policy( string $scheme ): ProviderWebhookPolicy&WebhookVerificationSchemePolicy {
-		return self::webhook_policy( $scheme, 'webhook-signature', array( 'webhook-id', 'webhook-timestamp', 'webhook-signature' ) );
-	}
-
-	/**
-	 * @param list<string>                                                   $retained_headers
-	 * @param (callable(SignedWebhookVerification, string, string): bool)|null $authorize
-	 * @param (callable(string, string): bool)|null                          $target_matches
-	 */
-	private static function webhook_policy(
-		string $scheme = WebhookVerificationSchemePolicy::HUB_HMAC_SHA256,
-		string $signature_header = 'x-hub-signature-256',
-		array $retained_headers = array( 'x-github-event', 'x-github-delivery', 'x-hub-signature-256' ),
-		?callable $authorize = null,
-		?callable $target_matches = null
-	): ProviderWebhookPolicy&WebhookVerificationSchemePolicy {
-		$authorize_cb      = null !== $authorize ? Closure::fromCallable( $authorize ) : null;
-		$target_matches_cb = null !== $target_matches ? Closure::fromCallable( $target_matches ) : null;
-
-		return new class( $scheme, $signature_header, $retained_headers, $authorize_cb, $target_matches_cb ) implements ProviderWebhookPolicy, WebhookVerificationSchemePolicy {
-			/** @param list<string> $retained_headers */
-			public function __construct(
-				private string $scheme,
-				private string $signature_header,
-				private array $retained_headers,
-				private ?Closure $authorize,
-				private ?Closure $target_matches
-			) {
-			}
-
-			public function get_provider(): ProviderCode {
-				return ProviderCode::parse( 'gh' );
-			}
-
-			public function get_retained_headers(): array {
-				return $this->retained_headers;
-			}
-
-			public function get_signature_header(): string {
-				return $this->signature_header;
-			}
-
-			public function get_verification_scheme(): string {
-				return $this->scheme;
-			}
-
-			public function normalize_webhook( array $metadata, mixed $secret ): array {
-				unset( $metadata, $secret );
-
-				return array(
-					'label'        => '',
-					'scope'        => 'repository',
-					'target'       => '',
-					'authority_id' => '',
-					'secret'       => '',
-				);
-			}
-
-			public function authorize_webhook( SignedWebhookVerification $verification, string $repository_authority_id, string $repository ): bool {
-				if ( null !== $this->authorize ) {
-					return (bool) ( $this->authorize )( $verification, $repository_authority_id, $repository );
-				}
-				foreach ( $verification->get_profiles() as $profile ) {
-					if ( 'repository' === $profile['scope'] && $profile['authority_id'] === $repository_authority_id && $profile['target'] === $repository ) {
-						return true;
-					}
-				}
-
-				return false;
-			}
-
-			public function repository_target_matches( string $target, string $repository_locator ): bool {
-				return null !== $this->target_matches
-					? (bool) ( $this->target_matches )( $target, $repository_locator )
-					: 0 === strcasecmp( $target, $repository_locator );
-			}
-
-			public function repository_webhook_settings_url( string $locator ): ?string {
-				unset( $locator );
-
-				return null;
-			}
-		};
 	}
 
 	private static function make_directory( string $path ): void {
@@ -2053,11 +1619,6 @@ final class WebhookProcessorTest extends TestCase {
 		}
 
 		return $previous;
-	}
-
-	private static function set_error_reporting_level( int $level ): void {
-		// phpcs:ignore WordPress.PHP.DevelopmentFunctions.prevent_path_disclosure_error_reporting, WordPress.PHP.DiscouragedPHPFunctions.runtime_configuration_error_reporting -- Enable native warning disclosure in the isolated subprocess.
-		error_reporting( $level );
 	}
 
 	private static function install_error_handler( callable $handler ): mixed {

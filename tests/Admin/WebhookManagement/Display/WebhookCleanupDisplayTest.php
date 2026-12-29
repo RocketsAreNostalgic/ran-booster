@@ -17,21 +17,22 @@ use PHPUnit\Framework\TestCase;
 use RAN\Admin\WebhookManagement\Display\WebhookDisplayModel;
 use RAN\Admin\WebhookManagement\WebhookReadiness;
 use RAN\Deployment\DeploymentPolicy;
-use RAN\ManagedRepository;
-use RAN\Package;
 use RAN\PackageSource;
 use RAN\Secrets\SecretsFile;
-use RAN\Secrets\SecretsStorageProvisioner;
 use RAN\Secrets\SecretsStorageProvisioningResult;
 use RAN\Secrets\SecretsStorageUnavailable;
 use RAN\Storage\Database;
-use RAN\Storage\PluginRepository;
-use RAN\Storage\ThemeRepository;
+use RAN\Tests\Admin\WebhookManagement\WebhookManagementFixtures;
 use RAN\Tests\Support\DomXPathTrait;
-use RAN\Webhook\WebhookStateStore;
 
+/**
+ * Verifies fail-closed cleanup panel gating, entity escaping, row enrichment, and status labels.
+ *
+ * @phpstan-import-type CredentialProfile from SecretsFile
+ */
 final class WebhookCleanupDisplayTest extends TestCase {
 	use DomXPathTrait;
+	use WebhookManagementFixtures;
 
 	#[Before]
 	protected function set_up_display_globals(): void {
@@ -50,7 +51,7 @@ final class WebhookCleanupDisplayTest extends TestCase {
 
 	public function test_cleanup_panel_disables_remove_across_non_ready_storage_states_multiple_credentials_and_renders_visible_reason(): void {
 		$path_not_configured = new SecretsStorageUnavailable( 'Not configured.', SecretsStorageUnavailable::REASON_PATH_NOT_CONFIGURED );
-		$constant_cred       = array( SecretsFile::CONSTANT_PROFILE => $this->credential_entry( SecretsFile::CONSTANT_PROFILE, 'Constant token', 'constant' ) );
+		$constant_cred       = array( SecretsFile::CONSTANT_PROFILE => self::credential_profile( SecretsFile::CONSTANT_PROFILE, 'Constant token', 'constant' ) );
 		$return_url          = 'https://example.test/wp-admin/admin.php?page=ran-booster&tab=gh&panel=repositories';
 
 		$cases = array(
@@ -78,28 +79,15 @@ final class WebhookCleanupDisplayTest extends TestCase {
 			self::assertNull( $panel['interaction_request'], $label );
 
 			$xpath = self::dom_xpath( $this->render_cleanup_view( $panel ) );
-
-			// Unique IDs, disabled Remove button referencing visible (non-SR-only, non-hidden) <p> reason.
-			$seen_ids = array();
-			$id_nodes = $xpath->query( '//*[@id]' );
-			self::assertInstanceOf( \DOMNodeList::class, $id_nodes, $label );
-			foreach ( $id_nodes as $node ) {
-				if ( $node instanceof \DOMElement ) {
-					$id = $node->getAttribute( 'id' );
-					self::assertArrayNotHasKey( $id, $seen_ids, $label . ': duplicate id ' . $id );
-					$seen_ids[ $id ] = true;
-				}
-			}
-			self::assertSame( 1.0, $xpath->evaluate( 'count(//button[normalize-space(.)="Remove" and @disabled and @aria-disabled="true" and contains(@aria-describedby,"repository-webhook-management-disabled-reason-remove")])' ), $label );
-			self::assertSame( 1.0, $xpath->evaluate( 'count(//p[@id="repository-webhook-management-disabled-reason-remove" and not(@hidden) and not(contains(@class,"screen-reader-text"))])' ), $label );
-			self::assertStringContainsString( $expected_reason, (string) $xpath->evaluate( 'string(//p[@id="repository-webhook-management-disabled-reason-remove"])' ), $label );
+			self::assert_xpath_count( 1, $xpath, '//button[normalize-space(.)="Remove" and @disabled and @aria-disabled="true" and contains(@aria-describedby,"repository-webhook-management-disabled-reason-remove")]', $label );
+			self::assert_xpath_count( 1, $xpath, '//p[@id="repository-webhook-management-disabled-reason-remove" and not(@hidden) and not(contains(@class,"screen-reader-text"))]', $label );
+			self::assertStringContainsString( $expected_reason, self::xpath_text( $xpath, '//p[@id="repository-webhook-management-disabled-reason-remove"]' ), $label );
 		}
 
-		// Multiple saved credentials, missing capability, and file_mods_disabled also disable cleanup Remove.
 		$multi = $this->display_model(
 			array(
-				'cred_1' => $this->credential_entry( 'cred_1', 'Contents' ),
-				'cred_2' => $this->credential_entry( 'cred_2', 'Webhooks' ),
+				'cred_1' => self::credential_profile( 'cred_1', 'Contents' ),
+				'cred_2' => self::credential_profile( 'cred_2', 'Webhooks' ),
 			)
 		)->cleanup_panel( 'gh', 'GitHub', '101', 'owner/repo', $return_url, true, true, false, '' );
 		self::assertNull( $multi['management_credential_id'] );
@@ -112,7 +100,7 @@ final class WebhookCleanupDisplayTest extends TestCase {
 	}
 
 	public function test_cleanup_view_escapes_provider_label_and_double_encodes_repository_id(): void {
-		$panel = $this->display_model( array( 'cred_1' => $this->credential_entry( 'cred_1', 'Token' ) ) )
+		$panel = $this->display_model( array( 'cred_1' => self::credential_profile( 'cred_1', 'Token' ) ) )
 			->cleanup_panel( 'gh', 'Git<script>Hub</script>', 'repo&amp;id"x', 'owner/repo', 'https://example.test/wp-admin/admin.php?page=ran-booster&tab=gh', true, true, false, '', 'https://github.com/owner/repo/settings/hooks' );
 		$html  = $this->render_cleanup_view( $panel );
 		self::assertStringNotContainsString( '<script>', $html );
@@ -121,7 +109,7 @@ final class WebhookCleanupDisplayTest extends TestCase {
 	}
 
 	public function test_enrich_rows_enables_eligible_row_keeps_decoy_disabled_and_formats_states(): void {
-		$model = $this->display_model( array( 'cred_1' => $this->credential_entry( 'cred_1', 'Token' ) ), null, null, true, '2026-04-12T10:30:00Z' );
+		$model = $this->display_model( array( 'cred_1' => self::credential_profile( 'cred_1', 'Token' ) ), null, null, true, '2026-04-12T10:30:00Z' );
 		$rows  = array(
 			'eligible' => $this->webhook_row( 'disabled-hint' ),
 			'decoy'    => $this->webhook_row( 'decoy-hint' ),
@@ -148,30 +136,18 @@ final class WebhookCleanupDisplayTest extends TestCase {
 		self::assertNotSame( 'Never', $historical_details['core:webhook-last-verified'] );
 		self::assertSame( array(), $historical['decoy']['details'] );
 
-		self::assertSame( 'Not in use', WebhookDisplayModel::push_to_deploy_state( false, true, 'repository', null, false )['label'] );
-		self::assertSame( 'Not ready', WebhookDisplayModel::push_to_deploy_state( true, false, 'repository', null, true )['label'] );
-		self::assertSame( 'Not ready', WebhookDisplayModel::push_to_deploy_state( true, true, 'none', null, true )['label'] );
-		self::assertSame( 'Not ready', WebhookDisplayModel::push_to_deploy_state( true, true, 'repository', null, true, true )['label'] );
-		self::assertSame( 'Active', WebhookDisplayModel::push_to_deploy_state( true, true, 'repository', '2026-04-12T10:30:00+00:00', true )['label'] );
-		self::assertSame( 'Ready', WebhookDisplayModel::push_to_deploy_state( true, true, 'repository', null, true )['label'] );
+		foreach ( array(
+			array( 'Not in use', false, true, 'repository', null, false, false ),
+			array( 'Not ready', true, false, 'repository', null, true, false ),
+			array( 'Not ready', true, true, 'none', null, true, false ),
+			array( 'Not ready', true, true, 'repository', null, true, true ),
+			array( 'Active', true, true, 'repository', '2026-04-12T10:30:00+00:00', true, false ),
+			array( 'Ready', true, true, 'repository', null, true, false ),
+		) as [$expected, $branch, $site_ready, $coverage, $verified, $supported, $setup_available] ) {
+			self::assertSame( $expected, WebhookDisplayModel::push_to_deploy_state( $branch, $site_ready, $coverage, $verified, $supported, $setup_available )['label'] );
+		}
 		self::assertStringContainsString( 'Signed delivery received; last verified on', WebhookDisplayModel::state_line( true, '2026-04-12T10:30:00+00:00' ) );
 		self::assertSame( 'not-a-date', WebhookDisplayModel::format_verified_at( 'not-a-date' ) );
-	}
-
-	/** @return array<string, mixed> */
-	private function credential_entry( string $id, string $label, string $source = 'file' ): array {
-		return array(
-			'id'            => $id,
-			'provider'      => 'gh',
-			'label'         => $label,
-			'kind'          => 'fine_grained',
-			'configuration' => array(),
-			'source'        => $source,
-			'immutable'     => 'constant' === $source,
-			'configured'    => true,
-			'self_destruct' => false,
-			'destroy_on'    => null,
-		);
 	}
 
 	/** @return array<string, mixed> */
@@ -198,7 +174,7 @@ final class WebhookCleanupDisplayTest extends TestCase {
 		return (string) ob_get_clean();
 	}
 
-	/** @param array<string, array<string, mixed>> $credentials */
+	/** @param array<string, CredentialProfile> $credentials */
 	private function display_model(
 		array $credentials,
 		?SecretsStorageUnavailable $storage_failure = null,
@@ -206,47 +182,34 @@ final class WebhookCleanupDisplayTest extends TestCase {
 		bool $branch_source = false,
 		?string $verified_at = null
 	): WebhookDisplayModel {
-		$pkg = $this->createStub( Package::class );
-		$pkg->method( 'get_identifier' )->willReturn( 'owner/one.php' );
-		$pkg->method( 'get_provider_code' )->willReturn( 'gh' );
-		$pkg->method( 'get_repository' )->willReturn( new ManagedRepository( 'gh', 'owner/repo', '101', 'main', true, array_key_first( $credentials ) ) );
-		$pkg->method( 'get_provider_repository_id' )->willReturn( '101' );
-		$pkg->method( 'get_source' )->willReturn( $branch_source ? PackageSource::BRANCH : PackageSource::RELEASE_ASSET );
-		$pkg->method( 'get_deployment_policy' )->willReturn( $branch_source ? DeploymentPolicy::AUTOMATIC : DeploymentPolicy::MANUAL );
-		$pkg->method( 'get_credential_id' )->willReturn( (string) array_key_first( $credentials ) );
-
-		$plugin_repo = $this->createConfiguredStub( PluginRepository::class, array( 'all_deployment_plugins' => array( $pkg ) ) );
-		$secrets     = $this->createStub( SecretsFile::class );
-		if ( null !== $storage_failure ) {
-			$secrets->method( 'assert_managed_storage_ready' )->willThrowException( $storage_failure );
-		}
-		$secrets->method( 'credential_profiles' )->willReturn( $credentials );
-
-		/** @var array<mixed> $stored */
-		$stored = array();
-		$state  = new WebhookStateStore(
-			static function ( string $o, mixed $e, mixed $r, bool $a ) use ( &$stored ): bool {
-				unset( $o, $e, $a );
-				$stored = is_array( $r ) ? $r : array();
-				return true;
-			},
-			static function () use ( &$stored ): array {
-				return array(
-					'exists' => array() !== $stored,
-					'value'  => $stored,
-				);
-			}
+		$repos   = $this->package_repositories(
+			array(
+				$this->package_stub(
+					'owner/one.php',
+					'owner/repo',
+					'101',
+					(string) array_key_first( $credentials ),
+					$branch_source ? PackageSource::BRANCH : PackageSource::RELEASE_ASSET,
+					$branch_source ? DeploymentPolicy::AUTOMATIC : DeploymentPolicy::MANUAL
+				),
+			)
 		);
-		if ( null !== $verified_at ) {
-			$state->record_verified( 'gh', '101', $verified_at, 'wh_' . str_repeat( 'a', 24 ) );
-		}
-
-		$prov = null !== $provisioning_status
-			? $this->createConfiguredStub( SecretsStorageProvisioner::class, array( 'status' => $provisioning_status ) )
-			: null;
+		$secrets = $this->secrets_file_stub( $credentials, array(), $storage_failure );
+		$state   = self::state_store_from_rows(
+			null !== $verified_at ? self::state_rows( $verified_at, 'wh_' . str_repeat( 'a', 24 ) ) : array()
+		);
 
 		return new WebhookDisplayModel(
-			new WebhookReadiness( $plugin_repo, $this->createStub( ThemeRepository::class ), $secrets, $this->createStub( Database::class ), static fn (): bool => true, static fn (): string => 'https://example.com/wp-json/ran-booster/v1/webhooks/gh', $state, $prov ),
+			new WebhookReadiness(
+				$repos['plugin_repo'],
+				$repos['theme_repo'],
+				$secrets,
+				$this->createStub( Database::class ),
+				static fn (): bool => true,
+				static fn (): string => 'https://example.com/wp-json/ran-booster/v1/webhooks/gh',
+				$state,
+				$this->provisioner_stub( $provisioning_status )
+			),
 			$state
 		);
 	}

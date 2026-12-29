@@ -16,76 +16,58 @@ use PHPUnit\Framework\TestCase;
 use RAN\Admin\Component\ButtonClasses;
 use RAN\Tests\Support\DomXPathTrait;
 
+/** Verifies server-rendered webhook scope defaulting, edit scope locking, failure preservation, and no-JS secret field behavior. */
 final class WebhookScopeAndInlineEditorTest extends TestCase {
 	use DomXPathTrait;
 
 	/**
-	 * Provides server/no-JS webhook scope selection cases for add, fallback, edit, and retry flows.
-	 *
 	 * @return array<string, array{
-	 *     scopes: list<array{code: string, label: string, requires_target: bool, target_label: string, target_placeholder: string, description: string}>,
-	 *     query: array<string, string>,
-	 *     pending_failure: array{id: string, label: string, scope: string, target: string, error: string, field_errors: array<string, string>}|null,
-	 *     expected_scope: string,
-	 *     expect_owner_disabled: bool,
-	 *     expect_repo_disabled: bool,
-	 *     expected_help: string,
-	 *     expected_placeholder_optgroup: string|null
+	 *     list<'owner'|'repository'>,
+	 *     array<string, string>,
+	 *     array{id: string, label: string, scope: string, target: string, error: string, field_errors: array<string, string>}|null,
+	 *     string,
+	 *     bool,
+	 *     bool,
+	 *     string,
+	 *     ?string
 	 * }>
 	 */
 	public static function webhook_scope_cases(): array {
-		$owner_scope = array(
-			'code'               => 'owner',
-			'label'              => 'Owner',
-			'requires_target'    => true,
-			'target_label'       => 'Owner',
-			'target_placeholder' => 'owner',
-			'description'        => 'Choose a managed owner.',
-		);
-		$repo_scope  = array(
-			'code'               => 'repository',
-			'label'              => 'Repository',
-			'requires_target'    => true,
-			'target_label'       => 'Repository',
-			'target_placeholder' => 'owner/repo',
-			'description'        => 'Choose a managed repository.',
-		);
-
 		return array(
 			'new form prefers repository even when owner is offered first' => array(
-				'scopes'                        => array( $owner_scope, $repo_scope ),
-				'query'                         => array( 'add_webhook_secret' => '1' ),
-				'pending_failure'               => null,
-				'expected_scope'                => 'repository',
-				'expect_owner_disabled'         => false,
-				'expect_repo_disabled'          => false,
-				'expected_help'                 => 'Choose a managed repository.',
-				'expected_placeholder_optgroup' => 'repository',
+				array( 'owner', 'repository' ),
+				array( 'add_webhook_secret' => '1' ),
+				null,
+				'repository',
+				false,
+				false,
+				'Choose a managed repository.',
+				'repository',
 			),
 			'new form falls back to first offered scope when repository is absent' => array(
-				'scopes'                        => array( $owner_scope ),
-				'query'                         => array( 'add_webhook_secret' => '1' ),
-				'pending_failure'               => null,
-				'expected_scope'                => 'owner',
-				'expect_owner_disabled'         => false,
-				'expect_repo_disabled'          => false,
-				'expected_help'                 => 'Choose a managed owner.',
-				'expected_placeholder_optgroup' => 'owner',
+				array( 'owner' ),
+				array( 'add_webhook_secret' => '1' ),
+				null,
+				'owner',
+				false,
+				false,
+				'Choose a managed owner.',
+				'owner',
 			),
 			'editing existing owner-scoped secret preserves owner scope' => array(
-				'scopes'                        => array( $owner_scope, $repo_scope ),
-				'query'                         => array( 'edit_webhook_secret' => 'wh_owner_1' ),
-				'pending_failure'               => null,
-				'expected_scope'                => 'owner',
-				'expect_owner_disabled'         => false,
-				'expect_repo_disabled'          => true,
-				'expected_help'                 => 'Choose a managed owner.',
-				'expected_placeholder_optgroup' => null,
+				array( 'owner', 'repository' ),
+				array( 'edit_webhook_secret' => 'wh_owner_1' ),
+				null,
+				'owner',
+				false,
+				true,
+				'Choose a managed owner.',
+				null,
 			),
 			'pending add failure preserves intentionally chosen owner scope' => array(
-				'scopes'                        => array( $owner_scope, $repo_scope ),
-				'query'                         => array(),
-				'pending_failure'               => array(
+				array( 'owner', 'repository' ),
+				array(),
+				array(
 					'id'           => '',
 					'label'        => 'Org hook draft',
 					'scope'        => 'owner',
@@ -93,25 +75,23 @@ final class WebhookScopeAndInlineEditorTest extends TestCase {
 					'error'        => 'Enter the target for this webhook secret scope.',
 					'field_errors' => array( 'target' => 'Enter the target for this webhook secret scope.' ),
 				),
-				'expected_scope'                => 'owner',
-				'expect_owner_disabled'         => false,
-				'expect_repo_disabled'          => false,
-				'expected_help'                 => 'Choose a managed owner.',
-				'expected_placeholder_optgroup' => 'owner',
+				'owner',
+				false,
+				false,
+				'Choose a managed owner.',
+				'owner',
 			),
 		);
 	}
 
 	/**
-	 * Verifies server/no-JS default webhook scope selection, fallback, and owner preservation.
-	 *
-	 * @param list<array{code: string, label: string, requires_target: bool, target_label: string, target_placeholder: string, description: string}> $scopes Offered webhook scopes.
-	 * @param array<string, string>                                                                                                                  $query Query string parameters.
-	 * @param array{id: string, label: string, scope: string, target: string, error: string, field_errors: array<string, string>}|null               $pending_failure Pending validation failure payload.
+	 * @param list<'owner'|'repository'>                                                                                               $scope_codes
+	 * @param array<string, string>                                                                                                    $query
+	 * @param array{id: string, label: string, scope: string, target: string, error: string, field_errors: array<string, string>}|null $pending_failure
 	 */
 	#[DataProvider( 'webhook_scope_cases' )]
 	public function test_server_webhook_form_scope_selection(
-		array $scopes,
+		array $scope_codes,
 		array $query,
 		?array $pending_failure,
 		string $expected_scope,
@@ -120,39 +100,18 @@ final class WebhookScopeAndInlineEditorTest extends TestCase {
 		string $expected_help,
 		?string $expected_placeholder_optgroup
 	): void {
-		$xpath = $this->render_modals_xpath( $scopes, $query, $pending_failure );
+		$xpath = $this->render_modals_xpath( $scope_codes, $query, $pending_failure );
 
-		self::assertSame(
-			0.0,
-			$xpath->evaluate( 'count(//*[@id="ran-booster-webhook-editor"][@hidden])' )
-		);
-		self::assertSame(
-			1.0,
-			$xpath->evaluate(
-				sprintf( 'count(//select[@id="ran-booster-webhook-scope"]/option[@value="%s" and @selected])', $expected_scope )
-			)
-		);
-		self::assertSame(
-			$expect_owner_disabled ? 1.0 : 0.0,
-			$xpath->evaluate( 'count(//select[@id="ran-booster-webhook-scope"]/option[@value="owner" and @disabled])' )
-		);
-		self::assertSame(
-			$expect_repo_disabled ? 1.0 : 0.0,
-			$xpath->evaluate( 'count(//select[@id="ran-booster-webhook-scope"]/option[@value="repository" and @disabled])' )
-		);
-		self::assertSame(
-			$expected_help,
-			trim( (string) $xpath->evaluate( 'string(//*[@id="ran-booster-webhook-target-help"])' ) )
-		);
+		self::assert_xpath_count( 0, $xpath, '//*[@id="ran-booster-webhook-editor"][@hidden]' );
+		self::assert_xpath_count( 1, $xpath, sprintf( '//select[@id="ran-booster-webhook-scope"]/option[@value="%s" and @selected]', $expected_scope ) );
+		self::assert_xpath_count( $expect_owner_disabled ? 1 : 0, $xpath, '//select[@id="ran-booster-webhook-scope"]/option[@value="owner" and @disabled]' );
+		self::assert_xpath_count( $expect_repo_disabled ? 1 : 0, $xpath, '//select[@id="ran-booster-webhook-scope"]/option[@value="repository" and @disabled]' );
+		self::assertSame( $expected_help, self::xpath_text( $xpath, '//*[@id="ran-booster-webhook-target-help"]' ) );
 		if ( null !== $expected_placeholder_optgroup ) {
-			self::assertSame(
-				1.0,
-				$xpath->evaluate(
-					sprintf(
-						'count(//select[@id="ran-booster-webhook-target"]/optgroup[@data-webhook-target-options="%s"]/option[@value="" and @disabled and @selected])',
-						$expected_placeholder_optgroup
-					)
-				)
+			self::assert_xpath_count(
+				1,
+				$xpath,
+				sprintf( '//select[@id="ran-booster-webhook-target"]/optgroup[@data-webhook-target-options="%s"]/option[@value="" and @disabled and @selected]', $expected_placeholder_optgroup )
 			);
 		}
 	}
@@ -169,34 +128,19 @@ final class WebhookScopeAndInlineEditorTest extends TestCase {
 
 		ob_start();
 		require dirname( __DIR__, 2 ) . '/views/provider/secret-field.php';
-		$html = (string) ob_get_clean();
+		$xpath = self::dom_xpath( (string) ob_get_clean() );
 
-		$xpath = self::dom_xpath( $html );
-
-		self::assertSame(
-			ButtonClasses::secondary() . ' hide-if-no-js',
-			$xpath->evaluate( 'string(//button[@data-webhook-secret-generate]/@class)' )
-		);
-		self::assertSame(
-			1.0,
-			$xpath->evaluate( 'count(//input[@id="ran-booster-webhook-secret" and @type="password" and @required and not(@disabled)])' )
-		);
+		self::assertSame( ButtonClasses::secondary() . ' hide-if-no-js', self::xpath_string( $xpath, '//button[@data-webhook-secret-generate]/@class' ) );
+		self::assert_xpath_count( 1, $xpath, '//input[@id="ran-booster-webhook-secret" and @type="password" and @required and not(@disabled)]' );
 	}
 
 	/**
-	 * Renders `views/provider/modals.php` with controlled scope, query, and pending-failure inputs.
-	 *
-	 * @param list<array{code: string, label: string, requires_target: bool, target_label: string, target_placeholder: string, description: string}> $scopes Offered webhook scopes.
-	 * @param array<string, string>                                                                                                                  $query Query parameters.
-	 * @param array{id: string, label: string, scope: string, target: string, error: string, field_errors: array<string, string>}|null               $pending_failure Pending failure payload.
+	 * @param list<'owner'|'repository'>                                                                                               $scope_codes
+	 * @param array<string, string>                                                                                                    $query
+	 * @param array{id: string, label: string, scope: string, target: string, error: string, field_errors: array<string, string>}|null $pending_failure
 	 */
-	private function render_modals_xpath(
-		array $scopes,
-		array $query,
-		?array $pending_failure = null
-	): DOMXPath {
-		$_GET = $query;
-
+	private function render_modals_xpath( array $scope_codes, array $query, ?array $pending_failure = null ): DOMXPath {
+		$_GET                    = $query;
 		$has_credential_settings = true;
 		$has_webhook_settings    = true;
 		$credentials_url         = 'https://example.test/wp-admin/admin.php?page=ran-booster&tab=gh&view=credentials';
@@ -223,7 +167,17 @@ final class WebhookScopeAndInlineEditorTest extends TestCase {
 					'fields'             => array(),
 				),
 			),
-			'webhook_scopes'   => $scopes,
+			'webhook_scopes'   => array_map(
+				static fn ( string $code ): array => array(
+					'code'               => $code,
+					'label'              => ucfirst( $code ),
+					'requires_target'    => true,
+					'target_label'       => ucfirst( $code ),
+					'target_placeholder' => 'owner' === $code ? 'owner' : 'owner/repo',
+					'description'        => 'Choose a managed ' . $code . '.',
+				),
+				$scope_codes
+			),
 		);
 		$webhook_profiles        = array(
 			array(
@@ -238,9 +192,7 @@ final class WebhookScopeAndInlineEditorTest extends TestCase {
 		);
 		$managed_repositories    = array(
 			'owners'       => array( 'acme', 'other-org' ),
-			'repositories' => array(
-				array( 'target' => 'acme/plugin' ),
-			),
+			'repositories' => array( array( 'target' => 'acme/plugin' ) ),
 		);
 		$pending_webhook_failure = $pending_failure;
 

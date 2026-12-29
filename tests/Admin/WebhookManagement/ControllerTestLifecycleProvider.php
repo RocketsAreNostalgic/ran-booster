@@ -13,25 +13,27 @@ use RAN\RepositoryProvider\ProviderCode;
 use RAN\RepositoryProvider\ProviderDiagnosticResult;
 use RAN\RepositoryProvider\ProviderMetadata;
 use RAN\RepositoryProvider\ProviderWebhookPolicy;
-use RAN\RepositoryProvider\RepositoryProvider;
 use RAN\RepositoryProvider\RepositoryWebhookLifecycle;
 use RAN\RepositoryProvider\RepositoryWebhookOperationResult;
 use RAN\RepositoryProvider\WebhookEnvelope;
 use RAN\RepositoryProvider\WebhookNormalizer;
 use RAN\RepositoryProvider\WebhookRequest;
 use RAN\Tests\RepositoryProvider\Support\InertWebhookPolicy;
-use RAN\Tests\RepositoryProvider\Support\SuppliesProviderDiagnostics;
+use RAN\Tests\Support\StubRepositoryProvider;
 
-final class ControllerTestLifecycleProvider implements RepositoryProvider, RepositoryWebhookLifecycle, WebhookNormalizer {
-	use SuppliesProviderDiagnostics;
+/** Configurable RepositoryWebhookLifecycle + WebhookNormalizer double backed by StubRepositoryProvider. */
+final class ControllerTestLifecycleProvider extends StubRepositoryProvider implements RepositoryWebhookLifecycle, WebhookNormalizer {
 
 	/** @var list<string> */
 	public array $calls = array();
 
-	/** @var list<array{operation:string,credential_id:?string}> */
+	/** @var list<array{operation: string, credential_id: ?string}> */
 	public array $call_credentials = array();
 
-	/** @var array{credential_id:?string,signing_secret:string}|null */
+	/** @var list<string> */
+	public array $callback_urls = array();
+
+	/** @var array{credential_id: ?string, signing_secret: string}|null */
 	public ?array $last_upsert = null;
 
 	/** @var list<RepositoryWebhookOperationResult> */
@@ -52,27 +54,17 @@ final class ControllerTestLifecycleProvider implements RepositoryProvider, Repos
 		array $upsert_results = array(),
 		private readonly ?ProviderWebhookPolicy $webhook_policy = null
 	) {
+		parent::__construct( new ProviderMetadata( ProviderCode::parse( 'gh' ), 'GitHub', 'https://github.com/', 'Owner' ) );
 		$this->upsert_results = $upsert_results;
 	}
 
-	public function get_metadata(): ProviderMetadata {
-		return new ProviderMetadata( ProviderCode::parse( 'gh' ), 'GitHub', 'https://github.com/', 'Owner' );
-	}
-
 	public function upsert( string $repository_id, string $repository, string $callback_url, ?string $credential_profile_id, #[\SensitiveParameter] string $signing_secret ): RepositoryWebhookOperationResult {
-		unset( $repository_id, $repository, $callback_url );
-		$this->calls[]            = 'upsert';
-		$this->call_credentials[] = array(
-			'operation'     => 'upsert',
-			'credential_id' => $credential_profile_id,
-		);
-		$this->last_upsert        = array(
+		unset( $repository_id, $repository );
+		$this->last_upsert = array(
 			'credential_id'  => $credential_profile_id,
 			'signing_secret' => $signing_secret,
 		);
-		if ( null !== $this->upsert_throw ) {
-			throw $this->upsert_throw;
-		}
+		$this->record_call( 'upsert', $callback_url, $credential_profile_id, $this->upsert_throw );
 		if ( array() !== $this->upsert_results ) {
 			return array_shift( $this->upsert_results );
 		}
@@ -81,43 +73,22 @@ final class ControllerTestLifecycleProvider implements RepositoryProvider, Repos
 	}
 
 	public function check( string $repository_id, string $repository, string $callback_url, ?string $credential_profile_id ): RepositoryWebhookOperationResult {
-		unset( $repository_id, $repository, $callback_url );
-		$this->calls[]            = 'check';
-		$this->call_credentials[] = array(
-			'operation'     => 'check',
-			'credential_id' => $credential_profile_id,
-		);
-		if ( null !== $this->check_throw ) {
-			throw $this->check_throw;
-		}
+		unset( $repository_id, $repository );
+		$this->record_call( 'check', $callback_url, $credential_profile_id, $this->check_throw );
 
 		return $this->check_result ?? WebhookManagementControllerTestCase::op_result( 'succeeded', 'configuration_confirmed', 'unverified', 'matched' );
 	}
 
 	public function ping( string $repository_id, string $repository, string $callback_url, ?string $credential_profile_id ): RepositoryWebhookOperationResult {
-		unset( $repository_id, $repository, $callback_url );
-		$this->calls[]            = 'ping';
-		$this->call_credentials[] = array(
-			'operation'     => 'ping',
-			'credential_id' => $credential_profile_id,
-		);
-		if ( null !== $this->ping_throw ) {
-			throw $this->ping_throw;
-		}
+		unset( $repository_id, $repository );
+		$this->record_call( 'ping', $callback_url, $credential_profile_id, $this->ping_throw );
 
 		return $this->ping_result ?? WebhookManagementControllerTestCase::op_result( 'succeeded', 'ping_requested', 'unverified', 'unknown' );
 	}
 
 	public function delete( string $repository_id, string $repository, string $callback_url, ?string $credential_profile_id ): RepositoryWebhookOperationResult {
-		unset( $repository_id, $repository, $callback_url );
-		$this->calls[]            = 'delete';
-		$this->call_credentials[] = array(
-			'operation'     => 'delete',
-			'credential_id' => $credential_profile_id,
-		);
-		if ( null !== $this->delete_throw ) {
-			throw $this->delete_throw;
-		}
+		unset( $repository_id, $repository );
+		$this->record_call( 'delete', $callback_url, $credential_profile_id, $this->delete_throw );
 
 		return $this->delete_result ?? WebhookManagementControllerTestCase::op_result( 'succeeded', 'removed', 'absent', 'unknown', null );
 	}
@@ -139,5 +110,17 @@ final class ControllerTestLifecycleProvider implements RepositoryProvider, Repos
 			'Test webhook delivery is not verified.',
 			'Use a provider test delivery.'
 		);
+	}
+
+	private function record_call( string $operation, string $callback_url, ?string $credential_profile_id, ?\Throwable $failure ): void {
+		$this->calls[]            = $operation;
+		$this->callback_urls[]    = $callback_url;
+		$this->call_credentials[] = array(
+			'operation'     => $operation,
+			'credential_id' => $credential_profile_id,
+		);
+		if ( null !== $failure ) {
+			throw $failure;
+		}
 	}
 }

@@ -12,7 +12,10 @@ namespace RAN\Tests\Admin\WebhookManagement;
 use RAN\RepositoryProvider\ProviderCode;
 use RAN\Secrets\SecretsFile;
 
+/** Minimal SecretsFile double exposing one credential profile, one assisted webhook secret, and revision-checked delete. */
 final class ControllerTestSecretsFile extends SecretsFile {
+	use WebhookManagementFixtures;
+
 	/** @var list<array{string, string, int}> */
 	public array $deleted_revisions = array();
 	public bool $fail_delete        = false;
@@ -24,54 +27,25 @@ final class ControllerTestSecretsFile extends SecretsFile {
 	public function assert_managed_storage_ready(): void {
 	}
 
-	// phpcs:ignore Generic.CodeAnalysis.UnusedFunctionParameter.FoundInExtendedClass -- Test double returns fixed credential profiles.
 	public function credential_profiles( ProviderCode|string $provider ): array {
-		return array(
-			'cred_1' => array(
-				'id'            => 'cred_1',
-				'provider'      => 'gh',
-				'label'         => 'Primary token',
-				'kind'          => 'fine_grained',
-				'configuration' => array(),
-				'source'        => 'file',
-				'immutable'     => false,
-				'configured'    => true,
-				'self_destruct' => false,
-				'destroy_on'    => null,
-			),
-		);
+		unset( $provider );
+
+		return array( 'cred_1' => self::credential_profile( 'cred_1', 'Primary token' ) );
 	}
 
-	// phpcs:ignore Generic.CodeAnalysis.UnusedFunctionParameter.FoundInExtendedClass -- Test double returns fixed webhook profiles.
 	public function webhook_profiles( ProviderCode|string $provider ): array {
-		return array(
-			$this->secret_id => array(
-				'label'        => 'Repository secret',
-				'scope'        => 'repository',
-				'target'       => 'owner/repo',
-				'authority_id' => $this->repository_id,
-				'source'       => 'file',
-				'immutable'    => false,
-				'configured'   => true,
-			),
-		);
+		unset( $provider );
+
+		return array( $this->secret_id => self::webhook_profile_entry( 'Repository secret', 'repository', 'owner/repo', $this->repository_id ) );
 	}
 
-	// phpcs:ignore Generic.CodeAnalysis.UnusedFunctionParameter.FoundInExtendedClass -- Test double returns fixed webhook secret material.
 	public function webhook_materials( ProviderCode|string $provider, bool $intake = false ): array {
 		unset( $provider, $intake );
+
 		return array(
-			$this->secret_id => array(
-				'label'        => 'Repository secret',
-				'scope'        => 'repository',
-				'target'       => 'owner/repo',
-				'authority_id' => $this->repository_id,
-				'source'       => 'file',
-				'immutable'    => false,
-				'configured'   => true,
-				'revision'     => 3,
-				'origin'       => 'assisted',
-				'secret'       => 'signed-secret-value-0123456789abcdef',
+			$this->secret_id => self::webhook_profile_entry( 'Repository secret', 'repository', 'owner/repo', $this->repository_id, origin: 'assisted' ) + array(
+				'revision' => 3,
+				'secret'   => 'signed-secret-value-0123456789abcdef',
 			),
 		);
 	}

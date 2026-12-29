@@ -1,4 +1,9 @@
 <?php
+/**
+ * Namespaced WordPress function stubs for WebhookManagement controller and controls tests.
+ *
+ * @package RAN\Booster\Tests
+ */
 
 declare( strict_types = 1 );
 
@@ -29,15 +34,24 @@ function wp_unslash( mixed $value ): mixed {
 }
 
 /** @param list<string> $dependencies */
-// phpcs:ignore Generic.CodeAnalysis.UnusedFunctionParameter.FoundAfterLastUsed -- WordPress wp_enqueue_style stub preserves native argument slots; compact() reads the parameters to record the exact call arguments.
 function wp_enqueue_style( string $handle, string $source, array $dependencies = array(), string|bool|null $version = false ): void {
-	$GLOBALS['ran_booster_repository_webhook_management_styles'][] = compact( 'handle', 'source', 'dependencies', 'version' );
+	$GLOBALS['ran_booster_repository_webhook_management_styles'][] = array(
+		'handle'       => $handle,
+		'source'       => $source,
+		'dependencies' => $dependencies,
+		'version'      => $version,
+	);
 }
 
 /** @param list<string> $dependencies */
-// phpcs:ignore Generic.CodeAnalysis.UnusedFunctionParameter.FoundAfterLastUsed -- WordPress wp_enqueue_script stub preserves native argument slots; compact() reads the parameters to record the exact call arguments.
 function wp_enqueue_script( string $handle, string $source, array $dependencies = array(), string|bool|null $version = false, bool $in_footer = false ): void {
-	$GLOBALS['ran_booster_repository_webhook_management_scripts'][] = compact( 'handle', 'source', 'dependencies', 'version', 'in_footer' );
+	$GLOBALS['ran_booster_repository_webhook_management_scripts'][] = array(
+		'handle'       => $handle,
+		'source'       => $source,
+		'dependencies' => $dependencies,
+		'version'      => $version,
+		'in_footer'    => $in_footer,
+	);
 }
 
 function current_user_can( string $capability ): bool {

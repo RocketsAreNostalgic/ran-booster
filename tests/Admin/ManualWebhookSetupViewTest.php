@@ -9,111 +9,85 @@ declare(strict_types=1);
 
 namespace RAN\Tests\Admin;
 
+use PHPUnit\Framework\Attributes\After;
+use PHPUnit\Framework\Attributes\Before;
+use PHPUnit\Framework\Attributes\TestWith;
 use PHPUnit\Framework\TestCase;
 use RAN\Admin\ProviderProfileAdminController;
+use RAN\Tests\Support\AssertsMarkupStrings;
 use RAN\Tests\Support\DomXPathTrait;
 
 require_once dirname( __DIR__ ) . '/Support/WordPressTestStubs.php';
 
+/** Verifies capability gating, target-bound secret nonces, secret mode visibility, and XSS escaping in manual-setup.php. */
 final class ManualWebhookSetupViewTest extends TestCase {
+	use AssertsMarkupStrings;
 	use DomXPathTrait;
 
-	// phpcs:ignore RANOwnedMethods.NamingConventions.ValidMethodName.NotSnakeCase -- PHPUnit lifecycle override.
-	protected function setUp(): void {
+	#[Before]
+	protected function grant_credential_authority(): void {
 		$GLOBALS['ran_booster_test_capabilities'] = array(
 			'manage_options'   => true,
 			'activate_plugins' => true,
 		);
 	}
 
-	// phpcs:ignore RANOwnedMethods.NamingConventions.ValidMethodName.NotSnakeCase -- PHPUnit lifecycle override.
-	protected function tearDown(): void {
+	#[After]
+	protected function clear_capabilities(): void {
 		unset( $GLOBALS['ran_booster_test_capabilities'] );
 	}
 
-	public function test_manual_setup_enforces_credential_authority_capability_gates_individually(): void {
-		foreach ( array(
-			'missing activate_plugins' => array(
-				'manage_options'   => true,
-				'activate_plugins' => false,
-			),
-			'missing manage_options'   => array(
-				'manage_options'   => false,
-				'activate_plugins' => true,
-			),
-		) as $label => $caps ) {
-			$GLOBALS['ran_booster_test_capabilities'] = $caps;
-			$html                                     = $this->render_manual( $this->base_setup() );
+	#[TestWith( array( true, false ), 'missing activate_plugins' )]
+	#[TestWith( array( false, true ), 'missing manage_options' )]
+	public function test_manual_setup_enforces_credential_authority_capability_gates_individually( bool $manage_options, bool $activate_plugins ): void {
+		$GLOBALS['ran_booster_test_capabilities'] = array(
+			'manage_options'   => $manage_options,
+			'activate_plugins' => $activate_plugins,
+		);
+		$html                                     = $this->render_manual( $this->base_setup() );
 
-			self::assertStringContainsString( 'You do not have sufficient permissions to manage Booster credentials.', $html, $label );
-			self::assertStringNotContainsString( '<form', $html, $label );
-			self::assertStringNotContainsString( '<select', $html, $label );
-			self::assertStringNotContainsString( 'save-webhook-profile', $html, $label );
-			self::assertStringNotContainsString( 'Repo hook', $html, $label );
-		}
+		self::assertStringContainsString( 'You do not have sufficient permissions to manage Booster credentials.', $html );
+		self::assert_omits_all( $html, array( '<form', '<select', 'save-webhook-profile', 'Repo hook' ) );
 	}
 
 	public function test_manual_setup_enforces_replace_non_replaceable_new_empty_and_disabled_secret_modes(): void {
-		// 1. Replaceable repository profile: saved secret selected initially, editor hidden, replace option carries target-bound nonce.
 		$setup        = $this->base_setup();
 		$replace_html = $this->render_manual( $setup );
 		$rep_nonce    = wp_create_nonce( ProviderProfileAdminController::nonce_action( 'save-webhook-profile', 'gh', 'wh_repo_1' ) );
-		self::assertStringContainsString( 'value="__replace__" data-profile-id="wh_repo_1" data-profile-nonce="' . $rep_nonce . '"', $replace_html );
-		self::assertStringContainsString( 'name="ran_booster[target]" value="Owner/Repo" data-ran-booster-manual-secret-target', $replace_html );
-		self::assertStringContainsString( 'data-ran-booster-manual-secret-editor data-webhook-secret-tools data-copy-value-tools hidden>', $replace_html );
-		$xpath = self::dom_xpath( $replace_html );
-		self::assertSame( 1.0, $xpath->evaluate( 'count(//input[@id="ran-booster-manual-webhook-secret" and @type="password" and @required])' ) );
+		self::assert_contains_all( $replace_html, array( 'value="__replace__" data-profile-id="wh_repo_1" data-profile-nonce="' . $rep_nonce . '"', 'name="ran_booster[target]" value="Owner/Repo" data-ran-booster-manual-secret-target', 'data-ran-booster-manual-secret-editor data-webhook-secret-tools data-copy-value-tools hidden>' ) );
+		self::assert_xpath_count( 1, self::dom_xpath( $replace_html ), '//input[@id="ran-booster-manual-webhook-secret" and @type="password" and @required]' );
 
-		// 2. Non-replaceable repository profile (e.g. Booster-created): omits New, Replace, and editable form.
-		$non_replaceable                       = $setup;
-		$non_replaceable['repository_profile'] = null;
-		$non_rep_html                          = $this->render_manual( $non_replaceable );
-		self::assertStringNotContainsString( 'value="__new__"', $non_rep_html );
-		self::assertStringNotContainsString( 'value="__replace__"', $non_rep_html );
-		self::assertStringNotContainsString( 'data-ran-booster-manual-secret-form', $non_rep_html );
+		self::assert_omits_all( $this->render_manual( array( 'repository_profile' => null ) + $setup ), array( 'value="__new__"', 'value="__replace__"', 'data-ran-booster-manual-secret-form' ) );
 
-		// 3. Owner-only profile (no repository secret yet): offers New repository secret with empty id.
-		$owner_only                        = $setup;
-		$owner_only['profiles']            = array( $setup['profiles'][1] );
-		$owner_only['selected_profile_id'] = 'wh_owner_1';
-		$owner_only['repository_profile']  = null;
-		$owner_html                        = $this->render_manual( $owner_only );
-		self::assertStringContainsString( '>New repository secret</option>', $owner_html );
-		self::assertStringContainsString( 'name="ran_booster[id]" value="" data-ran-booster-manual-secret-id', $owner_html );
+		$owner_only = array(
+			'profiles'            => array( $setup['profiles'][1] ),
+			'selected_profile_id' => 'wh_owner_1',
+			'repository_profile'  => null,
+		) + $setup;
+		self::assert_contains_all( $this->render_manual( $owner_only ), array( '>New repository secret</option>', 'name="ran_booster[id]" value="" data-ran-booster-manual-secret-id' ) );
 
-		// 4. No saved secrets: New repository secret selected initially, editor visible, create nonce bound.
-		$empty                        = $owner_only;
-		$empty['profiles']            = array();
-		$empty['selected_profile_id'] = '';
-		$empty_html                   = $this->render_manual( $empty );
-		$create_nonce                 = wp_create_nonce( ProviderProfileAdminController::nonce_action( 'save-webhook-profile', 'gh' ) );
-		self::assertStringContainsString( 'value="__new__" data-profile-id="" data-profile-nonce="' . $create_nonce . '"', $empty_html );
-		self::assertStringContainsString( 'data-ran-booster-manual-secret-editor data-webhook-secret-tools data-copy-value-tools>', $empty_html );
-
-		// 5. Saving disabled without reason: omits editable form and Save button.
-		$disabled                    = $empty;
-		$disabled['can_save_secret'] = false;
-		$disabled_html               = $this->render_manual( $disabled );
-		self::assertStringNotContainsString( 'data-ran-booster-manual-secret-form', $disabled_html );
-		self::assertStringNotContainsString( 'Save webhook secret', $disabled_html );
+		$empty        = array(
+			'profiles'            => array(),
+			'selected_profile_id' => '',
+		) + $owner_only;
+		$create_nonce = wp_create_nonce( ProviderProfileAdminController::nonce_action( 'save-webhook-profile', 'gh' ) );
+		self::assert_contains_all( $this->render_manual( $empty ), array( 'value="__new__" data-profile-id="" data-profile-nonce="' . $create_nonce . '"', 'data-ran-booster-manual-secret-editor data-webhook-secret-tools data-copy-value-tools>' ) );
+		self::assert_omits_all( $this->render_manual( array( 'can_save_secret' => false ) + $empty ), array( 'data-ran-booster-manual-secret-form', 'Save webhook secret' ) );
 	}
 
 	public function test_manual_setup_escapes_provider_repository_errors_and_external_link_url(): void {
-		$setup                   = $this->base_setup();
-		$setup['provider_label'] = 'Forge <script>alert(1)</script>';
-		$setup['repository']     = 'owner/"repo"<x>';
-		$setup['webhooks_url']   = 'https://example.test/hooks?a=1&b="2"';
-		$setup['secret_error']   = 'Secret <img src=x>';
-		$setup['form_error']     = 'Form <script>bad</script>';
-		$html                    = $this->render_manual( $setup );
+		$html = $this->render_manual(
+			array(
+				'provider_label' => 'Forge <script>alert(1)</script>',
+				'repository'     => 'owner/"repo"<x>',
+				'webhooks_url'   => 'https://example.test/hooks?a=1&b="2"',
+				'secret_error'   => 'Secret <img src=x>',
+				'form_error'     => 'Form <script>bad</script>',
+			) + $this->base_setup()
+		);
 
-		self::assertStringNotContainsString( '<script>', $html );
-		self::assertStringNotContainsString( '<img src=x>', $html );
-		self::assertStringContainsString( 'Forge &lt;script&gt;alert(1)&lt;/script&gt;', $html );
-		self::assertStringContainsString( 'Secret &lt;img src=x&gt;', $html );
-		self::assertStringContainsString( 'Form &lt;script&gt;bad&lt;/script&gt;', $html );
-		self::assertStringContainsString( 'target="_blank" rel="noopener noreferrer"', $html );
-		self::assertStringContainsString( 'aria-invalid="true" autofocus', $html );
+		self::assert_omits_all( $html, array( '<script>', '<img src=x>' ) );
+		self::assert_contains_all( $html, array( 'Forge &lt;script&gt;alert(1)&lt;/script&gt;', 'Secret &lt;img src=x&gt;', 'Form &lt;script&gt;bad&lt;/script&gt;', 'target="_blank" rel="noopener noreferrer"', 'aria-invalid="true" autofocus' ) );
 	}
 
 	/** @return array<string, mixed> */

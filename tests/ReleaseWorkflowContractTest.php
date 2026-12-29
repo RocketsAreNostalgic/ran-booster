@@ -56,9 +56,13 @@ final class ReleaseWorkflowContractTest extends TestCase {
 		);
 		// WordPress 7.2 / MySQL 8.0 floor remains in the database matrix without local Plugin Check matrix flags.
 		self::assertStringContainsString( '{"wordpress":"7.2","database":"MySQL 8.0 floor","database_image":"mysql:8.0","suite":"floor"}', $workflow ); // phpcs:ignore WordPress.WP.CapitalPDangit.MisspelledInText -- JSON matrix key is lowercase.
+		foreach ( array( 'critical-core', 'critical-releases', 'critical-switch' ) as $critical_suite ) {
+			self::assertStringContainsString( '"database":"MySQL 8.4","database_image":"mysql:8.4","suite":"' . $critical_suite . '"', $workflow );
+			self::assertStringContainsString( '"database":"MariaDB 10.11","database_image":"mariadb:10.11","suite":"' . $critical_suite . '"', $workflow );
+		}
 		self::assertSame( 1, substr_count( $workflow, 'bash scripts/build-release.sh' ) );
-		// Repository, development analysis, Windows portability, candidate readback, WordPress and PHP ceiling each verify the archive's exact source SHA.
-		self::assertSame( 6, substr_count( $workflow, 'name: Verify exact source checkout' ) );
+		// Runtime archive, asset quality, repository, unit shards, development analysis, Windows portability, candidate readback, WordPress, PHP ceiling, and PHP ceiling unit shards each verify the exact source SHA.
+		self::assertSame( 10, substr_count( $workflow, 'name: Verify exact source checkout' ) );
 
 		// Plugin Check delegates to the pinned shared workflow on the runtime archive at distribution level.
 		$plugin_check = $this->job_block( $workflow, 'plugin-check' );
@@ -68,12 +72,22 @@ final class ReleaseWorkflowContractTest extends TestCase {
 
 	public function test_analysis_split_uses_read_only_full_lane_exact_source_and_four_workers(): void {
 		$workflow = $this->workflow( 'quality.yml' );
-		$jobs     = array();
-		foreach ( array( 'repository-quality', 'development-analysis' ) as $name ) {
+		$classify = $this->job_block( $workflow, 'classify' );
+		self::assert_fragments(
+			$classify,
+			array( "permissions:\n      contents: read\n      pull-requests: read\n", 'lane: ${{ steps.identity.outputs.lane }}', 'source-commit: ${{ steps.identity.outputs.source-commit }}' ),
+			array( 'actions/checkout' )
+		);
+
+		$jobs = array();
+		foreach ( array( 'asset-quality', 'repository-quality', 'unit-tests', 'development-analysis', 'php-ceiling-unit', 'windows-portability' ) as $name ) {
 			$jobs[ $name ] = $this->job_block( $workflow, $name );
-			self::assert_fragments( $jobs[ $name ], array( 'needs: runtime-archive', "if: \${{ needs.runtime-archive.outputs.lane == 'full' }}", 'persist-credentials: false', 'ref: ${{ needs.runtime-archive.outputs.source-commit }}' ) );
+			self::assert_fragments( $jobs[ $name ], array( 'needs: classify', "if: \${{ needs.classify.outputs.lane == 'full' }}", 'persist-credentials: false', 'ref: ${{ needs.classify.outputs.source-commit }}' ) );
+		}
+		foreach ( array( 'repository-quality', 'unit-tests', 'development-analysis', 'php-ceiling-unit', 'windows-portability' ) as $name ) {
 			self::assert_ordered_positions( $jobs[ $name ], array( 'name: Verify exact source checkout', 'composer install' ) );
 		}
+		self::assert_ordered_positions( $jobs['asset-quality'], array( 'name: Verify exact source checkout', 'pnpm install --frozen-lockfile', 'run: pnpm check' ) );
 
 		$development = $jobs['development-analysis'];
 		self::assert_fragments(
@@ -84,17 +98,22 @@ final class ReleaseWorkflowContractTest extends TestCase {
 		// Two legs cover the complete development analysis; neither may cancel the other.
 		self::assert_fragments(
 			$development,
-			array( 'RAN_SOURCE_COMMIT: ${{ needs.runtime-archive.outputs.source-commit }}', 'test "$(git rev-parse HEAD)" = "$RAN_SOURCE_COMMIT"', "strategy:\n      fail-fast: false\n      matrix:\n        shard: ['1/2', '2/2']\n", 'PHPSTAN_DEVELOPMENT_SHARD: ${{ matrix.shard }}' )
+			array( 'RAN_SOURCE_COMMIT: ${{ needs.classify.outputs.source-commit }}', 'test "$(git rev-parse HEAD)" = "$RAN_SOURCE_COMMIT"', "strategy:\n      fail-fast: false\n      matrix:\n        shard: ['1/2', '2/2']\n", 'PHPSTAN_DEVELOPMENT_SHARD: ${{ matrix.shard }}' )
 		);
 		self::assertSame( 1, substr_count( $workflow, 'PHPSTAN_DEVELOPMENT_PROCESSES:' ) );
 		self::assertSame( 1, substr_count( $workflow, 'PHPSTAN_DEVELOPMENT_SHARD:' ) );
-		self::assert_fragments( $jobs['repository-quality'], array( 'run: composer check:repository', 'run: pnpm check' ) );
-		self::assert_ordered_positions( $jobs['repository-quality'], array( 'run: pnpm check', 'run: composer check:repository' ) );
+
+		// PHP 8.3 unit tests shard 3/3 runs inside repository-quality while shards 1/3 and 2/3 run in parallel under unit-tests.
+		self::assert_fragments( $jobs['repository-quality'], array( "PHPUNIT_UNIT_SHARD: '3/3'", 'run: composer check:repository' ), array( 'pnpm', 'setup-node' ) );
+		self::assert_fragments(
+			$jobs['unit-tests'],
+			array( "strategy:\n      fail-fast: false\n      matrix:\n        shard: ['1/3', '2/3']\n", 'PHPUNIT_UNIT_SHARD: ${{ matrix.shard }}', 'run: composer test:unit:remaining', 'tools: composer:v2' ),
+			array( 'wp-cli', 'pnpm', 'setup-node' )
+		);
 
 		$ceiling = $this->job_block( $workflow, 'php-ceiling' );
-		self::assert_fragments( $ceiling, array( 'needs: runtime-archive', "if: \${{ needs.runtime-archive.outputs.lane == 'full' }}", 'continue-on-error: ${{ matrix.advisory }}', "RAN_BOOSTER_TEST_WORDPRESS_VERSION: '7.2'", 'run: composer test', 'id: composer-install', 'run: rm -rf build' ) );
+		self::assert_fragments( $ceiling, array( 'needs: runtime-archive', "if: \${{ needs.runtime-archive.outputs.lane == 'full' }}", 'continue-on-error: ${{ matrix.advisory }}', "RAN_BOOSTER_TEST_WORDPRESS_VERSION: '7.2'" ), array( "run: composer test\n" ) );
 		self::assert_fragments( $ceiling, array( "- php: '8.5'\n            advisory: false", "- php: '8.6'\n            advisory: true" ) );
-		// Archive install and runtime smoke proofs run before the unit suite so PHP 8.6 advisory runs surface WordPress 7.2 runtime evidence even when unit tests fail.
 		self::assert_ordered_positions(
 			$ceiling,
 			array(
@@ -102,14 +121,26 @@ final class ReleaseWorkflowContractTest extends TestCase {
 				'name: Install WordPress 7.2',
 				'name: Install and activate runtime archive',
 				'name: Prove WordPress core package execution',
-				'name: Remove disposable runtime workspace before unit suite',
-				'name: Run PHP unit and characterization suite',
 			)
 		);
-		self::assertSame(
-			2,
-			substr_count( $ceiling, "if: \${{ !cancelled() && steps.composer-install.outcome == 'success' && (success() || matrix.advisory) }}" ),
-			'Disposable workspace cleanup and the unit suite must run after smoke proofs and report independently on advisory runs.'
+
+		// PHP 8.5 (blocking) and PHP 8.6 (advisory) unit & characterization suites run independently in parallel with installed WordPress proofs.
+		$ceiling_unit = $jobs['php-ceiling-unit'];
+		self::assert_fragments(
+			$ceiling_unit,
+			array(
+				'continue-on-error: ${{ matrix.advisory }}',
+				'fail-fast: false',
+				"- php: '8.5'\n            shard: '1/2'\n            advisory: false",
+				"- php: '8.5'\n            shard: '2/2'\n            advisory: false",
+				"- php: '8.6'\n            shard: '1/2'\n            advisory: true",
+				"- php: '8.6'\n            shard: '2/2'\n            advisory: true",
+				"if: \${{ matrix.shard == '1/2' }}",
+				'run: composer test',
+				"if: \${{ matrix.shard != '1/2' }}",
+				'run: composer test:unit:remaining',
+			),
+			array( 'wp-cli', 'services:', 'mysql' )
 		);
 	}
 
@@ -117,13 +148,13 @@ final class ReleaseWorkflowContractTest extends TestCase {
 		$workflow = $this->workflow( 'quality.yml' );
 
 		self::assert_fragments( $workflow, array( '  repository-quality:', 'name: Repository quality', '  quality:', 'name: Quality', "name: Quality\n    if: \${{ !cancelled() }}" ) );
-		self::assert_fragments( $workflow, array( '- repository-quality', '- development-analysis', '- windows-portability', '- wordpress-release-candidate', '- php-ceiling', '- plugin-check' ) );
+		self::assert_fragments( $workflow, array( '- classify', '- runtime-archive', '- asset-quality', '- repository-quality', '- unit-tests', '- development-analysis', '- windows-portability', '- wordpress-release-candidate', '- php-ceiling', '- php-ceiling-unit', '- plugin-check' ) );
 		self::assertStringContainsString( '- wordpress', $workflow ); // phpcs:ignore WordPress.WP.CapitalPDangit.MisspelledInText -- YAML job key is lowercase.
 		self::assertStringContainsString( 'run: php vendor/bin/phpunit --configuration phpunit.xml --display-warnings --fail-on-warning --fail-on-notice --fail-on-deprecation --fail-on-skipped tests/Runtime/WindowsPortabilityProofTest.php', $workflow );
-		foreach ( array( 'WINDOWS_PORTABILITY', 'WORDPRESS', 'PHP_CEILING', 'PLUGIN_CHECK', 'RELEASE_CANDIDATE' ) as $var ) {
+		foreach ( array( 'CLASSIFY', 'RUNTIME_ARCHIVE', 'ASSET_QUALITY', 'REPOSITORY_QUALITY', 'UNIT_TESTS', 'DEVELOPMENT_ANALYSIS', 'WINDOWS_PORTABILITY', 'WORDPRESS', 'PHP_CEILING', 'PHP_CEILING_UNIT', 'PLUGIN_CHECK', 'RELEASE_CANDIDATE' ) as $var ) {
 			self::assertStringContainsString( 'test "$' . $var . '_RESULT" = success', $workflow );
 		}
-		foreach ( array( 'development-analysis', 'windows-portability', 'php-ceiling', 'plugin-check' ) as $job ) {
+		foreach ( array( 'classify', 'asset-quality', 'unit-tests', 'development-analysis', 'windows-portability', 'php-ceiling', 'php-ceiling-unit', 'plugin-check' ) as $job ) {
 			self::assertStringContainsString( strtoupper( str_replace( '-', '_', $job ) ) . '_RESULT: ${{ needs.' . $job . '.result }}', $workflow );
 		}
 	}
@@ -135,13 +166,18 @@ final class ReleaseWorkflowContractTest extends TestCase {
 		self::assertIsString( $script );
 
 		$valid_lanes = array(
-			'full'              => array( 'success', 'success', 'success', 'success', 'skipped', 'success', 'success', 'success' ),
-			'release-candidate' => array( 'success', 'skipped', 'skipped', 'skipped', 'success', 'skipped', 'skipped', 'skipped' ),
+			'full'              => array( 'success', 'success', 'success', 'success', 'success', 'success', 'success', 'skipped', 'success', 'success', 'success', 'success' ),
+			'release-candidate' => array( 'success', 'success', 'skipped', 'skipped', 'skipped', 'skipped', 'skipped', 'success', 'skipped', 'skipped', 'skipped', 'skipped' ),
 		);
-		$keys        = array( 'RUNTIME_ARCHIVE_RESULT', 'REPOSITORY_QUALITY_RESULT', 'DEVELOPMENT_ANALYSIS_RESULT', 'WINDOWS_PORTABILITY_RESULT', 'RELEASE_CANDIDATE_RESULT', 'WORDPRESS_RESULT', 'PHP_CEILING_RESULT', 'PLUGIN_CHECK_RESULT' );
-		$cases       = array( array( '', $valid_lanes['full'], false ), array( 'unknown', $valid_lanes['full'], false ) );
+		$keys        = array( 'CLASSIFY_RESULT', 'RUNTIME_ARCHIVE_RESULT', 'ASSET_QUALITY_RESULT', 'REPOSITORY_QUALITY_RESULT', 'UNIT_TESTS_RESULT', 'DEVELOPMENT_ANALYSIS_RESULT', 'WINDOWS_PORTABILITY_RESULT', 'RELEASE_CANDIDATE_RESULT', 'WORDPRESS_RESULT', 'PHP_CEILING_RESULT', 'PHP_CEILING_UNIT_RESULT', 'PLUGIN_CHECK_RESULT' );
+		$cases       = array(
+			array( '', '', $valid_lanes['full'], false ),
+			array( 'unknown', 'unknown', $valid_lanes['full'], false ),
+			array( 'full', 'release-candidate', $valid_lanes['full'], false ),
+			array( 'release-candidate', 'full', $valid_lanes['release-candidate'], false ),
+		);
 		foreach ( $valid_lanes as $lane => $valid_results ) {
-			$cases[] = array( $lane, $valid_results, true );
+			$cases[] = array( $lane, $lane, $valid_results, true );
 			foreach ( $valid_results as $index => $expected_result ) {
 				foreach ( array( 'success', 'failure', 'cancelled', 'skipped', '', 'unknown', null ) as $result ) {
 					if ( $expected_result === $result ) {
@@ -149,17 +185,54 @@ final class ReleaseWorkflowContractTest extends TestCase {
 					}
 					$changed           = $valid_results;
 					$changed[ $index ] = $result;
-					$cases[]           = array( $lane, $changed, false );
+					$cases[]           = array( $lane, $lane, $changed, false );
 				}
 			}
 		}
 
-		foreach ( $cases as [ $lane, $results, $should_pass ] ) {
-			$environment         = array_filter( array_combine( $keys, $results ), static fn( ?string $result ): bool => null !== $result );
-			$environment['LANE'] = $lane;
+		foreach ( $cases as [ $classify_lane, $lane, $results, $should_pass ] ) {
+			$environment                  = array_filter( array_combine( $keys, $results ), static fn( ?string $result ): bool => null !== $result );
+			$environment['CLASSIFY_LANE'] = $classify_lane;
+			$environment['LANE']          = $lane;
 
 			[ $exit_code, $stdout, $stderr ] = $this->run_bash( $script, null, $environment );
-			self::assertSame( $should_pass, 0 === $exit_code, $lane . ': ' . implode( ', ', $environment ) . '\n' . $stdout . $stderr );
+			self::assertSame( $should_pass, 0 === $exit_code, $classify_lane . '/' . $lane . ': ' . implode( ', ', $environment ) . '\n' . $stdout . $stderr );
+		}
+	}
+
+	public function test_phpunit_unit_shard_runner_covers_unit_suite_disjointly_without_omissions(): void {
+		$root   = dirname( __DIR__ );
+		$script = escapeshellarg( PHP_BINARY ) . ' ' . escapeshellarg( $root . '/scripts/phpunit-unit-shard.php' );
+
+		foreach ( array( 2, 3 ) as $shard_count ) {
+			[ $exit_code, $stdout, $stderr ] = $this->run_bash( $script . ' --verify-shards=' . $shard_count, $root );
+			self::assertSame( 0, $exit_code, $stderr );
+			$summary = json_decode( $stdout, true, 16, JSON_THROW_ON_ERROR );
+			self::assertIsArray( $summary );
+			self::assertSame( $shard_count, $summary['shards'] ?? null );
+			$total = $summary['total'] ?? 0;
+			self::assertIsInt( $total );
+			self::assertGreaterThan( 0, $total );
+
+			$seen = array();
+			for ( $shard = 1; $shard <= $shard_count; ++$shard ) {
+				[ $list_code, $list_out, $list_err ] = $this->run_bash( $script . ' --list-shard=' . $shard . '/' . $shard_count, $root );
+				self::assertSame( 0, $list_code, $list_err );
+				$files = json_decode( $list_out, true, 16, JSON_THROW_ON_ERROR );
+				self::assertIsArray( $files );
+				self::assertNotEmpty( $files );
+				foreach ( $files as $file ) {
+					self::assertIsString( $file );
+					self::assertArrayNotHasKey( $file, $seen, 'Duplicate file across shards: ' . $file );
+					$seen[ $file ] = true;
+				}
+			}
+			self::assertCount( $total, $seen );
+		}
+
+		foreach ( array( '0/2', '3/2', '1/0', 'invalid' ) as $invalid ) {
+			[ $exit_code ] = $this->run_bash( $script . ' --list-shard=' . escapeshellarg( $invalid ), $root );
+			self::assertSame( 2, $exit_code );
 		}
 	}
 

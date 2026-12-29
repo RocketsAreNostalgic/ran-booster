@@ -15,31 +15,20 @@ permissions:
   contents: read
 
 jobs:
-  runtime-archive:
-    name: Runtime archive
+  classify:
+    name: Classify quality lane
     runs-on: ubuntu-24.04
-    timeout-minutes: 10
+    timeout-minutes: 5
     permissions:
       contents: read
       pull-requests: read
     outputs:
-      artifact-name: ${{ steps.archive.outputs.artifact-name }}
-      archive-sha256: ${{ steps.archive.outputs.archive-sha256 }}
-      lane: ${{ steps.archive.outputs.lane }}
-      pr-base-sha: ${{ steps.archive.outputs.pr-base-sha }}
-      pr-head-sha: ${{ steps.archive.outputs.pr-head-sha }}
-      pr-number: ${{ steps.archive.outputs.pr-number }}
-      source-commit: ${{ steps.archive.outputs.source-commit }}
-      version: ${{ steps.archive.outputs.version }}
-      wordpress-matrix: ${{ steps.archive.outputs.wordpress-matrix }}
+      lane: ${{ steps.identity.outputs.lane }}
+      pr-base-sha: ${{ steps.identity.outputs.pr-base-sha }}
+      pr-head-sha: ${{ steps.identity.outputs.pr-head-sha }}
+      pr-number: ${{ steps.identity.outputs.pr-number }}
+      source-commit: ${{ steps.identity.outputs.source-commit }}
     steps:
-      - name: Check out exact Quality revision
-        uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
-        with:
-          fetch-depth: 0
-          persist-credentials: false
-          ref: ${{ github.event_name == 'pull_request' && github.event.pull_request.head.sha || github.sha }}
-
       - name: Classify exact Quality revision
         id: identity
         shell: bash
@@ -58,7 +47,6 @@ jobs:
           release_branch='release-please--branches--main--components--ran-booster'
           source_commit="$RAN_SOURCE_SHA"
           [[ "$source_commit" =~ ^[0-9a-f]{40}$ ]]
-          test "$(git rev-parse HEAD)" = "$source_commit"
           lane=full
           pr_number=0
           pr_base_sha=''
@@ -97,6 +85,39 @@ jobs:
             printf 'source-commit=%s\n' "$source_commit"
           } >> "$GITHUB_OUTPUT"
 
+  runtime-archive:
+    name: Runtime archive
+    needs: classify
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    permissions:
+      contents: read
+    outputs:
+      artifact-name: ${{ steps.archive.outputs.artifact-name }}
+      archive-sha256: ${{ steps.archive.outputs.archive-sha256 }}
+      lane: ${{ steps.archive.outputs.lane }}
+      pr-base-sha: ${{ steps.archive.outputs.pr-base-sha }}
+      pr-head-sha: ${{ steps.archive.outputs.pr-head-sha }}
+      pr-number: ${{ steps.archive.outputs.pr-number }}
+      source-commit: ${{ steps.archive.outputs.source-commit }}
+      version: ${{ steps.archive.outputs.version }}
+      wordpress-matrix: ${{ steps.archive.outputs.wordpress-matrix }}
+    steps:
+      - name: Check out exact Quality revision
+        uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+          ref: ${{ needs.classify.outputs.source-commit }}
+
+      - name: Verify exact source checkout
+        shell: bash
+        env:
+          RAN_SOURCE_COMMIT: ${{ needs.classify.outputs.source-commit }}
+        run: |
+          set -euo pipefail
+          test "$(git rev-parse HEAD)" = "$RAN_SOURCE_COMMIT"
+
       - name: Set up PHP for runtime archive
         uses: shivammathur/setup-php@c91f2a269170e088f7ac26baf75b2ed61772ce8a # 2.41.0
         with:
@@ -109,11 +130,11 @@ jobs:
         id: archive
         shell: bash
         env:
-          RAN_LANE: ${{ steps.identity.outputs.lane }}
-          RAN_PR_BASE_SHA: ${{ steps.identity.outputs.pr-base-sha }}
-          RAN_PR_HEAD_SHA: ${{ steps.identity.outputs.pr-head-sha }}
-          RAN_PR_NUMBER: ${{ steps.identity.outputs.pr-number }}
-          RAN_SOURCE_COMMIT: ${{ steps.identity.outputs.source-commit }}
+          RAN_LANE: ${{ needs.classify.outputs.lane }}
+          RAN_PR_BASE_SHA: ${{ needs.classify.outputs.pr-base-sha }}
+          RAN_PR_HEAD_SHA: ${{ needs.classify.outputs.pr-head-sha }}
+          RAN_PR_NUMBER: ${{ needs.classify.outputs.pr-number }}
+          RAN_SOURCE_COMMIT: ${{ needs.classify.outputs.source-commit }}
         run: |
           set -euo pipefail
           lane="$RAN_LANE"
@@ -155,7 +176,7 @@ jobs:
             '{schema:"ran-profile-b-promotion",schema_version:1,repository:$repository,quality_commit:$quality_commit,source_commit:$source_commit,tag:$tag,assets:[{name:$archive_name,sha256:$archive_sha256},{name:$checksum_name,sha256:$checksum_sha256}]}' \
             > build/ran-profile-b-promotion.json
 
-          wordpress_matrix='{"include":[{"wordpress":"7.0","database":"MySQL 8.4","database_image":"mysql:8.4","suite":"compatibility"},{"wordpress":"7.2","database":"MySQL 8.4","database_image":"mysql:8.4","suite":"critical"},{"wordpress":"7.2","database":"MariaDB 10.11","database_image":"mariadb:10.11","suite":"critical"},{"wordpress":"7.2","database":"MySQL 8.0 floor","database_image":"mysql:8.0","suite":"floor"}]}'
+          wordpress_matrix='{"include":[{"wordpress":"7.0","database":"MySQL 8.4","database_image":"mysql:8.4","suite":"compatibility"},{"wordpress":"7.2","database":"MySQL 8.4","database_image":"mysql:8.4","suite":"critical-core","label":"core"},{"wordpress":"7.2","database":"MySQL 8.4","database_image":"mysql:8.4","suite":"critical-releases","label":"releases"},{"wordpress":"7.2","database":"MySQL 8.4","database_image":"mysql:8.4","suite":"critical-switch","label":"switch"},{"wordpress":"7.2","database":"MariaDB 10.11","database_image":"mariadb:10.11","suite":"critical-core","label":"core"},{"wordpress":"7.2","database":"MariaDB 10.11","database_image":"mariadb:10.11","suite":"critical-releases","label":"releases"},{"wordpress":"7.2","database":"MariaDB 10.11","database_image":"mariadb:10.11","suite":"critical-switch","label":"switch"},{"wordpress":"7.2","database":"MySQL 8.0 floor","database_image":"mysql:8.0","suite":"floor"}]}'
           {
             printf 'artifact-name=ran-booster-runtime-%s-%s\n' "$GITHUB_RUN_ID" "$GITHUB_RUN_ATTEMPT"
             printf 'archive-sha256=%s\n' "$archive_sha256"
@@ -276,24 +297,66 @@ jobs:
           if-no-files-found: error
           retention-days: 30
 
+  asset-quality:
+    name: Asset quality
+    needs: classify
+    if: ${{ needs.classify.outputs.lane == 'full' }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    permissions:
+      contents: read
+    steps:
+      - name: Check out repository
+        uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
+        with:
+          persist-credentials: false
+          ref: ${{ needs.classify.outputs.source-commit }}
+
+      - name: Verify exact source checkout
+        shell: bash
+        env:
+          RAN_SOURCE_COMMIT: ${{ needs.classify.outputs.source-commit }}
+        run: |
+          set -euo pipefail
+          test "$(git rev-parse HEAD)" = "$RAN_SOURCE_COMMIT"
+
+      - name: Set up pnpm
+        uses: pnpm/action-setup@fc06bc1257f339d1d5d8b3a19a8cae5388b55320 # v5.0.0
+        with:
+          version: 11.7.0
+
+      - name: Set up Node.js
+        uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38 # v6.5.0
+        with:
+          node-version-file: package.json
+          cache: pnpm
+
+      - name: Install Node.js dependencies
+        run: pnpm install --frozen-lockfile
+
+      - name: Run asset quality checks
+        run: pnpm check
+
   repository-quality:
       name: Repository quality
-      needs: runtime-archive
-      if: ${{ needs.runtime-archive.outputs.lane == 'full' }}
+      needs: classify
+      if: ${{ needs.classify.outputs.lane == 'full' }}
       runs-on: ubuntu-24.04
       timeout-minutes: 30
+      permissions:
+          contents: read
       steps:
           - name: Check out repository
             uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
             with:
                 fetch-depth: 0
                 persist-credentials: false
-                ref: ${{ needs.runtime-archive.outputs.source-commit }}
+                ref: ${{ needs.classify.outputs.source-commit }}
 
           - name: Verify exact source checkout
             shell: bash
             env:
-                RAN_SOURCE_COMMIT: ${{ needs.runtime-archive.outputs.source-commit }}
+                RAN_SOURCE_COMMIT: ${{ needs.classify.outputs.source-commit }}
             run: |
                 set -euo pipefail
                 test "$(git rev-parse HEAD)" = "$RAN_SOURCE_COMMIT"
@@ -305,17 +368,6 @@ jobs:
                 test_tmp="${HOME}/.ran-booster-tests"
                 install -d -m 0700 "${test_tmp}"
                 printf 'TMPDIR=%s\n' "${test_tmp}" >> "${GITHUB_ENV}"
-
-          - name: Set up pnpm
-            uses: pnpm/action-setup@fc06bc1257f339d1d5d8b3a19a8cae5388b55320 # v5.0.0
-            with:
-                version: 11.7.0
-
-          - name: Set up Node.js
-            uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38 # v6.5.0
-            with:
-                node-version-file: package.json
-                cache: pnpm
 
           - name: Set up PHP
             uses: shivammathur/setup-php@c91f2a269170e088f7ac26baf75b2ed61772ce8a # 2.41.0
@@ -331,12 +383,6 @@ jobs:
           - name: Install Composer dependencies
             run: composer install --no-interaction --prefer-dist --no-progress
 
-          - name: Install Node.js dependencies
-            run: pnpm install --frozen-lockfile
-
-          - name: Run asset quality checks
-            run: pnpm check
-
           - name: Restore production PHPStan cache
             id: phpstan-cache-restore
             uses: actions/cache/restore@caa296126883cff596d87d8935842f9db880ef25 # v5
@@ -350,6 +396,8 @@ jobs:
                     phpstan-production-v2-${{ runner.os }}-php8.3-${{ hashFiles('composer.lock', 'phpstan.neon', 'phpstan-level9.neon') }}-
 
           - name: Run repository PHP quality checks and production analysis
+            env:
+                PHPUNIT_UNIT_SHARD: '3/3'
             run: composer check:repository
 
           - name: Save production PHPStan cache
@@ -362,12 +410,65 @@ jobs:
                     vendor/.phpstan-cache/level9
                 key: ${{ steps.phpstan-cache-restore.outputs.cache-primary-key }}
 
+  unit-tests:
+    name: Unit tests ${{ matrix.shard }}
+    # Shards 1/3 and 2/3 run in parallel with repository-quality (which runs shard 3/3); terminal Quality requires all three.
+    needs: classify
+    if: ${{ needs.classify.outputs.lane == 'full' }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    strategy:
+      fail-fast: false
+      matrix:
+        shard: ['1/3', '2/3']
+    permissions:
+      contents: read
+    steps:
+      - name: Check out repository
+        uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+          ref: ${{ needs.classify.outputs.source-commit }}
+
+      - name: Verify exact source checkout
+        shell: bash
+        env:
+          RAN_SOURCE_COMMIT: ${{ needs.classify.outputs.source-commit }}
+        run: |
+          set -euo pipefail
+          test "$(git rev-parse HEAD)" = "$RAN_SOURCE_COMMIT"
+
+      - name: Prepare private test temporary directory
+        shell: bash
+        run: |
+          set -euo pipefail
+          test_tmp="${HOME}/.ran-booster-tests"
+          install -d -m 0700 "${test_tmp}"
+          printf 'TMPDIR=%s\n' "${test_tmp}" >> "${GITHUB_ENV}"
+
+      - name: Set up PHP
+        uses: shivammathur/setup-php@c91f2a269170e088f7ac26baf75b2ed61772ce8a # 2.41.0
+        with:
+          php-version: '8.3'
+          coverage: none
+          extensions: sodium, zip
+          tools: composer:v2
+
+      - name: Install locked Composer dependencies
+        run: composer install --no-interaction --prefer-dist --no-progress
+
+      - name: Run sharded PHPUnit unit suite
+        env:
+          PHPUNIT_UNIT_SHARD: ${{ matrix.shard }}
+        run: composer test:unit:remaining
+
 
   development-analysis:
     name: Development analysis ${{ matrix.shard }}
     # Each leg analyses a disjoint half of the complete groups; the final Quality job requires both.
-    needs: runtime-archive
-    if: ${{ needs.runtime-archive.outputs.lane == 'full' }}
+    needs: classify
+    if: ${{ needs.classify.outputs.lane == 'full' }}
     runs-on: ubuntu-24.04
     timeout-minutes: 30
     strategy:
@@ -381,11 +482,11 @@ jobs:
         uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
         with:
           persist-credentials: false
-          ref: ${{ needs.runtime-archive.outputs.source-commit }}
+          ref: ${{ needs.classify.outputs.source-commit }}
 
       - name: Verify exact source checkout
         env:
-          RAN_SOURCE_COMMIT: ${{ needs.runtime-archive.outputs.source-commit }}
+          RAN_SOURCE_COMMIT: ${{ needs.classify.outputs.source-commit }}
         shell: bash
         run: |
           set -euo pipefail
@@ -554,7 +655,7 @@ jobs:
             run: php scripts/verify-listed-extensions.php
 
   wordpress:
-      name: WordPress ${{ matrix.wordpress }} / ${{ matrix.database }} / PHP 8.3
+      name: WordPress ${{ matrix.wordpress }} / ${{ matrix.database }} / PHP 8.3${{ matrix.label && format(' ({0})', matrix.label) || '' }}
       # Installed proofs consume only the exact archive; the final Quality job requires both lanes.
       needs: runtime-archive
       if: ${{ needs.runtime-archive.outputs.lane == 'full' }}
@@ -710,7 +811,7 @@ jobs:
                 printf '%s\n' 'RAN Booster disposable test site' > "$wordpress/.ran-booster-disposable-test-site"
 
           - name: Prove installed archive localisation
-            if: ${{ matrix.suite == 'critical' }}
+            if: ${{ matrix.suite == 'critical-core' }}
             env:
                 RAN_BOOSTER_LOCALISATION_TEST_DISPOSABLE: '1'
                 RAN_BOOSTER_LOCALISATION_TEST_URL: 'http://localhost'
@@ -718,6 +819,7 @@ jobs:
             run: bash tests/WordPress/localisation-installed-smoke.sh
 
           - name: Prove global Core container isolation
+            if: ${{ matrix.suite == 'compatibility' || matrix.suite == 'floor' || matrix.suite == 'critical-core' }}
             run: |
                 wp eval '
                   if ( function_exists( "ran_booster" ) || array_key_exists( "ran_booster_instance", $GLOBALS ) ) {
@@ -733,18 +835,19 @@ jobs:
                 ' --path=build/wordpress
 
           - name: Prove General Settings and GitHub management concurrency
-            if: ${{ matrix.suite == 'critical' }}
+            if: ${{ matrix.suite == 'critical-core' }}
             env:
                 RAN_BOOSTER_WORDPRESS_PATH: ${{ github.workspace }}/build/wordpress
             run: bash tests/WordPress/general-settings-race.sh
 
           - name: Prove database activation and storage
+            if: ${{ matrix.suite == 'compatibility' || matrix.suite == 'floor' || matrix.suite == 'critical-core' }}
             env:
                 RAN_BOOSTER_WORDPRESS_PATH: ${{ github.workspace }}/build/wordpress
             run: composer test:database-storage-smoke
 
           - name: Prove delayed schema13 writer fencing
-            if: ${{ matrix.suite == 'critical' }}
+            if: ${{ matrix.suite == 'critical-core' }}
             env:
                 RAN_BOOSTER_RECOVERY_TEST_DISPOSABLE: '1'
                 RAN_BOOSTER_RECOVERY_TEST_URL: 'http://localhost'
@@ -752,14 +855,14 @@ jobs:
             run: bash tests/WordPress/adoption-migration-writer.sh
 
           - name: Prove normal managed-theme registration
-            if: ${{ matrix.database == 'MySQL 8.4' }}
+            if: ${{ matrix.database == 'MySQL 8.4' && (matrix.suite == 'compatibility' || matrix.suite == 'critical-core') }}
             env:
                 RAN_BOOSTER_MANAGED_THEME_REGISTRATION_TEST_DISPOSABLE: '1'
                 RAN_BOOSTER_WORDPRESS_PATH: ${{ github.workspace }}/build/wordpress
             run: bash tests/WordPress/managed-theme-registration-smoke.sh
 
           - name: Prove WordPress core package execution
-            if: ${{ matrix.suite == 'critical' }}
+            if: ${{ matrix.suite == 'critical-releases' }}
             env:
                 RAN_BOOSTER_CORE_UPDATER_TEST_DISPOSABLE: '1'
                 RAN_BOOSTER_WORDPRESS_PATH: ${{ github.workspace }}/build/wordpress
@@ -769,7 +872,7 @@ jobs:
                 wp eval-file tests/WordPress/branch-updater-installed-smoke.php --path="$RAN_BOOSTER_WORDPRESS_PATH"
 
           - name: Prove installed release capability lifecycle
-            if: ${{ matrix.suite == 'critical' }}
+            if: ${{ matrix.suite == 'critical-releases' }}
             env:
                 RAN_BOOSTER_RELEASE_CAPABILITY_TEST_DISPOSABLE: '1'
                 RAN_BOOSTER_RELEASE_CAPABILITY_TEST_URL: 'http://localhost'
@@ -777,14 +880,14 @@ jobs:
             run: composer test:release-capability-installed
 
           - name: Prove the Branch-to-release switch installs through WordPress
-            if: ${{ matrix.suite == 'critical' }}
+            if: ${{ matrix.suite == 'critical-switch' }}
             env:
                 RAN_RELEASE_SWITCH_PROOF_SITE: ${{ github.workspace }}/build/wordpress
                 RAN_RELEASE_SWITCH_PROOF_CORE_ZIP: ${{ github.workspace }}/build/ran-booster-${{ needs.runtime-archive.outputs.version }}.zip
             run: PHP_BIN="$(command -v php)" bash tests/WordPress/native-release-install-proof/switch.sh
 
           - name: Prove installed corrupt-management recovery
-            if: ${{ matrix.suite == 'critical' }}
+            if: ${{ matrix.suite == 'critical-core' }}
             env:
                 RAN_BOOSTER_RECOVERY_TEST_DISPOSABLE: '1'
                 RAN_BOOSTER_RECOVERY_TEST_URL: 'http://localhost'
@@ -792,7 +895,7 @@ jobs:
             run: bash tests/WordPress/adoption-recovery-smoke.sh
 
           - name: Provision private storage for connected proofs
-            if: ${{ matrix.suite == 'critical' }}
+            if: ${{ matrix.suite == 'critical-core' }}
             shell: bash
             run: |
                 set -euo pipefail
@@ -847,7 +950,7 @@ jobs:
                 ' --path="$wordpress"
 
           - name: Prove a plugin can supersede bundled GitHub
-            if: ${{ matrix.suite == 'critical' }}
+            if: ${{ matrix.suite == 'critical-core' }}
             env:
                 RAN_BOOSTER_GITHUB_SUPERSEDE_DISPOSABLE: '1'
                 RAN_BOOSTER_WORDPRESS_PATH: ${{ github.workspace }}/build/wordpress
@@ -857,7 +960,7 @@ jobs:
                 bash tests/WordPress/github-supersede-installed-smoke.sh
 
           - name: Prove immutable Bitbucket remains operational while GitHub is superseded
-            if: ${{ matrix.suite == 'critical' }}
+            if: ${{ matrix.suite == 'critical-core' }}
             env:
                 RAN_BOOSTER_BITBUCKET_TEST_DISPOSABLE: '1'
                 RAN_BOOSTER_WORDPRESS_PATH: ${{ github.workspace }}/build/wordpress
@@ -873,26 +976,26 @@ jobs:
                 bash tests/WordPress/bitbucket-coexistence-installed-smoke.sh
 
           - name: Prove native updater-lock election
-            if: ${{ matrix.suite == 'critical' }}
+            if: ${{ matrix.suite == 'critical-core' }}
             env:
                 RAN_BOOSTER_LOCK_RACE_TEST_DISPOSABLE: '1'
                 RAN_BOOSTER_WORDPRESS_PATH: ${{ github.workspace }}/build/wordpress
             run: composer test:native-lock-race
 
           - name: Prove a killed worker retains post-mutation protection
-            if: ${{ matrix.suite == 'critical' }}
+            if: ${{ matrix.suite == 'critical-core' }}
             env:
                 RAN_BOOSTER_WORDPRESS_PATH: ${{ github.workspace }}/build/wordpress
             run: composer test:worker-hard-stop
 
           - name: Prove concurrent webhook intake is idempotent
-            if: ${{ matrix.suite == 'critical' }}
+            if: ${{ matrix.suite == 'critical-core' }}
             env:
                 RAN_BOOSTER_WORDPRESS_PATH: ${{ github.workspace }}/build/wordpress
             run: composer test:delivery-intake-race
 
           - name: Exercise external provider activation orders
-            if: ${{ matrix.suite == 'critical' }}
+            if: ${{ matrix.suite == 'critical-core' }}
             shell: bash
             run: |
                 set -euo pipefail
@@ -922,7 +1025,7 @@ jobs:
                 wp eval-file "$smoke" --path="$wordpress"
 
           - name: Prove installed HTTP recovery and portability adoption
-            if: ${{ matrix.suite == 'critical' }}
+            if: ${{ matrix.suite == 'critical-core' }}
             env:
                 RAN_BOOSTER_WORDPRESS_PATH: ${{ github.workspace }}/build/wordpress
                 RAN_BOOSTER_RECOVERY_HTTP_DIAGNOSTICS: '1'
@@ -1146,19 +1249,84 @@ jobs:
           composer test:core-package-executor
           wp eval-file tests/WordPress/branch-updater-installed-smoke.php --path="$RAN_BOOSTER_WORDPRESS_PATH"
 
-      - name: Remove disposable runtime workspace before unit suite
-        if: ${{ !cancelled() && steps.composer-install.outcome == 'success' && (success() || matrix.advisory) }}
+  php-ceiling-unit:
+    name: PHP ${{ matrix.php }} unit suite ${{ matrix.shard }}${{ matrix.advisory && ' (advisory)' || '' }}
+    # Runs PHP 8.5 (blocking) and PHP 8.6 (advisory) unit & characterization suites in parallel with runtime-archive and installed WordPress proofs.
+    needs: classify
+    if: ${{ needs.classify.outputs.lane == 'full' }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    continue-on-error: ${{ matrix.advisory }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - php: '8.5'
+            shard: '1/2'
+            advisory: false
+          - php: '8.5'
+            shard: '2/2'
+            advisory: false
+          - php: '8.6'
+            shard: '1/2'
+            advisory: true
+          - php: '8.6'
+            shard: '2/2'
+            advisory: true
+    permissions:
+      contents: read
+    steps:
+      - name: Check out repository
+        uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+          ref: ${{ needs.classify.outputs.source-commit }}
+
+      - name: Verify exact source checkout
         shell: bash
-        run: rm -rf build
+        env:
+          RAN_SOURCE_COMMIT: ${{ needs.classify.outputs.source-commit }}
+        run: |
+          set -euo pipefail
+          test "$(git rev-parse HEAD)" = "$RAN_SOURCE_COMMIT"
+
+      - name: Prepare private test temporary directory
+        shell: bash
+        run: |
+          set -euo pipefail
+          test_tmp="${HOME}/.ran-booster-tests"
+          install -d -m 0700 "${test_tmp}"
+          printf 'TMPDIR=%s\n' "${test_tmp}" >> "${GITHUB_ENV}"
+
+      - name: Set up PHP
+        uses: shivammathur/setup-php@c91f2a269170e088f7ac26baf75b2ed61772ce8a # 2.41.0
+        with:
+          php-version: ${{ matrix.php }}
+          coverage: none
+          extensions: sodium, zip
+          ini-values: display_errors=stderr
+          tools: composer:v2
+
+      - name: Install locked Composer dependencies
+        run: composer install --no-interaction --prefer-dist --no-progress
 
       - name: Run PHP unit and characterization suite
-        if: ${{ !cancelled() && steps.composer-install.outcome == 'success' && (success() || matrix.advisory) }}
+        if: ${{ matrix.shard == '1/2' }}
+        env:
+          PHPUNIT_UNIT_SHARD: ${{ matrix.shard }}
         run: composer test
+
+      - name: Run sharded PHPUnit unit suite
+        if: ${{ matrix.shard != '1/2' }}
+        env:
+          PHPUNIT_UNIT_SHARD: ${{ matrix.shard }}
+        run: composer test:unit:remaining
 
   windows-portability:
     name: Windows portability
-    needs: runtime-archive
-    if: ${{ needs.runtime-archive.outputs.lane == 'full' }}
+    needs: classify
+    if: ${{ needs.classify.outputs.lane == 'full' }}
     runs-on: windows-latest
     timeout-minutes: 15
     permissions:
@@ -1168,12 +1336,12 @@ jobs:
         uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
         with:
           persist-credentials: false
-          ref: ${{ needs.runtime-archive.outputs.source-commit }}
+          ref: ${{ needs.classify.outputs.source-commit }}
 
       - name: Verify exact source checkout
         shell: bash
         env:
-          RAN_SOURCE_COMMIT: ${{ needs.runtime-archive.outputs.source-commit }}
+          RAN_SOURCE_COMMIT: ${{ needs.classify.outputs.source-commit }}
         run: |
           set -euo pipefail
           test "$(git rev-parse HEAD)" = "$RAN_SOURCE_COMMIT"
@@ -1213,13 +1381,17 @@ jobs:
     name: Quality
     if: ${{ !cancelled() }}
     needs:
+      - classify
       - runtime-archive
+      - asset-quality
       - repository-quality
+      - unit-tests
       - development-analysis
       - windows-portability
       - wordpress-release-candidate
       - wordpress
       - php-ceiling
+      - php-ceiling-unit
       - plugin-check
     runs-on: ubuntu-24.04
     timeout-minutes: 5
@@ -1227,33 +1399,46 @@ jobs:
       - name: Require applicable Core quality evidence
         shell: bash
         env:
+          CLASSIFY_LANE: ${{ needs.classify.outputs.lane }}
           LANE: ${{ needs.runtime-archive.outputs.lane }}
+          CLASSIFY_RESULT: ${{ needs.classify.result }}
           RUNTIME_ARCHIVE_RESULT: ${{ needs.runtime-archive.result }}
+          ASSET_QUALITY_RESULT: ${{ needs.asset-quality.result }}
           REPOSITORY_QUALITY_RESULT: ${{ needs.repository-quality.result }}
+          UNIT_TESTS_RESULT: ${{ needs.unit-tests.result }}
           DEVELOPMENT_ANALYSIS_RESULT: ${{ needs.development-analysis.result }}
           WINDOWS_PORTABILITY_RESULT: ${{ needs.windows-portability.result }}
           RELEASE_CANDIDATE_RESULT: ${{ needs.wordpress-release-candidate.result }}
           WORDPRESS_RESULT: ${{ needs.wordpress.result }}
           PHP_CEILING_RESULT: ${{ needs.php-ceiling.result }}
+          PHP_CEILING_UNIT_RESULT: ${{ needs.php-ceiling-unit.result }}
           PLUGIN_CHECK_RESULT: ${{ needs.plugin-check.result }}
         run: |
           set -euo pipefail
-          printf 'archive=%s repository=%s development=%s windows=%s candidate=%s wordpress=%s php_ceiling=%s plugin_check=%s lane=%s\n' "$RUNTIME_ARCHIVE_RESULT" "$REPOSITORY_QUALITY_RESULT" "$DEVELOPMENT_ANALYSIS_RESULT" "$WINDOWS_PORTABILITY_RESULT" "$RELEASE_CANDIDATE_RESULT" "$WORDPRESS_RESULT" "$PHP_CEILING_RESULT" "$PLUGIN_CHECK_RESULT" "$LANE"
+          printf 'classify=%s archive=%s asset=%s repository=%s unit=%s development=%s windows=%s candidate=%s wordpress=%s php_ceiling=%s php_ceiling_unit=%s plugin_check=%s classify_lane=%s lane=%s\n' "$CLASSIFY_RESULT" "$RUNTIME_ARCHIVE_RESULT" "$ASSET_QUALITY_RESULT" "$REPOSITORY_QUALITY_RESULT" "$UNIT_TESTS_RESULT" "$DEVELOPMENT_ANALYSIS_RESULT" "$WINDOWS_PORTABILITY_RESULT" "$RELEASE_CANDIDATE_RESULT" "$WORDPRESS_RESULT" "$PHP_CEILING_RESULT" "$PHP_CEILING_UNIT_RESULT" "$PLUGIN_CHECK_RESULT" "$CLASSIFY_LANE" "$LANE"
+          test "$CLASSIFY_RESULT" = success
           test "$RUNTIME_ARCHIVE_RESULT" = success
+          test "$CLASSIFY_LANE" = "$LANE"
           if [[ "$LANE" == full ]]; then
+            test "$ASSET_QUALITY_RESULT" = success
             test "$REPOSITORY_QUALITY_RESULT" = success
+            test "$UNIT_TESTS_RESULT" = success
             test "$DEVELOPMENT_ANALYSIS_RESULT" = success
             test "$WINDOWS_PORTABILITY_RESULT" = success
             test "$WORDPRESS_RESULT" = success
             test "$PHP_CEILING_RESULT" = success
+            test "$PHP_CEILING_UNIT_RESULT" = success
             test "$PLUGIN_CHECK_RESULT" = success
             test "$RELEASE_CANDIDATE_RESULT" = skipped
           elif [[ "$LANE" == release-candidate ]]; then
+            test "$ASSET_QUALITY_RESULT" = skipped
             test "$REPOSITORY_QUALITY_RESULT" = skipped
+            test "$UNIT_TESTS_RESULT" = skipped
             test "$DEVELOPMENT_ANALYSIS_RESULT" = skipped
             test "$WINDOWS_PORTABILITY_RESULT" = skipped
             test "$WORDPRESS_RESULT" = skipped
             test "$PHP_CEILING_RESULT" = skipped
+            test "$PHP_CEILING_UNIT_RESULT" = skipped
             test "$PLUGIN_CHECK_RESULT" = skipped
             test "$RELEASE_CANDIDATE_RESULT" = success
           else

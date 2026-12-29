@@ -1,4 +1,11 @@
 <?php
+/**
+ * Contract tests for repository provider diagnostics, registration guards, and manual-path boundaries.
+ *
+ * Direct local filesystem operations verify the provider-owned sidecar contract.
+ *
+ * @package RAN\Booster
+ */
 
 declare(strict_types=1);
 
@@ -6,152 +13,145 @@ namespace RAN\Tests\RepositoryProvider;
 
 require_once __DIR__ . '/../Support/RepositoryAdminWordPressFunctions.php';
 
-// Direct local filesystem operations verify the provider-owned sidecar contract.
-
 use Closure;
 use InvalidArgumentException;
 use LogicException;
 use PHPUnit\Framework\Attributes\DataProvider;
 use PHPUnit\Framework\TestCase;
-use RAN\PackageRepositoryRequestResolver;
 use RAN\Admin\ProviderSettingsPresenter;
 use RAN\Deployment\DeploymentPolicy;
-use RAN\RepositoryProvider\ArchiveRequest;
-use RAN\RepositoryProvider\AuthenticatedWebhookDeliveryEvidenceReader;
+use RAN\PackageRepositoryRequestResolver;
 use RAN\RepositoryProvider\Admin\CredentialKindMetadata;
 use RAN\RepositoryProvider\Admin\ProviderAdminMetadata;
 use RAN\RepositoryProvider\Admin\WebhookScopeMetadata;
+use RAN\RepositoryProvider\ArchiveRequest;
+use RAN\RepositoryProvider\AuthenticatedWebhookDeliveryEvidenceReader;
 use RAN\RepositoryProvider\InvalidProviderCode;
 use RAN\RepositoryProvider\InvalidProviderPolicy;
 use RAN\RepositoryProvider\ProviderCode;
+use RAN\RepositoryProvider\ProviderCredentialPolicy;
+use RAN\RepositoryProvider\ProviderCredentialPolicySupplier;
+use RAN\RepositoryProvider\ProviderCredentialStore;
 use RAN\RepositoryProvider\ProviderDiagnosticBudgetExceeded;
 use RAN\RepositoryProvider\ProviderDiagnosticRequest;
 use RAN\RepositoryProvider\ProviderDiagnosticResult;
 use RAN\RepositoryProvider\ProviderDiagnostics;
-use RAN\RepositoryProvider\ProviderCredentialPolicy;
-use RAN\RepositoryProvider\ProviderCredentialPolicySupplier;
-use RAN\RepositoryProvider\ProviderCredentialStore;
-use RAN\RepositoryProvider\ProviderRegistrationContext;
 use RAN\RepositoryProvider\ProviderMetadata;
+use RAN\RepositoryProvider\ProviderRegistrationContext;
 use RAN\RepositoryProvider\ProviderRegistry;
 use RAN\RepositoryProvider\ProviderSecretPolicyCatalog;
 use RAN\RepositoryProvider\ProviderWebhookPolicy;
 use RAN\RepositoryProvider\RepositoryProvider;
 use RAN\RepositoryProvider\RepositoryReference;
-use RAN\RepositoryProvider\SignedWebhookVerification;
 use RAN\RepositoryProvider\UnsupportedProviderCapability;
 use RAN\RepositoryProvider\WebhookEnvelope;
 use RAN\RepositoryProvider\WebhookNormalizer;
 use RAN\RepositoryProvider\WebhookRequest;
-use RAN\Secrets\SecretsFile;
 use RAN\Storage\CredentialUsageReader;
+use RAN\Tests\RepositoryProvider\Support\EmptyAuthenticatedWebhookDeliveryEvidenceReader;
+use RAN\Tests\RepositoryProvider\Support\ExternalFixtureProvider;
+use RAN\Tests\RepositoryProvider\Support\SuppliesProviderManualCapabilities;
 use RAN\Tests\Secrets\SecretsFileTestFactory;
 use RAN\Tests\Support\CredentialUsageDatabase;
-use RAN\Tests\RepositoryProvider\Support\ExternalFixtureProvider;
-use RAN\Tests\RepositoryProvider\Support\EmptyAuthenticatedWebhookDeliveryEvidenceReader;
+use RAN\Tests\Support\InMemoryCredentialExpiryObservationStore;
+use RAN\Tests\Support\InMemoryPublicRepositoryLookupProfileStore;
+use ReflectionClass;
+use RuntimeException;
+use Throwable;
+use TypeError;
 
 final class ProviderDiagnosticsContractTest extends TestCase {
 
 	public function test_novel_provider_supplies_diagnostics_and_supports_the_manual_package_path(): void {
-		$path            = sys_get_temp_dir() . '/ran-booster-fixture-' . bin2hex( random_bytes( 8 ) ) . '.php';
-		$secret_policies = new ProviderSecretPolicyCatalog();
-		$secrets         = SecretsFileTestFactory::create( $path, array(), $secret_policies );
-		$provider        = null;
-		$registry        = new ProviderRegistry(
-			array(),
-			$secret_policies,
-			static fn ( ProviderCode $code ): ProviderCredentialStore => $secrets->credentials_for( $code ),
-			// phpcs:ignore Generic.CodeAnalysis.UnusedFunctionParameter.Found -- Provider registration and dependency callbacks retain the production callback arguments; this fixture supplies a controlled provider or service.
-			static fn ( ProviderCode $code ): AuthenticatedWebhookDeliveryEvidenceReader => new EmptyAuthenticatedWebhookDeliveryEvidenceReader()
-		);
+		$path = sys_get_temp_dir() . '/ran-booster-fixture-' . bin2hex( random_bytes( 8 ) ) . '.php';
 
-		$registry->register_with_credential_store(
-			'fixture',
-			// phpcs:ignore Generic.CodeAnalysis.UnusedFunctionParameter.FoundAfterLastUsed -- Provider registration and dependency callbacks retain the production callback arguments; this fixture supplies a controlled provider or service.
-			static function (
-				ProviderCredentialStore $credentials,
-				AuthenticatedWebhookDeliveryEvidenceReader $delivery_evidence,
-				ProviderRegistrationContext $registration_context
-			) use ( &$provider ): ExternalFixtureProvider {
-				$provider = new ExternalFixtureProvider( 'fixture', $credentials );
+		try {
+			$secret_policies = new ProviderSecretPolicyCatalog();
+			$secrets         = SecretsFileTestFactory::create( $path, array(), $secret_policies );
+			$provider        = null;
+			$registry        = new ProviderRegistry(
+				array(),
+				$secret_policies,
+				static fn ( ProviderCode $code ): ProviderCredentialStore => $secrets->credentials_for( $code ),
+				static fn (): AuthenticatedWebhookDeliveryEvidenceReader => new EmptyAuthenticatedWebhookDeliveryEvidenceReader()
+			);
 
-				return $provider;
-			}
-		);
-		self::assertInstanceOf( ExternalFixtureProvider::class, $provider );
-		self::assertSame( 0, $provider->get_client()->get_requests(), 'Registration must not run provider diagnostics or call the provider client.' );
-		$registry->seal();
-		$credential_id = $secrets->save_credential(
-			'fixture',
-			'fixture_primary',
-			array(
-				'label'         => 'Fixture primary',
-				'kind'          => 'api-key',
-				'configuration' => array( 'tenant' => 'ran-lab' ),
-			),
-			'fixture-secret-canary'
-		);
+			$registry->register_with_credential_store(
+				'fixture',
+				static function (
+					ProviderCredentialStore $credentials,
+					AuthenticatedWebhookDeliveryEvidenceReader $delivery_evidence,
+					ProviderRegistrationContext $registration_context
+				) use ( &$provider ): ExternalFixtureProvider {
+					unset( $delivery_evidence, $registration_context );
+					$provider = new ExternalFixtureProvider( 'fixture', $credentials );
 
-		self::assertSame( $provider, $registry->get( 'fixture' ) );
-		self::assertTrue( $registry->is_sealed() );
-		self::assertTrue( $provider->validate_credential( $credential_id )->is_valid() );
-		self::assertSame( 'ran-lab', $secrets->credential_profiles( 'fixture' )[ $credential_id ]['configuration']['tenant'] );
+					return $provider;
+				}
+			);
+			self::assertInstanceOf( ExternalFixtureProvider::class, $provider );
+			self::assertSame( 0, $provider->get_client()->get_requests(), 'Registration must not run provider diagnostics or call the provider client.' );
+			$registry->seal();
+			$credential_id = $secrets->save_credential(
+				'fixture',
+				'fixture_primary',
+				array(
+					'label'         => 'Fixture primary',
+					'kind'          => 'api-key',
+					'configuration' => array( 'tenant' => 'ran-lab' ),
+				),
+				'fixture-secret-canary'
+			);
 
-		$resolved = ( new PackageRepositoryRequestResolver( $registry ) )->resolve(
-			array(
-				'provider'      => 'fixture',
-				'repository'    => 'group/subgroup/package',
-				'branch'        => '',
-				'credential_id' => $credential_id,
-			)
-		);
+			self::assertSame( $provider, $registry->get( 'fixture' ) );
+			self::assertTrue( $registry->is_sealed() );
+			self::assertTrue( $provider->validate_credential( $credential_id )->is_valid() );
+			self::assertSame( 'ran-lab', $secrets->credential_profiles( 'fixture' )[ $credential_id ]['configuration']['tenant'] );
 
-		self::assertSame( 'fixture', $resolved['provider'] );
-		self::assertSame( 'group/subgroup/package', $resolved['repository'] );
-		self::assertSame( 'package', $resolved['package_slug'] );
-		self::assertSame( 'fixture:group/subgroup/package', $resolved['provider_repository_id'] );
-		self::assertSame( 'main', $resolved['branch'] );
+			$resolved = ( new PackageRepositoryRequestResolver( $registry ) )->resolve(
+				array(
+					'provider'      => 'fixture',
+					'repository'    => 'group/subgroup/package',
+					'branch'        => '',
+					'credential_id' => $credential_id,
+				)
+			);
 
-		$package_settings = ( new ProviderSettingsPresenter( $registry, $secrets, new CredentialUsageReader( new CredentialUsageDatabase(), 'wp_ran_booster_packages' ), new \RAN\Tests\Support\InMemoryPublicRepositoryLookupProfileStore(), new \RAN\Tests\Support\InMemoryCredentialExpiryObservationStore() ) )
-			->build_package_form( 'fixture' );
-		self::assertSame( 'fixture', $package_settings['default_provider'] );
-		self::assertSame( 'fixture', $package_settings['providers'][0]['code'] );
-		self::assertTrue( $package_settings['providers'][0]['deploy'] );
-		self::assertFalse( $package_settings['providers'][0]['webhooks'] );
-		self::assertSame(
-			'admin.php?page=ran-booster&tab=fixture&view=credentials',
-			$package_settings['providers'][0]['credentials_url']
-		);
+			self::assertSame( 'fixture', $resolved['provider'] );
+			self::assertSame( 'group/subgroup/package', $resolved['repository'] );
+			self::assertSame( 'package', $resolved['package_slug'] );
+			self::assertSame( 'fixture:group/subgroup/package', $resolved['provider_repository_id'] );
+			self::assertSame( 'main', $resolved['branch'] );
 
-		$reference = new RepositoryReference(
-			$resolved['repository'],
-			$resolved['provider_repository_id'],
-			false,
-			null
-		);
-		$archive   = $provider->prepare_archive( new ArchiveRequest( $reference, 'main' ) );
+			$package_settings = ( new ProviderSettingsPresenter(
+				$registry,
+				$secrets,
+				new CredentialUsageReader( new CredentialUsageDatabase(), 'wp_ran_booster_packages' ),
+				new InMemoryPublicRepositoryLookupProfileStore(),
+				new InMemoryCredentialExpiryObservationStore()
+			) )->build_package_form( 'fixture' );
+			self::assertSame( 'fixture', $package_settings['default_provider'] );
+			self::assertSame( 'fixture', $package_settings['providers'][0]['code'] );
+			self::assertTrue( $package_settings['providers'][0]['deploy'] );
+			self::assertFalse( $package_settings['providers'][0]['webhooks'] );
+			self::assertSame( 'admin.php?page=ran-booster&tab=fixture&view=credentials', $package_settings['providers'][0]['credentials_url'] );
 
-		$resolved_ref = sha1( "group/subgroup/package\0main" );
-		self::assertSame( $resolved_ref, $archive->get_resolved_ref() );
-		self::assertSame( 'https://fixtures.example.test/group/subgroup/package/' . $resolved_ref . '.zip', $archive->get_url() );
-		self::assertFalse( ( new \ReflectionClass( $provider ) )->implementsInterface( WebhookNormalizer::class ) );
+			$reference    = new RepositoryReference( $resolved['repository'], $resolved['provider_repository_id'], false, null );
+			$archive      = $provider->prepare_archive( new ArchiveRequest( $reference, 'main' ) );
+			$resolved_ref = sha1( "group/subgroup/package\0main" );
 
-		if ( is_file( $path ) ) {
-			// phpcs:ignore WordPress.WP.AlternativeFunctions.unlink_unlink -- Remove only this test-owned temporary fixture during cleanup.
-			unlink( $path );
-		}
-		if ( is_file( $path . '.lock' ) ) {
-			// phpcs:ignore WordPress.WP.AlternativeFunctions.unlink_unlink -- Remove only this test-owned temporary fixture during cleanup.
-			unlink( $path . '.lock' );
+			self::assertSame( $resolved_ref, $archive->get_resolved_ref() );
+			self::assertSame( 'https://fixtures.example.test/group/subgroup/package/' . $resolved_ref . '.zip', $archive->get_url() );
+			self::assertFalse( ( new ReflectionClass( $provider ) )->implementsInterface( WebhookNormalizer::class ) );
+		} finally {
+			$this->delete_fixture_file( $path );
+			$this->delete_fixture_file( $path . '.lock' );
 		}
 	}
 
 	public function test_fixture_provider_diagnostics_use_the_same_provider_client(): void {
-		$provider    = new ExternalFixtureProvider();
-		$diagnostics = $provider->get_provider_diagnostics();
-		$results     = $diagnostics->diagnose(
-			new ProviderDiagnosticRequest( null, 'example/package' )
-		);
+		$provider = new ExternalFixtureProvider();
+		$results  = $provider->get_provider_diagnostics()->diagnose( new ProviderDiagnosticRequest( null, 'example/package' ) );
 
 		self::assertCount( 3, $results );
 		self::assertSame( 'fixture.environment.ready', $results[0]->code );
@@ -163,12 +163,7 @@ final class ProviderDiagnosticsContractTest extends TestCase {
 	public function test_missing_diagnostics_are_rejected_before_registry_mutation(): void {
 		$provider = new class() {
 			public function get_metadata(): ProviderMetadata {
-				return new ProviderMetadata(
-					ProviderCode::parse( 'missing-diagnostics' ),
-					'Missing diagnostics',
-					'https://example.test/',
-					'Owner'
-				);
+				return new ProviderMetadata( ProviderCode::parse( 'missing-diagnostics' ), 'Missing diagnostics', 'https://example.test/', 'Owner' );
 			}
 		};
 		$catalog  = new ProviderSecretPolicyCatalog();
@@ -178,7 +173,7 @@ final class ProviderDiagnosticsContractTest extends TestCase {
 			// @phpstan-ignore argument.type (A provider without the required diagnostics contract must be rejected at the typed registration boundary.)
 			$registry->register( $provider );
 			self::fail( 'A provider without diagnostics must be rejected.' );
-		} catch ( \TypeError ) {
+		} catch ( TypeError ) {
 			self::assertSame( array(), $registry->all() );
 		}
 
@@ -190,14 +185,14 @@ final class ProviderDiagnosticsContractTest extends TestCase {
 
 	public function test_failing_diagnostics_supplier_is_safely_rejected_before_mutation(): void {
 		$provider = new class() implements RepositoryProvider {
-			use \RAN\Tests\RepositoryProvider\Support\SuppliesProviderManualCapabilities;
+			use SuppliesProviderManualCapabilities;
 
 			public function get_metadata(): ProviderMetadata {
 				return new ProviderMetadata( ProviderCode::parse( 'unsafe' ), 'Unsafe', 'https://example.test/', 'Owner' );
 			}
 
-			public function get_provider_diagnostics(): \RAN\RepositoryProvider\ProviderDiagnostics {
-				throw new \RuntimeException( 'token-bearing-provider-error' );
+			public function get_provider_diagnostics(): ProviderDiagnostics {
+				throw new RuntimeException( 'token-bearing-provider-error' );
 			}
 		};
 		$catalog  = new ProviderSecretPolicyCatalog();
@@ -206,7 +201,7 @@ final class ProviderDiagnosticsContractTest extends TestCase {
 		try {
 			$registry->register( $provider );
 			self::fail( 'A failing diagnostics supplier must be rejected.' );
-		} catch ( \LogicException $exception ) {
+		} catch ( LogicException $exception ) {
 			self::assertNull( $exception->getPrevious() );
 			self::assertStringNotContainsString( 'token-bearing', $exception->getMessage() );
 			self::assertSame( array(), $registry->all() );
@@ -235,7 +230,7 @@ final class ProviderDiagnosticsContractTest extends TestCase {
 	public function test_sealed_registry_rejects_late_registration(): void {
 		$metadata_calls = 0;
 		$provider       = new class( $metadata_calls ) implements RepositoryProvider {
-			use \RAN\Tests\RepositoryProvider\Support\SuppliesProviderManualCapabilities;
+			use SuppliesProviderManualCapabilities;
 
 			public function __construct( private int &$metadata_calls ) {
 			}
@@ -247,7 +242,7 @@ final class ProviderDiagnosticsContractTest extends TestCase {
 			}
 
 			public function get_provider_diagnostics(): ProviderDiagnostics {
-				throw new \LogicException( 'Diagnostics must not be requested after sealing.' );
+				throw new LogicException( 'Diagnostics must not be requested after sealing.' );
 			}
 		};
 		$registry       = new ProviderRegistry( array( new ExternalFixtureProvider() ) );
@@ -256,13 +251,13 @@ final class ProviderDiagnosticsContractTest extends TestCase {
 		try {
 			$registry->register( $provider );
 			self::fail( 'A sealed registry must reject registration.' );
-		} catch ( \LogicException $exception ) {
+		} catch ( LogicException $exception ) {
 			self::assertSame( 'Repository provider registration is closed.', $exception->getMessage() );
 			self::assertSame( 0, $metadata_calls );
 		}
 	}
 
-	/** @return array<string, array{string, string, class-string<\Throwable>, string}> */
+	/** @return array<string, array{string, string, class-string<Throwable>, string}> */
 	public static function reentrant_registration_callbacks(): array {
 		$boundaries = array(
 			'credential_store_factory'   => array( InvalidProviderPolicy::class, 'The provider credential-store factory returned an invalid store.' ),
@@ -286,7 +281,7 @@ final class ProviderDiagnosticsContractTest extends TestCase {
 		return $cases;
 	}
 
-	/** @param class-string<\Throwable> $expected_exception */
+	/** @param class-string<Throwable> $expected_exception */
 	#[DataProvider( 'reentrant_registration_callbacks' )]
 	public function test_every_registration_callback_rejects_registry_reentry(
 		string $boundary,
@@ -308,28 +303,105 @@ final class ProviderDiagnosticsContractTest extends TestCase {
 			} elseif ( 'register_with_store' === $operation ) {
 				$registry->register_with_credential_store(
 					'nested',
-					// phpcs:ignore Generic.CodeAnalysis.UnusedFunctionParameter.FoundAfterLastUsed -- Provider registration and dependency callbacks retain the production callback arguments; this fixture supplies a controlled provider or service.
-					static fn (
+					static function (
 						ProviderCredentialStore $store,
 						AuthenticatedWebhookDeliveryEvidenceReader $delivery_evidence,
 						ProviderRegistrationContext $registration_context
-					): ExternalFixtureProvider => new ExternalFixtureProvider( 'nested', $store )
+					): ExternalFixtureProvider {
+						unset( $delivery_evidence, $registration_context );
+
+						return new ExternalFixtureProvider( 'nested', $store );
+					}
 				);
 			} else {
 				$registry->seal();
 			}
 		};
+
+		$outer_code        = ProviderCode::parse( 'outer' );
+		$credential_store  = $this->createStub( ProviderCredentialStore::class );
+		$diagnostics       = $this->createStub( ProviderDiagnostics::class );
+		$credential_policy = $this->createStub( ProviderCredentialPolicy::class );
+		$credential_policy->method( 'get_provider' )->willReturnCallback(
+			static function () use ( $outer_code, $callback ): ProviderCode {
+				$callback( 'credential_policy_identity' );
+
+				return $outer_code;
+			}
+		);
+		$webhook_policy = $this->createStub( ProviderWebhookPolicy::class );
+		$webhook_policy->method( 'get_provider' )->willReturnCallback(
+			static function () use ( $outer_code, $callback ): ProviderCode {
+				$callback( 'webhook_policy_identity' );
+
+				return $outer_code;
+			}
+		);
+		$guard_provider = new class( $outer_code, $callback, $diagnostics, $credential_policy, $webhook_policy ) implements RepositoryProvider, ProviderCredentialPolicySupplier, WebhookNormalizer {
+			use SuppliesProviderManualCapabilities;
+
+			public function __construct(
+				private readonly ProviderCode $code,
+				private readonly Closure $callback,
+				private readonly ProviderDiagnostics $diagnostics,
+				private readonly ProviderCredentialPolicy $credential_policy,
+				private readonly ProviderWebhookPolicy $webhook_policy
+			) {
+			}
+
+			public function get_metadata(): ProviderMetadata {
+				( $this->callback )( 'metadata' );
+
+				return new ProviderMetadata(
+					$this->code,
+					'Registration guard',
+					'https://example.test/',
+					'Owner',
+					new ProviderAdminMetadata(
+						array( new CredentialKindMetadata( 'api-key', 'API key', 'API key' ) ),
+						array( new WebhookScopeMetadata( 'owner', 'Owner', true, 'Owner' ) )
+					)
+				);
+			}
+
+			public function get_provider_diagnostics(): ProviderDiagnostics {
+				( $this->callback )( 'diagnostics' );
+
+				return $this->diagnostics;
+			}
+
+			public function get_credential_policy(): ProviderCredentialPolicy {
+				( $this->callback )( 'credential_policy_getter' );
+
+				return $this->credential_policy;
+			}
+
+			public function get_webhook_policy(): ProviderWebhookPolicy {
+				( $this->callback )( 'webhook_policy_getter' );
+
+				return $this->webhook_policy;
+			}
+
+			public function diagnose_webhook_readiness(): ProviderDiagnosticResult {
+				throw new LogicException( 'Unused registration-guard test method.' );
+			}
+
+			public function normalize_webhook( #[\SensitiveParameter] WebhookRequest $request ): WebhookEnvelope {
+				unset( $request );
+
+				return WebhookEnvelope::ignored();
+			}
+		};
+
 		$registry = new ProviderRegistry(
 			array(),
 			$catalog,
-			// phpcs:ignore Generic.CodeAnalysis.UnusedFunctionParameter.Found -- Provider registration and dependency callbacks retain the production callback arguments; this fixture supplies a controlled provider or service.
-			static function ( ProviderCode $code ) use ( $callback ): ProviderCredentialStore {
+			static function () use ( $callback, $credential_store ): ProviderCredentialStore {
 				$callback( 'credential_store_factory' );
 
-				return new RegistrationGuardCredentialStore();
+				return $credential_store;
 			},
-			// phpcs:ignore Generic.CodeAnalysis.UnusedFunctionParameter.Found -- Provider registration and dependency callbacks retain the production callback arguments; this fixture supplies a controlled provider or service.
-			static function ( ProviderCode $code ) use ( $callback ): AuthenticatedWebhookDeliveryEvidenceReader {
+			static function () use ( $callback ): AuthenticatedWebhookDeliveryEvidenceReader {
 				$callback( 'delivery_evidence_factory' );
 
 				return new EmptyAuthenticatedWebhookDeliveryEvidenceReader();
@@ -339,19 +411,22 @@ final class ProviderDiagnosticsContractTest extends TestCase {
 		try {
 			$registry->register_with_credential_store(
 				'outer',
-				// phpcs:ignore Generic.CodeAnalysis.UnusedFunctionParameter.FoundAfterLastUsed -- Provider registration and dependency callbacks retain the production callback arguments; this fixture supplies a controlled provider or service.
 				static function (
 					ProviderCredentialStore $store,
 					AuthenticatedWebhookDeliveryEvidenceReader $delivery_evidence,
 					ProviderRegistrationContext $registration_context
-				) use ( $callback ): RepositoryProvider {
+				) use (
+					$callback,
+					$guard_provider
+				): RepositoryProvider {
+					unset( $store, $delivery_evidence, $registration_context );
 					$callback( 'provider_factory' );
 
-					return new RegistrationGuardProvider( 'outer', $callback );
+					return $guard_provider;
 				}
 			);
 			self::fail( 'A provider registration callback must not re-enter or seal the registry.' );
-		} catch ( \Throwable $exception ) {
+		} catch ( Throwable $exception ) {
 			self::assertInstanceOf( $expected_exception, $exception );
 			self::assertSame( $expected_message, $exception->getMessage() );
 			self::assertSame( array(), $registry->all() );
@@ -369,15 +444,10 @@ final class ProviderDiagnosticsContractTest extends TestCase {
 
 	public function test_diagnostic_request_stops_before_afirst_call_beyond_its_limit(): void {
 		$now     = 100.0;
-		$request = new ProviderDiagnosticRequest(
-			null,
-			null,
-			5,
-			5.0,
-			static function () use ( &$now ): float {
-				return $now;
-			}
-		);
+		$clock   = static function () use ( &$now ): float {
+			return $now;
+		};
+		$request = new ProviderDiagnosticRequest( null, null, 5, 5.0, $clock );
 
 		for ( $call = 1; $call <= 5; ++$call ) {
 			self::assertSame( 5.0, $request->claim_remote_call() );
@@ -394,15 +464,10 @@ final class ProviderDiagnosticsContractTest extends TestCase {
 
 	public function test_diagnostic_request_stops_before_acall_after_its_deadline(): void {
 		$now     = 100.0;
-		$request = new ProviderDiagnosticRequest(
-			null,
-			null,
-			5,
-			5.0,
-			static function () use ( &$now ): float {
-				return $now;
-			}
-		);
+		$clock   = static function () use ( &$now ): float {
+			return $now;
+		};
+		$request = new ProviderDiagnosticRequest( null, null, 5, 5.0, $clock );
 		$now     = 105.0;
 
 		try {
@@ -416,15 +481,10 @@ final class ProviderDiagnosticsContractTest extends TestCase {
 
 	public function test_diagnostic_request_returns_the_exact_remaining_deadline_for_each_claim(): void {
 		$now     = 100.0;
-		$request = new ProviderDiagnosticRequest(
-			null,
-			null,
-			5,
-			10.0,
-			static function () use ( &$now ): float {
-				return $now;
-			}
-		);
+		$clock   = static function () use ( &$now ): float {
+			return $now;
+		};
+		$request = new ProviderDiagnosticRequest( null, null, 5, 10.0, $clock );
 
 		self::assertSame( 10.0, $request->claim_remote_call() );
 		$now = 104.25;
@@ -435,12 +495,7 @@ final class ProviderDiagnosticsContractTest extends TestCase {
 	public function test_diagnostic_result_rejects_an_unstable_code(): void {
 		$this->expectException( InvalidArgumentException::class );
 
-		new ProviderDiagnosticResult(
-			ProviderDiagnosticResult::PASSED,
-			'Fixture Invalid Code',
-			'Safe message.',
-			'Safe remediation.'
-		);
+		new ProviderDiagnosticResult( ProviderDiagnosticResult::PASSED, 'Fixture Invalid Code', 'Safe message.', 'Safe remediation.' );
 	}
 
 	public function test_diagnostic_result_codes_pass_the_shared_identifier_screen(): void {
@@ -490,12 +545,7 @@ final class ProviderDiagnosticsContractTest extends TestCase {
 	public function test_diagnostic_result_rejects_unsafe_text( string $message, string $remediation ): void {
 		$this->expectException( InvalidArgumentException::class );
 
-		new ProviderDiagnosticResult(
-			ProviderDiagnosticResult::PASSED,
-			'fixture.safe_code',
-			$message,
-			$remediation
-		);
+		new ProviderDiagnosticResult( ProviderDiagnosticResult::PASSED, 'fixture.safe_code', $message, $remediation );
 	}
 
 	public function test_diagnostic_result_allows_benign_operational_text_and_relative_package_language(): void {
@@ -540,15 +590,10 @@ final class ProviderDiagnosticsContractTest extends TestCase {
 
 	public function test_first_failed_claim_reason_remains_sticky_across_later_failure_kinds(): void {
 		$now     = 0.0;
-		$request = new ProviderDiagnosticRequest(
-			null,
-			null,
-			5,
-			10.0,
-			static function () use ( &$now ): float {
-				return $now;
-			}
-		);
+		$clock   = static function () use ( &$now ): float {
+			return $now;
+		};
+		$request = new ProviderDiagnosticRequest( null, null, 5, 10.0, $clock );
 		for ( $index = 0; $index < 5; ++$index ) {
 			$request->claim_remote_call();
 		}
@@ -566,15 +611,7 @@ final class ProviderDiagnosticsContractTest extends TestCase {
 		self::assertSame( ProviderDiagnosticBudgetExceeded::REMOTE_CALLS, $request->get_exhaustion_reason() );
 
 		$now      = 11.0;
-		$request2 = new ProviderDiagnosticRequest(
-			null,
-			null,
-			5,
-			10.0,
-			static function () use ( &$now ): float {
-				return $now;
-			}
-		);
+		$request2 = new ProviderDiagnosticRequest( null, null, 5, 10.0, $clock );
 		$now      = 22.0;
 		try {
 			$request2->claim_remote_call();
@@ -623,9 +660,7 @@ final class ProviderDiagnosticsContractTest extends TestCase {
 	}
 
 	public function test_fixture_without_webhooks_fails_push_to_deploy_explicitly(): void {
-		$resolver = new PackageRepositoryRequestResolver(
-			new ProviderRegistry( array( new ExternalFixtureProvider() ) )
-		);
+		$resolver = new PackageRepositoryRequestResolver( new ProviderRegistry( array( new ExternalFixtureProvider() ) ) );
 
 		$this->expectException( UnsupportedProviderCapability::class );
 
@@ -645,154 +680,11 @@ final class ProviderDiagnosticsContractTest extends TestCase {
 
 		$registry->require_capability( 'fixture', WebhookNormalizer::class );
 	}
-}
 
-// phpcs:ignore Generic.Files.OneObjectStructurePerFile.MultipleFound -- This concrete test collaborator stays beside the contract it exercises.
-final readonly class RegistrationGuardCredentialStore implements ProviderCredentialStore {
-
-	public function credential_profiles(): array {
-		return array();
-	}
-
-	public function credential_material( ?string $id = null ): ?array {
-		return null;
-	}
-
-	public function has_webhook_profile(): bool {
-		return false;
-	}
-}
-
-// phpcs:ignore Generic.Files.OneObjectStructurePerFile.MultipleFound -- This concrete test collaborator stays beside the contract it exercises.
-final readonly class RegistrationGuardDiagnostics implements ProviderDiagnostics {
-
-	// phpcs:ignore Generic.CodeAnalysis.UnusedFunctionParameter.FoundInImplementedInterface -- The fixture implementation of diagnose retains the production method contract; these inputs do not affect this controlled result.
-	public function diagnose( ProviderDiagnosticRequest $request ): array {
-		return array();
-	}
-}
-
-// phpcs:ignore Generic.Files.OneObjectStructurePerFile.MultipleFound -- This concrete test collaborator stays beside the contract it exercises.
-final readonly class RegistrationGuardCredentialPolicy implements ProviderCredentialPolicy {
-
-	public function __construct( private ProviderCode $code, private Closure $callback ) {
-	}
-
-	public function get_provider(): ProviderCode {
-		( $this->callback )( 'credential_policy_identity' );
-
-		return $this->code;
-	}
-
-	public function normalize_credential( array $metadata, mixed $secret ): array {
-		throw new LogicException( 'Unused registration-guard test method.' );
-	}
-
-	public function get_constant_names(): array {
-		return array();
-	}
-
-	public function credential_from_constants( array $constants ): ?array {
-		return null;
-	}
-
-	public function validate_submitted_credential( array $metadata, #[\SensitiveParameter] string $secret ): void {
-		unset( $metadata, $secret );
-	}
-}
-
-// phpcs:ignore Generic.Files.OneObjectStructurePerFile.MultipleFound -- This concrete test collaborator stays beside the contract it exercises.
-final readonly class RegistrationGuardWebhookPolicy implements ProviderWebhookPolicy {
-
-	public function __construct( private ProviderCode $code, private Closure $callback ) {
-	}
-
-	public function get_provider(): ProviderCode {
-		( $this->callback )( 'webhook_policy_identity' );
-
-		return $this->code;
-	}
-
-	public function get_retained_headers(): array {
-		return array();
-	}
-
-	public function get_signature_header(): string {
-		return 'x-fixture-signature';
-	}
-
-	public function normalize_webhook( array $metadata, mixed $secret ): array {
-		throw new LogicException( 'Unused registration-guard test method.' );
-	}
-
-	public function authorize_webhook(
-		SignedWebhookVerification $verification,
-		string $repository_authority_id,
-		string $repository
-	): bool {
-		return false;
-	}
-
-	public function repository_target_matches( string $target, string $repository_locator ): bool {
-		return false;
-	}
-
-	public function repository_webhook_settings_url( string $locator ): ?string {
-		unset( $locator );
-		return null;
-	}
-}
-
-// phpcs:ignore Generic.Files.OneObjectStructurePerFile.MultipleFound -- This concrete test collaborator stays beside the contract it exercises.
-final readonly class RegistrationGuardProvider implements RepositoryProvider, ProviderCredentialPolicySupplier, WebhookNormalizer {
-
-	use \RAN\Tests\RepositoryProvider\Support\SuppliesProviderManualCapabilities;
-
-	private ProviderCode $code;
-
-	public function __construct( string $code, private Closure $callback ) {
-		$this->code = ProviderCode::parse( $code );
-	}
-
-	public function get_metadata(): ProviderMetadata {
-		( $this->callback )( 'metadata' );
-
-		return new ProviderMetadata(
-			$this->code,
-			'Registration guard',
-			'https://example.test/',
-			'Owner',
-			new ProviderAdminMetadata(
-				array( new CredentialKindMetadata( 'api-key', 'API key', 'API key' ) ),
-				array( new WebhookScopeMetadata( 'owner', 'Owner', true, 'Owner' ) )
-			)
-		);
-	}
-
-	public function get_provider_diagnostics(): ProviderDiagnostics {
-		( $this->callback )( 'diagnostics' );
-
-		return new RegistrationGuardDiagnostics();
-	}
-
-	public function get_credential_policy(): ProviderCredentialPolicy {
-		( $this->callback )( 'credential_policy_getter' );
-
-		return new RegistrationGuardCredentialPolicy( $this->code, $this->callback );
-	}
-
-	public function get_webhook_policy(): ProviderWebhookPolicy {
-		( $this->callback )( 'webhook_policy_getter' );
-
-		return new RegistrationGuardWebhookPolicy( $this->code, $this->callback );
-	}
-
-	public function diagnose_webhook_readiness(): ProviderDiagnosticResult {
-		throw new LogicException( 'Unused registration-guard test method.' );
-	}
-
-	// phpcs:ignore Generic.CodeAnalysis.UnusedFunctionParameter.FoundInImplementedInterface -- The fixture implementation of normalize_webhook retains the production method contract; these inputs do not affect this controlled result.
-	public function normalize_webhook( WebhookRequest $request ): WebhookEnvelope {
-		return WebhookEnvelope::ignored();
+	private function delete_fixture_file( string $path ): void {
+		if ( is_link( $path ) || is_file( $path ) ) {
+			// phpcs:ignore WordPress.WP.AlternativeFunctions.unlink_unlink -- Remove only this test-owned temporary fixture during cleanup.
+			unlink( $path );
+		}
 	}
 }

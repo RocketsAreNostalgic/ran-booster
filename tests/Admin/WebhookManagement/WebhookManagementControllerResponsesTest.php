@@ -9,6 +9,7 @@ declare(strict_types=1);
 
 namespace RAN\Tests\Admin\WebhookManagement;
 
+use Closure;
 use PHPUnit\Framework\Attributes\DataProvider;
 use RAN\Activity\ActivityStore;
 use RAN\Admin\Interaction\AdminInteractionFacade;
@@ -16,8 +17,11 @@ use RAN\Admin\Interaction\AdminInteractionOutcome;
 use RAN\Admin\Interaction\AdminInteractionRequest;
 use RAN\Admin\WebhookManagement\WebhookManagementController;
 use RAN\Tests\Activity\InMemoryActivityConnection;
+use RAN\Tests\Support\AssertsExceptions;
 
 final class WebhookManagementControllerResponsesTest extends WebhookManagementControllerTestCase {
+	use AssertsExceptions;
+
 	/** @return array<string, array{string, string, bool}> */
 	public static function missing_credential_operations(): array {
 		return array(
@@ -28,35 +32,21 @@ final class WebhookManagementControllerResponsesTest extends WebhookManagementCo
 	}
 
 	#[DataProvider( 'missing_credential_operations' )]
-	public function test_missing_credential_returns_invalid_token_redirect_across_operations_without_remote_calls_or_boxed_inline_notice(
-		string $operation,
-		string $profile_id,
-		bool $confirmed
-	): void {
-		$responses = array();
-		$provider  = new ControllerTestLifecycleProvider();
-		$harness   = $this->harness( $provider );
-		$harness['controller']->use_admin_interaction_facade( $this->enhanced_spy_facade( $responses ) );
+	public function test_missing_credential_returns_invalid_token_redirect_across_operations_without_remote_calls_or_boxed_inline_notice( string $operation, string $profile_id, bool $confirmed ): void {
+		$facade   = $this->enhanced_spy_facade();
+		$provider = new ControllerTestLifecycleProvider();
+		$harness  = $this->harness( $provider );
+		$harness['controller']->use_admin_interaction_facade( $facade );
 
-		$redirect = $harness['controller']->handle_admin_post(
-			$this->post_request( $operation, '', $profile_id, $confirmed ),
-			$this->nonce( $operation )
-		);
-		$query    = $this->query_of( $redirect );
+		$query = $this->post_query( $harness['controller'], $operation, '', $profile_id, $confirmed );
 
 		self::assertSame( array(), $provider->calls );
-		self::assertSame( array(), $responses );
+		self::assertSame( array(), $facade->responses );
 		self::assertSame( 'invalid_token', $query['webhook_management_result'] ?? null );
 		self::assertArrayNotHasKey( 'ran_booster_confirm', $query );
 
 		// Capability and nonce checks still take precedence over missing credential.
-		$native_harness = $this->harness( new ControllerTestLifecycleProvider() );
-		$forged_query   = $this->query_of(
-			$native_harness['controller']->handle_admin_post(
-				$this->post_request( $operation, '', $profile_id, $confirmed ),
-				'forged-nonce'
-			)
-		);
+		$forged_query = $this->post_query( $this->harness( new ControllerTestLifecycleProvider() )['controller'], $operation, '', $profile_id, $confirmed, 'forged-nonce' );
 		self::assertSame( 'invalid_request', $forged_query['webhook_management_result'] ?? null );
 	}
 
@@ -70,27 +60,19 @@ final class WebhookManagementControllerResponsesTest extends WebhookManagementCo
 	}
 
 	#[DataProvider( 'missing_webhook_secret_operations' )]
-	public function test_missing_webhook_secret_fails_only_on_upsert_without_remote_calls_or_boxed_inline_notice(
-		string $operation,
-		bool $expects_missing_secret
-	): void {
-		$responses = array();
-		$provider  = new ControllerTestLifecycleProvider();
-		$harness   = $this->harness( $provider );
+	public function test_missing_webhook_secret_fails_only_on_upsert_without_remote_calls_or_boxed_inline_notice( string $operation, bool $expects_missing_secret ): void {
+		$facade   = $this->enhanced_spy_facade();
+		$provider = new ControllerTestLifecycleProvider();
+		$harness  = $this->harness( $provider );
 		if ( $expects_missing_secret ) {
-			$harness['controller']->use_admin_interaction_facade( $this->enhanced_spy_facade( $responses ) );
+			$harness['controller']->use_admin_interaction_facade( $facade );
 		}
 
-		$query = $this->query_of(
-			$harness['controller']->handle_admin_post(
-				$this->post_request( $operation, 'cred_1', '', true ),
-				$this->nonce( $operation )
-			)
-		);
+		$query = $this->post_query( $harness['controller'], $operation, 'cred_1', '' );
 
 		if ( $expects_missing_secret ) {
 			self::assertSame( array(), $provider->calls );
-			self::assertSame( array(), $responses );
+			self::assertSame( array(), $facade->responses );
 			self::assertSame( 'missing_webhook_secret', $query['webhook_management_result'] ?? null );
 			self::assertSame( 'upsert', $query['webhook_management_operation'] ?? null );
 		} else {
@@ -99,55 +81,18 @@ final class WebhookManagementControllerResponsesTest extends WebhookManagementCo
 		}
 	}
 
-	/** @param list<AdminInteractionOutcome> $responses */
-	private function enhanced_spy_facade( array &$responses ): AdminInteractionFacade {
-		return new class( $responses ) implements AdminInteractionFacade {
-			/** @param list<AdminInteractionOutcome> $responses */
-			public function __construct( public array &$responses ) {}
-			public function render_form_attributes( AdminInteractionRequest $request ): void {
-				unset( $request );
-			}
-			public function is_enhanced_request( AdminInteractionRequest $request ): bool {
-				unset( $request );
-				return true;
-			}
-			public function respond( AdminInteractionOutcome $outcome ): never {
-				$this->responses[] = $outcome;
-				throw new \RuntimeException( 'responded' );
-			}
-		};
-	}
-
 	#[DataProvider( 'failure_mapping_cases' )]
-	public function test_provider_failure_codes_round_trip_through_signed_redirect_and_render_option_a_copy(
-		string $operation,
-		string $code,
-		string $state,
-		string $expected_message
-	): void {
-		$result   = self::op_result( $state, $code, 'unknown', 'unknown', null );
-		$provider = new ControllerTestLifecycleProvider(
-			upsert_result: $result,
-			check_result: $result,
-			delete_result: $result
-		);
-		$harness  = $this->harness( $provider );
+	public function test_provider_failure_codes_round_trip_through_signed_redirect_and_render_option_a_copy( string $operation, string $code, string $state, string $expected_message ): void {
+		$result  = self::op_result( $state, $code, hook_id: null );
+		$harness = $this->harness( new ControllerTestLifecycleProvider( upsert_result: $result, check_result: $result, delete_result: $result ) );
 
-		$redirect = $harness['controller']->handle_admin_post(
-			$this->post_request( $operation, 'cred_1', 'upsert' === $operation ? self::SECRET_ID : '' ),
-			$this->nonce( $operation )
-		);
-		$query    = $this->query_of( $redirect );
-		$_GET     = $query;
-		$context  = $harness['controller']->panel_context( 'gh', '101' );
+		$_GET    = $this->post_query( $harness['controller'], $operation, 'cred_1', 'upsert' === $operation ? self::SECRET_ID : '' );
+		$context = $harness['controller']->panel_context( 'gh', '101' );
 
 		self::assertSame( $code, $context['result'] );
 		self::assertSame( $operation, $context['operation'] );
 		self::assertSame( $state, $context['state'] );
-		self::assertSame(
-			$expected_message,
-			$harness['display']->notice( (string) $context['result'], 'GitHub', $context['remediation'], $context['operation'], $context['state'] )
-		);
+		self::assertSame( $expected_message, $harness['display']->notice( (string) $context['result'], 'GitHub', $context['remediation'], $context['operation'], $context['state'] ) );
 	}
 
 	/** @return array<string, array{string, string, string, string}> */
@@ -166,15 +111,8 @@ final class WebhookManagementControllerResponsesTest extends WebhookManagementCo
 	}
 
 	public function test_remediation_never_enters_redirect_url_and_is_claimed_once_behind_signed_marker_and_capability(): void {
-		$provider = new ControllerTestLifecycleProvider(
-			upsert_result: self::op_result( 'ambiguous', 'custom_provider_code', 'unknown', 'unknown', null, 'Check webhook delivery logs on GitHub.' )
-		);
-		$harness  = $this->harness( $provider );
-
-		$redirect = $harness['controller']->handle_admin_post(
-			$this->post_request( 'upsert', 'cred_1', self::SECRET_ID ),
-			$this->nonce( 'upsert' )
-		);
+		$harness  = $this->harness( new ControllerTestLifecycleProvider( upsert_result: self::op_result( 'ambiguous', 'custom_provider_code', hook_id: null, remediation: 'Check webhook delivery logs on GitHub.' ) ) );
+		$redirect = $harness['controller']->handle_admin_post( $this->post_request( 'upsert', 'cred_1', self::SECRET_ID ), $this->nonce( 'upsert' ) );
 		$query    = $this->query_of( $redirect );
 
 		self::assertArrayNotHasKey( 'webhook_management_remediation', $query );
@@ -213,24 +151,17 @@ final class WebhookManagementControllerResponsesTest extends WebhookManagementCo
 	#[DataProvider( 'valid_nonce_ticks' )]
 	public function test_default_nonce_check_accepts_both_valid_ticks_and_rejects_an_invalid_nonce( int $tick ): void {
 		$GLOBALS['ran_booster_repository_webhook_management_nonce_tick'] = $tick;
-		$provider = new ControllerTestLifecycleProvider(
-			upsert_result: self::op_result( 'ambiguous', 'custom_provider_code', 'unknown', 'unknown', null, 'Check webhook delivery logs on GitHub.' )
-		);
+		$provider = new ControllerTestLifecycleProvider( upsert_result: self::op_result( 'ambiguous', 'custom_provider_code', hook_id: null, remediation: 'Check webhook delivery logs on GitHub.' ) );
 		$harness  = $this->harness( $provider );
-		$native   = static fn ( string $action ): string => 'nonce-for-' . hash( 'sha256', $action );
 
 		// Mutation.
-		$harness['controller']->handle_admin_post( $this->post_request( 'upsert', 'cred_1', self::SECRET_ID ), 'forged' );
+		$this->post_query( $harness['controller'], 'upsert', 'cred_1', self::SECRET_ID, true, 'forged' );
 		self::assertCount( 0, $provider->calls );
-		$redirect = $harness['controller']->handle_admin_post(
-			$this->post_request( 'upsert', 'cred_1', self::SECRET_ID ),
-			$native( 'ran_booster_repository_webhook_upsert_gh_101' )
-		);
+		$query = $this->post_query( $harness['controller'], 'upsert', 'cred_1', self::SECRET_ID, true, $this->nonce_for_action( 'ran_booster_repository_webhook_upsert_gh_101' ) );
 		self::assertSame( 'upsert', $provider->calls[0] ?? null );
 
 		// Signed result and remediation verification.
-		$query = $this->query_of( $redirect );
-		$_GET  = array_merge( $query, array( '_ran_booster_webhook_result_nonce' => 'forged' ) );
+		$_GET = array_merge( $query, array( '_ran_booster_webhook_result_nonce' => 'forged' ) );
 		self::assertNull( $harness['controller']->panel_context( 'gh', '101' )['result'] );
 		$_GET    = $query;
 		$context = $harness['controller']->panel_context( 'gh', '101' );
@@ -246,74 +177,75 @@ final class WebhookManagementControllerResponsesTest extends WebhookManagementCo
 			'_wpnonce'      => 'forged',
 		);
 		self::assertNull( $harness['controller']->delivery_status( $poll ) );
-		$poll['_wpnonce'] = $native( WebhookManagementController::delivery_nonce_action( 'gh', '101', $since ) );
+		$poll['_wpnonce'] = $this->nonce_for_action( WebhookManagementController::delivery_nonce_action( 'gh', '101', $since ) );
 		self::assertIsBool( $harness['controller']->delivery_status( $poll ) );
 	}
 
 	public function test_validate_failures_bypass_single_paragraph_interaction_responder_while_upsert_failures_stay_inline(): void {
-		$responses = array();
-		$facade    = new class( $responses ) implements AdminInteractionFacade {
-			/** @param list<AdminInteractionOutcome> $responses */
-			public function __construct( public array &$responses ) {
-			}
-
-			public function render_form_attributes( AdminInteractionRequest $request ): void {
-				unset( $request );
-			}
-
-			public function is_enhanced_request( AdminInteractionRequest $request ): bool {
-				unset( $request );
-
-				return true;
-			}
-
-			public function respond( AdminInteractionOutcome $outcome ): never {
-				$this->responses[] = $outcome;
-				throw new \RuntimeException( 'responded' );
-			}
-		};
+		$facade = $this->enhanced_spy_facade();
 
 		// Failed Validate check redirects so panel.php renders Settings and Ping as two labelled lines.
-		$validate_provider = new ControllerTestLifecycleProvider(
-			check_result: self::op_result( 'failed', 'permission_denied', 'unknown', 'unknown', null )
-		);
-		$validate_harness  = $this->harness( $validate_provider );
+		$validate_harness = $this->harness( new ControllerTestLifecycleProvider( check_result: self::op_result( 'failed', 'permission_denied', hook_id: null ) ) );
 		$validate_harness['controller']->use_admin_interaction_facade( $facade );
-		$redirect = $validate_harness['controller']->handle_admin_post(
-			$this->post_request( 'validate', 'cred_1', '' ),
-			$this->nonce( 'validate' )
-		);
-		$query    = $this->query_of( $redirect );
-		self::assertSame( array(), $responses );
+		$query = $this->post_query( $validate_harness['controller'], 'validate', 'cred_1', '' );
+		self::assertSame( array(), $facade->responses );
 		self::assertSame( 'validate', $query['webhook_management_operation'] ?? null );
 		self::assertSame( 'permission_denied', $query['webhook_management_result'] ?? null );
 		self::assertSame( 'skipped', $query['webhook_management_ping'] ?? null );
 
 		// Failed inline-safe Upsert still uses the AdminInteractionFacade responder.
-		$upsert_provider = new ControllerTestLifecycleProvider(
-			upsert_result: self::op_result( 'failed', 'classic_scope_insufficient', 'unknown', 'unknown', null )
-		);
-		$upsert_harness  = $this->harness( $upsert_provider );
+		$upsert_harness = $this->harness( new ControllerTestLifecycleProvider( upsert_result: self::op_result( 'failed', 'classic_scope_insufficient', hook_id: null ) ) );
 		$upsert_harness['controller']->use_admin_interaction_facade( $facade );
-		try {
-			$upsert_harness['controller']->handle_admin_post(
-				$this->post_request( 'upsert', 'cred_1', self::SECRET_ID ),
-				$this->nonce( 'upsert' )
-			);
-			self::fail( 'Expected inline-safe upsert failure to respond via AdminInteractionFacade.' );
-		} catch ( \RuntimeException $responded ) {
-			self::assertSame( 'responded', $responded->getMessage() );
-		}
-		self::assertCount( 1, $responses );
+		self::assert_throws(
+			\RuntimeException::class,
+			fn (): array => $this->post_query( $upsert_harness['controller'], 'upsert' ),
+			'Expected inline-safe upsert failure to respond via AdminInteractionFacade.',
+			'responded'
+		);
+		self::assertCount( 1, $facade->responses );
 	}
 
 	public function test_an_inline_response_announces_the_stored_outcome_before_it_ends_the_request(): void {
 		$GLOBALS['ran_booster_activity_options'] = array( ActivityStore::VERSION_OPTION => ActivityStore::SCHEMA_VERSION );
 		$events                                  = new \ArrayObject();
-		$facade                                  = new class( $events ) implements AdminInteractionFacade {
-			/** @param \ArrayObject<int, string> $events */
-			public function __construct( private \ArrayObject $events ) {
+		$facade                                  = $this->enhanced_spy_facade(
+			static function () use ( $events ): never {
+				// The real responder exits, so nothing held past this point ever runs.
+				$events->append( 'response' );
+				throw new \LogicException( 'exited' );
 			}
+		);
+		$GLOBALS['ran_booster_activity_listeners']['ran_booster_activity_recorded'] = static function ( array $record ) use ( $events ): void {
+			$events->append( $record['operation'] . ' ' . $record['status'] . ' ' . $record['reason'] );
+		};
+		$harness = $this->harness( new ControllerTestLifecycleProvider( upsert_result: self::op_result( 'failed', 'classic_scope_insufficient', hook_id: null ) ), activity: new ActivityStore( new InMemoryActivityConnection() ) );
+		$harness['controller']->use_admin_interaction_facade( $facade );
+		try {
+			// The admin-post entry point holds the action for the whole operation, as the controls do.
+			self::assert_throws(
+				\LogicException::class,
+				fn (): array => ActivityStore::announce_after( fn (): array => $this->post_query( $harness['controller'], 'upsert' ) ),
+				'The inline-safe failure must end the request through the responder.',
+				'exited'
+			);
+		} finally {
+			unset( $GLOBALS['ran_booster_activity_listeners'], $GLOBALS['ran_booster_activity_options'] );
+		}
+
+		self::assertSame( array( 'webhook.upsert failed webhook.operation_failed', 'response' ), $events->getArrayCopy() );
+	}
+
+	/**
+	 * @param ?Closure(AdminInteractionOutcome): never $on_respond
+	 * @return AdminInteractionFacade&object{responses: list<AdminInteractionOutcome>}
+	 */
+	private function enhanced_spy_facade( ?Closure $on_respond = null ): AdminInteractionFacade {
+		return new class( $on_respond ) implements AdminInteractionFacade {
+			/** @var list<AdminInteractionOutcome> */
+			public array $responses = array();
+
+			/** @param ?Closure(AdminInteractionOutcome): never $on_respond */
+			public function __construct( private readonly ?Closure $on_respond ) {}
 
 			public function render_form_attributes( AdminInteractionRequest $request ): void {
 				unset( $request );
@@ -321,37 +253,21 @@ final class WebhookManagementControllerResponsesTest extends WebhookManagementCo
 
 			public function is_enhanced_request( AdminInteractionRequest $request ): bool {
 				unset( $request );
-
 				return true;
 			}
 
 			public function respond( AdminInteractionOutcome $outcome ): never {
-				unset( $outcome );
-				// The real responder exits, so nothing held past this point ever runs.
-				$this->events->append( 'response' );
-				throw new \LogicException( 'exited' );
+				$this->responses[] = $outcome;
+				if ( null !== $this->on_respond ) {
+					( $this->on_respond )( $outcome );
+				}
+				throw new \RuntimeException( 'responded' );
 			}
 		};
-		$GLOBALS['ran_booster_activity_listeners']['ran_booster_activity_recorded'] = static function ( array $record ) use ( $events ): void {
-			$events->append( $record['operation'] . ' ' . $record['status'] . ' ' . $record['reason'] );
-		};
-		$harness = $this->harness(
-			new ControllerTestLifecycleProvider( upsert_result: self::op_result( 'failed', 'classic_scope_insufficient', 'unknown', 'unknown', null ) ),
-			activity: new ActivityStore( new InMemoryActivityConnection() )
-		);
-		$harness['controller']->use_admin_interaction_facade( $facade );
-		try {
-			// The admin-post entry point holds the action for the whole operation, as the controls do.
-			ActivityStore::announce_after(
-				fn (): string => $harness['controller']->handle_admin_post( $this->post_request( 'upsert', 'cred_1', self::SECRET_ID ), $this->nonce( 'upsert' ) )
-			);
-			self::fail( 'The inline-safe failure must end the request through the responder.' );
-		} catch ( \LogicException $exited ) {
-			self::assertSame( 'exited', $exited->getMessage() );
-		} finally {
-			unset( $GLOBALS['ran_booster_activity_listeners'], $GLOBALS['ran_booster_activity_options'] );
-		}
+	}
 
-		self::assertSame( array( 'webhook.upsert failed webhook.operation_failed', 'response' ), $events->getArrayCopy() );
+	/** @return array<string, string> */
+	private function post_query( WebhookManagementController $controller, string $operation, string $credential_id = 'cred_1', string $profile_id = self::SECRET_ID, bool $confirmed = true, ?string $nonce = null ): array {
+		return $this->query_of( $controller->handle_admin_post( $this->post_request( $operation, $credential_id, $profile_id, $confirmed ), $nonce ?? $this->nonce( $operation ) ) );
 	}
 }

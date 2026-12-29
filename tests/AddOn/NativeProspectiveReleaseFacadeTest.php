@@ -9,7 +9,9 @@ declare(strict_types=1);
 
 namespace RAN\Tests\AddOn;
 
+use InvalidArgumentException;
 use PHPUnit\Framework\Attributes\DataProvider;
+use PHPUnit\Framework\Attributes\TestWith;
 use RAN\AddOn\ReleaseTracking\NativeProspectiveReleaseFacade;
 use RAN\Deployment\ReleaseArtifactCustodian;
 use RAN\PackageSource;
@@ -18,12 +20,11 @@ use RAN\RepositoryProvider\ProviderFailure;
 use RAN\RepositoryProvider\ProviderRegistry;
 use RAN\RepositoryProvider\ProviderRequestFailed;
 use RAN\RepositoryProvider\RepositoryDescriptor;
+use RAN\RepositoryProvider\RepositoryProvider;
 use RAN\RepositoryProvider\RepositoryReference;
 use RAN\RepositoryProvider\RepositoryReleaseCandidate;
 use RAN\RepositoryProvider\RepositoryReleaseCandidateList;
 use RAN\RepositoryProvider\RepositoryReleaseSupport;
-use RAN\Storage\Database;
-use RAN\Storage\RepositorySourceGuard;
 use RAN\Tests\AddOn\ProspectiveRelease\NativeProspectiveReleaseFacadeTestCase;
 use RAN\Tests\AddOn\ProspectiveRelease\ProspectiveAcquisitionOnlyProvider;
 use RAN\Tests\AddOn\ProspectiveRelease\ProspectiveExecutor;
@@ -32,18 +33,20 @@ use RAN\Tests\AddOn\ProspectiveRelease\ProspectivePluginRepository;
 use RAN\Tests\AddOn\ProspectiveRelease\ProspectiveProviderWithoutAcquisition;
 use RAN\Tests\AddOn\ProspectiveRelease\ProspectiveRepositoryProvider;
 use RAN\Tests\AddOn\ProspectiveRelease\ProspectiveRepositoryProviderWithoutListing;
+use RAN\WordPress\ManagedReleaseArtifact;
 use RAN_Booster_ReleaseCapabilityFixture\PartialProvider as ReleaseFixturePartialProvider;
 use RAN_Booster_ReleaseCapabilityFixture\ReleaseProvider as ReleaseFixtureCompleteProvider;
 use RAN_Booster_ReleaseCapabilityFixture\ZeroProvider as ReleaseFixtureZeroProvider;
+use ReflectionClass;
+use ReflectionMethod;
 use RuntimeException;
 
 final class NativeProspectiveReleaseFacadeTest extends NativeProspectiveReleaseFacadeTestCase {
 
 	public function test_managed_release_artifact_hands_the_exact_artifact_to_core_once(): void {
 		$this->set_ready_release();
-		$path    = (string) $this->artifact_path;
 		$sha256  = hash( 'sha256', 'verified-release-archive' );
-		$handle  = new class( $path ) {
+		$handle  = new class( (string) $this->artifact_path ) {
 			public bool $discarded = false;
 
 			public function __construct( private readonly string $path ) {
@@ -59,7 +62,7 @@ final class NativeProspectiveReleaseFacadeTest extends NativeProspectiveReleaseF
 				return true;
 			}
 		};
-		$release = new \RAN\WordPress\ManagedReleaseArtifact(
+		$release = new ManagedReleaseArtifact(
 			$handle,
 			'2.0.0',
 			str_repeat( 'a', 40 ),
@@ -94,8 +97,8 @@ final class NativeProspectiveReleaseFacadeTest extends NativeProspectiveReleaseF
 	}
 
 	public function test_the_prospective_install_records_the_repository_default_branch_by_name(): void {
-		$facade     = ( new \ReflectionClass( NativeProspectiveReleaseFacade::class ) )->newInstanceWithoutConstructor();
-		$repository = ( new \ReflectionMethod( NativeProspectiveReleaseFacade::class, 'managed_repository' ) )->invoke(
+		$facade     = ( new ReflectionClass( NativeProspectiveReleaseFacade::class ) )->newInstanceWithoutConstructor();
+		$repository = ( new ReflectionMethod( NativeProspectiveReleaseFacade::class, 'managed_repository' ) )->invoke(
 			$facade,
 			new RepositoryDescriptor( ProviderCode::parse( 'gh' ), 'owner/example', 'example', 'repo-42', false, 'develop', null )
 		);
@@ -130,22 +133,21 @@ final class NativeProspectiveReleaseFacadeTest extends NativeProspectiveReleaseF
 	}
 
 	public function test_complete_product_placement_requires_consolidated_release_support_capability(): void {
-		$listing     = new ProspectiveListingOnlyProvider( 'listing' );
-		$inspection  = new ProspectiveProviderWithoutAcquisition();
-		$acquisition = new ProspectiveAcquisitionOnlyProvider( 'acquisition' );
-		$partial     = new ReleaseFixturePartialProvider();
-		$zero        = new ReleaseFixtureZeroProvider();
-		$complete    = new ReleaseFixtureCompleteProvider();
-		$facade      = $this->facade(
-			new ProspectivePluginRepository(),
-			new ProspectiveExecutor(),
-			provider: array( $listing, $inspection, $acquisition, $partial, $zero, $complete )
+		$unsupported = array(
+			new ProspectiveListingOnlyProvider( 'listing' ),
+			new ProspectiveProviderWithoutAcquisition(),
+			new ProspectiveAcquisitionOnlyProvider( 'acquisition' ),
+			new ReleaseFixturePartialProvider(),
+			new ReleaseFixtureZeroProvider(),
 		);
-		$registry    = new ProviderRegistry( array( $listing, $inspection, $acquisition, $partial, $zero, $complete ) );
+		$complete    = new ReleaseFixtureCompleteProvider();
+		$providers   = array_merge( $unsupported, array( $complete ) );
+		$facade      = $this->facade( new ProspectivePluginRepository(), new ProspectiveExecutor(), provider: $providers );
+		$registry    = new ProviderRegistry( $providers );
 
 		self::assertSame( array( 'p2-release' ), $facade->supported_provider_codes( 'plugin' ) );
-		foreach ( array( $listing, $inspection, $acquisition, $partial, $zero ) as $unsupported ) {
-			self::assertFalse( ( new \ReflectionClass( $unsupported ) )->implementsInterface( RepositoryReleaseSupport::class ) );
+		foreach ( $unsupported as $provider ) {
+			self::assertFalse( ( new ReflectionClass( $provider ) )->implementsInterface( RepositoryReleaseSupport::class ) );
 		}
 		self::assertSame( $complete, $registry->require_capability( 'p2-release', RepositoryReleaseSupport::class ) );
 	}
@@ -153,102 +155,73 @@ final class NativeProspectiveReleaseFacadeTest extends NativeProspectiveReleaseF
 	public function test_retired_discover_operation_has_no_nonce_scope(): void {
 		$facade = $this->facade( new ProspectivePluginRepository(), new ProspectiveExecutor() );
 
-		$this->expectException( \InvalidArgumentException::class );
+		$this->expectException( InvalidArgumentException::class );
 		$facade->nonce_action( 'discover', 'plugin' );
 	}
 
-	public function test_existing_release_owner_stops_prospective_acquisition_before_filesystem_mutation(): void {
-		$database = new class() {
-			public string $last_error = '';
-
-			public function prepare( string $query, mixed ...$arguments ): string {
-				unset( $arguments );
-
-				return $query;
-			}
-
-			/** @return list<object> */
-			public function get_results( string $query ): array {
-				unset( $query );
-
-				return array(
-					(object) array(
-						'type'                   => 2,
-						'package'                => 'existing-theme',
-						'source'                 => PackageSource::RELEASE_ASSET->value,
-						'provider'               => 'gh',
-						'provider_repository_id' => '123456789',
-					),
-				);
-			}
-		};
+	/** @param list<object> $rows */
+	#[DataProvider( 'source_guard_refusal_cases' )]
+	public function test_source_guard_refusal_stops_prospective_acquisition_before_filesystem_mutation(
+		array $rows,
+		string $last_error,
+		string $expected_code
+	): void {
 		$plugins  = new ProspectivePluginRepository();
 		$executor = new ProspectiveExecutor();
-		$facade   = $this->facade(
-			$plugins,
-			$executor,
-			source_guard: new RepositorySourceGuard( $database, $this->createStub( Database::class ) )
-		);
+		$facade   = $this->facade( $plugins, $executor );
+		self::assertNotNull( $this->source_guard_database );
+		$this->source_guard_database->rows       = $rows;
+		$this->source_guard_database->last_error = $last_error;
 
 		$result = $facade->install( 'plugin', $this->repository_request(), '42', 'v1.2.3', self::FINGERPRINT, 'stable' );
 
-		self::assertSame( 'release_repository_conflict', $result->code() );
+		self::assertSame( $expected_code, $result->code() );
 		self::assertSame( 0, ProspectiveRepositoryProvider::$acquisition_calls );
 		self::assertSame( 0, $executor->install_calls );
 		self::assertSame( 0, $plugins->adoption_calls );
 	}
 
-	public function test_unavailable_repository_relationship_stops_prospective_acquisition_before_filesystem_mutation(): void {
-		$database = new class() {
-			public string $last_error = 'read failed';
-
-			public function prepare( string $query, mixed ...$arguments ): string {
-				unset( $arguments );
-
-				return $query;
-			}
-
-			/** @return list<object> */
-			public function get_results( string $query ): array {
-				unset( $query );
-
-				return array();
-			}
-		};
-		$plugins  = new ProspectivePluginRepository();
-		$executor = new ProspectiveExecutor();
-		$facade   = $this->facade(
-			$plugins,
-			$executor,
-			source_guard: new RepositorySourceGuard( $database, $this->createStub( Database::class ) )
+	/** @return iterable<string, array{list<object>, string, string}> */
+	public static function source_guard_refusal_cases(): iterable {
+		yield 'existing release owner' => array(
+			array(
+				(object) array(
+					'type'                   => 2,
+					'package'                => 'existing-theme',
+					'source'                 => PackageSource::RELEASE_ASSET->value,
+					'provider'               => 'gh',
+					'provider_repository_id' => '123456789',
+				),
+			),
+			'',
+			'release_repository_conflict',
 		);
-
-		$result = $facade->install( 'plugin', $this->repository_request(), '42', 'v1.2.3', self::FINGERPRINT, 'stable' );
-
-		self::assertSame( 'release_unavailable', $result->code() );
-		self::assertSame( 0, ProspectiveRepositoryProvider::$acquisition_calls );
-		self::assertSame( 0, $executor->install_calls );
+		yield 'unavailable relationship' => array(
+			array(),
+			'read failed',
+			'release_unavailable',
+		);
 	}
 
-	public function test_unsupported_provider_fails_before_repository_resolution_or_preflight(): void {
+	/** @param list<string> $expected_codes */
+	#[DataProvider( 'unsupported_provider_cases' )]
+	public function test_unsupported_or_incomplete_provider_fails_before_resolution_or_mutation(
+		?RepositoryProvider $provider,
+		string $request_provider,
+		array $expected_codes
+	): void {
 		$plugins    = new ProspectivePluginRepository();
 		$executor   = new ProspectiveExecutor();
-		$facade     = $this->facade( $plugins, $executor );
-		$repository = $this->repository_request();
+		$facade     = $this->facade( $plugins, $executor, provider: $provider );
+		$repository = array( 'provider' => $request_provider ) + $this->repository_request();
+		$GLOBALS['ran_booster_package_mutation_guard_file_mods'] = false;
 
-		$repository['provider'] = 'bb';
+		self::assertSame( $expected_codes, $facade->supported_provider_codes( 'plugin' ) );
 
 		$results = array(
-			$this->candidate_reader()->read( 'plugin', $repository, 'stable' ),
+			$this->candidate_reader( $provider )->read( 'plugin', $repository, 'stable' ),
 			$facade->inspect( 'plugin', $repository, '42', 'v1.2.3', 'stable' ),
-			$facade->install(
-				'plugin',
-				$repository,
-				'42',
-				'v1.2.3',
-				self::FINGERPRINT,
-				'stable'
-			),
+			$facade->install( 'plugin', $repository, '42', 'v1.2.3', self::FINGERPRINT, 'stable' ),
 		);
 
 		foreach ( $results as $result ) {
@@ -256,20 +229,29 @@ final class NativeProspectiveReleaseFacadeTest extends NativeProspectiveReleaseF
 			self::assertSame( 'unsupported_provider', $result->code() );
 			self::assertSame( array(), $result->data() );
 		}
+		if ( $provider instanceof ProspectiveRepositoryProviderWithoutListing ) {
+			self::assertSame( 0, $provider->resolve_calls );
+		}
 		self::assertSame( 0, ProspectiveRepositoryProvider::$resolve_calls );
+		self::assertSame( 0, ProspectiveRepositoryProvider::$listing_calls );
+		self::assertSame( 0, ProspectiveRepositoryProvider::$acquisition_calls );
+		self::assertSame( array(), $GLOBALS['ran_booster_package_mutation_guard_contexts'] );
 		self::assertSame( 0, $executor->install_calls );
 		self::assertSame( 0, $plugins->adoption_calls );
 	}
 
+	/** @return iterable<string, array{?RepositoryProvider, string, list<string>}> */
+	public static function unsupported_provider_cases(): iterable {
+		yield 'unregistered provider' => array( null, 'bb', array( 'gh' ) );
+		yield 'without listing facet' => array( new ProspectiveRepositoryProviderWithoutListing(), 'gh', array() );
+		yield 'listing only'          => array( new ProspectiveListingOnlyProvider( 'forge' ), 'forge', array() );
+		yield 'without acquisition'   => array( new ProspectiveProviderWithoutAcquisition(), 'gh', array() );
+	}
+
 	public function test_opaque_repository_identity_expectation_reaches_prospective_candidate_listing_unchanged(): void {
-		$provider   = new ProspectiveRepositoryProvider(
-			candidate_list: new RepositoryReleaseCandidateList(
-				array( new RepositoryReleaseCandidate( '42', 'v1.2.3', '1.2.3', false, '2026-08-17T12:00:00Z', array( 'example-1.2.3.zip' ) ) )
-			),
-			repository_id: "opaque\\id'42"
-		);
+		$provider   = self::provider_with_candidate( self::candidate(), "opaque\\id'42" );
 		$facade     = $this->facade( new ProspectivePluginRepository(), new ProspectiveExecutor(), provider: $provider );
-		$repository = array_merge( $this->repository_request(), array( 'provider_repository_id' => "opaque\\\\id\\'42" ) );
+		$repository = array( 'provider_repository_id' => "opaque\\\\id\\'42" ) + $this->repository_request();
 
 		$browser = $this->candidate_reader( $provider )->read( 'plugin', $repository, 'stable' );
 		$typed   = $facade->list_candidates_for_repository( 'plugin', 'gh', 'owner/example', 'stable', null, "opaque\\id'42" );
@@ -284,15 +266,11 @@ final class NativeProspectiveReleaseFacadeTest extends NativeProspectiveReleaseF
 		$executor   = new ProspectiveExecutor();
 		$provider   = new ProspectiveRepositoryProvider( repository_id: "opaqueid'42" );
 		$facade     = $this->facade( $plugins, $executor, provider: $provider );
-		$repository = array_merge( $this->repository_request(), array( 'provider_repository_id' => "opaque\\\\id\\'42" ) );
+		$repository = array( 'provider_repository_id' => "opaque\\\\id\\'42" ) + $this->repository_request();
 
-		$listing      = $this->candidate_reader( $provider )->read( 'plugin', $repository, 'stable' );
-		$inspection   = $facade->inspect( 'plugin', $repository, '42', 'v1.2.3', 'stable' );
-		$installation = $facade->install( 'plugin', $repository, '42', 'v1.2.3', self::FINGERPRINT, 'stable' );
-
-		self::assertSame( 'unable_to_check', $listing->code() );
-		self::assertSame( 'unable_to_check', $inspection->code() );
-		self::assertSame( 'install_failed', $installation->code() );
+		self::assertSame( 'unable_to_check', $this->candidate_reader( $provider )->read( 'plugin', $repository, 'stable' )->code() );
+		self::assertSame( 'unable_to_check', $facade->inspect( 'plugin', $repository, '42', 'v1.2.3', 'stable' )->code() );
+		self::assertSame( 'install_failed', $facade->install( 'plugin', $repository, '42', 'v1.2.3', self::FINGERPRINT, 'stable' )->code() );
 		self::assertSame( 'unable_to_check', $facade->list_candidates_for_repository( 'plugin', 'gh', 'owner/example', 'stable', null, "opaque\\id'42" )->code() );
 		self::assertSame( 'unable_to_check', $facade->inspect_for_repository( 'plugin', 'gh', 'owner/example', '42', 'v1.2.3', 'stable', null, "opaque\\id'42" )->code() );
 		self::assertSame( 'install_failed', $facade->install_for_repository( 'plugin', 'gh', 'owner/example', '42', 'v1.2.3', self::FINGERPRINT, 'stable', null, "opaque\\id'42" )->code() );
@@ -304,239 +282,51 @@ final class NativeProspectiveReleaseFacadeTest extends NativeProspectiveReleaseF
 		self::assertSame( 0, $plugins->adoption_calls );
 	}
 
-	public function test_registered_provider_without_listing_facet_fails_before_repository_resolution_or_remote_work(): void {
-		$provider = new ProspectiveRepositoryProviderWithoutListing();
-		$facade   = $this->facade(
-			new ProspectivePluginRepository(),
-			new ProspectiveExecutor(),
-			provider: $provider
-		);
+	#[TestWith( array( '9999999999999999999' ), 'formerly overflowing numeric string' )]
+	#[TestWith( array( 'release:opaque/42' ), 'opaque provider release identity' )]
+	public function test_candidate_projection_preserves_provider_release_identities( string $release_id ): void {
+		$provider = self::provider_with_candidate( self::candidate( release_id: $release_id ) );
+		$listed   = $provider->list_releases( new RepositoryReference( 'owner/example', '123456789', false, null ) );
+		$result   = $this->candidate_reader( $provider )->read( 'plugin', $this->repository_request(), 'stable' );
 
-		self::assertSame( array(), $facade->supported_provider_codes( 'plugin' ) );
-		$result = $this->candidate_reader( $provider )->read(
-			'plugin',
-			$this->repository_request(),
-			'stable'
-		);
-
-		self::assertFalse( $result->successful() );
-		self::assertSame( 'unsupported_provider', $result->code() );
-		self::assertSame( array(), $result->data() );
-		self::assertSame( 0, $provider->resolve_calls );
-	}
-
-	public function test_listing_only_provider_fails_before_repository_resolution_or_candidate_listing(): void {
-		$provider               = new ProspectiveListingOnlyProvider( 'forge' );
-		$plugins                = new ProspectivePluginRepository();
-		$executor               = new ProspectiveExecutor();
-		$facade                 = $this->facade( $plugins, $executor, provider: $provider );
-		$repository             = $this->repository_request();
-		$repository['provider'] = 'forge';
-
-		self::assertSame( array(), $facade->supported_provider_codes( 'plugin' ) );
-
-		$listing = $this->candidate_reader( $provider )->read( 'plugin', $repository, 'stable' );
-		self::assertFalse( $listing->successful() );
-		self::assertSame( 'unsupported_provider', $listing->code() );
-		self::assertSame( array(), $listing->data() );
-
-		$results = array(
-			$facade->inspect( 'plugin', $repository, '42', 'v1.2.3', 'stable' ),
-			$facade->install(
-				'plugin',
-				$repository,
-				'42',
-				'v1.2.3',
-				self::FINGERPRINT,
-				'stable'
-			),
-		);
-
-		foreach ( $results as $result ) {
-			self::assertFalse( $result->successful() );
-			self::assertSame( 'unsupported_provider', $result->code() );
-		}
-		self::assertSame( 0, ProspectiveRepositoryProvider::$resolve_calls );
-		self::assertSame( 0, ProspectiveRepositoryProvider::$listing_calls );
-		self::assertSame( 0, $executor->install_calls );
-		self::assertSame( 0, $plugins->adoption_calls );
-	}
-
-	public function test_partial_provider_fails_before_repository_resolution_or_candidate_listing(): void {
-		$provider   = new ProspectiveProviderWithoutAcquisition();
-		$facade     = $this->facade(
-			new ProspectivePluginRepository(),
-			new ProspectiveExecutor(),
-			provider: $provider
-		);
-		$repository = $this->repository_request();
-
-		self::assertSame( array(), $facade->supported_provider_codes( 'plugin' ) );
-
-		$result = $this->candidate_reader( $provider )->read( 'plugin', $repository, 'stable' );
-
-		self::assertFalse( $result->successful() );
-		self::assertSame( 'unsupported_provider', $result->code() );
-		self::assertSame( array(), $result->data() );
-		self::assertSame( 0, ProspectiveRepositoryProvider::$resolve_calls );
-		self::assertSame( 0, ProspectiveRepositoryProvider::$listing_calls );
-	}
-
-	public function test_provider_without_acquisition_fails_install_before_mutation_or_repository_resolution(): void {
-		$provider = new ProspectiveProviderWithoutAcquisition();
-		$plugins  = new ProspectivePluginRepository();
-		$executor = new ProspectiveExecutor();
-		$facade   = $this->facade( $plugins, $executor, provider: $provider );
-		$GLOBALS['ran_booster_package_mutation_guard_file_mods'] = false;
-
-		self::assertSame( array(), $facade->supported_provider_codes( 'plugin' ) );
-		$result = $facade->install(
-			'plugin',
-			$this->repository_request(),
-			'42',
-			'v1.2.3',
-			self::FINGERPRINT,
-			'stable'
-		);
-
-		self::assertFalse( $result->successful() );
-		self::assertSame( 'unsupported_provider', $result->code() );
-		self::assertSame( 0, ProspectiveRepositoryProvider::$resolve_calls );
-		self::assertSame( 0, ProspectiveRepositoryProvider::$acquisition_calls );
-		self::assertSame( array(), $GLOBALS['ran_booster_package_mutation_guard_contexts'] );
-		self::assertSame( 0, $executor->install_calls );
-		self::assertSame( 0, $plugins->adoption_calls );
-	}
-
-	public function test_candidate_projection_preserves_a_formerly_overflowing_provider_identity(): void {
-		$provider = new ProspectiveRepositoryProvider(
-			'gh',
-			new RepositoryReleaseCandidateList(
-				array(
-					new RepositoryReleaseCandidate(
-						'9999999999999999999',
-						'v1.2.3',
-						'1.2.3',
-						false,
-						'2026-08-17T12:00:00Z',
-						array( 'example-1.2.3.zip' )
-					),
-				)
-			)
-		);
-		$facade   = $this->facade(
-			new ProspectivePluginRepository(),
-			new ProspectiveExecutor(),
-			provider: $provider
-		);
-
-		$result = $this->candidate_reader( $provider )->read(
-			'plugin',
-			$this->repository_request(),
-			'stable'
-		);
-
+		self::assertSame( $release_id, $listed['candidates'][0]['release_identity'] ?? null );
 		self::assertTrue( $result->successful() );
 		self::assertSame( 'release_candidates_available', $result->code() );
-		self::assertSame( '9999999999999999999', $result->data()['candidates'][0]['release_id'] ?? null );
-		self::assertSame( 1, ProspectiveRepositoryProvider::$resolve_calls );
-	}
-
-	public function test_opaque_provider_release_identity_survives_the_prospective_facade(): void {
-		$opaque_id = 'release:opaque/42';
-		$provider  = new ProspectiveRepositoryProvider(
-			'gh',
-			new RepositoryReleaseCandidateList(
-				array(
-					new RepositoryReleaseCandidate(
-						$opaque_id,
-						'v1.2.3',
-						'1.2.3',
-						false,
-						'2026-08-17T12:00:00Z',
-						array( 'example-1.2.3.zip' )
-					),
-				)
-			)
-		);
-		$reference = new RepositoryReference( 'owner/example', '123456789', false, null );
-		$listed    = $provider->list_releases( $reference );
-		$plugins   = new ProspectivePluginRepository();
-		$executor  = new ProspectiveExecutor();
-
-		self::assertSame( $opaque_id, $listed['candidates'][0]['release_identity'] ?? null );
-
-		$result = $this->candidate_reader( $provider )->read(
-			'plugin',
-			$this->repository_request(),
-			'stable'
-		);
-
-		self::assertTrue( $result->successful() );
-		self::assertSame( 'release_candidates_available', $result->code() );
-		self::assertSame( $opaque_id, $result->data()['candidates'][0]['release_id'] ?? null );
+		self::assertSame( $release_id, $result->data()['candidates'][0]['release_id'] ?? null );
 		self::assertSame( 1, ProspectiveRepositoryProvider::$resolve_calls );
 		self::assertSame( 0, ProspectiveRepositoryProvider::$inspection_calls );
 		self::assertSame( 0, ProspectiveRepositoryProvider::$acquisition_calls );
-		self::assertSame( 0, $executor->install_calls );
-		self::assertSame( 0, $plugins->adoption_calls );
 	}
 
-	public function test_stable_candidate_projection_rejects_prerelease_evidence(): void {
-		$provider = new ProspectiveRepositoryProvider(
-			'gh',
-			new RepositoryReleaseCandidateList(
-				array(
-					new RepositoryReleaseCandidate(
-						'42',
-						'v2.0.0-beta.2',
-						'2.0.0-beta.2',
-						true,
-						'2026-08-17T12:00:00.123Z',
-						array( 'example-2.0.0-beta.2.zip' )
-					),
-				)
+	#[TestWith( array( 'v2.0.0-beta.2', '2.0.0-beta.2', true, '2026-08-17T12:00:00.123Z', false, 'unable_to_check', null ), 'rejects prerelease evidence' )]
+	#[TestWith( array( 'v2026-08', '2026-08', false, '2026-08-17T12:00:00Z', true, 'release_candidates_available', '2026-08' ), 'accepts hyphenated version' )]
+	public function test_stable_candidate_projection_enforces_prerelease_and_version_rules(
+		string $tag,
+		string $version,
+		bool $prerelease,
+		string $published_at,
+		bool $expected_success,
+		string $expected_code,
+		?string $expected_version
+	): void {
+		$provider = self::provider_with_candidate(
+			self::candidate(
+				tag: $tag,
+				version: $version,
+				prerelease: $prerelease,
+				published_at: $published_at,
+				assets: array( 'example-' . $version . '.zip' )
 			)
 		);
+		$result   = $this->candidate_reader( $provider )->read( 'plugin', $this->repository_request(), 'stable' );
 
-		$result = $this->candidate_reader( $provider )->read(
-			'plugin',
-			$this->repository_request(),
-			'stable'
-		);
-
-		self::assertFalse( $result->successful() );
-		self::assertSame( 'unable_to_check', $result->code() );
-		self::assertSame( array(), $result->data() );
-		self::assertSame( 1, ProspectiveRepositoryProvider::$resolve_calls );
-	}
-
-	public function test_stable_candidate_projection_accepts_provider_owned_hyphenated_version(): void {
-		$provider = new ProspectiveRepositoryProvider(
-			'gh',
-			new RepositoryReleaseCandidateList(
-				array(
-					new RepositoryReleaseCandidate(
-						'42',
-						'v2026-08',
-						'2026-08',
-						false,
-						'2026-08-17T12:00:00Z',
-						array( 'example-2026-08.zip' )
-					),
-				)
-			)
-		);
-
-		$result = $this->candidate_reader( $provider )->read(
-			'plugin',
-			$this->repository_request(),
-			'stable'
-		);
-
-		self::assertTrue( $result->successful() );
-		self::assertSame( 'release_candidates_available', $result->code() );
-		self::assertSame( '2026-08', $result->data()['candidates'][0]['version'] ?? null );
+		self::assertSame( $expected_success, $result->successful() );
+		self::assertSame( $expected_code, $result->code() );
+		if ( null === $expected_version ) {
+			self::assertSame( array(), $result->data() );
+		} else {
+			self::assertSame( $expected_version, $result->data()['candidates'][0]['version'] ?? null );
+		}
 		self::assertSame( 1, ProspectiveRepositoryProvider::$resolve_calls );
 	}
 
@@ -544,8 +334,8 @@ final class NativeProspectiveReleaseFacadeTest extends NativeProspectiveReleaseF
 		$provider = new ProspectiveRepositoryProvider(
 			candidate_list: new RepositoryReleaseCandidateList(
 				array(
-					new RepositoryReleaseCandidate( '52', 'v2.0.0-beta.2', '2.0.0-beta.2', true, '2026-07-28T08:00:00Z', array( 'example-2.0.0-beta.2.zip' ) ),
-					new RepositoryReleaseCandidate( '42', 'v1.2.3', '1.2.3', false, '2026-07-27T08:00:00Z', array( 'example-1.2.3.zip' ) ),
+					self::candidate( '52', 'v2.0.0-beta.2', '2.0.0-beta.2', true, '2026-07-28T08:00:00Z', array( 'example-2.0.0-beta.2.zip' ) ),
+					self::candidate( '42', 'v1.2.3', '1.2.3', false, '2026-07-27T08:00:00Z', array( 'example-1.2.3.zip' ) ),
 				)
 			)
 		);
@@ -554,15 +344,9 @@ final class NativeProspectiveReleaseFacadeTest extends NativeProspectiveReleaseF
 		$facade   = $this->facade( $plugins, $executor, provider: $provider );
 
 		self::assertSame( array( 'gh' ), $facade->supported_provider_codes( 'plugin' ) );
-		self::assertSame(
-			'ran-booster-prospective-release-list_candidates-plugin',
-			$facade->nonce_action( 'list_candidates', 'plugin' )
-		);
-		$result = $this->candidate_reader( $provider )->read(
-			'plugin',
-			$this->repository_request(),
-			'prerelease'
-		);
+		self::assertSame( 'ran-booster-prospective-release-list_candidates-plugin', $facade->nonce_action( 'list_candidates', 'plugin' ) );
+
+		$result = $this->candidate_reader( $provider )->read( 'plugin', $this->repository_request(), 'prerelease' );
 
 		self::assertTrue( $result->successful() );
 		self::assertSame( 'release_candidates_available', $result->code() );
@@ -611,7 +395,7 @@ final class NativeProspectiveReleaseFacadeTest extends NativeProspectiveReleaseF
 		$observed   = null !== $search;
 		$candidates = array();
 		for ( $index = 0; $index < $count; ++$index ) {
-			$candidates[] = new RepositoryReleaseCandidate( (string) ( 42 + $index ), 'v1.2.3', '1.2.3', false, '2026-07-27T08:00:00Z', array( 'example.zip' ) );
+			$candidates[] = self::candidate( (string) ( 42 + $index ), published_at: '2026-07-27T08:00:00Z', assets: array( 'example.zip' ) );
 		}
 		$report   = array(
 			'scanned_count' => 4,
@@ -626,9 +410,8 @@ final class NativeProspectiveReleaseFacadeTest extends NativeProspectiveReleaseF
 			'truncated'     => false,
 		);
 		$provider = new ProspectiveRepositoryProvider( candidate_list: new RepositoryReleaseCandidateList( $candidates, $search, $observed ? $report : null ) );
-		$plugins  = new ProspectivePluginRepository();
-		$executor = new ProspectiveExecutor();
 		$result   = $this->candidate_reader( $provider )->read( $type, $this->repository_request(), $channel );
+
 		self::assertSame( $count > 0, $result->successful() );
 		self::assertSame( 0 === $count ? 'no_releases' : 'release_candidates_available', $result->code() );
 		self::assertSame( $channel, $result->data()['channel'] ?? null );
@@ -652,8 +435,6 @@ final class NativeProspectiveReleaseFacadeTest extends NativeProspectiveReleaseF
 		self::assertSame( 1, ProspectiveRepositoryProvider::$listing_calls );
 		self::assertSame( 0, ProspectiveRepositoryProvider::$inspection_calls );
 		self::assertSame( 0, ProspectiveRepositoryProvider::$acquisition_calls );
-		self::assertSame( 0, $executor->install_calls );
-		self::assertSame( 0, $plugins->adoption_calls );
 	}
 
 	/** @return iterable<string,array{string,string,int,?bool}> */
@@ -704,11 +485,7 @@ final class NativeProspectiveReleaseFacadeTest extends NativeProspectiveReleaseF
 			self::assertFalse( $result->successful(), $name );
 			self::assertSame( 'unable_to_check', $result->code(), $name );
 			if ( false === $delay ) {
-				self::assertSame(
-					null === $failure ? array() : array( 'provider_failure' => $failure->reason ),
-					$result->data(),
-					$name
-				);
+				self::assertSame( null === $failure ? array() : array( 'provider_failure' => $failure->reason ), $result->data(), $name );
 				continue;
 			}
 			$data = $result->data();
@@ -740,9 +517,7 @@ final class NativeProspectiveReleaseFacadeTest extends NativeProspectiveReleaseF
 		);
 
 		foreach ( $reasons as $reason ) {
-			$provider = new ProspectiveRepositoryProvider(
-				candidate_list: new ProviderRequestFailed( new ProviderFailure( $reason ) )
-			);
+			$provider = new ProspectiveRepositoryProvider( candidate_list: new ProviderRequestFailed( new ProviderFailure( $reason ) ) );
 			$result   = $this->candidate_reader( $provider )->read( 'plugin', $this->repository_request(), 'stable' );
 
 			self::assertFalse( $result->successful(), $reason );
@@ -756,15 +531,11 @@ final class NativeProspectiveReleaseFacadeTest extends NativeProspectiveReleaseF
 		$provider = new ProspectiveRepositoryProvider( candidate_list: new RuntimeException( 'upstream failed with ' . $secret ) );
 		$facade   = $this->facade( new ProspectivePluginRepository(), new ProspectiveExecutor(), provider: $provider );
 
-		$browser_result = $this->candidate_reader( $provider )->read( 'plugin', $this->repository_request(), 'stable' );
-		$repo_result    = $facade->list_candidates_for_repository( 'plugin', 'gh', 'owner/example', 'stable' );
-
-		self::assertSame( 'unable_to_check', $browser_result->code() );
-		self::assertSame( 'unable_to_check', $repo_result->code() );
-		$lines  = $this->captured_log_lines();
+		self::assertSame( 'unable_to_check', $this->candidate_reader( $provider )->read( 'plugin', $this->repository_request(), 'stable' )->code() );
+		self::assertSame( 'unable_to_check', $facade->list_candidates_for_repository( 'plugin', 'gh', 'owner/example', 'stable' )->code() );
 		$logged = array_values(
 			array_filter(
-				$lines,
+				$this->captured_log_lines(),
 				static fn ( string $line ): bool => str_contains( $line, 'release candidate read failed' )
 			)
 		);
@@ -875,38 +646,39 @@ final class NativeProspectiveReleaseFacadeTest extends NativeProspectiveReleaseF
 	}
 
 	public function test_invalid_channel_fails_before_any_prospective_release_work(): void {
-		$facade = $this->facade(
-			new ProspectivePluginRepository(),
-			new ProspectiveExecutor()
-		);
-
+		$facade  = $this->facade( new ProspectivePluginRepository(), new ProspectiveExecutor() );
 		$results = array(
-			$facade->list_candidates_for_repository(
-				'plugin',
-				'gh',
-				'owner/example',
-				'preview' // @phpstan-ignore argument.type (Deliberately invalid channel proves rejection before prospective release work.)
-			),
-			$facade->inspect(
-				'plugin',
-				$this->repository_request(),
-				'42',
-				'v1.2.3',
-				'preview' // @phpstan-ignore argument.type (Deliberately invalid channel proves rejection before prospective release work.)
-			),
-			$facade->install(
-				'plugin',
-				$this->repository_request(),
-				'42',
-				'v1.2.3',
-				self::FINGERPRINT,
-				'preview' // @phpstan-ignore argument.type (Deliberately invalid channel proves rejection before prospective release work.)
-			),
+			$facade->list_candidates_for_repository( 'plugin', 'gh', 'owner/example', 'preview' ), // @phpstan-ignore argument.type (Deliberately invalid channel proves rejection before prospective release work.)
+			$facade->inspect( 'plugin', $this->repository_request(), '42', 'v1.2.3', 'preview' ), // @phpstan-ignore argument.type (Deliberately invalid channel proves rejection before prospective release work.)
+			$facade->install( 'plugin', $this->repository_request(), '42', 'v1.2.3', self::FINGERPRINT, 'preview' ), // @phpstan-ignore argument.type (Deliberately invalid channel proves rejection before prospective release work.)
 		);
 
 		foreach ( $results as $result ) {
 			self::assertFalse( $result->successful() );
 			self::assertSame( 'forbidden', $result->code() );
 		}
+		self::assertSame( 0, ProspectiveRepositoryProvider::$resolve_calls );
+	}
+
+	/** @param list<string> $assets */
+	private static function candidate(
+		string $release_id = '42',
+		string $tag = 'v1.2.3',
+		string $version = '1.2.3',
+		bool $prerelease = false,
+		string $published_at = '2026-08-17T12:00:00Z',
+		array $assets = array( 'example-1.2.3.zip' )
+	): RepositoryReleaseCandidate {
+		return new RepositoryReleaseCandidate( $release_id, $tag, $version, $prerelease, $published_at, $assets );
+	}
+
+	private static function provider_with_candidate(
+		RepositoryReleaseCandidate $candidate,
+		string $repository_id = '123456789'
+	): ProspectiveRepositoryProvider {
+		return new ProspectiveRepositoryProvider(
+			candidate_list: new RepositoryReleaseCandidateList( array( $candidate ) ),
+			repository_id: $repository_id
+		);
 	}
 }

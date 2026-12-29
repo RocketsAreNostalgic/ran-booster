@@ -4,14 +4,14 @@ declare(strict_types=1);
 
 namespace RAN\Tests\RepositoryProvider;
 
-// Native temporary files exercise the encrypted provider-policy boundary.
-
+use DirectoryIterator;
+use PHPUnit\Framework\Attributes\After;
 use PHPUnit\Framework\Attributes\DataProvider;
 use PHPUnit\Framework\TestCase;
+use RAN\BoosterGitHubProvider\V1\CredentialPolicy as GitHubCredentialPolicy;
 use RAN\Portability\BlueprintCredential;
 use RAN\Portability\BlueprintPackage;
 use RAN\Portability\PackageBlueprint;
-use RAN\BoosterGitHubProvider\V1\CredentialPolicy as GitHubCredentialPolicy;
 use RAN\RepositoryProvider\InvalidCredentialInput;
 use RAN\RepositoryProvider\ProviderCode;
 use RAN\RepositoryProvider\ProviderCredentialPolicy;
@@ -22,12 +22,79 @@ use RAN\Tests\Secrets\InMemorySiteKeyStore;
 use RAN\Tests\Secrets\SecretsFileTestFactory;
 use RuntimeException;
 
+/** Exercises GitHub credential validation and redaction at the encrypted store boundary. */
 final class GitHubCredentialPolicyHostIntegrationTest extends TestCase {
 
-	public function test_constant_credential_enforces_gh_token_name_and_kind_shape(): void {
+	private ?string $directory = null;
+
+	private static function github_catalog(): ProviderSecretPolicyCatalog {
 		$catalog = new ProviderSecretPolicyCatalog();
 		$catalog->register( ProviderCode::parse( 'gh' ), new GitHubCredentialPolicy(), null );
-		$legacy = SecretsFileTestFactory::create(
+		return $catalog;
+	}
+
+	/** @return array{SecretsFile, string, ProviderSecretPolicyCatalog} */
+	private function temporary_store(): array {
+		$directory = sys_get_temp_dir() . '/ran-booster-github-' . bin2hex( random_bytes( 8 ) );
+		// phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_mkdir -- Create an isolated encrypted store without a WordPress filesystem runtime.
+		self::assertTrue( mkdir( $directory, 0700 ) );
+		$this->directory = $directory;
+		$path            = $directory . '/secrets.json';
+		$catalog         = self::github_catalog();
+
+		return array( SecretsFileTestFactory::create( $path, array(), $catalog ), $path, $catalog );
+	}
+
+	/** Remove store artifacts, including hidden files, without following links. */
+	#[After]
+	protected function remove_temporary_store(): void {
+		$directory = $this->directory;
+		if ( null === $directory ) {
+			return;
+		}
+
+		InMemorySiteKeyStore::reset( $directory . '/secrets.json' );
+		if ( is_link( $directory ) || ! is_dir( $directory ) ) {
+			return;
+		}
+
+		foreach ( new DirectoryIterator( $directory ) as $file ) {
+			if ( $file->isDot() ) {
+				continue;
+			}
+			$entry = $file->getPathname();
+			if ( is_link( $entry ) || is_file( $entry ) ) {
+				// phpcs:ignore WordPress.WP.AlternativeFunctions.unlink_unlink -- Remove only entries in this test's private store.
+				unlink( $entry );
+			}
+		}
+		// phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_rmdir -- Remove the empty test-owned directory.
+		rmdir( $directory );
+	}
+
+	/** @return array{label: string, kind: string, configuration: array{owner: string}} */
+	private static function classic_metadata( string $label ): array {
+		return array(
+			'label'         => $label,
+			'kind'          => 'classic',
+			'configuration' => array( 'owner' => '' ),
+		);
+	}
+
+	/** Keep raw trace content out of assertion diagnostics. */
+	private static function assert_trace_excludes(
+		#[\SensitiveParameter] InvalidCredentialInput $failure,
+		#[\SensitiveParameter] string $needle,
+		string $message
+	): void {
+		// phpcs:ignore WordPress.WP.AlternativeFunctions.json_encode_json_encode -- Inspect the native trace without a WordPress runtime.
+		$trace = json_encode( $failure->getTrace(), JSON_THROW_ON_ERROR );
+		self::assertFalse( str_contains( $trace, $needle ), $message );
+	}
+
+	public function test_constant_credential_enforces_gh_token_name_and_kind_shape(): void {
+		$catalog = self::github_catalog();
+		$legacy  = SecretsFileTestFactory::create(
 			null,
 			array( 'RAN_BOOSTER_GITHUB_TOKEN' => 'ghp_' . str_repeat( 'a', 36 ) ),
 			$catalog
@@ -65,161 +132,44 @@ final class GitHubCredentialPolicyHostIntegrationTest extends TestCase {
 	}
 
 	public function test_blank_secret_edit_retains_the_existing_token_without_submitted_validation(): void {
-		$directory = sys_get_temp_dir() . '/ran-booster-github-legacy-edit-' . bin2hex( random_bytes( 8 ) );
-		$path      = $directory . '/secrets.json';
-		// phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_mkdir -- Create this isolated test-owned fixture directory without a WordPress filesystem runtime.
-		self::assertTrue( mkdir( $directory, 0700 ) );
-		$catalog = new ProviderSecretPolicyCatalog();
-		$catalog->register( ProviderCode::parse( 'gh' ), new GitHubCredentialPolicy(), null );
-		$secrets = SecretsFileTestFactory::create( $path, array(), $catalog );
+		list( $secrets ) = $this->temporary_store();
 
-		try {
-			$id = $secrets->save_credential(
-				'gh',
-				null,
-				array(
-					'label'         => 'Legacy access',
-					'kind'          => 'classic',
-					'configuration' => array( 'owner' => '' ),
-				),
-				'ghp_' . str_repeat( 'a', 36 ),
-				true
-			);
+		$id = $secrets->save_credential( 'gh', null, self::classic_metadata( 'Legacy access' ), 'ghp_' . str_repeat( 'a', 36 ), true );
 
-			$secrets->save_credential(
-				'gh',
-				$id,
-				array(
-					'label'         => 'Renamed legacy access',
-					'kind'          => 'classic',
-					'configuration' => array( 'owner' => '' ),
-				),
-				null,
-				true
-			);
-			$material = $secrets->credential_material( 'gh', $id );
-			self::assertNotNull( $material );
-			self::assertSame( 'ghp_' . str_repeat( 'a', 36 ), $material['secret'] );
-		} finally {
-			InMemorySiteKeyStore::reset( $path );
-			foreach ( array( $path, $path . '.lock' ) as $file ) {
-				if ( is_file( $file ) || is_link( $file ) ) {
-					// phpcs:ignore WordPress.WP.AlternativeFunctions.unlink_unlink -- Remove only this test-owned temporary fixture during cleanup.
-					unlink( $file );
-				}
-			}
-			if ( is_dir( $directory ) ) {
-				// phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_rmdir -- Remove only this test-owned temporary fixture during cleanup.
-				rmdir( $directory );
-			}
-		}
+		$secrets->save_credential( 'gh', $id, self::classic_metadata( 'Renamed legacy access' ), null, true );
+		$material = $secrets->credential_material( 'gh', $id );
+		self::assertNotNull( $material );
+		self::assertSame( 'ghp_' . str_repeat( 'a', 36 ), $material['secret'] );
 	}
 
 	public function test_recovery_fitness_rejects_adecryptable_stored_git_hub_prefix_mismatch(): void {
-		$directory = sys_get_temp_dir() . '/ran-booster-github-recovery-' . bin2hex( random_bytes( 8 ) );
-		$path      = $directory . '/secrets.json';
-		// phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_mkdir -- Create this isolated test-owned fixture directory without a WordPress filesystem runtime.
-		self::assertTrue( mkdir( $directory, 0700 ) );
-		$catalog = new ProviderSecretPolicyCatalog();
-		$catalog->register( ProviderCode::parse( 'gh' ), new GitHubCredentialPolicy(), null );
-		$secrets = SecretsFileTestFactory::create( $path, array(), $catalog );
+		list( $secrets, $path ) = $this->temporary_store();
 
-		try {
-			$id = $secrets->save_credential(
-				'gh',
-				null,
-				array(
-					'label'         => 'Legacy mismatched access',
-					'kind'          => 'classic',
-					'configuration' => array( 'owner' => '' ),
-				),
-				'github_pat_' . str_repeat( 'a', 40 ),
-				false
-			);
+		$id = $secrets->save_credential( 'gh', null, self::classic_metadata( 'Legacy mismatched access' ), 'github_pat_' . str_repeat( 'a', 40 ), false );
 
-			self::assertFalse( $secrets->recovery_credentials_fit_at( $path ) );
-			$secrets->save_credential(
-				'gh',
-				$id,
-				array(
-					'label'         => 'Restored classic access',
-					'kind'          => 'classic',
-					'configuration' => array( 'owner' => '' ),
-				),
-				'ghp_' . str_repeat( 'b', 36 ),
-				true
-			);
-			self::assertTrue( $secrets->recovery_credentials_fit_at( $path ) );
-		} finally {
-			InMemorySiteKeyStore::reset( $path );
-			foreach ( array( $path, $path . '.lock' ) as $file ) {
-				if ( is_file( $file ) || is_link( $file ) ) {
-					// phpcs:ignore WordPress.WP.AlternativeFunctions.unlink_unlink -- Remove only this test-owned temporary fixture during cleanup.
-					unlink( $file );
-				}
-			}
-			if ( is_dir( $directory ) ) {
-				// phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_rmdir -- Remove only this test-owned temporary fixture during cleanup.
-				rmdir( $directory );
-			}
-		}
+		self::assertFalse( $secrets->recovery_credentials_fit_at( $path ) );
+		$secrets->save_credential( 'gh', $id, self::classic_metadata( 'Restored classic access' ), 'ghp_' . str_repeat( 'b', 36 ), true );
+		self::assertTrue( $secrets->recovery_credentials_fit_at( $path ) );
 	}
 
 	public function test_encrypted_store_preserves_only_the_closed_submitted_token_failure(): void {
-		$directory = sys_get_temp_dir() . '/ran-booster-github-input-' . bin2hex( random_bytes( 8 ) );
-		$path      = $directory . '/secrets.json';
-		// phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_mkdir -- Create this isolated test-owned fixture directory without a WordPress filesystem runtime.
-		self::assertTrue( mkdir( $directory, 0700 ) );
-		$catalog = new ProviderSecretPolicyCatalog();
-		$catalog->register( ProviderCode::parse( 'gh' ), new GitHubCredentialPolicy(), null );
-		$secrets = SecretsFileTestFactory::create( $path, array(), $catalog );
+		list( $secrets ) = $this->temporary_store();
 
 		$token = 'github_pat_' . str_repeat( 'a', 40 );
 		try {
-			$secrets->save_credential(
-				'gh',
-				null,
-				array(
-					'label'         => 'Repository access',
-					'kind'          => 'classic',
-					'configuration' => array( 'owner' => '' ),
-				),
-				$token,
-				true
-			);
+			$secrets->save_credential( 'gh', null, self::classic_metadata( 'Repository access' ), $token, true );
 			self::fail( 'The submitted token prefix mismatch must be rejected.' );
 		} catch ( InvalidCredentialInput $failure ) {
 			self::assertSame( InvalidCredentialInput::CREDENTIAL_KIND_MISMATCH, $failure->reason );
 			// The provider's copy names no token prefix, so it passes the shared display screen and is shown as written.
 			self::assertSame( 'This token does not look like a classic personal access token. Choose Fine-grained personal access token if it is a fine-grained token.', $failure->getMessage() );
-			self::assertFalse(
-				// phpcs:ignore WordPress.WP.AlternativeFunctions.json_encode_json_encode -- Native JSON encoding preserves the exact fixture payload or secret-containment evidence without a WordPress runtime.
-				str_contains( (string) json_encode( $failure->getTrace() ), $token ),
-				'The submitted token must not survive in the boundary exception trace.'
-			);
-		} finally {
-			InMemorySiteKeyStore::reset( $path );
-			foreach ( array( $path, $path . '.lock' ) as $file ) {
-				if ( is_file( $file ) || is_link( $file ) ) {
-					// phpcs:ignore WordPress.WP.AlternativeFunctions.unlink_unlink -- Remove only this test-owned temporary fixture during cleanup.
-					unlink( $file );
-				}
-			}
-			if ( is_dir( $directory ) ) {
-				// phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_rmdir -- Remove only this test-owned temporary fixture during cleanup.
-				rmdir( $directory );
-			}
+			self::assert_trace_excludes( $failure, $token, 'The submitted token must not survive in the boundary exception trace.' );
 		}
 	}
 
 	public function test_blueprint_import_rejects_amismatched_decoded_token_before_persistence(): void {
-		$directory = sys_get_temp_dir() . '/ran-booster-github-blueprint-' . bin2hex( random_bytes( 8 ) );
-		$path      = $directory . '/secrets.json';
-		// phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_mkdir -- Create this isolated test-owned fixture directory without a WordPress filesystem runtime.
-		self::assertTrue( mkdir( $directory, 0700 ) );
-		$catalog = new ProviderSecretPolicyCatalog();
-		$catalog->register( ProviderCode::parse( 'gh' ), new GitHubCredentialPolicy(), null );
-		$secrets    = SecretsFileTestFactory::create( $path, array(), $catalog );
+		list( $secrets, $path ) = $this->temporary_store();
+
 		$package    = new BlueprintPackage( 'plugin', 'example/example.php', 'Example', 'gh', 'repository-id', 'owner/example', 'main', null );
 		$credential = new BlueprintCredential(
 			'gh',
@@ -243,18 +193,6 @@ final class GitHubCredentialPolicyHostIntegrationTest extends TestCase {
 			self::assertSame( InvalidCredentialInput::CREDENTIAL_KIND_MISMATCH, $failure->reason );
 			self::assertFileDoesNotExist( $path );
 			self::assertSame( array(), $secrets->credential_profiles( 'gh' ) );
-		} finally {
-			InMemorySiteKeyStore::reset( $path );
-			foreach ( array( $path, $path . '.lock' ) as $file ) {
-				if ( is_file( $file ) || is_link( $file ) ) {
-					// phpcs:ignore WordPress.WP.AlternativeFunctions.unlink_unlink -- Remove only this test-owned temporary fixture during cleanup.
-					unlink( $file );
-				}
-			}
-			if ( is_dir( $directory ) ) {
-				// phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_rmdir -- Remove only this test-owned temporary fixture during cleanup.
-				rmdir( $directory );
-			}
 		}
 	}
 
@@ -297,109 +235,75 @@ final class GitHubCredentialPolicyHostIntegrationTest extends TestCase {
 	): void {
 		require_once dirname( __DIR__ ) . '/Secrets/MaterialTagWordPressFunctions.php';
 
-		$directory = sys_get_temp_dir() . '/ran-booster-github-invalid-const-' . bin2hex( random_bytes( 8 ) );
-		$path      = $directory . '/secrets.json';
-		// phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_mkdir -- Disposable isolated fixture directory.
-		self::assertTrue( mkdir( $directory, 0700 ) );
-		$catalog = new ProviderSecretPolicyCatalog();
-		$catalog->register( ProviderCode::parse( 'gh' ), new GitHubCredentialPolicy(), null );
+		list( $writer, $path, $catalog ) = $this->temporary_store();
 
-		try {
-			$saved_token = 'ghp_' . str_repeat( 'a', 36 );
-			$writer      = SecretsFileTestFactory::create( $path, array(), $catalog );
-			$saved_id    = $writer->save_credential(
-				'gh',
-				null,
-				array(
-					'label'         => 'Saved classic token',
-					'kind'          => 'classic',
-					'configuration' => array( 'owner' => '' ),
-				),
-				$saved_token,
-				true
-			);
+		$saved_token = 'ghp_' . str_repeat( 'a', 36 );
+		$saved_id    = $writer->save_credential( 'gh', null, self::classic_metadata( 'Saved classic token' ), $saved_token, true );
 
-			$secrets = SecretsFileTestFactory::create(
-				$path,
-				array( 'RAN_BOOSTER_GH_TOKEN' => $constant_value ),
-				$catalog
-			);
+		$secrets = SecretsFileTestFactory::create(
+			$path,
+			array( 'RAN_BOOSTER_GH_TOKEN' => $constant_value ),
+			$catalog
+		);
 
-			$profiles = $secrets->credential_profiles( 'gh' );
-			self::assertSame( array( $saved_id ), array_keys( $profiles ) );
-			self::assertSame( $profiles, $secrets->credential_profiles_including_temporary( 'gh' ) );
-			self::assertNull( $secrets->constant_credential_profile( 'gh' ) );
-			self::assertNull( $secrets->credential_material_tag( 'gh', SecretsFile::CONSTANT_PROFILE ) );
-			$invalid = $secrets->invalid_constant_credential( 'gh' );
-			self::assertSame(
-				array(
-					'message'        => $expected_message,
-					'constant_names' => array( 'RAN_BOOSTER_GH_TOKEN' ),
-				),
-				$invalid
-			);
-			self::assertStringNotContainsString( 'github_pat_', $invalid['message'] );
+		$profiles = $secrets->credential_profiles( 'gh' );
+		self::assertSame( array( $saved_id ), array_keys( $profiles ) );
+		self::assertSame( $profiles, $secrets->credential_profiles_including_temporary( 'gh' ) );
+		self::assertNull( $secrets->constant_credential_profile( 'gh' ) );
+		self::assertNull( $secrets->credential_material_tag( 'gh', SecretsFile::CONSTANT_PROFILE ) );
+		$invalid = $secrets->invalid_constant_credential( 'gh' );
+		self::assertSame(
+			array(
+				'message'        => $expected_message,
+				'constant_names' => array( 'RAN_BOOSTER_GH_TOKEN' ),
+			),
+			$invalid
+		);
+		self::assertStringNotContainsString( 'github_pat_', $invalid['message'] );
 
-			// Saved credentials stay usable while direct constant resolution fails closed.
-			self::assertTrue( $secrets->has_available_credential( 'gh', $saved_id ) );
-			self::assertSame( $saved_token, $secrets->credential_material( 'gh', $saved_id )['secret'] ?? null );
-			self::assertFalse( $secrets->has_available_credential( 'gh', SecretsFile::CONSTANT_PROFILE ) );
-			self::assertFalse( $secrets->has_available_credential( 'gh', null ) );
-			self::assertFalse( $secrets->has_available_credential( 'gh', '' ) );
+		// Saved credentials stay usable while direct constant resolution fails closed.
+		self::assertTrue( $secrets->has_available_credential( 'gh', $saved_id ) );
+		self::assertSame( $saved_token, $secrets->credential_material( 'gh', $saved_id )['secret'] ?? null );
+		self::assertFalse( $secrets->has_available_credential( 'gh', SecretsFile::CONSTANT_PROFILE ) );
+		self::assertFalse( $secrets->has_available_credential( 'gh', null ) );
+		self::assertFalse( $secrets->has_available_credential( 'gh', '' ) );
 
-			foreach ( array( SecretsFile::CONSTANT_PROFILE, '', null ) as $target_id ) {
-				try {
-					$secrets->credential_material( 'gh', $target_id );
-					self::fail( 'Direct constant material resolution must fail closed for invalid constant values.' );
-				} catch ( InvalidCredentialInput $failure ) {
-					self::assertSame( $expected_reason, $failure->reason );
-					self::assertSame( $expected_message, $failure->getMessage() );
-					self::assertFalse(
-						// phpcs:ignore WordPress.WP.AlternativeFunctions.json_encode_json_encode -- Secret-containment proof without a WordPress runtime.
-						str_contains( (string) json_encode( $failure->getTrace() ), 'github_pat_' ),
-						'Invalid constant values must not survive in the boundary exception trace.'
-					);
-				}
+		foreach ( array( SecretsFile::CONSTANT_PROFILE, '', null ) as $target_id ) {
+			try {
+				$secrets->credential_material( 'gh', $target_id );
+				self::fail( 'Direct constant material resolution must fail closed for invalid constant values.' );
+			} catch ( InvalidCredentialInput $failure ) {
+				self::assertSame( $expected_reason, $failure->reason );
+				self::assertSame( $expected_message, $failure->getMessage() );
+				self::assert_trace_excludes( $failure, 'github_pat_', 'Invalid constant values must not survive in the boundary exception trace.' );
 			}
+		}
 
-			// Unavailable encrypted storage runtime still keeps projection non-fatal and surfaces the safe error.
-			$unavailable = new SecretsFile(
-				path: '/nonexistent/ran-booster-store.json',
-				constants: array( 'RAN_BOOSTER_GH_TOKEN' => $constant_value ),
-				provider_policies: $catalog,
-				availability: new SecretsRuntimeAvailability( false, false )
-			);
-			self::assertSame( array(), $unavailable->credential_profiles( 'gh' ) );
-			self::assertNull( $unavailable->constant_credential_profile( 'gh' ) );
-			self::assertSame(
-				array(
-					'message'        => $expected_message,
-					'constant_names' => array( 'RAN_BOOSTER_GH_TOKEN' ),
-				),
-				$unavailable->invalid_constant_credential( 'gh' )
-			);
-			self::assertFalse( $unavailable->has_available_credential( 'gh', SecretsFile::CONSTANT_PROFILE ) );
-			self::assertFalse( $unavailable->has_available_credential( 'gh', null ) );
-			foreach ( array( SecretsFile::CONSTANT_PROFILE, null ) as $target_id ) {
-				try {
-					$unavailable->credential_material( 'gh', $target_id );
-					self::fail( 'Unavailable runtime must still fail closed on invalid constants.' );
-				} catch ( InvalidCredentialInput $failure ) {
-					self::assertSame( $expected_reason, $failure->reason );
-					self::assertSame( $expected_message, $failure->getMessage() );
-				}
-			}
-		} finally {
-			InMemorySiteKeyStore::reset( $path );
-			foreach ( array( $path, $path . '.lock' ) as $file ) {
-				if ( is_file( $file ) || is_link( $file ) ) {
-					// phpcs:ignore WordPress.WP.AlternativeFunctions.unlink_unlink -- Remove only this test-owned temporary fixture during cleanup.
-					unlink( $file );
-				}
-			}
-			if ( is_dir( $directory ) ) {
-				// phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_rmdir -- Remove only this test-owned temporary fixture during cleanup.
-				rmdir( $directory );
+		// Unavailable encrypted storage runtime still keeps projection non-fatal and surfaces the safe error.
+		$unavailable = new SecretsFile(
+			path: '/nonexistent/ran-booster-store.json',
+			constants: array( 'RAN_BOOSTER_GH_TOKEN' => $constant_value ),
+			provider_policies: $catalog,
+			availability: new SecretsRuntimeAvailability( false, false )
+		);
+		self::assertSame( array(), $unavailable->credential_profiles( 'gh' ) );
+		self::assertNull( $unavailable->constant_credential_profile( 'gh' ) );
+		self::assertSame(
+			array(
+				'message'        => $expected_message,
+				'constant_names' => array( 'RAN_BOOSTER_GH_TOKEN' ),
+			),
+			$unavailable->invalid_constant_credential( 'gh' )
+		);
+		self::assertFalse( $unavailable->has_available_credential( 'gh', SecretsFile::CONSTANT_PROFILE ) );
+		self::assertFalse( $unavailable->has_available_credential( 'gh', null ) );
+		foreach ( array( SecretsFile::CONSTANT_PROFILE, null ) as $target_id ) {
+			try {
+				$unavailable->credential_material( 'gh', $target_id );
+				self::fail( 'Unavailable runtime must still fail closed on invalid constants.' );
+			} catch ( InvalidCredentialInput $failure ) {
+				self::assertSame( $expected_reason, $failure->reason );
+				self::assertSame( $expected_message, $failure->getMessage() );
 			}
 		}
 	}
@@ -408,9 +312,9 @@ final class GitHubCredentialPolicyHostIntegrationTest extends TestCase {
 		$leaked_input_token   = 'ghp_' . str_repeat( 'z', 36 );
 		$leaked_runtime_token = 'ghp_' . str_repeat( 'q', 36 );
 
-		$policy_for = static function ( \Closure $thrower ): ProviderCredentialPolicy {
+		$policy_for = static function ( #[\SensitiveParameter] \Closure $thrower ): ProviderCredentialPolicy {
 			return new class( $thrower ) implements ProviderCredentialPolicy {
-				public function __construct( private readonly \Closure $thrower ) {}
+				public function __construct( #[\SensitiveParameter] private readonly \Closure $thrower ) {}
 
 				public function get_provider(): ProviderCode {
 					return ProviderCode::parse( 'gh' );

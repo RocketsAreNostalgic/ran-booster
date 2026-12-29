@@ -30,6 +30,7 @@ import {
 	restoreHarnessStorage,
 } from '../helpers/harness-state.mjs';
 import {
+	buildReleaseAssetDescriptor,
 	buildStubRepository,
 	cleanupDisposablePlugins,
 	mutateDisposablePackageRow,
@@ -50,6 +51,7 @@ const PLUGIN_FILE = `${PLUGIN_SLUG}/${PLUGIN_SLUG}.php`;
 const PLUGIN_REPO = `e2e-fixtures/${PLUGIN_SLUG}`;
 const PLUGIN_REPO_ID = '916101';
 const SECOND_REPO_SLUG = 'e2e-j16-alpha-helper';
+const SECOND_REPO_NAME = 'E2E J16 Alpha Helper';
 const SECOND_REPO = `e2e-fixtures/${SECOND_REPO_SLUG}`;
 const SECOND_REPO_ID = '916102';
 const BLUEPRINT_ZIP_NAME = 'j16-blueprint.zip';
@@ -59,6 +61,9 @@ const J16_SLUG_PATTERN = '/\\Ae2e-j16-[a-z0-9-]+\\z/';
 function blueprintZipPath(runtime) {
 	return path.join(runtime.fixturesDir, BLUEPRINT_ZIP_NAME);
 }
+
+const secondRepoZipPath = (runtime, suffix) =>
+	path.join(runtime.fixturesDir, `${SECOND_REPO_SLUG}-${suffix}.zip`);
 
 function unmanageSeededPlugin() {
 	mutateDisposablePackageRow({ package: PLUGIN_FILE, delete: true });
@@ -76,6 +81,8 @@ async function assertAdoptedNotice(importSection) {
 
 function seedFixture() {
 	const runtime = readRuntimeState();
+	const releaseZipPath = secondRepoZipPath(runtime, '1.0.0');
+	const branchZipPath = secondRepoZipPath(runtime, 'main');
 	seedDisposablePlugins({
 		slugPattern: J16_SLUG_PATTERN,
 		plugins: [
@@ -88,7 +95,23 @@ function seedFixture() {
 					providerRepositoryId: PLUGIN_REPO_ID,
 				},
 			},
+			{
+				slug: SECOND_REPO_SLUG,
+				name: SECOND_REPO_NAME,
+				minimalHeaders: true,
+			},
 		],
+		zips: [
+			['1.0.0', `${SECOND_REPO_SLUG}/${SECOND_REPO_SLUG}.php`],
+			['main', `${SECOND_REPO_SLUG}-ccccccc/${SECOND_REPO_SLUG}.php`],
+		].map(([suffix, entryPath]) => ({
+			path: secondRepoZipPath(runtime, suffix),
+			entryPath,
+			name: SECOND_REPO_NAME,
+			repo: SECOND_REPO,
+			version: '1.0.0',
+			description: `Fixture ${suffix}`,
+		})),
 		deleteOptions: ['ran_booster_debug_capture'],
 		blueprintZip: {
 			path: blueprintZipPath(runtime),
@@ -122,7 +145,28 @@ function seedFixture() {
 				id: SECOND_REPO_ID,
 				slug: SECOND_REPO_SLUG,
 				repo: SECOND_REPO,
-				branches: { main: { sha: 'c'.repeat(40) } },
+				branches: {
+					main: { sha: 'c'.repeat(40), zip_path: branchZipPath },
+				},
+				releases: [
+					{
+						id: 161,
+						tag_name: 'v1.0.0',
+						commit_sha: 'd'.repeat(40),
+						draft: false,
+						prerelease: false,
+						immutable: false,
+						published_at: '2026-11-21T00:00:00Z',
+						html_url: `https://github.com/${SECOND_REPO}/releases/tag/v1.0.0`,
+						assets: [
+							buildReleaseAssetDescriptor({
+								id: 261,
+								repo: SECOND_REPO,
+								zipPath: releaseZipPath,
+							}),
+						],
+					},
+				],
 			}),
 		},
 		raw_downloads: {},
@@ -135,10 +179,15 @@ function cleanupFixture() {
 	const runtime = readRuntimeState();
 	cleanupDisposablePlugins({
 		slugPattern: J16_SLUG_PATTERN,
-		slugs: [PLUGIN_SLUG],
+		slugs: [PLUGIN_SLUG, SECOND_REPO_SLUG],
 		deleteOptions: ['ran_booster_debug_capture'],
 	});
-	fs.rmSync(blueprintZipPath(runtime), { force: true });
+	for (const zip of [
+		blueprintZipPath(runtime),
+		...['1.0.0', 'main'].map((s) => secondRepoZipPath(runtime, s)),
+	]) {
+		fs.rmSync(zip, { force: true });
+	}
 }
 
 test.describe('J16: Step 3 HTMX fragments, #954/#998/#1977/#1284 & no-JS fallback', () => {
@@ -1007,5 +1056,84 @@ test.describe('J16: Step 3 HTMX fragments, #954/#998/#1977/#1284 & no-JS fallbac
 		} finally {
 			seedFixture();
 		}
+	});
+
+	test('6. #2706 + #998: Failed Release redirect keeps notice on GET reload, then failed Branch POST shows only Branch error and keeps Branch selected @smoke', async ({
+		page,
+	}) => {
+		const runtime = readRuntimeState();
+		const errors = trackBrowserErrors(page);
+		const by = (s) => page.locator(s);
+		const param = (k) => new URL(page.url()).searchParams.get(k);
+		const badgeSel = (s) =>
+			`[data-ran-booster-source-card="${s}"] [data-ran-booster-source-badge]`;
+		const opts = { timeout: 15_000 };
+		const createUrl = `${runtime.baseUrl}/wp-admin/admin.php?page=ran-booster-plugins-create`;
+		await page.setViewportSize(VIEWPORTS.desktop);
+		await page.emulateMedia({ reducedMotion: 'reduce' });
+		await loginAsAdmin(page, runtime);
+		await page.goto(createUrl, { waitUntil: 'domcontentloaded' });
+
+		const form = by('#ran-booster-package-create-form');
+		const statusEl = by('#ran-booster-repository-lookup-status');
+		const releaseTab = by('#ran-booster-source-tab-release_asset');
+		const branchTab = by('#ran-booster-source-tab-branch');
+		const installBtn = by('[data-ran-booster-install-submit="primary"]');
+		const lookupReleases = async () => {
+			await by('#ran-booster-repository-name').fill(SECOND_REPO);
+			await by('[data-ran-booster-repository-lookup]').click();
+			await expect(statusEl).toContainText('Repository found.', opts);
+			await expect(releaseTab).toHaveAttribute('aria-pressed', 'true');
+		};
+
+		// 6a. Fresh lookup auto-selects Releases; Release install fails (destination exists) and retains PRG params per #998.
+		await lookupReleases();
+		await installBtn.click();
+		await expect(page).toHaveURL(/ran_booster_release_result=/, opts);
+		const code = param('ran_booster_release_result');
+		expect(Boolean(code) && param('ran_booster_release_success')).toBe('0');
+		const releaseNotice = by(`[data-feedback-key="${code}"]`);
+		await expect(releaseNotice).toBeVisible(opts);
+
+		// 6b. #998: GET reload retains URL param & Release notice; form emits clean canonical action.
+		await page.reload({ waitUntil: 'domcontentloaded' });
+		expect(param('ran_booster_release_result')).toBe(code);
+		await expect(releaseNotice).toBeVisible(opts);
+		const action = (await form.getAttribute('action')) || '';
+		expect(action).toContain('page=ran-booster-plugins-create');
+		expect(action).not.toContain('ran_booster_release_');
+
+		// 6c. Re-lookup, switch to Branch, submit failing Branch POST -> clean URL, only Branch error, Branch stays selected.
+		await lookupReleases();
+		await branchTab.click();
+		await Promise.all([
+			page.waitForEvent('load', opts),
+			installBtn.click(),
+		]);
+
+		await expect(form).toHaveAttribute('data-ran-booster-attempted', '');
+		expect(param('ran_booster_release_result')).toBeNull();
+		await expect(releaseNotice).toHaveCount(0);
+		const errSel =
+			'.wrap.ran-booster-admin .notice.notice-error:not([hidden])';
+		await expect(by(errSel)).toHaveCount(1, opts);
+		expect(await by('.components-snackbar').count()).toBeLessThanOrEqual(1);
+
+		await expect(by(badgeSel('release_asset'))).toHaveText(
+			'Available',
+			opts
+		);
+		await expect(branchTab).toHaveAttribute('aria-pressed', 'true');
+		await expect(releaseTab).toHaveAttribute('aria-pressed', 'false');
+		await expect(by(badgeSel('branch'))).toHaveText('Selected');
+
+		await scanBoosterAccessibility(page, {
+			journey: 'J16',
+			state: 'branch-post-after-release-failure',
+			media: 'reduced-motion',
+		});
+		// Intentional failing Branch POST returns HTTP 400; assert zero uncaught JS pageerrors.
+		expect(errors.pageErrors).toEqual([]);
+		assertZeroBlockedOutbound();
 	});
 });

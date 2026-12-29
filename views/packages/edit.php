@@ -266,7 +266,7 @@ $package_updates_icon        = ! $release_managed && 'automatic' === $stored_dep
 				</div>
 			</section>
 		<?php } else { ?>
-			<form id="ran-booster-package-edit-form" action="" method="POST" data-ran-booster-package-mutation <?php echo $submitted_action === $package_view->get_action( 'edit' ) ? 'data-ran-booster-attempted' : ''; ?><?php echo array() !== $package_summary_errors ? ' aria-describedby="ran-booster-package-error-summary"' : ''; ?><?php echo array() !== $package_field_errors ? ' data-ran-booster-package-form-validation-failed="1"' : ''; ?>>
+			<form id="ran-booster-package-edit-form" action="<?php echo esc_url( $settings_save_url ); ?>" method="POST" data-ran-booster-package-mutation <?php echo $submitted_action === $package_view->get_action( 'edit' ) ? 'data-ran-booster-attempted' : ''; ?><?php echo array() !== $package_summary_errors ? ' aria-describedby="ran-booster-package-error-summary"' : ''; ?><?php echo array() !== $package_field_errors ? ' data-ran-booster-package-form-validation-failed="1"' : ''; ?>>
 						<?php if ( array() !== $package_summary_errors ) { ?>
 							<?php
 							$package_error_items = '';

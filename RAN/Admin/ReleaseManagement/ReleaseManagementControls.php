@@ -2575,6 +2575,10 @@ final class ReleaseManagementControls {
 
 	/** @return array{code:string,successful:bool,type:string,identifier:string,channel:string,reason:string,detail:string,return_branch:string,other_provider:string,other_repository:string}|null */
 	private function requested_result(): ?array {
+		// Ignore stale GET PRG release results during a POST response while preserving GET reload semantics.
+		if ( AdminHttpTransport::is_post_request() ) {
+			return null;
+		}
 		$raw_code             = $_GET[ self::RESULT_QUERY_KEY ] ?? null; // phpcs:ignore WordPress.Security.NonceVerification.Recommended -- Verified display-only PRG result.
 		$raw_success          = $_GET[ self::RESULT_SUCCESS_QUERY_KEY ] ?? null; // phpcs:ignore WordPress.Security.NonceVerification.Recommended -- Verified display-only PRG result.
 		$raw_type             = $_GET[ self::RESULT_TYPE_QUERY_KEY ] ?? null; // phpcs:ignore WordPress.Security.NonceVerification.Recommended -- Verified display-only PRG result.

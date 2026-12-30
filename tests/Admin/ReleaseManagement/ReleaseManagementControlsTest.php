@@ -477,6 +477,85 @@ final class ReleaseManagementControlsTest extends TestCase {
 		);
 	}
 
+	/**
+	 * @param array{available:bool,state:'needs_review'|'failed'|'refused'|null,record:?array<string,int|string|null>}|null $outcome
+	 * @param list<string> $expected_fragments
+	 * @param list<string> $forbidden_fragments
+	 */
+	#[DataProvider( 'provide_persisted_release_update_outcomes' )]
+	public function test_edit_screen_renders_persisted_release_update_outcome_notices_accessibly(
+		?array $outcome,
+		bool $working_copy_blocked,
+		?string $expected_state,
+		?string $expected_intent,
+		?string $expected_title,
+		array $expected_fragments,
+		array $forbidden_fragments
+	): void {
+		$status  = ReleaseManagementFixture::status( 'release_asset', 'plugin' );
+		$package = new PackageProjection( 'release_asset', 'plugin' );
+		$html    = ReleaseManagementTestHelpers::capture_output(
+			static fn () => ( new ReleaseManagementDisplay() )->render_settings(
+				$package,
+				$status,
+				$package->settings_url(),
+				working_copy_blocked: $working_copy_blocked,
+				last_update_outcome: $outcome
+			)
+		);
+		$xpath   = self::dom_xpath( $html );
+		if ( null === $expected_state ) {
+			self::assert_xpath_count( 0, $xpath, '//*[@data-ran-booster-release-update-outcome]' );
+			return;
+		}
+		$notice_query = sprintf( '//*[@data-ran-booster-release-update-outcome="%s"]', $expected_state );
+		self::assert_xpath_count( 1, $xpath, $notice_query );
+		self::assert_xpath_count( 1, $xpath, $notice_query . sprintf( '[@data-ran-booster-ui-notice and @data-ran-booster-ui-notice-intent="%s" and contains(@class, "inline")]', (string) $expected_intent ) );
+		self::assert_xpath_count( 0, $xpath, $notice_query . '[@role="alert" or @aria-live or @data-feedback-key]' );
+		self::assert_xpath_count( 1, $xpath, $notice_query . '//div[contains(@class, "ran-wp-ui-notice__title") and normalize-space(.)="' . (string) $expected_title . '"]' );
+		self::assert_xpath_count( 1, $xpath, $notice_query . '//span[@aria-hidden="true" and contains(., "·")]' );
+		$notice_text = (string) $xpath->evaluate( 'string(' . $notice_query . ')' );
+		self::assert_contains_all( $html, $expected_fragments );
+		foreach ( $forbidden_fragments as $forbidden ) {
+			self::assertStringNotContainsString( $forbidden, $notice_text );
+		}
+	}
+
+	/** @return iterable<string, array{?array{available:bool,state:'needs_review'|'failed'|'refused'|null,record:?array<string,int|string|null>}, bool, ?string, ?string, ?string, list<string>, list<string>}> */
+	public static function provide_persisted_release_update_outcomes(): iterable {
+		$at = '2026-08-20 12:00:00';
+		yield 'failed with digest diagnostic' => array( array( 'available' => true, 'state' => 'failed', 'record' => array( 'status' => 'failed', 'reason' => 'upgrader_failed', 'facts' => '{"offered_version":"2.4.0","diagnostic_code":"download_digest_mismatch"}', 'completed_at' => $at ) ), false, 'failed', 'error', 'Update failed', array( 'Update to 2.4.0 failed.', 'The downloaded ZIP does not match the published digest.', 'datetime="2026-08-20T12:00:00Z"', 'View activity' ), array( 'intact' ) ); // phpcs:ignore WordPress.Arrays.ArrayDeclarationSpacing.AssociativeArrayFound -- Compact provider row.
+		yield 'failed upgrader without version never claims intact' => array( array( 'available' => true, 'state' => 'failed', 'record' => array( 'status' => 'failed', 'reason' => 'upgrader_failed', 'facts' => null, 'completed_at' => $at ) ), false, 'failed', 'error', 'Update failed', array( 'The latest release update failed.', 'View activity' ), array( 'intact', 'Published release status needs attention.' ) ); // phpcs:ignore WordPress.Arrays.ArrayDeclarationSpacing.AssociativeArrayFound -- Compact provider row.
+		yield 'needs_review unconfirmed' => array( array( 'available' => true, 'state' => 'needs_review', 'record' => array( 'status' => 'incomplete', 'stage' => 'release_update.unconfirmed', 'reason' => '', 'facts' => '{"offered_version":"2.4.0","diagnostic_code":"unverified_install_result"}', 'completed_at' => $at ) ), false, 'needs_review', 'error', 'Needs review', array( 'Update to 2.4.0 may not have finished. Check the installed version.', 'View activity' ), array( 'before allowing another deployment' ) ); // phpcs:ignore WordPress.Arrays.ArrayDeclarationSpacing.AssociativeArrayFound -- Compact provider row.
+		yield 'refused working copy suppresses duplicate prose when working_copy_blocked' => array( array( 'available' => true, 'state' => 'refused', 'record' => array( 'status' => 'rejected', 'reason' => 'install_rejected', 'facts' => '{"offered_version":"2.4.0","diagnostic_code":"target_is_working_copy"}', 'completed_at' => $at ) ), true, 'refused', 'warning', 'Update refused', array( 'Update to 2.4.0 was refused.', 'View activity' ), array( 'version-controlled working copy' ) ); // phpcs:ignore WordPress.Arrays.ArrayDeclarationSpacing.AssociativeArrayFound -- Compact provider row.
+		yield 'refused maintenance_active includes detail' => array( array( 'available' => true, 'state' => 'refused', 'record' => array( 'status' => 'rejected', 'reason' => 'install_rejected', 'facts' => '{"diagnostic_code":"maintenance_active"}', 'completed_at' => $at ) ), false, 'refused', 'warning', 'Update refused', array( 'The latest release update was refused.', 'A maintenance file is present.' ), array( 'intact' ) ); // phpcs:ignore WordPress.Arrays.ArrayDeclarationSpacing.AssociativeArrayFound -- Compact provider row.
+		yield 'clear outcome renders nothing' => array( array( 'available' => true, 'state' => null, 'record' => null ), false, null, null, null, array(), array() ); // phpcs:ignore WordPress.Arrays.ArrayDeclarationSpacing.AssociativeArrayFound -- Compact provider row.
+		yield 'unavailable outcome renders nothing' => array( array( 'available' => false, 'state' => 'failed', 'record' => array( 'status' => 'failed', 'reason' => 'install_failed', 'facts' => null, 'completed_at' => $at ) ), false, null, null, null, array(), array() ); // phpcs:ignore WordPress.Arrays.ArrayDeclarationSpacing.AssociativeArrayFound -- Compact provider row.
+	}
+
+	public function test_controls_wire_last_update_outcome_reader_on_release_edit_pane(): void {
+		$status      = ReleaseManagementFixture::status( 'release_asset', 'plugin' );
+		$tracking    = new ReleaseTrackingFacadeDouble( $status );
+		$prospective = new ProspectiveReleaseFacadeDouble();
+		$controls    = new \RAN\Admin\ReleaseManagement\ReleaseManagementControls(
+			$tracking,
+			$prospective,
+			static fn ( string $type, array $repository, string $channel ): \RAN\AddOn\ReleaseTracking\ProspectiveReleaseResult => $prospective->read_candidates( $type, $repository, $channel ),
+			last_update_outcome: static fn ( string $type, string $identifier ): array => array(
+				'available' => 'plugin' === $type && 'example/example.php' === $identifier,
+				'state'     => 'failed',
+				'record'    => array(
+					'status'       => 'failed',
+					'reason'       => 'install_failed',
+					'facts'        => '{"offered_version":"2.5.0"}',
+					'completed_at' => '2026-08-20 12:00:00',
+				),
+			)
+		);
+		$html        = ReleaseManagementTestHelpers::render_release_section( $controls, new PackageProjection( 'release_asset', 'plugin' ), 'release_asset' );
+		self::assert_contains_all( $html, array( 'data-ran-booster-release-update-outcome="failed"', 'Update to 2.5.0 failed.' ) );
+	}
+
 	private static function assert_emitted_nonce_matches( string $html, string $expected_action, string $missing_message ): void {
 		self::assertGreaterThan(
 			0,

@@ -946,7 +946,7 @@ final class DeploymentAdminPresenter {
 
 	/**
 	 * @param list<Package> $packages
-	 * @return array{items: array<array-key, array{latest: \RAN\Deployment\DeploymentAttempt|null, last_successful: \RAN\Deployment\DeploymentAttempt|null, check?: array{available: bool, latest: array<string, int|string|null>|null, observation: array<string, int|string|null>|null, earlier?: mixed, earlier_observation?: mixed}}>, unavailable: bool}
+	 * @return array{items: array<array-key, array{latest: \RAN\Deployment\DeploymentAttempt|null, last_successful: \RAN\Deployment\DeploymentAttempt|null, check?: array{available: bool, latest: array<string, int|string|null>|null, observation: array<string, int|string|null>|null, earlier?: mixed, earlier_observation?: mixed}, release_update?: array{state: 'needs_review'|'failed', record: ?array<string, int|string|null>}}>, unavailable: bool}
 	 */
 	public function package_activity( array $packages, string $type ): array {
 		if ( null === $this->attempts ) {
@@ -970,19 +970,17 @@ final class DeploymentAdminPresenter {
 		}
 
 		try {
-			$summaries = $this->attempts->package_activity_summaries( $type, $attempt_targets );
-			$checks    = null !== $this->activity_store && array() !== $eligible
+			$summaries        = $this->attempts->package_activity_summaries( $type, $attempt_targets );
+			$checks           = null !== $this->activity_store && array() !== $eligible
 				? $this->batched_package_checks( $this->activity_store, $type, $eligible )
 				: array();
-			$items     = array();
+			$release_packages = array_values( array_filter( $eligible, static fn ( Package $package ): bool => PackageSource::RELEASE_ASSET === $package->get_source() ) );
+			$release_updates  = array() !== $release_packages ? ( $this->failed_update_outcomes( $release_packages, $type ) ?? array() ) : array();
+			$items            = array();
 			foreach ( $summaries as $identifier => $summary ) {
-				$items[ $identifier ] = isset( $checks[ $identifier ] )
-					? array(
-						'latest'          => $summary['latest'],
-						'last_successful' => $summary['last_successful'],
-						'check'           => $checks[ $identifier ],
-					)
-					: $summary;
+				$items[ $identifier ] = $summary
+					+ ( isset( $checks[ $identifier ] ) ? array( 'check' => $checks[ $identifier ] ) : array() )
+					+ ( isset( $release_updates[ $identifier ] ) ? array( 'release_update' => $release_updates[ $identifier ] ) : array() );
 			}
 		} catch ( Throwable $failure ) {
 			$this->log_read_failure( 'package deployment activity unavailable', $failure, 'package_activity_summary', 'read-' . $type . '-package-activity' );
@@ -1108,6 +1106,18 @@ final class DeploymentAdminPresenter {
 	 * @return list<string>|null
 	 */
 	public function failed_update_identifiers( array $packages, string $type ): ?array {
+		$failed = $this->failed_update_outcomes( $packages, $type );
+
+		return null === $failed ? null : array_keys( $failed );
+	}
+
+	/**
+	 * Map identifiers to their active decisive failed/needs_review outcomes in one read; null when Activity cannot answer.
+	 *
+	 * @param list<Package> $packages
+	 * @return array<string, array{state: 'needs_review'|'failed', record: ?array<string, int|string|null>}>|null
+	 */
+	private function failed_update_outcomes( array $packages, string $type ): ?array {
 		$adopted = array();
 		$read    = array();
 		foreach ( $packages as $package ) {
@@ -1133,7 +1143,10 @@ final class DeploymentAdminPresenter {
 		$failed = array();
 		foreach ( $outcomes['outcomes'] as $index => $outcome ) {
 			if ( 'clear' !== $outcome['state'] ) {
-				$failed[] = $adopted[ $index ];
+				$failed[ $adopted[ $index ] ] = array(
+					'state'  => $outcome['state'],
+					'record' => $outcome['record'],
+				);
 			}
 		}
 		return $failed;
@@ -1254,8 +1267,8 @@ final class DeploymentAdminPresenter {
 	}
 
 	/**
-	 * @param array<array-key, array{latest: \RAN\Deployment\DeploymentAttempt|null, last_successful: \RAN\Deployment\DeploymentAttempt|null, check?: array{available: bool, latest: array<string, int|string|null>|null, observation: array<string, int|string|null>|null, earlier?: mixed, earlier_observation?: mixed}}> $items
-	 * @return array{items: array<array-key, array{latest: \RAN\Deployment\DeploymentAttempt|null, last_successful: \RAN\Deployment\DeploymentAttempt|null, check?: array{available: bool, latest: array<string, int|string|null>|null, observation: array<string, int|string|null>|null, earlier?: mixed, earlier_observation?: mixed}}>, unavailable: bool}
+	 * @param array<array-key, array{latest: \RAN\Deployment\DeploymentAttempt|null, last_successful: \RAN\Deployment\DeploymentAttempt|null, check?: array{available: bool, latest: array<string, int|string|null>|null, observation: array<string, int|string|null>|null, earlier?: mixed, earlier_observation?: mixed}, release_update?: array{state: 'needs_review'|'failed', record: ?array<string, int|string|null>}}> $items
+	 * @return array{items: array<array-key, array{latest: \RAN\Deployment\DeploymentAttempt|null, last_successful: \RAN\Deployment\DeploymentAttempt|null, check?: array{available: bool, latest: array<string, int|string|null>|null, observation: array<string, int|string|null>|null, earlier?: mixed, earlier_observation?: mixed}, release_update?: array{state: 'needs_review'|'failed', record: ?array<string, int|string|null>}}>, unavailable: bool}
 	 */
 	// phpcs:ignore Generic.CodeAnalysis.UnusedFunctionParameter.FoundAfterLastUsed -- compact() reads items and unavailable to build the package activity result.
 	private function package_activity_result( array $items = array(), bool $unavailable = true ): array {

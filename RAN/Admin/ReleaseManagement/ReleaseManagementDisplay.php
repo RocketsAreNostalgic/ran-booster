@@ -78,6 +78,7 @@ final class ReleaseManagementDisplay {
 	 * @param RepositoryState|null $repository_state
 	 * @param StoredSwitchCheckRecord|null $kept_switch_check
 	 * @param array<string, mixed>|null $return_branch_list
+	 * @param array{available:bool,state:'needs_review'|'failed'|'refused'|null,record:?array<string,int|string|null>}|null $last_update_outcome
 	 */
 	public function render_settings(
 		object $package,
@@ -105,7 +106,8 @@ final class ReleaseManagementDisplay {
 		bool $return_branch_list_available = false,
 		?array $return_branch_list = null,
 		bool $working_copy_blocked = false,
-		string $working_copy_notice_id = ''
+		string $working_copy_notice_id = '',
+		?array $last_update_outcome = null
 	): void {
 		if ( ! $this->is_projection( $package ) ) {
 			return;
@@ -222,6 +224,7 @@ final class ReleaseManagementDisplay {
 						: '' ) ) );
 		$release_track_short        = null === $selected_channel ? __( 'Unknown', 'ran-booster' ) : ReleaseDiagnosticPresenter::release_track_label( $selected_channel );
 		$release_track_summary      = null === $selected_channel ? __( 'Unknown', 'ran-booster' ) : PackageStatusProjection::release_track_label( $selected_channel, true );
+		$update_outcome_notice      = $this->diagnostics->release_update_outcome_notice( $last_update_outcome, $package->provider_code(), $package->type(), $package->identifier(), $working_copy_blocked );
 		?>
 		<div class="ran-booster-release-management-pane">
 			<?php ob_start(); ?>
@@ -229,10 +232,22 @@ final class ReleaseManagementDisplay {
 				<?php if ( $status_available && ! $eligibility->eligible() && $this->diagnostics->requires_update_uri_remediation( $eligibility ) ) { ?>
 					<?php $this->diagnostics->render_update_uri_remediation( $package->type(), $eligibility->expected_update_uri() ); ?>
 				<?php } ?>
-				<?php if ( '' !== $operation_notice_html || $status_notice_visible ) { ?>
+				<?php if ( '' !== $operation_notice_html || $status_notice_visible || null !== $update_outcome_notice ) { ?>
 					<div class="ran-booster-release-notices" data-ran-booster-release-notices>
 						<?php // phpcs:ignore WordPress.Security.EscapeOutput.OutputNotEscaped -- Retain the public named-parameter contract. Captured trusted admin operation notice. ?>
 						<?php echo $operation_notice_html; ?>
+						<?php
+						if ( null !== $update_outcome_notice ) {
+							\RAN\Admin\Component\AdminNotice::print(
+								$update_outcome_notice['intent'],
+								$update_outcome_notice['description_html'],
+								array(
+									'title'      => $update_outcome_notice['title'],
+									'attributes' => array( 'data-ran-booster-release-update-outcome' => $update_outcome_notice['state'] ),
+								)
+							);
+						}
+						?>
 						<?php if ( $status_notice_visible ) { ?>
 							<?php $status_reason = null === $status->preflight() ? '' : $status->preflight()->reason_code(); ?>
 							<div class="notice notice-warning inline ran-wp-ui-notice ran-wp-ui-box-sizing is-warning" data-ran-booster-release-status-notice data-ran-booster-ui-notice data-ran-booster-ui-notice-intent="warning"><div class="ran-wp-ui-text is-body-md ran-wp-ui-notice__description" data-ran-booster-ui-notice-content>
@@ -2370,6 +2385,7 @@ final class ReleaseManagementDisplay {
 	 * @param RepositoryState|null $repository_state
 	 * @param StoredSwitchCheckRecord|null $kept_switch_check
 	 * @param array<string, mixed>|null $return_branch_list
+	 * @param array{available:bool,state:'needs_review'|'failed'|'refused'|null,record:?array<string,int|string|null>}|null $last_update_outcome
 	 */
 	public function render_advanced_source_section(
 		string $mode,
@@ -2401,7 +2417,8 @@ final class ReleaseManagementDisplay {
 		bool $return_branch_list_available = false,
 		?array $return_branch_list = null,
 		bool $working_copy_blocked = false,
-		string $working_copy_notice_id = ''
+		string $working_copy_notice_id = '',
+		?array $last_update_outcome = null
 	): void {
 		if ( ! in_array( $mode, array( 'create', 'edit' ), true )
 			|| ! in_array( $type, array( 'plugin', 'theme' ), true ) ) {
@@ -2423,7 +2440,7 @@ final class ReleaseManagementDisplay {
 			return;
 		}
 		if ( 'branch' === $source || 'release_asset' === $source ) {
-			$this->render_settings( $package, $status, $page_url, $selected_channel, $nonce_actions, $operation_notice_html, $repository_conflict, $updates_forced_off, $switch_confirmation, $browse_message, $browse_candidates, $last_check, $return_provider_available, $return_confirmation, $manage_credentials_url, $release_immutable, $return_notice_html, $return_lookup, $return_branch_input, $repository_state, $kept_switch_check, $switch_releases_open, $return_branch_list_available, $return_branch_list, $working_copy_blocked, $working_copy_notice_id );
+			$this->render_settings( $package, $status, $page_url, $selected_channel, $nonce_actions, $operation_notice_html, $repository_conflict, $updates_forced_off, $switch_confirmation, $browse_message, $browse_candidates, $last_check, $return_provider_available, $return_confirmation, $manage_credentials_url, $release_immutable, $return_notice_html, $return_lookup, $return_branch_input, $repository_state, $kept_switch_check, $switch_releases_open, $return_branch_list_available, $return_branch_list, $working_copy_blocked, $working_copy_notice_id, $last_update_outcome );
 		}
 	}
 

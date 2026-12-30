@@ -76,12 +76,13 @@ final class DeploymentAdminPresenterUtcTest extends TestCase {
 	}
 
 	public function test_package_activity_batches_queries_across_multiple_packages_and_past_fifty(): void {
-		$packages       = array();
-		$attempt_db     = new AttemptRepositoryDatabase();
-		$evidence       = new RepositoryBranchCheckEvidenceStore();
-		$chunk1_latest  = array();
-		$chunk1_estab   = array();
-		$chunk2_earlier = array();
+		$packages         = array();
+		$attempt_db       = new AttemptRepositoryDatabase();
+		$evidence         = new RepositoryBranchCheckEvidenceStore();
+		$chunk1_latest    = array();
+		$chunk1_estab     = array();
+		$chunk2_earlier   = array();
+		$release_outcomes = array();
 
 		for ( $index = 1; $index <= 55; ++$index ) {
 			$slug       = 'pkg-' . $index;
@@ -104,26 +105,34 @@ final class DeploymentAdminPresenterUtcTest extends TestCase {
 				$chunk1_latest[] = $this->activity_row( '101', $capture, $purpose, '2026-08-01 10:00:00', $this->context_key( $capture ) );
 			}
 			if ( 5 === $index ) {
-				$chunk1_estab[] = $this->activity_row( '105', $capture, $purpose, '2026-08-01 11:00:00' );
+				$chunk1_estab[]     = $this->activity_row( '105', $capture, $purpose, '2026-08-01 11:00:00' );
+				$release_outcomes[] = $this->release_outcome_row( '205', $capture, 'failed', 'upgrader_failed', '{"offered_version":"2.4.0"}' );
+			}
+			if ( 10 === $index ) {
+				$release_outcomes[] = $this->release_outcome_row( '210', $capture, 'incomplete', '', '{"offered_version":"3.0.0"}', 'release_update.unconfirmed' );
 			}
 			if ( 55 === $index ) {
 				$chunk2_earlier[] = $this->activity_row( '155', $capture, $purpose, '2026-08-01 12:00:00' );
 			}
 		}
 
-		// Two summary chunks (50 + 5), one established fallback chunk (11 disabled releases), two earlier fallback chunks (50 + 4).
+		// Two summary chunks (50 + 5), one established fallback chunk (11 disabled releases), two earlier fallback chunks (50 + 4), plus one batched decisive release-outcome query.
 		$activity_conn = $this->activity_connection(
-			array( $chunk1_latest, array(), array(), array(), $chunk1_estab, array(), $chunk2_earlier )
+			array( $chunk1_latest, array(), array(), array(), $chunk1_estab, array(), $chunk2_earlier, $release_outcomes )
 		);
 		$result        = $this->presenter( $activity_conn, $attempt_db )->package_activity( $packages, 'plugin' );
 
 		self::assertFalse( $result['unavailable'] );
 		self::assertCount( 55, $result['items'] );
 		self::assertCount( 2, $attempt_db->queries, '55 packages must batch into 2 attempt queries (50 + 5), not 55.' );
-		self::assertCount( 7, $activity_conn->queries, '55 packages must batch check reads into 7 queries total, not 220.' );
+		self::assertCount( 8, $activity_conn->queries, '55 packages must batch check and decisive release-outcome reads into 8 queries total, not 220.' );
 		self::assertSame( '2026-08-01 10:00:00', $result['items']['pkg-1/pkg-1.php']['check']['latest']['sort_at'] ?? null );
 		self::assertSame( '2026-08-01 11:00:00', $result['items']['pkg-5/pkg-5.php']['check']['earlier_observation']['sort_at'] ?? null );
 		self::assertSame( '2026-08-01 12:00:00', $result['items']['pkg-55/pkg-55.php']['check']['earlier']['sort_at'] ?? null );
+		self::assertSame( 'failed', $result['items']['pkg-5/pkg-5.php']['release_update']['state'] ?? null );
+		self::assertSame( 'needs_review', $result['items']['pkg-10/pkg-10.php']['release_update']['state'] ?? null );
+		self::assertArrayNotHasKey( 'release_update', $result['items']['pkg-15/pkg-15.php'] );
+		self::assertArrayNotHasKey( 'release_update', $result['items']['pkg-1/pkg-1.php'] );
 	}
 
 	public function test_package_activity_preserves_healthy_chunks_when_a_later_activity_chunk_fails(): void {
@@ -277,5 +286,23 @@ final class DeploymentAdminPresenterUtcTest extends TestCase {
 		}
 
 		return (object) $row;
+	}
+
+	/** @param array{subject_identity: string, adoption_token: ?string, context: string} $capture */
+	private function release_outcome_row( string $id, array $capture, string $status, string $reason, string $facts, string $stage = '' ): object {
+		return (object) array(
+			'id'               => $id,
+			'context_key'      => hash( 'sha256', 'plugin' . "\0" . $capture['subject_identity'] . "\0" . (string) $capture['adoption_token'] . "\0" ),
+			'subject_type'     => 'plugin',
+			'subject_identity' => $capture['subject_identity'],
+			'adoption_token'   => $capture['adoption_token'],
+			'operation'        => 'package.update',
+			'status'           => $status,
+			'reason'           => $reason,
+			'stage'            => $stage,
+			'facts'            => $facts,
+			'sort_at'          => '2026-08-01 13:00:00',
+			'completed_at'     => '2026-08-01 13:00:00',
+		);
 	}
 }

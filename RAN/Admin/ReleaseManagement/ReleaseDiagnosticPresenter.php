@@ -12,6 +12,7 @@ namespace RAN\Admin\ReleaseManagement;
 use RAN\AddOn\ReleaseTracking\ReleaseTrackingEligibility;
 use RAN\AddOn\ReleaseTracking\ReleaseTrackingStatus;
 use RAN\Admin\Component\NoticeIcon;
+use RAN\Admin\DeploymentOutcomeMessage;
 use RAN\Admin\Feedback\FeedbackFlash;
 use RAN\Admin\PackageStatusProjection;
 use RAN\Admin\ProviderTabLinks;
@@ -631,6 +632,39 @@ final readonly class ReleaseDiagnosticPresenter {
 		return null === $status
 			? __( 'The release check completed, but its version result is unavailable. Review the package status below.', 'ran-booster' )
 			: FeedbackFlash::release_checked();
+	}
+
+	/**
+	 * Project a persisted native release update outcome into a static inline AdminNotice specification, or null when clear.
+	 *
+	 * @param array{available:bool,state:'needs_review'|'failed'|'refused'|null,record:?array<string,int|string|null>}|null $outcome
+	 * @return array{state:'needs_review'|'failed'|'refused',intent:'error'|'warning',title:string,description_html:string}|null
+	 */
+	public function release_update_outcome_notice( ?array $outcome, string $provider_code, string $type, string $identifier, bool $working_copy_blocked = false ): ?array {
+		$state  = is_array( $outcome ) && true === ( $outcome['available'] ?? false ) ? ( $outcome['state'] ?? null ) : null;
+		$record = is_array( $outcome['record'] ?? null ) ? $outcome['record'] : null;
+		if ( null === $record || ! in_array( $state, array( 'needs_review', 'failed', 'refused' ), true ) ) {
+			return null;
+		}
+		[$msg_status, $msg_reason, $intent, $title] = match ( $state ) {
+			'needs_review' => array( 'incomplete', 'release_update.unconfirmed', 'error', __( 'Needs review', 'ran-booster' ) ),
+			'failed'       => array( 'failed', 'install_failed', 'error', __( 'Update failed', 'ran-booster' ) ),
+			'refused'      => array( 'rejected', 'install_rejected', 'warning', __( 'Update refused', 'ran-booster' ) ),
+		};
+		$encoded  = $record['facts'] ?? null;
+		$facts    = is_string( $encoded ) && strlen( $encoded ) <= 4096 ? json_decode( $encoded, true ) : null;
+		$diag     = is_array( $facts ) && is_string( $facts['diagnostic_code'] ?? null ) ? $facts['diagnostic_code'] : '';
+		$lead     = DeploymentOutcomeMessage::for_activity( $msg_status, $msg_reason, '', $encoded );
+		$detail   = '' === $diag || ( $working_copy_blocked && 'target_is_working_copy' === $diag ) || in_array( $diag, array( 'descriptor_admission_rejected', 'outcome_uncertain', 'runtime_liveness_lost', 'unverified_install_result', 'unverified_pre_download', 'unverified_pre_download_result', 'unverified_pre_install' ), true ) ? '' : $this->diagnostic_message( $diag, default_message: '' );
+		$time     = PackageStatusProjection::site_time_html( (string) ( $record['completed_at'] ?? $record['sort_at'] ?? '' ) );
+		$activity = current_user_can( 'manage_options' ) ? '<a href="' . esc_url( FeedbackFlash::activity_url( $provider_code, $type, $identifier ) ) . '">' . esc_html__( 'View activity', 'ran-booster' ) . '</a>' : '';
+		$meta     = implode( '<span aria-hidden="true"> · </span>', array_filter( array( $time, $activity ), static fn ( string $part ): bool => '' !== $part ) );
+		return array(
+			'state'            => $state,
+			'intent'           => $intent,
+			'title'            => $title,
+			'description_html' => '<p>' . esc_html( '' !== $detail ? $lead . ' ' . $detail : $lead ) . '</p>' . ( '' !== $meta ? '<p>' . $meta . '</p>' : '' ),
+		);
 	}
 
 	public function release_status_message( ReleaseTrackingStatus $status, string $offered_version ): string {

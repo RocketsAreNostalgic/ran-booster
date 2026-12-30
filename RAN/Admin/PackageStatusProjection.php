@@ -893,6 +893,8 @@ final class PackageStatusProjection {
 
 		$prominent_status          = null;
 		$prominent_status_activity = false;
+		$release_update            = $release_managed && is_array( $package_activity_summary['release_update'] ?? null ) ? $package_activity_summary['release_update'] : null;
+		$release_update_state      = is_array( $release_update ) && in_array( $release_update['state'] ?? null, array( 'failed', 'needs_review' ), true ) ? $release_update['state'] : '';
 		$extension_badges          = is_array( $package_extension_row['badges'] ?? null ) ? $package_extension_row['badges'] : array();
 		if ( $provider_unavailable ) {
 			$prominent_status = array(
@@ -918,6 +920,11 @@ final class PackageStatusProjection {
 				'tone'  => self::ACTIVITY_BADGE_TONES[ $latest_activity_state ] ?? 'error',
 			);
 			$prominent_status_activity = true;
+		} elseif ( '' !== $release_update_state ) {
+			$prominent_status = array(
+				'label' => 'needs_review' === $release_update_state ? __( 'Needs review', 'ran-booster' ) : __( 'Update failed', 'ran-booster' ),
+				'tone'  => 'error',
+			);
 		} else {
 			foreach ( $extension_badges as $extension_badge ) {
 				if ( is_array( $extension_badge )
@@ -1016,12 +1023,14 @@ final class PackageStatusProjection {
 		} elseif ( $package_is_working_copy
 			&& ! ( $prominent_status_activity && ( $update_needs_attention || 'failed' === $latest_activity_state ) )
 			&& ! $core_release_has_error
+			&& '' === $release_update_state
 		) {
 			// Decision 5 (#890): working copies state explicitly that Booster never overwrites their files.
 			$status_line = __( 'Working copy: Booster never overwrites these files. Updates are off.', 'ran-booster' );
 		} elseif ( $package_is_paused
 			&& ! ( $prominent_status_activity && ( $update_needs_attention || 'failed' === $latest_activity_state ) )
 			&& ! $core_release_has_error
+			&& '' === $release_update_state
 		) {
 			// A failed or review-needed deployment, or a Core release failure, keeps its own guidance.
 			$status_line      = $paused_status_line;
@@ -1047,6 +1056,13 @@ final class PackageStatusProjection {
 				$link_open,
 				$link_close
 			);
+			$status_line_html = true;
+		} elseif ( '' !== $release_update_state ) {
+			$release_record             = is_array( $release_update['record'] ?? null ) ? $release_update['record'] : array();
+			$outcome_copy               = DeploymentOutcomeMessage::for_activity( 'needs_review' === $release_update_state ? 'incomplete' : 'failed', 'needs_review' === $release_update_state ? 'release_update.unconfirmed' : 'install_failed', '', $release_record['facts'] ?? null );
+			[ $link_open, $link_close ] = $status_link_tags( $package_activity_url );
+			/* translators: 1: release update outcome summary, 2: opening link tag to this package's Activity or empty string, 3: closing link tag or empty string. */
+			$status_line      = sprintf( esc_html__( '%1$s Open %2$sactivity%3$s for details.', 'ran-booster' ), esc_html( $outcome_copy ), $link_open, $link_close );
 			$status_line_html = true;
 		} elseif ( '' !== $extension_status ) {
 			$status_line = $extension_status;

@@ -329,6 +329,88 @@ final class ExtensionsPageTest extends TestCase {
 		self::assertStringNotContainsString( 'd="M1 2h14v12H1z"', $addon_html );
 	}
 
+	#[RunInSeparateProcess]
+	#[PreserveGlobalState( false )]
+	public function test_extension_details_dialog_renders_changelog_tab_for_pinned_catalogue_releases(): void {
+		$this->define_apis( 17, 18, 6, 3 );
+		$output = $this->render();
+
+		self::assert_contains_all(
+			$output,
+			array(
+				'id="ran-booster-extension-details-ran-booster-bitbucket" class="ran-booster-extension-details-host" aria-labelledby="ran-booster-extension-details-ran-booster-bitbucket-title" data-ran-booster-dialog-sections="details changelog" hidden',
+				'id="ran-booster-extension-details-ran-booster-bitbucket-section-details" class="ran-booster-extension-details__section" data-ran-booster-dialog-section-label="Details"',
+				'id="ran-booster-extension-details-ran-booster-bitbucket-section-changelog" class="ran-booster-extension-details__section" data-ran-booster-dialog-section-label="Changelog"',
+				'<h3>Changelog — 0.1.0-beta.24 (2026-12-30)</h3>',
+				'<li>Adopt Provider API 17, the Bitbucket SDK, token authentication, and Bitbucket Cloud releases.</li>',
+				'https://github.com/RocketsAreNostalgic/ran-booster-bitbucket/releases/tag/v0.1.0-beta.24',
+				'https://github.com/RocketsAreNostalgic/ran-booster-bitbucket/blob/main/CHANGELOG.md',
+				'id="ran-booster-extension-details-ran-booster-wp-pusher-migrator" class="ran-booster-extension-details-host" aria-labelledby="ran-booster-extension-details-ran-booster-wp-pusher-migrator-title" data-ran-booster-dialog-sections="details changelog" hidden',
+				'id="ran-booster-extension-details-ran-booster-wp-pusher-migrator-section-changelog" class="ran-booster-extension-details__section" data-ran-booster-dialog-section-label="Changelog"',
+				'<h3>Changelog — 0.1.0-beta.15 (2026-12-28)</h3>',
+				'<li>Breaking: adopt Portability API 6 with the read-only migration flow and compatibility guards.</li>',
+				'https://github.com/RocketsAreNostalgic/ran-booster-wp-pusher-migrator/releases/tag/v0.1.0-beta.15',
+				'https://github.com/RocketsAreNostalgic/ran-booster-wp-pusher-migrator/blob/main/CHANGELOG.md',
+				'<span class="screen-reader-text">: RAN Booster for Bitbucket Cloud</span></a>',
+				'<span class="screen-reader-text">: RAN Booster Migrator for WP Pusher</span></a>',
+			)
+		);
+	}
+
+	public function test_extension_details_changelog_omits_empty_tab_and_escapes_untrusted_markup(): void {
+		$base = array_fill_keys( array( 'details', 'banner_url', 'banner_2x_url', 'manual_install_url' ), '' )
+			+ array_fill_keys( array( 'features', 'requirements' ), array() )
+			+ array(
+				'id'                            => 'ran-booster-sample',
+				'provider_code'                 => '',
+				'name'                          => 'Sample Extension',
+				'title'                         => 'RAN Booster Sample',
+				'description'                   => 'Sample description.',
+				'plugin'                        => 'ran-booster-sample/ran-booster-sample.php',
+				'image_url'                     => 'https://example.test/assets/extensions/sample.svg',
+				'availability'                  => 'Free',
+				'state'                         => 'Not installed',
+				'state_kind'                    => 'neutral',
+				'installed'                     => false,
+				'installed_name'                => 'Sample Extension',
+				'active'                        => false,
+				'compatible'                    => true,
+				'compatibility_label'           => 'Compatible with your version of Booster',
+				'selected_release_is_installed' => true,
+				'support_url'                   => 'https://example.test/issues',
+				'docs_url'                      => 'https://example.test/docs',
+			);
+
+		$no_changelog = $this->render_extensions_view( array( $base ), array(), array( 'ran-booster-sample' => $this->extension_metadata( '#10364E' ) ) );
+		self::assertStringContainsString( 'data-ran-booster-dialog-sections="details"', $no_changelog );
+		self::assert_omits_all( $no_changelog, array( 'data-ran-booster-dialog-sections="details changelog"', '-section-changelog', 'data-ran-booster-dialog-section-label="Changelog"' ) );
+
+		$untrusted = array_merge(
+			$base,
+			array(
+				'manual_install_url' => 'javascript:alert(1)',
+				'changelog_url'      => 'data:text/html,<script>alert(2)</script>',
+				'changelog'          => array(
+					array(
+						'version' => '1.0.0<script>alert(3)</script>',
+						'date'    => '2026-12-30<b>x</b>',
+						'changes' => array( 'Added <img src=x onerror=alert(4)> support.' ),
+					),
+				),
+			)
+		);
+		$escaped   = $this->render_extensions_view( array( $untrusted ), array(), array( 'ran-booster-sample' => $this->extension_metadata( '#10364E' ) ) );
+		self::assert_contains_all(
+			$escaped,
+			array(
+				'data-ran-booster-dialog-sections="details changelog"',
+				'&lt;script&gt;alert(3)&lt;/script&gt;',
+				'&lt;img src=x onerror=alert(4)&gt;',
+			)
+		);
+		self::assert_omits_all( $escaped, array( '<script>alert(', '<img src=x', 'javascript:alert(1)', 'data:text/html', 'full release notes', 'CHANGELOG.md' ) );
+	}
+
 	private function define_apis( int $provider, int $addon, int $portability, int $interaction ): void {
 		define( 'RAN_BOOSTER_PROVIDER_API_VERSION', $provider );
 		define( 'RAN_BOOSTER_ADDON_API_VERSION', $addon );

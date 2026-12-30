@@ -29,7 +29,7 @@ final class PopoverTest extends TestCase {
 		$html = Popover::markup( 'About captured events', '<p>Background.</p>' );
 		self::assertSame(
 			'<details class="ran-booster-popover" data-ran-booster-popover data-ran-booster-popover-close-label="Close">'
-			. '<summary class="ran-booster-popover__toggle">' . NoticeIcon::status_markup( 'info', 'ran-booster-popover__icon', 18 ) . '<span class="screen-reader-text">About captured events</span></summary>'
+			. '<summary class="ran-booster-popover__toggle">' . NoticeIcon::status_markup( 'info', 'ran-booster-popover__icon', 20 ) . '<span class="screen-reader-text">About captured events</span></summary>'
 			. '<div class="ran-booster-popover__content" data-ran-booster-popover-content><p>Background.</p></div>'
 			. '</details>',
 			$html

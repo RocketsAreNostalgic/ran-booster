@@ -105,13 +105,16 @@ final class InMemoryActivityConnection extends InMemoryWpdb {
 			}
 			return 0;
 		}
-		if ( 1 === preg_match( "/^UPDATE \\S+ SET stage = '((?:[^'\\\\]|\\\\.)*)', message = '((?:[^'\\\\]|\\\\.)*)'(?:, completed_at = '(.*?)')? WHERE id = (\\d+) AND status = 'incomplete'( AND completed_at IS NULL)?$/s", $query, $match ) ) {
+		if ( 1 === preg_match( "/^UPDATE \\S+ SET stage = '((?:[^'\\\\]|\\\\.)*)', message = '((?:[^'\\\\]|\\\\.)*)'(?:, facts = '((?:[^'\\\\]|\\\\.)*)')?(?:, completed_at = '(.*?)')? WHERE id = (\\d+) AND status = 'incomplete'( AND completed_at IS NULL)?$/s", $query, $match ) ) {
 			foreach ( $this->rows as $index => $row ) {
-				if ( $row['id'] === (int) $match[4] && 'incomplete' === $row['status'] && ( '' === ( $match[5] ?? '' ) || null === $row['completed_at'] ) ) {
+				if ( $row['id'] === (int) $match[5] && 'incomplete' === $row['status'] && ( '' === ( $match[6] ?? '' ) || null === $row['completed_at'] ) ) {
 					$this->rows[ $index ]['stage']   = stripslashes( $match[1] );
 					$this->rows[ $index ]['message'] = stripslashes( $match[2] );
 					if ( '' !== $match[3] ) {
-						$this->rows[ $index ]['completed_at'] = $match[3];
+						$this->rows[ $index ]['facts'] = stripslashes( $match[3] );
+					}
+					if ( '' !== $match[4] ) {
+						$this->rows[ $index ]['completed_at'] = $match[4];
 					}
 					return 1;
 				}

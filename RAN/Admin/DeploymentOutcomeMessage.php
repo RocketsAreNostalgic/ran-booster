@@ -10,6 +10,7 @@ declare(strict_types=1);
 namespace RAN\Admin;
 
 use RAN\Admin\Feedback\FeedbackFlash;
+use RAN\Deployment\CredentialShapedRef;
 use RAN\Deployment\DeploymentOutcome;
 use RAN\RepositoryProvider\InvalidProviderCode;
 use RAN\RepositoryProvider\ProviderCode;
@@ -23,8 +24,8 @@ final class DeploymentOutcomeMessage {
 	/**
 	 * Closed administrator-facing copy for an Activity status and reason pair, falling back to generic status copy.
 	 */
-	public static function for_activity( string $status, string $reason, string $message = '' ): string {
-		return self::resolve_activity_copy( $status, $reason, $message, false );
+	public static function for_activity( string $status, string $reason, string $message = '', mixed $encoded_facts = null ): string {
+		return self::resolve_activity_copy( $status, $reason, $message, false, encoded_facts: $encoded_facts );
 	}
 
 	/**
@@ -39,9 +40,10 @@ final class DeploymentOutcomeMessage {
 		string $message = '',
 		string $provider_code = '',
 		string $package_type = '',
-		string $package_identifier = ''
+		string $package_identifier = '',
+		mixed $encoded_facts = null
 	): string {
-		return self::resolve_activity_copy( $status, $reason, $message, true, $provider_code, $package_type, $package_identifier );
+		return self::resolve_activity_copy( $status, $reason, $message, true, $provider_code, $package_type, $package_identifier, $encoded_facts );
 	}
 
 	/**
@@ -54,14 +56,19 @@ final class DeploymentOutcomeMessage {
 		bool $as_html,
 		string $provider_code = '',
 		string $package_type = '',
-		string $package_identifier = ''
+		string $package_identifier = '',
+		mixed $encoded_facts = null
 	): string {
-		if ( 'incomplete' === $status ) {
+		if ( 'incomplete' === $status && 'release_update.unconfirmed' !== $reason ) {
 			$incomplete = __( 'Completion not recorded', 'ran-booster' );
 			return $as_html ? esc_html( $incomplete ) : $incomplete;
 		}
 		if ( '' !== $message ) {
 			return $as_html ? esc_html( $message ) : $message;
+		}
+		$release_update = self::release_update_activity_copy( $status, $reason, $encoded_facts );
+		if ( null !== $release_update ) {
+			return $as_html ? esc_html( $release_update ) : $release_update;
 		}
 
 		$can_link               = $as_html && current_user_can( 'manage_options' );
@@ -248,6 +255,26 @@ final class DeploymentOutcomeMessage {
 		};
 
 		return $as_html ? esc_html( $plain ) : $plain;
+	}
+
+	private static function release_update_activity_copy( string $status, string $reason, mixed $encoded_facts ): ?string {
+		$facts = match ( true ) {
+			is_array( $encoded_facts ) => $encoded_facts,
+			is_string( $encoded_facts ) && strlen( $encoded_facts ) <= 4096 => json_decode( $encoded_facts, true ),
+			default => null,
+		};
+		$raw     = is_array( $facts ) ? ( $facts['offered_version'] ?? null ) : null;
+		$version = is_string( $raw ) && 1 === preg_match( '/\A[A-Za-z0-9][A-Za-z0-9._+-]{0,63}\z/D', $raw ) && ! CredentialShapedRef::matches( $raw ) ? $raw : null;
+
+		return match ( true ) {
+			/* translators: %s: offered release version. */
+			'release_update.unconfirmed' === $reason && in_array( $status, array( 'incomplete', 'needs_attention', 'needs_review' ), true ) => null !== $version ? sprintf( __( 'Update to %s may not have finished. Check the installed version.', 'ran-booster' ), $version ) : __( 'The latest release update may not have finished. Check the installed version.', 'ran-booster' ),
+			/* translators: %s: offered release version. */
+			'failed' === $status && in_array( $reason, array( 'upgrader_failed', 'install_failed' ), true ) => null !== $version ? sprintf( __( 'Update to %s failed.', 'ran-booster' ), $version ) : __( 'The latest release update failed.', 'ran-booster' ),
+			/* translators: %s: offered release version. */
+			'rejected' === $status && in_array( $reason, array( 'install_rejected', 'authority_changed', 'unsupported_context', 'target_is_working_copy', 'policy_blocked', 'binding_fence_lost', 'maintenance_active' ), true ) => null !== $version ? sprintf( __( 'Update to %s was refused.', 'ran-booster' ), $version ) : __( 'The latest release update was refused.', 'ran-booster' ),
+			default => null,
+		};
 	}
 
 	private static function format_linked_sentence( string $template, bool $as_html, ?string $url = null ): string {

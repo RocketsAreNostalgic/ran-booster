@@ -169,26 +169,38 @@ final class PackageOperationFailurePresentationTest extends PackageOperationServ
 	}
 
 	public function test_dashboard_keeps_terminal_failure_on_the_form_with_safe_activity_message(): void {
-		$correlation_id = str_repeat( 'c', 32 );
-		$notice         = $this->post_failed_operation(
+		$correlation_id         = str_repeat( 'c', 32 );
+		$notice                 = $this->post_failed_operation(
 			'install-theme',
 			overrides: array( 'install_another' => '1' ),
 			result: self::operation_result( 'failed', 'provider_failed', $correlation_id, 'secret-canary-token' )
 		);
+		$expected_activity_link = '<a href="https://example.test/wp-admin/admin.php?page=ran-booster&amp;tab=troubleshooting&amp;panel=activity&amp;activity_id=' . $correlation_id . '">Activity ID</a>: <code>' . $correlation_id . '</code>.';
 		self::assert_notice(
 			$notice,
 			type: 'error',
-			contains: array( 'Git provider could not prepare', 'panel=logging">Troubleshooting logging</a>', 'Activity ID: <code>' . $correlation_id . '</code>.' ),
+			contains: array( 'Git provider could not prepare', 'panel=logging">Troubleshooting logging</a>', $expected_activity_link ),
 			omits: array( 'View deployment activity', 'secret-canary-token' )
 		);
 
-		// When the outcome carries no inline link, Activity ID links to Activity.
+		// Plain explanations and linked explanations both deep-link Activity ID when the user holds manage_options.
 		$unlinked = ( new DeploymentAdminPresenter() )->deployment_failure( 'upgrader_failed', $correlation_id, 'install-theme', 'Plain failure explanation.' );
 		self::assertIsArray( $unlinked );
-		self::assertStringContainsString(
-			'<a href="https://example.test/wp-admin/admin.php?page=ran-booster&amp;tab=troubleshooting&amp;panel=activity">Activity ID</a>: <code>' . $correlation_id . '</code>.',
-			$unlinked['message']['message']
-		);
+		self::assertStringContainsString( $expected_activity_link, $unlinked['message']['message'] );
+
+		$prev_caps                                = $GLOBALS['ran_booster_test_capabilities'] ?? null;
+		$GLOBALS['ran_booster_test_capabilities'] = array( 'manage_options' => false );
+		try {
+			$denied = ( new DeploymentAdminPresenter() )->deployment_failure( 'upgrader_failed', $correlation_id, 'install-theme', 'Plain failure explanation.' );
+			self::assertIsArray( $denied );
+			self::assertStringContainsString( 'Plain failure explanation. Activity ID: <code>' . $correlation_id . '</code>.', $denied['message']['message'] );
+			self::assertStringNotContainsString( 'activity_id=', $denied['message']['message'] );
+		} finally {
+			unset( $GLOBALS['ran_booster_test_capabilities'] );
+			if ( null !== $prev_caps ) {
+				$GLOBALS['ran_booster_test_capabilities'] = $prev_caps;
+			}
+		}
 	}
 
 	public function test_malformed_deployment_correlation_cannot_fall_through_to_removal_copy(): void {

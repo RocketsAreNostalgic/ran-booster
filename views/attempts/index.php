@@ -15,31 +15,37 @@ if ( ! defined( 'WPINC' ) ) {
 	die;
 }
 
-$items               = is_array( $deployment_activity['items'] ?? null ) ? $deployment_activity['items'] : array();
-$filters             = is_array( $deployment_activity['filters'] ?? null ) ? $deployment_activity['filters'] : array();
-$filter_options      = is_array( $deployment_activity['filter_options'] ?? null ) ? $deployment_activity['filter_options'] : array();
-$filter_state        = is_array( $deployment_activity['filter_state'] ?? null ) ? $deployment_activity['filter_state'] : array();
-$unavailable         = true === ( $deployment_activity['unavailable'] ?? false );
-$has_cursor          = true === ( $deployment_activity['has_cursor'] ?? false );
-$activity_filter_key = is_string( $deployment_activity['activity_filter_key'] ?? null ) ? $deployment_activity['activity_filter_key'] : '';
-$base_url            = $troubleshooting_base . '&panel=activity';
-$selected_provider   = is_string( $filter_state['provider'] ?? null ) ? $filter_state['provider'] : '';
-$selected_package    = is_string( $filter_state['package'] ?? null ) ? $filter_state['package'] : '';
+$items                = is_array( $deployment_activity['items'] ?? null ) ? $deployment_activity['items'] : array();
+$filters              = is_array( $deployment_activity['filters'] ?? null ) ? $deployment_activity['filters'] : array();
+$filter_options       = is_array( $deployment_activity['filter_options'] ?? null ) ? $deployment_activity['filter_options'] : array();
+$filter_state         = is_array( $deployment_activity['filter_state'] ?? null ) ? $deployment_activity['filter_state'] : array();
+$unavailable          = true === ( $deployment_activity['unavailable'] ?? false );
+$has_cursor           = true === ( $deployment_activity['has_cursor'] ?? false );
+$activity_filter_key  = is_string( $deployment_activity['activity_filter_key'] ?? null ) ? $deployment_activity['activity_filter_key'] : '';
+$base_url             = $troubleshooting_base . '&panel=activity';
+$selected_provider    = is_string( $filter_state['provider'] ?? null ) ? $filter_state['provider'] : '';
+$selected_package     = is_string( $filter_state['package'] ?? null ) ? $filter_state['package'] : '';
+$selected_activity_id = is_string( $filter_state['activity_id'] ?? null ) ? $filter_state['activity_id'] : '';
 if ( '' !== $selected_provider ) {
 	$base_url .= '&activity_provider=' . rawurlencode( $selected_provider );
 }
 if ( '' !== $selected_package ) {
 	$base_url .= '&activity_package=' . rawurlencode( $selected_package );
 }
-$settings_urls = is_array( $deployment_activity['package_settings_urls'] ?? null )
+if ( '' !== $selected_activity_id ) {
+	$base_url .= '&activity_id=' . rawurlencode( $selected_activity_id );
+}
+$has_active_filters = '' !== $selected_provider || '' !== $selected_package || '' !== $selected_activity_id;
+$auto_open_details  = '' !== $selected_activity_id && 1 === count( $items );
+$settings_urls      = is_array( $deployment_activity['package_settings_urls'] ?? null )
 	? $deployment_activity['package_settings_urls']
 	: array();
-$display_names = is_array( $deployment_activity['package_display_names'] ?? null )
+$display_names      = is_array( $deployment_activity['package_display_names'] ?? null )
 	? $deployment_activity['package_display_names']
 	: array();
-$next          = is_string( $deployment_activity['next_cursor'] ?? null ) ? $deployment_activity['next_cursor'] : null;
-$has_queued    = count( array_filter( $items, static fn ( array $item ): bool => 'queued' === ( $item['state'] ?? null ) ) ) > 0;
-$state_tones   = array(
+$next               = is_string( $deployment_activity['next_cursor'] ?? null ) ? $deployment_activity['next_cursor'] : null;
+$has_queued         = count( array_filter( $items, static fn ( array $item ): bool => 'queued' === ( $item['state'] ?? null ) ) ) > 0;
+$state_tones        = array(
 	'queued'          => 'pending',
 	'running'         => 'pending',
 	'succeeded'       => 'ok',
@@ -47,7 +53,7 @@ $state_tones   = array(
 	'failed'          => 'error',
 	'needs_attention' => 'error',
 );
-$state_labels  = array(
+$state_labels       = array(
 	'queued'          => __( 'Queued', 'ran-booster' ),
 	'running'         => __( 'Running', 'ran-booster' ),
 	'incomplete'      => __( 'Unconfirmed', 'ran-booster' ),
@@ -58,12 +64,12 @@ $state_labels  = array(
 	'skipped'         => __( 'Skipped', 'ran-booster' ),
 	'needs_attention' => __( 'Needs attention', 'ran-booster' ),
 );
-$origin_labels = array(
+$origin_labels      = array(
 	'manual'  => __( 'Manual administrator action', 'ran-booster' ),
 	'webhook' => __( 'Repository webhook', 'ran-booster' ),
 );
 ?>
-<section class="ran-booster-activity" aria-labelledby="ran-booster-activity-heading" data-ran-booster-activity data-ran-booster-activity-filter="<?php echo esc_attr( $activity_filter_key ); ?>" data-ran-booster-activity-provider="<?php echo esc_attr( $selected_provider ); ?>" data-ran-booster-activity-package="<?php echo esc_attr( $selected_package ); ?>" data-ran-booster-activity-has-cursor="<?php echo $has_cursor ? '1' : '0'; ?>" data-ran-booster-activity-unavailable="<?php echo $unavailable ? '1' : '0'; ?>">
+<section class="ran-booster-activity" aria-labelledby="ran-booster-activity-heading" data-ran-booster-activity data-ran-booster-activity-filter="<?php echo esc_attr( $activity_filter_key ); ?>" data-ran-booster-activity-provider="<?php echo esc_attr( $selected_provider ); ?>" data-ran-booster-activity-package="<?php echo esc_attr( $selected_package ); ?>" data-ran-booster-activity-id="<?php echo esc_attr( $selected_activity_id ); ?>" data-ran-booster-activity-has-cursor="<?php echo $has_cursor ? '1' : '0'; ?>" data-ran-booster-activity-unavailable="<?php echo $unavailable ? '1' : '0'; ?>">
 	<header class="ran-booster-activity__header">
 		<h3 id="ran-booster-activity-heading"><?php esc_html_e( 'Activity', 'ran-booster' ); ?></h3>
 		<p><?php esc_html_e( 'Review recorded checks and deployments. Activity is recorded independently of diagnostic logging.', 'ran-booster' ); ?></p>
@@ -210,8 +216,10 @@ $origin_labels = array(
 					<?php } ?>
 				<?php } ?>
 			</select>
+			<label class="screen-reader-text" for="ran-booster-activity-id"><?php esc_html_e( 'Activity ID', 'ran-booster' ); ?></label>
+			<input id="ran-booster-activity-id" class="ran-booster-activity__id-filter" type="search" name="activity_id" value="<?php echo esc_attr( $selected_activity_id ); ?>" placeholder="<?php esc_attr_e( 'Activity ID (32-char hex)', 'ran-booster' ); ?>" maxlength="64" spellcheck="false" autocomplete="off" autocapitalize="off">
 			<button type="submit" class="<?php echo esc_attr( \RAN\Admin\Component\ButtonClasses::for( 'neutral', 'outline' ) ); ?>"><?php esc_html_e( 'Filter', 'ran-booster' ); ?></button>
-			<?php if ( '' !== $selected_provider || '' !== $selected_package ) { ?>
+			<?php if ( $has_active_filters ) { ?>
 				<a class="ran-booster-package-list-filters__clear" href="<?php echo esc_url( $troubleshooting_base . '&panel=activity' ); ?>"><?php esc_html_e( 'Clear filters', 'ran-booster' ); ?></a>
 			<?php } ?>
 		</form>
@@ -220,7 +228,9 @@ $origin_labels = array(
 		<?php \RAN\Admin\Component\AdminNotice::print_text( 'error', __( 'Activity is temporarily unavailable.', 'ran-booster' ) ); ?>
 	<?php } elseif ( array() === $items && $has_cursor ) { ?>
 		<p class="ran-booster-collection__empty" data-ran-booster-activity-exhausted><?php esc_html_e( 'No older activity is available.', 'ran-booster' ); ?></p>
-	<?php } elseif ( array() === $items && ( '' !== $selected_provider || '' !== $selected_package ) ) { ?>
+	<?php } elseif ( array() === $items && '' !== $selected_activity_id ) { ?>
+		<p class="ran-booster-collection__empty"><?php esc_html_e( 'No retained activity matches that Activity ID. It may have been pruned, or clear filters to view other recorded activity.', 'ran-booster' ); ?></p>
+	<?php } elseif ( array() === $items && $has_active_filters ) { ?>
 		<p class="ran-booster-collection__empty"><?php esc_html_e( 'No activity matches these filters.', 'ran-booster' ); ?></p>
 	<?php } elseif ( array() === $items ) { ?>
 		<p class="ran-booster-collection__empty"><?php esc_html_e( 'No activity has been recorded yet.', 'ran-booster' ); ?></p>
@@ -321,7 +331,7 @@ $origin_labels = array(
 					\RAN\Admin\PackageStatusProjection::format_site_datetime( (string) ( $item['created_at'] ?? '' ) )
 				);
 				?>
-				<tbody class="ran-booster-attempt-row" data-ran-booster-activity-row="<?php echo esc_attr( (string) ( $item['activity_record_id'] ?? '' ) ); ?>">
+				<tbody class="ran-booster-attempt-row<?php echo $auto_open_details ? ' ran-booster-attempt-row--matched' : ''; ?>" data-ran-booster-activity-row="<?php echo esc_attr( (string) ( $item['activity_record_id'] ?? '' ) ); ?>"<?php echo $auto_open_details ? ' data-ran-booster-activity-matched="1"' : ''; ?>>
 					<tr class="ran-booster-attempt-row__summary">
 						<td class="ran-booster-attempt-row__time" data-label="<?php esc_attr_e( 'Time', 'ran-booster' ); ?>"><?php echo \RAN\Admin\PackageStatusProjection::site_time_html( (string) ( $item['created_at'] ?? '' ) ); // phpcs:ignore WordPress.Security.EscapeOutput.OutputNotEscaped -- PackageStatusProjection::site_time_html() escapes every value. ?></td>
 						<td class="ran-booster-attempt-row__package" data-label="<?php esc_attr_e( 'Subject', 'ran-booster' ); ?>">
@@ -490,7 +500,7 @@ $origin_labels = array(
 								__( 'View details', 'ran-booster' ),
 								(string) ob_get_clean(),
 								array(
-									'open'               => $row_reconcile_error,
+									'open'               => $row_reconcile_error || $auto_open_details,
 									'classes'            => array( 'ran-booster-attempt-row__details' ),
 									'summary_aria_label' => $details_label,
 								)

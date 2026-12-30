@@ -1048,7 +1048,27 @@
 						form.getAttribute('data-ran-booster-managed-match') ===
 						'1';
 
-					sourceControls.disabled = !repositoryReady;
+					const controlsDisabled =
+						!repositoryReady || !mutationAvailable;
+					const sourcePanes = sourceControls.querySelector?.(
+						'[data-ran-booster-source-panes]'
+					);
+					sourceControls.classList?.toggle?.(
+						'is-disabled',
+						controlsDisabled
+					);
+					if (sourcePanes) {
+						sourcePanes.disabled = controlsDisabled;
+					} else {
+						sourceControls.disabled = controlsDisabled;
+					}
+					sourceControls
+						.querySelectorAll?.('[data-ran-booster-source-choice]')
+						?.forEach(function (choice) {
+							if (choice.tagName === 'BUTTON') {
+								choice.disabled = controlsDisabled;
+							}
+						});
 					if (guidance) {
 						guidance.hidden = repositoryReady;
 					}

@@ -70,18 +70,25 @@
 	display: none;
 }
 
+/* Keep source-card popover triggers at full contrast while dimming disabled card copy and controls. */
 .ran-booster-admin
-	.ran-booster-package-source-shell:disabled
-	.ran-booster-source-choices {
+	.ran-booster-package-source-shell:is(:disabled, .is-disabled)
+	.ran-booster-source-choice
+	:is(
+		.ran-booster-source-choice__radio,
+		.ran-booster-source-choice__header,
+		small,
+		.ran-booster-source-choice__meta
+	) {
 	opacity: 0.62;
 }
 
 .ran-booster-admin
-	.ran-booster-package-source-shell:disabled
+	.ran-booster-package-source-shell:is(:disabled, .is-disabled)
 	.ran-booster-source-choice,
 .ran-booster-admin
-	.ran-booster-package-source-shell:disabled
-	.ran-booster-source-choice:is(:hover, :focus) {
+	.ran-booster-package-source-shell:is(:disabled, .is-disabled)
+	.ran-booster-source-choice:is(:hover, :focus, :focus-within) {
 	background: var(--ran-booster-surface-subtle);
 	color: var(--ran-booster-text-subtle);
 	cursor: not-allowed;
@@ -386,7 +393,7 @@
 }
 
 .ran-booster-admin
-	.ran-booster-package-source-shell:disabled
+	.ran-booster-package-source-shell:is(:disabled, .is-disabled)
 	.ran-booster-source-choice
 	small,
 .ran-booster-source-choice.is-disabled small {

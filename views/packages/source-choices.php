@@ -25,6 +25,7 @@ if ( ! is_array( $package_source_choices ) || array() === $package_source_choice
 }
 
 $source_repository_found = isset( $repository_found ) ? true === $repository_found : ! empty( $package_repository_ready );
+$source_choices_disabled = 'create' === $source_choice_mode && ( ! $source_repository_found || ( isset( $package_mutation_available ) && ! $package_mutation_available ) );
 $ordered_source_choices  = $package_source_choices;
 $source_branch_name      = isset( $branch_value ) && is_string( $branch_value ) ? trim( $branch_value ) : '';
 $branch_committed_note   = __( 'Installs files as committed (no build steps).', 'ran-booster' );
@@ -79,7 +80,7 @@ $branch_committed_note   = __( 'Installs files as committed (no build steps).', 
 					<span class="ran-booster-source-choice__radio" aria-hidden="true"></span>
 					<div class="ran-booster-source-choice__content">
 						<span class="ran-booster-source-choice__header">
-							<button id="<?php echo esc_attr( $tab_id ); ?>" aria-pressed="<?php echo $is_selected ? 'true' : 'false'; ?>" aria-labelledby="<?php echo esc_attr( $tab_id . '-heading' ); ?>" aria-describedby="<?php echo esc_attr( $described_by ); ?>"<?php echo $is_choice_disabled ? ' aria-disabled="true"' : ''; ?> type="button" class="ran-booster-source-choice__trigger<?php echo $is_selected ? ' is-selected' : ''; ?><?php echo $is_choice_disabled ? ' is-disabled' : ''; ?>" data-ran-booster-source-choice="<?php echo esc_attr( $source_key ); ?>" data-ran-booster-source-hydratable="<?php echo $source_choice['client_hydratable'] ? '1' : '0'; ?>">
+							<button id="<?php echo esc_attr( $tab_id ); ?>" aria-pressed="<?php echo $is_selected ? 'true' : 'false'; ?>" aria-labelledby="<?php echo esc_attr( $tab_id . '-heading' ); ?>" aria-describedby="<?php echo esc_attr( $described_by ); ?>"<?php echo $is_choice_disabled ? ' aria-disabled="true"' : ''; ?><?php disabled( $source_choices_disabled ); ?> type="button" class="ran-booster-source-choice__trigger<?php echo $is_selected ? ' is-selected' : ''; ?><?php echo $is_choice_disabled ? ' is-disabled' : ''; ?>" data-ran-booster-source-choice="<?php echo esc_attr( $source_key ); ?>" data-ran-booster-source-hydratable="<?php echo $source_choice['client_hydratable'] ? '1' : '0'; ?>">
 								<span class="ran-booster-inline-label"><?php \RAN\Admin\Component\AdminIcon::print( $source_choice_icon, 'ran-booster-icon--muted', 16 ); ?><strong id="<?php echo esc_attr( $tab_id . '-heading' ); ?>" data-ran-booster-source-heading><?php echo esc_html( $source_heading ); ?></strong></span>
 							</button>
 							<span class="ran-booster-source-choice__badge" data-ran-booster-source-badge<?php echo $show_selected_pill ? '' : ' hidden'; ?>><?php echo $show_selected_pill ? \RAN\Admin\Component\StatusBadge::for_intent( __( 'Selected', 'ran-booster' ), 'informational' ) : ''; // phpcs:ignore WordPress.Security.EscapeOutput.OutputNotEscaped -- StatusBadge escapes every value. ?></span>

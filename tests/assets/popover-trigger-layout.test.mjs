@@ -371,4 +371,20 @@ test('source-choice card elevates popover triggers above stretched card overlay 
 		trackAnchor,
 		/\bmargin-block:\s*var\(--ran-booster-space-8\)\s+0;/
 	);
+
+	// Disabled source-choice cards dim chrome/copy individually so the operable Popover trigger retains full contrast.
+	const disabledCardChrome = findCssRule(
+		packageSettingsRules,
+		'.ran-booster-admin .ran-booster-package-source-shell:is(:disabled, .is-disabled) .ran-booster-source-choice :is( .ran-booster-source-choice__radio, .ran-booster-source-choice__header, small, .ran-booster-source-choice__meta )'
+	);
+	assert.match(disabledCardChrome, /\bopacity:\s*0\.62;/);
+	assert.equal(
+		packageSettingsRules.some(
+			(rule) =>
+				rule.selector.includes('.ran-booster-source-choices') &&
+				/\bopacity:/.test(rule.body)
+		),
+		false,
+		'Disabled source-choices container must not apply subtree opacity that dims the operable Popover trigger'
+	);
 });

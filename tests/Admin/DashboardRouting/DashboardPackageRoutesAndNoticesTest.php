@@ -345,6 +345,8 @@ final class DashboardPackageRoutesAndNoticesTest extends DashboardIndexRoutingTe
 		self::assertSame( 'workspace/demo-pkg', $repo_input->getAttribute( 'value' ) );
 		self::assertSame( 1, $query_nodes( '//select[@name="ran_booster[deployment_policy]"]/option[@value="automatic" and @selected]' )->length );
 		self::assertSame( 0, $query_nodes( '//fieldset[@data-ran-booster-source-controls and @disabled]' )->length );
+		self::assertSame( 0, $query_nodes( '//fieldset[@data-ran-booster-source-panes and @disabled]' )->length );
+		self::assertSame( 0, $query_nodes( '//button[contains(@class,"ran-booster-source-choice__trigger") and @disabled]' )->length );
 		self::assertSame( 0, $query_nodes( '//button[@data-ran-booster-install-submit="primary" and @disabled]' )->length );
 
 		// Cross-provider or missing credential, revoked CredentialAuthority, and tampered nonce are rejected cleanly.

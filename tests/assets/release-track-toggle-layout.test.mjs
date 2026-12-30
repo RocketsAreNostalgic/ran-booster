@@ -173,12 +173,16 @@ test('shared release-track and switch-row rules stack label above an inline togg
 	}
 });
 
-test('release track markup orders label, inline switch row with badge, then description', () => {
+test('release track markup orders SwitchRow (label, inline switch row with badge) before description', () => {
 	const displaySource = fs.readFileSync(
 		new URL(
 			'../../RAN/Admin/ReleaseManagement/ReleaseManagementDisplay.php',
 			import.meta.url
 		),
+		'utf8'
+	);
+	const switchRowSource = fs.readFileSync(
+		new URL('../../RAN/Admin/Component/SwitchRow.php', import.meta.url),
 		'utf8'
 	);
 	const methodStart = displaySource.indexOf(
@@ -191,7 +195,16 @@ test('release track markup orders label, inline switch row with badge, then desc
 		-1,
 		'render_release_track fieldset end is missing'
 	);
-	const markup = displaySource.slice(methodStart, methodEnd);
+	const methodMarkup = displaySource.slice(methodStart, methodEnd);
+
+	const switchCallPos = methodMarkup.indexOf('SwitchRow::print(');
+	const kindPos = methodMarkup.indexOf("'release-channel'", switchCallPos);
+	const descPos = methodMarkup.indexOf('class="description"');
+	assert.ok(
+		switchCallPos !== -1 && kindPos > switchCallPos,
+		'render_release_track must delegate release-channel switch rendering to SwitchRow::print()'
+	);
+	assert.ok(descPos > kindPos, 'description must follow SwitchRow');
 
 	let prev = 0;
 	for (const [needle, message] of [
@@ -201,19 +214,26 @@ test('release track markup orders label, inline switch row with badge, then desc
 			'switch row must follow label',
 		],
 		[
-			'data-ran-booster-ui-switch="release-channel"',
+			'data-ran-booster-ui-switch="',
 			'switch host must sit inside switch row',
 		],
-		['StatusBadge::print_intent(', 'status badge must follow switch host'],
-		['class="description"', 'description must follow switch row'],
+		[
+			'data-ran-booster-ui-switch-fallback',
+			'fallback span must sit inside switch host',
+		],
+		['$badge_html', 'status badge must follow switch host'],
 	]) {
-		const pos = markup.indexOf(needle);
+		const pos = switchRowSource.indexOf(needle, prev);
 		assert.ok(pos > prev, message);
 		prev = pos;
 	}
+	assert.ok(
+		switchRowSource.includes('StatusBadge::for_intent('),
+		'SwitchRow must compose StatusBadge::for_intent()'
+	);
 });
 
-test('narrow-viewport release-channel switch scales to 24px without affecting desktop or General switches', () => {
+test('narrow-viewport switches uniformly scale to 24px across all switch kinds without affecting desktop', () => {
 	const mobileRules = mediaRules(
 		packageSettingsCss,
 		'screen\\s+and\\s+\\(max-width:\\s*782px\\)'
@@ -223,14 +243,13 @@ test('narrow-viewport release-channel switch scales to 24px without affecting de
 		'screen\\s+and\\s+\\(max-width:\\s*782px\\)\\s+and\\s+\\(pointer:\\s*coarse\\)'
 	);
 
-	const tokenSelector =
-		'.ran-booster-admin .ran-booster-release-track-control [data-ran-booster-ui-switch="release-channel"]';
+	const tokenSelector = '.ran-booster-admin [data-ran-booster-ui-switch]';
 	assertRule(mobileRules, tokenSelector, {
-		label: 'mobile release-channel switch size-token',
+		label: 'mobile switch size-token',
 		match: [/--wpds-dimension-size-2xs:\s*var\(--ran-booster-space-24\);/],
 	});
 
-	// No rule outside the <= 782px release-track scope may override --wpds-dimension-size-2xs.
+	// Only the <= 782px shared switch rule may override --wpds-dimension-size-2xs.
 	const allTokenOverrides = packageSettingsRules.filter((rule) =>
 		/--wpds-dimension-size-2xs\s*:/.test(rule.body)
 	);
@@ -241,11 +260,11 @@ test('narrow-viewport release-channel switch scales to 24px without affecting de
 
 	const hitAreaSelector = `${tokenSelector} > [data-ran-booster-ui-switch-mount] button[role="switch"]::before`;
 	assertRule(mobileRules, hitAreaSelector, {
-		label: 'mobile release-channel hit-area',
+		label: 'mobile switch hit-area',
 		match: [/inset-block:/],
 	});
 	assertRule(coarseMobileRules, hitAreaSelector, {
-		label: 'coarse-pointer mobile release-channel hit-area',
+		label: 'coarse-pointer mobile switch hit-area',
 		match: [/inset-block:/],
 	});
 });

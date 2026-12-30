@@ -660,3 +660,43 @@ test('AdminDisclosure CSS and cards.js enforce compact heading parity, no-JS dis
 	);
 	assert.doesNotMatch(cardsJs, /installation-component/);
 });
+
+test('SwitchRow, ReadinessList, table focus-visible, and colocated confirm-action CSS contracts hold', () => {
+	const cardsJs = fs.readFileSync(
+		new URL('../../assets/ran-booster-cards.js', import.meta.url),
+		'utf8'
+	);
+	matchPairs([
+		[
+			tables,
+			/\.ran-booster-admin\s+\.ran-booster-data-table-wrap:focus-visible\s*\{[^}]*outline:\s*2px solid var\(--ran-booster-focus-color\);[^}]*outline-offset:\s*-2px;/,
+		],
+		[
+			tables,
+			/@media\s*\(forced-colors:\s*active\)\s*\{[^@]*\.ran-booster-admin\s+\.ran-booster-data-table-wrap:focus-visible\s*\{[^}]*outline:\s*2px solid Highlight;/,
+		],
+		[
+			settings,
+			/\.ran-booster-admin\s+\.ran-booster-readiness-item__message\s*\{[^}]*color:\s*var\(--ran-booster-text-muted\);/,
+		],
+		[
+			primitives,
+			/\.ran-booster-admin\s+\.ran-booster-confirm-action__form\b/,
+		],
+		[
+			primitives,
+			/\.ran-booster-admin\s+\.ran-booster-confirm-action__actions\b/,
+		],
+		[cardsJs, /fallback\?\.tagName !== 'SPAN'/],
+	]);
+	assert.doesNotMatch(
+		settings,
+		/\.ran-booster-readiness-item\s*>\s*span:last-child/
+	);
+	assert.doesNotMatch(provider, /\.ran-booster-webhook-url\b/);
+	assert.doesNotMatch(
+		`${provider}\n${settings}`,
+		/\.ran-booster-confirm-action__/
+	);
+	assert.doesNotMatch(cardsJs, /fallback\?\.tagName !== 'LABEL'/);
+});

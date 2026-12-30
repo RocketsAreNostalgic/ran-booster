@@ -135,6 +135,24 @@ $render_configuration = static function ( array $constants ) use ( $field, $sour
 		)
 	);
 };
+$render_switch          = static function ( string $scope, string $id, string $label, bool $badge_checked, bool $locked, string $describedby, ?bool $checked = null ) use ( $general_attempted, $field_error ): void {
+	if ( ! $locked ) {
+		echo '<input type="hidden" name="' . esc_attr( 'ran_booster[preferences][' . $scope . ']' ) . '" value="0">';
+	}
+	\RAN\Admin\Component\SwitchRow::print(
+		'general-preference',
+		$id,
+		'ran_booster[preferences][' . $scope . ']',
+		$label,
+		array(
+			'checked'       => $checked ?? ( '1' === ( $general_attempted[ $scope ] ?? ( $badge_checked ? '1' : '0' ) ) ),
+			'badge_checked' => $badge_checked,
+			'disabled'      => $locked,
+			'describedby'   => $describedby,
+			'invalid'       => null !== $field_error( $scope ),
+		)
+	);
+};
 $visibility_reasons     = array(
 	'no_other_provider'         => __( 'Another active non-GitHub provider is required before this can be hidden.', 'ran-booster' ),
 	'active_github_replacement' => __( 'GitHub remains visible while a plugin other than Booster provides it.', 'ran-booster' ),
@@ -376,23 +394,7 @@ $open_scope = static function ( string $scope ) use ( $general_admin_url, $gener
 	<?php $open_scope( 'hide_github' ); ?>
 			<fieldset class="ran-booster-settings__group">
 				<legend><span class="ran-booster-inline-label"><?php \RAN\Admin\Component\AdminIcon::print( $group_icons['hide_github'], 'ran-booster-icon--muted', 16 ); ?><span><?php echo esc_html( $group_titles['hide_github'] ); ?></span></span></legend>
-				<?php
-				if ( ! $hide_locked ) {
-					?>
-					<input type="hidden" name="ran_booster[preferences][hide_github]" value="0"><?php } ?>
-						<label id="ran-booster-hide-github-label" class="ran-booster-settings__switch-label" for="ran-booster-hide-github"><?php esc_html_e( 'Hide GitHub UI', 'ran-booster' ); ?></label>
-						<div class="ran-booster-settings__switch-row"><span data-ran-booster-ui-switch="general-preference"><span class="ran-booster-settings__switch" data-ran-booster-ui-switch-fallback><input id="ran-booster-hide-github" type="checkbox" role="switch" aria-labelledby="ran-booster-hide-github-label" aria-describedby="ran-booster-hide-github-help<?php echo null === $field_error( 'hide_github' ) ? '' : ' ran-booster-hide-github-error'; ?>" name="ran_booster[preferences][hide_github]" value="1"<?php checked( true, $hide_display_value ); ?><?php disabled( $hide_locked ); ?><?php echo null === $field_error( 'hide_github' ) ? '' : ' aria-invalid="true"'; ?>><span class="ran-booster-settings__switch-control" aria-hidden="true"></span></span><span data-ran-booster-ui-switch-mount></span></span>
-						<?php
-						\RAN\Admin\Component\StatusBadge::print_intent(
-							$hide_confirmed ? __( 'On', 'ran-booster' ) : __( 'Off', 'ran-booster' ),
-							$hide_confirmed ? 'stable' : 'none',
-							array(
-								'data-ran-booster-toggle-status' => '',
-								'role' => 'status',
-							)
-						);
-						?>
-																																																																																																			</div>
+				<?php $render_switch( 'hide_github', 'ran-booster-hide-github', __( 'Hide GitHub UI', 'ran-booster' ), (bool) $hide_confirmed, (bool) $hide_locked, 'ran-booster-hide-github-help' . ( null === $field_error( 'hide_github' ) ? '' : ' ran-booster-hide-github-error' ), (bool) $hide_display_value ); ?>
 				<?php
 				$render_reason( 'ran-booster-hide-github-help', 'info', ( $source_labels[ $hide['source'] ] ?? __( 'Unknown source', 'ran-booster' ) ) . '. ' . ( $visibility_reasons[ $github_visibility['reason'] ] ?? ( $github_visibility['hidden'] ? __( 'GitHub navigation is currently hidden.', 'ran-booster' ) : __( 'GitHub navigation remains available.', 'ran-booster' ) ) ) );
 				$render_configuration( array( 'hide_github' => 'RAN_BOOSTER_HIDE_GITHUB_UI' ) );
@@ -425,24 +427,8 @@ $open_scope = static function ( string $scope ) use ( $general_admin_url, $gener
 	<?php $open_scope( 'self_update_discovery' ); ?>
 			<fieldset class="ran-booster-settings__group">
 				<legend><span class="ran-booster-inline-label"><?php \RAN\Admin\Component\AdminIcon::print( $group_icons['self_update_discovery'], 'ran-booster-icon--muted', 16 ); ?><span><?php echo esc_html( $group_titles['self_update_discovery'] ); ?></span></span></legend>
-				<?php
-				if ( ! $discovery['locked'] ) {
-					?>
-					<input type="hidden" name="ran_booster[preferences][self_update_discovery]" value="0"><?php } ?>
 				<div class="ran-booster-settings__update-controls">
-					<div><label id="ran-booster-self-update-discovery-label" class="ran-booster-settings__switch-label" for="ran-booster-self-update-discovery"><?php esc_html_e( 'Check for Core updates', 'ran-booster' ); ?></label>
-					<div class="ran-booster-settings__switch-row"><span data-ran-booster-ui-switch="general-preference"><span class="ran-booster-settings__switch" data-ran-booster-ui-switch-fallback><input id="ran-booster-self-update-discovery" type="checkbox" role="switch" aria-labelledby="ran-booster-self-update-discovery-label" aria-describedby="ran-booster-self-update-discovery-help<?php echo null === $field_error( 'self_update_discovery' ) ? '' : ' ran-booster-self-update-discovery-error'; ?>" name="ran_booster[preferences][self_update_discovery]" value="1"<?php checked( '1', $general_attempted['self_update_discovery'] ?? ( $discovery['value'] ? '1' : '0' ) ); ?><?php disabled( $discovery['locked'] ); ?><?php echo null === $field_error( 'self_update_discovery' ) ? '' : ' aria-invalid="true"'; ?>><span class="ran-booster-settings__switch-control" aria-hidden="true"></span></span><span data-ran-booster-ui-switch-mount></span></span>
-					<?php
-					\RAN\Admin\Component\StatusBadge::print_intent(
-						$discovery['value'] ? __( 'On', 'ran-booster' ) : __( 'Off', 'ran-booster' ),
-						$discovery['value'] ? 'stable' : 'none',
-						array(
-							'data-ran-booster-toggle-status' => '',
-							'role' => 'status',
-						)
-					);
-					?>
-					</div></div>
+					<div><?php $render_switch( 'self_update_discovery', 'ran-booster-self-update-discovery', __( 'Check for Core updates', 'ran-booster' ), (bool) $discovery['value'], (bool) $discovery['locked'], 'ran-booster-self-update-discovery-help' . ( null === $field_error( 'self_update_discovery' ) ? '' : ' ran-booster-self-update-discovery-error' ) ); ?></div>
 				</div>
 				<?php $render_reason( 'ran-booster-self-update-discovery-help', $status_intent, 'enabled' === $status_mode ? __( 'Core updates are enabled.', 'ran-booster' ) : ( $update_reasons[ $status_reason ] ?? __( 'Core updates are currently unavailable.', 'ran-booster' ) ) ); ?>
 				<?php if ( is_string( $core_update_check_error ?? null ) && '' !== $core_update_check_error ) { ?>
@@ -512,23 +498,7 @@ if ( 'all' === $general_scope || 'security_advisories' === $general_scope ) {
 	?>
 	<fieldset class="ran-booster-settings__group">
 		<legend><span class="ran-booster-inline-label"><?php \RAN\Admin\Component\AdminIcon::print( $group_icons['security_advisories'], 'ran-booster-icon--muted', 16 ); ?><span><?php echo esc_html( $group_titles['security_advisories'] ); ?></span></span></legend>
-		<?php
-		if ( ! $advisories['locked'] ) {
-			?>
-			<input type="hidden" name="ran_booster[preferences][security_advisories]" value="0"><?php } ?>
-		<label id="ran-booster-security-advisories-label" class="ran-booster-settings__switch-label" for="ran-booster-security-advisories"><?php esc_html_e( 'Check for RAN Booster security advisories', 'ran-booster' ); ?></label>
-		<div class="ran-booster-settings__switch-row"><span data-ran-booster-ui-switch="general-preference"><span class="ran-booster-settings__switch" data-ran-booster-ui-switch-fallback><input id="ran-booster-security-advisories" type="checkbox" role="switch" aria-labelledby="ran-booster-security-advisories-label" aria-describedby="<?php echo esc_attr( $advisories_described ); ?>" name="ran_booster[preferences][security_advisories]" value="1"<?php checked( '1', $general_attempted['security_advisories'] ?? ( $advisories['value'] ? '1' : '0' ) ); ?><?php disabled( $advisories['locked'] ); ?><?php echo null === $field_error( 'security_advisories' ) ? '' : ' aria-invalid="true"'; ?>><span class="ran-booster-settings__switch-control" aria-hidden="true"></span></span><span data-ran-booster-ui-switch-mount></span></span>
-		<?php
-		\RAN\Admin\Component\StatusBadge::print_intent(
-			$advisories['value'] ? __( 'On', 'ran-booster' ) : __( 'Off', 'ran-booster' ),
-			$advisories['value'] ? 'stable' : 'none',
-			array(
-				'data-ran-booster-toggle-status' => '',
-				'role'                           => 'status',
-			)
-		);
-		?>
-		</div>
+		<?php $render_switch( 'security_advisories', 'ran-booster-security-advisories', __( 'Check for RAN Booster security advisories', 'ran-booster' ), (bool) $advisories['value'], (bool) $advisories['locked'], $advisories_described ); ?>
 		<?php
 		if ( $advisories_waiting ) {
 			$render_reason( 'ran-booster-security-advisories-status', 'info', __( 'Advisory checks wait until Core update checks are active on this installation.', 'ran-booster' ) );
@@ -595,23 +565,7 @@ foreach ( $source_scopes as $source_scope => list( $source_label, $source_develo
 	?>
 	<fieldset class="ran-booster-settings__group">
 		<legend><span class="ran-booster-inline-label"><?php \RAN\Admin\Component\AdminIcon::print( $group_icons[ $source_scope ], 'ran-booster-icon--muted', 16 ); ?><span><?php echo esc_html( $group_titles[ $source_scope ] ); ?></span></span></legend>
-	<?php
-	if ( ! $source_locked ) {
-		?>
-		<input type="hidden" name="ran_booster[preferences][<?php echo esc_attr( $source_scope ); ?>]" value="0"><?php } ?>
-		<label id="<?php echo esc_attr( $source_id ); ?>-label" class="ran-booster-settings__switch-label" for="<?php echo esc_attr( $source_id ); ?>"><?php echo esc_html( $source_label ); ?></label>
-		<div class="ran-booster-settings__switch-row"><span data-ran-booster-ui-switch="general-preference"><span class="ran-booster-settings__switch" data-ran-booster-ui-switch-fallback><input id="<?php echo esc_attr( $source_id ); ?>" type="checkbox" role="switch" aria-labelledby="<?php echo esc_attr( $source_id ); ?>-label"<?php echo '' === $source_described ? '' : ' aria-describedby="' . esc_attr( $source_described ) . '"'; ?> name="ran_booster[preferences][<?php echo esc_attr( $source_scope ); ?>]" value="1"<?php checked( '1', $general_attempted[ $source_scope ] ?? ( $source['value'] ? '1' : '0' ) ); ?><?php disabled( $source_locked ); ?><?php echo null === $field_error( $source_scope ) ? '' : ' aria-invalid="true"'; ?>><span class="ran-booster-settings__switch-control" aria-hidden="true"></span></span><span data-ran-booster-ui-switch-mount></span></span>
-		<?php
-		\RAN\Admin\Component\StatusBadge::print_intent(
-			$source['value'] ? __( 'On', 'ran-booster' ) : __( 'Off', 'ran-booster' ),
-			$source['value'] ? 'stable' : 'none',
-			array(
-				'data-ran-booster-toggle-status' => '',
-				'role'                           => 'status',
-			)
-		);
-		?>
-		</div>
+		<?php $render_switch( $source_scope, $source_id, $source_label, (bool) $source['value'], $source_locked, $source_described ); ?>
 		<?php if ( null !== $source_static_help ) { ?>
 			<p id="<?php echo esc_attr( $source_id . '-description' ); ?>" class="description">
 				<?php
@@ -656,23 +610,7 @@ if ( 'all' === $general_scope || 'deployment_failure_emails' === $general_scope 
 	?>
 	<fieldset class="ran-booster-settings__group">
 		<legend><span class="ran-booster-inline-label"><?php \RAN\Admin\Component\AdminIcon::print( $group_icons['deployment_failure_emails'], 'ran-booster-icon--muted', 16 ); ?><span><?php echo esc_html( $group_titles['deployment_failure_emails'] ); ?></span></span></legend>
-	<?php
-	if ( ! $failure_emails['locked'] ) {
-		?>
-		<input type="hidden" name="ran_booster[preferences][deployment_failure_emails]" value="0"><?php } ?>
-		<label id="ran-booster-deployment-failure-emails-label" class="ran-booster-settings__switch-label" for="ran-booster-deployment-failure-emails"><?php esc_html_e( 'Deployment failure email notifications', 'ran-booster' ); ?></label>
-		<div class="ran-booster-settings__switch-row"><span data-ran-booster-ui-switch="general-preference"><span class="ran-booster-settings__switch" data-ran-booster-ui-switch-fallback><input id="ran-booster-deployment-failure-emails" type="checkbox" role="switch" aria-labelledby="ran-booster-deployment-failure-emails-label" aria-describedby="ran-booster-deployment-failure-emails-help<?php echo null === $field_error( 'deployment_failure_emails' ) ? '' : ' ran-booster-deployment-failure-emails-error'; ?>" name="ran_booster[preferences][deployment_failure_emails]" value="1"<?php checked( '1', $general_attempted['deployment_failure_emails'] ?? ( $failure_emails['value'] ? '1' : '0' ) ); ?><?php disabled( $failure_emails['locked'] ); ?><?php echo null === $field_error( 'deployment_failure_emails' ) ? '' : ' aria-invalid="true"'; ?>><span class="ran-booster-settings__switch-control" aria-hidden="true"></span></span><span data-ran-booster-ui-switch-mount></span></span>
-		<?php
-		\RAN\Admin\Component\StatusBadge::print_intent(
-			$failure_emails['value'] ? __( 'On', 'ran-booster' ) : __( 'Off', 'ran-booster' ),
-			$failure_emails['value'] ? 'stable' : 'none',
-			array(
-				'data-ran-booster-toggle-status' => '',
-				'role'                           => 'status',
-			)
-		);
-		?>
-		</div>
+		<?php $render_switch( 'deployment_failure_emails', 'ran-booster-deployment-failure-emails', __( 'Deployment failure email notifications', 'ran-booster' ), (bool) $failure_emails['value'], (bool) $failure_emails['locked'], 'ran-booster-deployment-failure-emails-help' . ( null === $field_error( 'deployment_failure_emails' ) ? '' : ' ran-booster-deployment-failure-emails-error' ) ); ?>
 		<p id="ran-booster-deployment-failure-emails-help" class="description"><?php esc_html_e( 'Email the site administrator when an unattended webhook or bulk update fails. Admin notices remain active.', 'ran-booster' ); ?></p>
 		<?php $render_configuration( array( 'deployment_failure_emails' => 'RAN_BOOSTER_DEPLOYMENT_FAILURE_EMAILS' ) ); ?>
 	</fieldset>

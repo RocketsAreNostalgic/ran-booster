@@ -538,7 +538,7 @@ final class ProviderSettingsWebhooksAndRepositoriesViewTest extends Troubleshoot
 			self::assertSame( $details_count, $xpath->evaluate( 'count(//details[summary[normalize-space(.)="Detailed manual setup and troubleshooting"]][not(@open)])' ), $code );
 			self::assertSame( $doc_links, $xpath->evaluate( 'count(//a[@href="' . $documentation_url . '"])' ), $code );
 			self::assertSame( $delivery_links, $xpath->evaluate( 'count(//a[starts-with(normalize-space(.),"Delivery troubleshooting")])' ), $code );
-			self::assertSame( $payload_url, $xpath->evaluate( 'string(//span[@data-copy-value-tools]/input[@data-copy-value][@readonly]/@value)' ), $code );
+			self::assertSame( $payload_url, $xpath->evaluate( 'string(//span[@data-copy-value-tools]/code[@data-copy-value])' ), $code );
 
 			$external = $xpath->query( '//details//a[@target="_blank"]' );
 			self::assertNotFalse( $external );

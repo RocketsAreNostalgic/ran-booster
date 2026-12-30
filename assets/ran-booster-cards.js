@@ -199,7 +199,7 @@
 		);
 		if (
 			host.children.length !== 2 ||
-			(fallback?.tagName !== 'SPAN' && fallback?.tagName !== 'LABEL') ||
+			fallback?.tagName !== 'SPAN' ||
 			mount?.tagName !== 'SPAN' ||
 			fallback.children.length !== 2 ||
 			input?.parentElement !== fallback ||
@@ -214,7 +214,6 @@
 			label.closest('form') !== input.form ||
 			(!current &&
 				input.ownerDocument.getElementById(`${input.id}-ui`)) ||
-			(fallback.tagName === 'LABEL' && fallback.htmlFor !== input.id) ||
 			label.htmlFor !== (current ? `${input.id}-ui` : input.id)
 		) {
 			return null;

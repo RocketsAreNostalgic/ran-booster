@@ -79,5 +79,39 @@ final class DeploymentSettlementPruneTest extends TestCase {
 		$cleared = $store->decisive_update_outcomes( $package );
 		self::assertSame( 'clear', $cleared['outcomes'][0]['state'] );
 		self::assertSame( '14', (string) ( $cleared['outcomes'][0]['record']['id'] ?? '' ) );
+
+		// Successful in-place Branch <-> Releases switches clear prior failures; failed/rejected switches do not.
+		$branch_token = 'gh:repo-sw:55555555-5555-4555-8555-555555555555';
+		$branch_key   = hash( 'sha256', "plugin\0sw/sw.php\0{$branch_token}\0" );
+		$sw_package   = array(
+			array(
+				'subject_type'     => 'plugin',
+				'subject_identity' => 'sw/sw.php',
+				'adoption_token'   => $branch_token,
+			),
+		);
+		$insert->execute( array( 20, 'failed', '{"deployment_attempt_id":20}', '2026-12-05 11:00:00', '2026-12-05 11:00:00', $branch_key, null, 'plugin', 'sw/sw.php', $branch_token, '', 'none', 'upgrader_failed', '2026-12-05 11:00:00', 20, 'failed', null, 'core', 'update', '' ) );
+		$insert->execute( array( 21, 'failed', '{}', '2026-12-05 11:05:00', '2026-12-05 11:05:00', $branch_key, null, 'plugin', 'sw/sw.php', $branch_token, '', 'none', 'release_switch_failed', '2026-12-05 11:05:00', null, null, null, 'core', 'package.switch', '' ) );
+		$insert->execute( array( 22, 'rejected', '{}', '2026-12-05 11:06:00', '2026-12-05 11:06:00', $branch_key, null, 'plugin', 'sw/sw.php', $branch_token, '', 'none', 'release_switch_refused', '2026-12-05 11:06:00', null, null, null, 'core', 'package.switch', '' ) );
+		$still_failed = $store->decisive_update_outcomes( $sw_package );
+		self::assertSame( 'failed', $still_failed['outcomes'][0]['state'] );
+		self::assertSame( '20', (string) ( $still_failed['outcomes'][0]['record']['id'] ?? '' ) );
+
+		$insert->execute( array( 23, 'succeeded', '{}', '2026-12-05 11:10:00', '2026-12-05 11:10:00', $branch_key, null, 'plugin', 'sw/sw.php', $branch_token, '', 'none', 'release_enabled', '2026-12-05 11:10:00', null, null, null, 'core', 'package.switch', '' ) );
+		$cleared_release = $store->decisive_update_outcomes( $sw_package );
+		self::assertSame( 'clear', $cleared_release['outcomes'][0]['state'] );
+		self::assertSame( '23', (string) ( $cleared_release['outcomes'][0]['record']['id'] ?? '' ) );
+
+		$insert->execute( array( 24, 'failed', '{}', '2026-12-05 11:15:00', '2026-12-05 11:15:00', $branch_key, null, 'plugin', 'sw/sw.php', $branch_token, '', 'none', 'upgrader_failed', '2026-12-05 11:15:00', null, null, null, 'core', 'package.update', '' ) );
+		$insert->execute( array( 25, 'failed', '{}', '2026-12-05 11:16:00', '2026-12-05 11:16:00', $branch_key, null, 'plugin', 'sw/sw.php', $branch_token, '', 'none', 'branch_switch_failed', '2026-12-05 11:16:00', null, null, null, 'core', 'package.switch_to_branch', '' ) );
+		$insert->execute( array( 26, 'rejected', '{}', '2026-12-05 11:17:00', '2026-12-05 11:17:00', $branch_key, null, 'plugin', 'sw/sw.php', $branch_token, '', 'none', 'branch_switch_refused', '2026-12-05 11:17:00', null, null, null, 'core', 'package.switch_to_branch', '' ) );
+		$still_rel_failed = $store->decisive_update_outcomes( $sw_package );
+		self::assertSame( 'failed', $still_rel_failed['outcomes'][0]['state'] );
+		self::assertSame( '24', (string) ( $still_rel_failed['outcomes'][0]['record']['id'] ?? '' ) );
+
+		$insert->execute( array( 27, 'succeeded', '{}', '2026-12-05 11:20:00', '2026-12-05 11:20:00', $branch_key, null, 'plugin', 'sw/sw.php', $branch_token, '', 'none', 'branch_restored', '2026-12-05 11:20:00', null, null, null, 'core', 'package.switch_to_branch', '' ) );
+		$cleared_branch = $store->decisive_update_outcomes( $sw_package );
+		self::assertSame( 'clear', $cleared_branch['outcomes'][0]['state'] );
+		self::assertSame( '27', (string) ( $cleared_branch['outcomes'][0]['record']['id'] ?? '' ) );
 	}
 }

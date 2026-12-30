@@ -479,6 +479,7 @@ final class ManagedReleaseActivityAndCheckEnvelopeTest extends ManagedReleaseRun
 	public function test_pre_upgrader_install_release_and_withdraw_switch_record_activity_once(): void {
 		foreach ( array(
 			'chosen release pre-upgrader failure'   => array( false, 'failed', 'acquisition_failed', 'package.update', 'failed', 'install_failed' ),
+			'chosen release pre-upgrader maintenance refusal' => array( false, 'refused', 'maintenance_active', 'package.update', 'rejected', 'install_rejected' ),
 			'chosen release pre-upgrader uncertain' => array( false, 'failed', 'unverified_install_result', 'package.update', 'incomplete', 'release_update.unconfirmed' ),
 			'switch pre-upgrader refusal'           => array( true, 'refused', 'confirmation_changed', 'package.switch', 'rejected', 'release_switch_refused' ),
 			'switch pre-upgrader uncertain'         => array( true, 'failed', 'unverified_install_result', 'package.switch', 'incomplete', 'release_switch.unconfirmed' ),

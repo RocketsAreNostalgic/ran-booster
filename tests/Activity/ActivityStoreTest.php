@@ -1278,9 +1278,11 @@ final class ActivityStoreTest extends RANBoosterTestCase {
 				'ORDER BY completed_at DESC, id DESC',
 				"reason NOT IN ('lock_unavailable','policy_blocked','provider_rate_limited','provider_selection_changed','source_paused','stale_event')",
 				"status = 'succeeded' AND reason = 'deployed'",
-				"deployment_attempt_id IS NULL AND provenance = 'core' AND operation = 'package.update'",
+				"deployment_attempt_id IS NULL AND provenance = 'core' AND ((operation = 'package.update'",
 				"status = 'succeeded' AND reason = 'release_updated'",
 				"status = 'incomplete' AND stage = 'release_update.unconfirmed'",
+				"operation = 'package.switch' AND status = 'succeeded' AND reason = 'release_enabled'",
+				"operation = 'package.switch_to_branch' AND status = 'succeeded' AND reason = 'branch_restored'",
 				'completed_at IS NOT NULL',
 				"deployment_state = 'running' AND deployment_resolved_at IS NULL AND completed_at IS NULL AND sort_at <=",
 			)

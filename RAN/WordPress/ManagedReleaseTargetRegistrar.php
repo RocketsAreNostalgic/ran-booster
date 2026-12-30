@@ -2376,7 +2376,7 @@ final class ManagedReleaseTargetRegistrar {
 		$authority = $this->registered_authorities[ $key ] ?? null;
 		$provider  = is_string( $authority['provider'] ?? null ) ? $authority['provider'] : null;
 		$operation = $is_switch ? 'release_switch' : 'native_release_update';
-		$refused   = in_array( $outcome, array( 'refused', 'confirmation_changed', 'release_older', 'candidate_descriptor_mismatch', 'policy_disabled', 'policy_forced_off' ), true );
+		$refused   = in_array( $outcome, array( 'refused', 'confirmation_changed', 'release_older', 'candidate_descriptor_mismatch', 'policy_disabled', 'policy_forced_off', 'maintenance_active' ), true );
 		if ( 'uncertain' === $outcome ) {
 			$status      = null;
 			$code        = $is_switch ? 'release_switch.unconfirmed' : 'release_update.unconfirmed';

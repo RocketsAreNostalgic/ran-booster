@@ -1209,20 +1209,35 @@ rendered server-side by `RAN\Admin\Component\AdminIcon`
   framed MIT Primer Octicons `git-merge` `repo` glyph with the `14px` provider
   mark in Row 2), Layer 3 Package (`packages/edit.php`, `packages/index.php`,
   `packages/create.php`, `packages/recovery.php`, framed `blocks` or
-  `site-frame` with the `14px` provider mark in Row 2 on Edit), and Transporter
+  `site-frame` with the `16px` provider mark in Row 2 on Edit), and Transporter
   (`portability.php`, framed `transporter`).
-- **Canonical 5-step icon scale & single muted tone:** Admin UI icons render
-  exclusively through `AdminIcon` or `NoticeIcon` (zero raw inline `<svg>` in
-  `views/`) using one muted tone (`.ran-booster-icon--muted`, `#50575e`;
-  `.ran-booster-icon--subtle` is retired) across five sizes: `22px` for framed
-  `.ran-booster-identity-mark` tiles (`48x48` desktop, `40x40` narrow), `18px`
-  for WP Dashboard widget inventory
-  tiles and header mark, `16px` for card `<h3>` headings, `<legend>`,
-  Documentation chapter `<h3>` and inline `<h4>`, modal titles, and icon-only
-  controls (`copy`, `check`, `eye`, `close`, `chevron-*`), `15px` for CTA
-  action buttons, and `14px` for inline/table/aside metadata, activity
-  operations, Troubleshooting sub-tabs, source-choice controls, and Documentation
-  sidebar `<h4>`.
+- **Canonical icon scale, optical balance & single muted tone:** Admin UI icons
+  render exclusively through `AdminIcon` or `NoticeIcon` (zero raw inline
+  `<svg>` in `views/`) using one muted tone (`.ran-booster-icon--muted`,
+  `#50575e`; `.ran-booster-icon--subtle` is retired):
+  - **`22px`** for framed `.ran-booster-identity-mark` tiles (`48x48` desktop,
+    `40x40` narrow).
+  - **`18px`** for Documentation chapter `<h3>` headings, WP Dashboard widget
+    inventory tiles, and header mark.
+  - **`16px`** as the default small-inline baseline (aligned to native `16x16`
+    Primer Octicons) across card `<h3>` headings, `<legend>`, Documentation TOC
+    `<h4>` and inline `<h4>`, Onboarding and Documentation CTA buttons, Package
+    edit header metadata, summary sidebar, and source-choice controls, Overview
+    activity operations, modal titles, and icon-only controls (`copy`, `check`,
+    `eye`, `close`, `chevron-*`).
+  - Compact `14px`/`15px` sizes remain only on dense secondary surfaces where
+    explicit compact alignment applies (such as table cells, Troubleshooting
+    sub-tabs, Repository detail summaries, and Extensions sidebar links); avoid
+    mixing ad-hoc `14px`/`15px` calls alongside `16px` inline icons.
+  - **Optical balance across `16x16` and `24x24` glyph families:** `AdminIcon`
+    centers `CUSTOM_24_SHAPES` (`viewBox="0 0 24 24"`, `stroke-width` `2` on
+    primary contours and `1.7`–`1.85` on internal details) and
+    `ROLE_FALLBACK_24_PATHS` (`viewBox="0 0 24 24"`, Series 0100 filled marks)
+    at `(12, 12)` with `~87%`–`92%` outer painted bounds strictly inside
+    `[1, 23]` (zero viewBox-edge stroke clipping) so custom and fallback glyphs
+    match `16x16` Primer Octicons (`FILLED_16_PATHS`) in perceived size and
+    stroke weight at `16px`–`22px` without maintaining duplicate `16x16` icon
+    sets.
 - **Extension branding, 3-surface cap & forced-colors contract:** Every
   `AdminIcon` glyph and identity mark emits `aria-hidden="true" focusable="false"`,
   never overlays corner badges, never renders third-party

@@ -194,12 +194,12 @@ if ( '' !== $aside_installed_version ) {
 	$edit_header_meta_items[] = '<span>' . esc_html( sprintf( __( 'v%s installed', 'ran-booster' ), $aside_installed_version ) ) . '</span>';
 }
 $edit_header_meta_items[] = '<span class="ran-booster-inline-label ran-booster-inline-label--tight">'
-	. \RAN\Admin\Component\AdminIcon::provider_markup( $package_provider_extension, '', 14, ! $provider_unavailable )
+	. \RAN\Admin\Component\AdminIcon::provider_markup( $package_provider_extension, '', 16, ! $provider_unavailable )
 	. ( '' !== $package_provider_label ? '<span class="screen-reader-text">' . esc_html( $package_provider_label ) . '</span>' : '' )
 	. '<code>' . esc_html( (string) $package->get_repository() ) . '</code></span>';
 if ( '' !== $source_summary ) {
 	$edit_header_meta_items[] = '<span class="ran-booster-inline-label ran-booster-inline-label--tight">'
-		. \RAN\Admin\Component\AdminIcon::markup( $package_source_icon, 'ran-booster-icon--muted', 14 )
+		. \RAN\Admin\Component\AdminIcon::markup( $package_source_icon, 'ran-booster-icon--muted', 16 )
 		. '<span>' . esc_html( $source_summary ) . '</span></span>';
 }
 
@@ -347,23 +347,23 @@ if ( '' !== $source_summary ) {
 	<aside class="ran-booster-package-summary ran-booster-summary-grid ran-booster-summary-grid--standalone" aria-label="<?php esc_attr_e( 'Package summary', 'ran-booster' ); ?>">
 			<div>
 				<p class="ran-booster-summary-grid__label"><?php esc_html_e( 'Current source', 'ran-booster' ); ?></p>
-				<p class="ran-booster-package-summary__value"><span class="ran-booster-inline-label"><?php \RAN\Admin\Component\AdminIcon::print( $package_source_icon, 'ran-booster-icon--muted', 14 ); ?><span><?php echo esc_html( $source_summary ); ?></span></span></p>
+				<p class="ran-booster-package-summary__value"><span class="ran-booster-inline-label"><?php \RAN\Admin\Component\AdminIcon::print( $package_source_icon, 'ran-booster-icon--muted', 16 ); ?><span><?php echo esc_html( $source_summary ); ?></span></span></p>
 				<?php if ( '' !== $aside_installed_version ) { ?>
 					<p class="ran-booster-package-summary__meta" data-ran-booster-package-summary-version><?php echo esc_html( sprintf( /* translators: %s: installed package version without leading v. */ __( 'v%s installed', 'ran-booster' ), $aside_installed_version ) ); ?></p>
 				<?php } ?>
 				<div class="ran-booster-package-summary__links">
 					<p class="ran-booster-package-summary__meta">
 						<?php if ( $provider_unavailable || '' === trim( $repository_url ) ) { ?>
-							<span class="ran-booster-inline-label ran-booster-inline-label--tight"><?php \RAN\Admin\Component\AdminIcon::print_provider( $package_provider_extension, 'ran-booster-icon--muted', 14, ! $provider_unavailable ); ?><code><?php echo esc_html( (string) $package->get_repository() ); ?></code></span>
+							<span class="ran-booster-inline-label ran-booster-inline-label--tight"><?php \RAN\Admin\Component\AdminIcon::print_provider( $package_provider_extension, 'ran-booster-icon--muted', 16, ! $provider_unavailable ); ?><code><?php echo esc_html( (string) $package->get_repository() ); ?></code></span>
 						<?php } else { ?>
-							<a href="<?php echo esc_url( $repository_url ); ?>" class="ran-booster-repository-link" data-repository-base="<?php echo esc_attr( $stored_repository_url_base ); ?>" target="_blank" rel="noopener noreferrer"><?php \RAN\Admin\Component\AdminIcon::print_provider( $package_provider_extension, 'ran-booster-icon--muted', 14, true ); ?><span><?php esc_html_e( 'Open repository', 'ran-booster' ); ?><span class="screen-reader-text"> <?php echo esc_html( (string) $package->get_repository() ); ?></span> <?php \RAN\Admin\Component\ExternalLinkMarker::print(); ?></span></a>
+							<a href="<?php echo esc_url( $repository_url ); ?>" class="ran-booster-repository-link" data-repository-base="<?php echo esc_attr( $stored_repository_url_base ); ?>" target="_blank" rel="noopener noreferrer"><?php \RAN\Admin\Component\AdminIcon::print_provider( $package_provider_extension, 'ran-booster-icon--muted', 16, true ); ?><span><?php esc_html_e( 'Open repository', 'ran-booster' ); ?><span class="screen-reader-text"> <?php echo esc_html( (string) $package->get_repository() ); ?></span> <?php \RAN\Admin\Component\ExternalLinkMarker::print(); ?></span></a>
 						<?php } ?>
 					</p>
 					<?php if ( null !== $package_repository_detail_url ) { ?>
-						<div class="ran-booster-package-summary__meta ran-booster-standalone-link-row"><a href="<?php echo esc_url( $package_repository_detail_url ); ?>"><?php \RAN\Admin\Component\AdminIcon::print( 'repo', 'ran-booster-icon--muted', 14 ); ?><span><?php esc_html_e( 'Manage repository', 'ran-booster' ); ?></span></a></div>
+						<div class="ran-booster-package-summary__meta ran-booster-standalone-link-row"><a href="<?php echo esc_url( $package_repository_detail_url ); ?>"><?php \RAN\Admin\Component\AdminIcon::print( 'repo', 'ran-booster-icon--muted', 16 ); ?><span><?php esc_html_e( 'Manage repository', 'ran-booster' ); ?></span></a></div>
 					<?php } ?>
 					<?php if ( null !== $package_provider_settings_url && '' !== $package_provider_label ) { ?>
-						<div class="ran-booster-package-summary__meta ran-booster-standalone-link-row"><a href="<?php echo esc_url( $package_provider_settings_url ); ?>"><?php \RAN\Admin\Component\AdminIcon::print( 'sliders', 'ran-booster-icon--muted', 14 ); ?><span><?php echo esc_html( sprintf( /* translators: %s: Repository provider name. */ _x( 'Open %s settings', 'Repository provider settings link', 'ran-booster' ), $package_provider_label ) ); ?></span></a></div>
+						<div class="ran-booster-package-summary__meta ran-booster-standalone-link-row"><a href="<?php echo esc_url( $package_provider_settings_url ); ?>"><?php \RAN\Admin\Component\AdminIcon::print( 'sliders', 'ran-booster-icon--muted', 16 ); ?><span><?php echo esc_html( sprintf( /* translators: %s: Repository provider name. */ _x( 'Open %s settings', 'Repository provider settings link', 'ran-booster' ), $package_provider_label ) ); ?></span></a></div>
 					<?php } ?>
 				</div>
 		</div>
@@ -376,11 +376,11 @@ if ( '' !== $source_summary ) {
 				}
 				?>
 			</p>
-			<p class="ran-booster-package-summary__value"><span class="ran-booster-inline-label"><?php \RAN\Admin\Component\AdminIcon::print( $package_updates_icon, 'ran-booster-icon--muted', 14 ); ?><span><?php echo esc_html( $automation_summary ); ?></span></span></p>
+			<p class="ran-booster-package-summary__value"><span class="ran-booster-inline-label"><?php \RAN\Admin\Component\AdminIcon::print( $package_updates_icon, 'ran-booster-icon--muted', 16 ); ?><span><?php echo esc_html( $automation_summary ); ?></span></span></p>
 			<?php if ( $package_awaiting_first_push ) { ?>
 				<p class="ran-booster-package-summary__meta ran-booster-package-summary__push-state">
 					<span class="ran-booster-inline-label ran-booster-inline-label--tight">
-						<?php \RAN\Admin\Component\AdminIcon::print( 'broadcast', 'ran-booster-icon--muted', 14 ); ?>
+						<?php \RAN\Admin\Component\AdminIcon::print( 'broadcast', 'ran-booster-icon--muted', 16 ); ?>
 						<?php if ( null !== $package_push_setup_url ) { ?>
 							<a href="<?php echo esc_url( $package_push_setup_url ); ?>"><?php esc_html_e( 'No push received yet', 'ran-booster' ); ?></a>
 						<?php } else { ?>
@@ -396,7 +396,7 @@ if ( '' !== $source_summary ) {
 			<p class="ran-booster-package-summary__value"><?php echo esc_html( $word_press_state ); ?></p>
 			<p class="ran-booster-package-summary__meta"><?php esc_html_e( 'Independent of package source', 'ran-booster' ); ?></p>
 			<?php if ( '' !== $word_press_screen_url ) { ?>
-				<p class="ran-booster-package-summary__meta"><a class="ran-booster-inline-label ran-booster-inline-label--tight" href="<?php echo esc_url( $word_press_screen_url ); ?>"><?php \RAN\Admin\Component\AdminIcon::print( $package_type_icon, 'ran-booster-icon--muted', 14 ); ?><span><?php echo esc_html( 'plugin' === $package_view->get_type() ? __( 'Open WordPress Plugins', 'ran-booster' ) : __( 'Open WordPress Themes', 'ran-booster' ) ); ?></span></a></p>
+				<p class="ran-booster-package-summary__meta"><a class="ran-booster-inline-label ran-booster-inline-label--tight" href="<?php echo esc_url( $word_press_screen_url ); ?>"><?php \RAN\Admin\Component\AdminIcon::print( $package_type_icon, 'ran-booster-icon--muted', 16 ); ?><span><?php echo esc_html( 'plugin' === $package_view->get_type() ? __( 'Open WordPress Plugins', 'ran-booster' ) : __( 'Open WordPress Themes', 'ran-booster' ) ); ?></span></a></p>
 			<?php } ?>
 		</div>
 	</aside>

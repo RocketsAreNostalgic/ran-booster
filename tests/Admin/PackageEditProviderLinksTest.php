@@ -277,6 +277,12 @@ final class PackageEditProviderLinksTest extends TestCase {
 		if ( ! $case['available'] ) {
 			self::assertStringNotContainsString( 'tab=' . $case['provider'], $html );
 		}
+
+		self::assert_xpath_count(
+			0,
+			$xpath,
+			'//*[local-name()="svg" and contains(@class, "ran-booster-icon") and (@width="14" or @width="15" or @height="14" or @height="15")]'
+		);
 	}
 
 	public function test_dashboard_edit_omits_manage_repository_on_identity_conflict_for_non_webhook_provider(): void {

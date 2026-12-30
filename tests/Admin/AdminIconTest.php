@@ -1,4 +1,9 @@
 <?php
+/**
+ * Unit tests for AdminIcon catalog, contrast guards, optical bounds, and brand marks.
+ *
+ * @package RAN\Booster\Tests
+ */
 
 declare(strict_types=1);
 
@@ -260,8 +265,8 @@ final class AdminIconTest extends TestCase {
 		$github_meta   = new ExtensionMetadata( icon_paths: null, primary_color: '#1f2328', secondary_color: '#526576' );
 		$github_inline = AdminIcon::provider_markup( $github_meta, '', 16, true );
 		self::assertStringContainsString( 'style="--ran-booster-icon-brand-color: #1f2328; --ran-booster-icon-secondary-color: #526576;"', $github_inline );
-		self::assertStringContainsString( '<path class="ran-booster-icon__secondary" d="M5.63 8.55', $github_inline );
-		self::assertStringContainsString( '></path><path d="M4.85 13.00', $github_inline );
+		self::assertStringContainsString( '<path class="ran-booster-icon__secondary" d="M4.85 8.55', $github_inline );
+		self::assertStringContainsString( '></path><path d="M3.95 13.60', $github_inline );
 		$github_framed = AdminIcon::identity_mark( $github_meta, '', true );
 		self::assertStringStartsWith( '<span class="ran-booster-identity-mark" aria-hidden="true">', $github_framed );
 		self::assertStringNotContainsString( 'ran-booster-identity-mark--tinted', $github_framed );
@@ -269,8 +274,8 @@ final class AdminIconTest extends TestCase {
 		$migrator_meta   = new ExtensionMetadata( icon_paths: null, primary_color: '#428bca', secondary_color: '#10364e' );
 		$migrator_inline = AdminIcon::extension_markup( $migrator_meta, AdminIcon::FALLBACK_MIGRATOR, '', 16, true );
 		self::assertStringContainsString( 'style="--ran-booster-icon-brand-color: #428bca; --ran-booster-icon-secondary-color: #10364e;"', $migrator_inline );
-		self::assertStringContainsString( '<path class="ran-booster-icon__secondary" d="M5.38 11.00', $migrator_inline );
-		self::assertStringContainsString( '></path><path d="M4.40 13.10', $migrator_inline );
+		self::assertStringContainsString( '<path class="ran-booster-icon__secondary" d="M4.95 10.20', $migrator_inline );
+		self::assertStringContainsString( '></path><path d="M3.90 13.00', $migrator_inline );
 
 		// Case 3b: Role fallback with light secondary (< 3:1 vs #f0f0f1) that pairs >= 3:1 with primary -> single-tone inline, tinted 40x40 stock.
 		$light_stock_meta   = new ExtensionMetadata( icon_paths: null, primary_color: '#10364e', secondary_color: '#f2efe5' );
@@ -313,8 +318,8 @@ final class AdminIconTest extends TestCase {
 		);
 		$provider_tile    = AdminIcon::extension_tile_markup( $branded_provider, 'plugin-icon', AdminIcon::FALLBACK_PROVIDER );
 		self::assertStringContainsString( 'class="plugin-icon ran-booster-extension-tile"', $provider_tile );
-		self::assertStringContainsString( '<path fill="#10364e" d="M5.63 8.55', $provider_tile );
-		self::assertStringContainsString( '<path fill="#1868db" d="M4.85 13.00', $provider_tile );
+		self::assertStringContainsString( '<path fill="#10364e" d="M4.85 8.55', $provider_tile );
+		self::assertStringContainsString( '<path fill="#1868db" d="M3.95 13.60', $provider_tile );
 		self::assertStringContainsString( '<rect class="ran-booster-extension-tile__band" x="0" y="98" width="128" height="30" fill="#1868db"/>', $provider_tile );
 		self::assertStringNotContainsString( 'M1 2h14v12H1z', $provider_tile );
 
@@ -397,5 +402,204 @@ final class AdminIconTest extends TestCase {
 				$icon
 			);
 		}
+	}
+
+	public function test_24x24_custom_and_role_fallback_glyphs_stay_optically_balanced_within_view_box(): void {
+		$families = array(
+			array(
+				'keys'           => self::EXPECTED_CUSTOM_24,
+				'paint_attr'     => 'stroke="currentColor"',
+				'expect_strokes' => true,
+				'min_axis_ratio' => 0.80,
+			),
+			array(
+				'keys'           => self::EXPECTED_ROLE_FALLBACK_24,
+				'paint_attr'     => 'fill="currentColor"',
+				'expect_strokes' => false,
+				'min_axis_ratio' => 0.82,
+			),
+		);
+
+		foreach ( $families as $family ) {
+			foreach ( $family['keys'] as $key ) {
+				foreach ( array( 16, 20 ) as $size ) {
+					$svg = AdminIcon::markup( $key, 'ran-booster-icon', $size );
+					self::assertStringContainsString( 'width="' . $size . '" height="' . $size . '"', $svg, $key );
+					self::assertStringContainsString( $family['paint_attr'] . ' aria-hidden="true" focusable="false"', $svg, $key );
+				}
+
+				$bounds = self::measure_svg_bounds( AdminIcon::markup( $key, 'ran-booster-icon', 16 ), $family['expect_strokes'] );
+				self::assertGreaterThanOrEqual( 1.0, $bounds['min_x'], $key . ' clips left viewBox edge' );
+				self::assertLessThanOrEqual( 23.0, $bounds['max_x'], $key . ' clips right viewBox edge' );
+				self::assertGreaterThanOrEqual( 1.0, $bounds['min_y'], $key . ' clips top viewBox edge' );
+				self::assertLessThanOrEqual( 23.0, $bounds['max_y'], $key . ' clips bottom viewBox edge' );
+				self::assertGreaterThanOrEqual( $family['min_axis_ratio'], ( $bounds['max_x'] - $bounds['min_x'] ) / 24.0, $key . ' optical width' );
+				self::assertGreaterThanOrEqual( $family['min_axis_ratio'], ( $bounds['max_y'] - $bounds['min_y'] ) / 24.0, $key . ' optical height' );
+				self::assertGreaterThanOrEqual( 0.87, max( $bounds['max_x'] - $bounds['min_x'], $bounds['max_y'] - $bounds['min_y'] ) / 24.0, $key . ' major-axis footprint' );
+				self::assertEqualsWithDelta( 12.0, ( $bounds['min_x'] + $bounds['max_x'] ) / 2.0, 0.1, $key . ' horizontal center' );
+				self::assertEqualsWithDelta( 12.0, ( $bounds['min_y'] + $bounds['max_y'] ) / 2.0, 0.1, $key . ' vertical center' );
+			}
+		}
+	}
+
+	/** @return array{min_x: float, max_x: float, min_y: float, max_y: float} */
+	private static function measure_svg_bounds( string $svg, bool $expect_strokes ): array {
+		$root = simplexml_load_string( $svg );
+		self::assertInstanceOf( \SimpleXMLElement::class, $root, 'Expected valid SVG XML.' );
+
+		$min_x = 99.0;
+		$max_x = -99.0;
+		$min_y = 99.0;
+		$max_y = -99.0;
+
+		foreach ( $root->children() as $child ) {
+			$attr = static fn ( string $name ): string => (string) ( $child->attributes()[ $name ] ?? '' );
+
+			$pad = 0.0;
+			if ( $expect_strokes ) {
+				$stroke_width = (float) $attr( 'stroke-width' );
+				self::assertGreaterThanOrEqual( 1.7, $stroke_width );
+				self::assertLessThanOrEqual( 2.0, $stroke_width );
+				$pad = $stroke_width / 2.0;
+			}
+
+			$points = match ( $child->getName() ) {
+				'rect'    => array(
+					array( (float) $attr( 'x' ), (float) $attr( 'y' ) ),
+					array(
+						(float) $attr( 'x' ) + (float) $attr( 'width' ),
+						(float) $attr( 'y' ) + (float) $attr( 'height' ),
+					),
+				),
+				'line'    => array(
+					array( (float) $attr( 'x1' ), (float) $attr( 'y1' ) ),
+					array( (float) $attr( 'x2' ), (float) $attr( 'y2' ) ),
+				),
+				'circle'  => array(
+					array( (float) $attr( 'cx' ) - (float) $attr( 'r' ), (float) $attr( 'cy' ) - (float) $attr( 'r' ) ),
+					array( (float) $attr( 'cx' ) + (float) $attr( 'r' ), (float) $attr( 'cy' ) + (float) $attr( 'r' ) ),
+				),
+				'polygon' => self::parse_polygon_points( $attr( 'points' ) ),
+				'path'    => self::parse_path_points( $attr( 'd' ) ),
+				default   => array(),
+			};
+
+			foreach ( $points as $point ) {
+				$min_x = min( $min_x, $point[0] - $pad );
+				$max_x = max( $max_x, $point[0] + $pad );
+				$min_y = min( $min_y, $point[1] - $pad );
+				$max_y = max( $max_y, $point[1] + $pad );
+			}
+		}
+
+		return array(
+			'min_x' => $min_x,
+			'max_x' => $max_x,
+			'min_y' => $min_y,
+			'max_y' => $max_y,
+		);
+	}
+
+	/** @return list<array{0: float, 1: float}> */
+	private static function parse_polygon_points( string $points_attr ): array {
+		$pairs  = preg_split( '/\s+/', trim( $points_attr ) );
+		$result = array();
+		if ( ! is_array( $pairs ) ) {
+			return $result;
+		}
+		foreach ( $pairs as $pair ) {
+			$coords = explode( ',', $pair );
+			if ( 2 === count( $coords ) ) {
+				$result[] = array( (float) $coords[0], (float) $coords[1] );
+			}
+		}
+
+		return $result;
+	}
+
+	/** @return list<array{0: float, 1: float}> */
+	private static function parse_path_points( string $path_data ): array {
+		preg_match_all( '/[a-zA-Z]|-?\d*\.?\d+/', $path_data, $matches );
+		$tokens = $matches[0];
+		$count  = count( $tokens );
+		$i      = 0;
+		$cmd    = '';
+		$x      = 0.0;
+		$y      = 0.0;
+		$sx     = 0.0;
+		$sy     = 0.0;
+		$points = array();
+
+		while ( $i < $count ) {
+			if ( 1 === preg_match( '/^[a-zA-Z]$/', $tokens[ $i ] ) ) {
+				$cmd = $tokens[ $i ];
+				++$i;
+			}
+			switch ( $cmd ) {
+				case 'Z':
+				case 'z':
+					$x = $sx;
+					$y = $sy;
+					continue 2;
+				case 'M':
+				case 'L':
+					$x  = (float) $tokens[ $i ];
+					$y  = (float) $tokens[ $i + 1 ];
+					$i += 2;
+					if ( 'M' === $cmd ) {
+						$sx  = $x;
+						$sy  = $y;
+						$cmd = 'L';
+					}
+					break;
+				case 'm':
+				case 'l':
+					$x += (float) $tokens[ $i ];
+					$y += (float) $tokens[ $i + 1 ];
+					$i += 2;
+					if ( 'm' === $cmd ) {
+						$sx  = $x;
+						$sy  = $y;
+						$cmd = 'l';
+					}
+					break;
+				case 'H':
+					$x = (float) $tokens[ $i ];
+					++$i;
+					break;
+				case 'h':
+					$x += (float) $tokens[ $i ];
+					++$i;
+					break;
+				case 'V':
+					$y = (float) $tokens[ $i ];
+					++$i;
+					break;
+				case 'v':
+					$y += (float) $tokens[ $i ];
+					++$i;
+					break;
+				case 'A':
+					$rx = (float) $tokens[ $i ];
+					$ry = (float) $tokens[ $i + 1 ];
+					$nx = (float) $tokens[ $i + 5 ];
+					$ny = (float) $tokens[ $i + 6 ];
+					$i += 7;
+					if ( abs( $ny - $y ) < 0.001 && abs( abs( $nx - $x ) - ( 2.0 * $rx ) ) < 0.05 ) {
+						$cx       = ( $x + $nx ) / 2.0;
+						$points[] = array( $cx, $y - $ry );
+						$points[] = array( $cx, $y + $ry );
+					}
+					$x = $nx;
+					$y = $ny;
+					break;
+				default:
+					++$i;
+					continue 2;
+			}
+			$points[] = array( $x, $y );
+		}
+
+		return $points;
 	}
 }

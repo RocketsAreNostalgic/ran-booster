@@ -136,6 +136,22 @@ final class OnboardingViewTest extends TestCase {
 			array( 'Provider extension: &lt;Selected Plugin&gt;', '&quot;&gt;&lt;img src=x onerror=alert(&quot;time&quot;)&gt;' )
 		);
 		self::assert_omits_all( $dashboard_html, array( 'Release updates aren’t shown here yet.', 'ran-booster-overview-attention__footnote' ) );
+		$onboarding_xpath = self::dom_xpath( $onboarding_html );
+		self::assertGreaterThanOrEqual(
+			6.0,
+			$onboarding_xpath->evaluate( 'count(//p[contains(@class, "ran-booster-onboarding__actions")]//a/*[local-name()="svg" and @width="16" and @height="16" and @aria-hidden="true" and @focusable="false"])' )
+		);
+		self::assert_xpath_count(
+			0,
+			$onboarding_xpath,
+			'//*[local-name()="svg" and (@width="14" or @width="15" or @height="14" or @height="15")]'
+		);
+		$dashboard_xpath = self::dom_xpath( $dashboard_html );
+		self::assert_xpath_count(
+			0,
+			$dashboard_xpath,
+			'//*[local-name()="svg" and (@width="14" or @width="15" or @height="14" or @height="15")]'
+		);
 
 		$release_attention_html = $this->render_view(
 			null,

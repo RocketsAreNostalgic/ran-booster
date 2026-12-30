@@ -123,6 +123,6 @@ test('CSS parity covers confirm-action ownership, readiness messages, push-readi
 	);
 	assert.match(
 		read('assets/ran-booster/10-buttons.css'),
-		/\.button\.ran-booster-copy-value__button\s*\{[^}]*min-inline-size:\s*32px;[^}]*min-block-size:\s*32px;/
+		/\.button\.ran-booster-copy-value__button\s*\{[^}]*min-inline-size:\s*(?:32px|var\(--wpds-dimension-size-md\));[^}]*min-block-size:\s*(?:32px|var\(--wpds-dimension-size-md\));/
 	);
 });

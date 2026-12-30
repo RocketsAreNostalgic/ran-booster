@@ -4,10 +4,15 @@
  *
  * Serves GitHub JSON metadata (including `/user` credential validation) and
  * release/branch ZIP fixtures described by the manifest file at
- * RAN_E2E_STUB_MANIFEST, and appends strictly sanitized request metadata (timestamp, method, allowlisted endpoint, allowlisted
- * manifest fixture identifier, has_auth_header boolean, status) to
- * RAN_E2E_STUB_LOG. Never records raw paths, query strings, tokens, secrets,
- * cookies, or Authorization header values.
+ * RAN_E2E_STUB_MANIFEST. Archive endpoints emit realistic cross-host `302 Found`
+ * redirects (`api.github.com` -> `release-assets.githubusercontent.com` for
+ * release assets and `codeload.github.com` for branch zipballs), and the
+ * redirected download routes fail closed (`403`) if any credential header
+ * (`Authorization`, `Proxy-Authorization`, `Private-Token`) is forwarded.
+ * Appends strictly sanitized request metadata (timestamp, method, allowlisted
+ * provider host, allowlisted endpoint, allowlisted manifest fixture identifier,
+ * has_auth_header boolean, status) to RAN_E2E_STUB_LOG. Never records raw paths,
+ * query strings, tokens, secrets, cookies, or Authorization header values.
  *
  * @package RAN\Tests\E2E\Support
  */
@@ -78,10 +83,21 @@ return ( static function (): bool {
 	if ( '' !== $query_str ) {
 		parse_str( $query_str, $query );
 	}
-	$raw_auth        = $server['HTTP_AUTHORIZATION'] ?? null;
-	$has_auth_header = is_string( $raw_auth ) && '' !== trim( $raw_auth );
+	$allowed_hosts   = array( 'api.github.com', 'github.com', 'codeload.github.com', 'objects.githubusercontent.com', 'release-assets.githubusercontent.com', 'api.bitbucket.org', 'bitbucket.org' );
+	$raw_target_host = $server['HTTP_X_RAN_E2E_TARGET_HOST'] ?? null;
+	$normalized_host = is_string( $raw_target_host ) ? strtolower( trim( $raw_target_host ) ) : '';
+	$target_host     = in_array( $normalized_host, $allowed_hosts, true ) ? $normalized_host : '';
 
-	$append_log = static function ( int $status, string $endpoint, string $fixture = '' ) use ( $method, $has_auth_header, $encode_json ): void {
+	$has_auth_header = false;
+	foreach ( array( 'HTTP_AUTHORIZATION', 'HTTP_PROXY_AUTHORIZATION', 'HTTP_PRIVATE_TOKEN' ) as $auth_key ) {
+		$raw_auth = $server[ $auth_key ] ?? null;
+		if ( is_string( $raw_auth ) && '' !== trim( $raw_auth ) ) {
+			$has_auth_header = true;
+			break;
+		}
+	}
+
+	$append_log = static function ( int $status, string $endpoint, string $fixture = '' ) use ( $method, $target_host, $has_auth_header, $encode_json ): void {
 		$log_path = getenv( 'RAN_E2E_STUB_LOG' );
 		if ( ! is_string( $log_path ) || '' === $log_path ) {
 			return;
@@ -89,6 +105,7 @@ return ( static function (): bool {
 		$entry = array(
 			'timestamp'       => time(),
 			'method'          => $method,
+			'host'            => $target_host,
 			'endpoint'        => $endpoint,
 			'fixture'         => $fixture,
 			'has_auth_header' => $has_auth_header,
@@ -140,6 +157,14 @@ return ( static function (): bool {
 		return $content;
 	};
 
+	$send_redirect = static function ( string $location, string $endpoint, string $fixture = '' ) use ( $append_log ): bool {
+		http_response_code( 302 );
+		header( 'Location: ' . $location );
+		header( 'Content-Length: 0' );
+		$append_log( 302, $endpoint, $fixture );
+		return true;
+	};
+
 	$send_binary = static function ( string $file_path, string $content_type, string $endpoint, string $fixture = '' ) use ( $append_log, $stream_file, $send_json ): bool {
 		if ( '' === $file_path || ! is_file( $file_path ) || ! is_readable( $file_path ) ) {
 			return $send_json( 404, array( 'message' => 'Not Found' ), 'asset_missing', $fixture );
@@ -153,6 +178,26 @@ return ( static function (): bool {
 		$append_log( 200, $endpoint, $fixture );
 		$stream_file( $file_path );
 		return true;
+	};
+
+	$serve_redirected_archive = static function ( string $file_path, string $content_type, string $endpoint, string $fixture, array $expected_hosts ) use ( $target_host, $has_auth_header, $send_json, $send_binary ): bool {
+		if ( '' !== $target_host && ! in_array( $target_host, $expected_hosts, true ) ) {
+			return $send_json( 400, array( 'message' => 'Redirected archive download reached unexpected host' ), $endpoint . '_wrong_host', $fixture );
+		}
+		if ( $has_auth_header ) {
+			return $send_json( 403, array( 'message' => 'Authorization header must not be forwarded to redirected download host' ), $endpoint . '_auth_leaked', $fixture );
+		}
+		return $send_binary( $file_path, $content_type, $endpoint, $fixture );
+	};
+
+	$redirect_archive_or_404 = static function ( ?string $file_path, string $not_found_endpoint, string $location, string $endpoint, string $fixture ) use ( $send_json, $send_redirect ): bool {
+		if ( null === $file_path ) {
+			return $send_json( 404, array( 'message' => 'Not Found' ), $not_found_endpoint, $fixture );
+		}
+		if ( '' === $file_path || ! is_file( $file_path ) || ! is_readable( $file_path ) ) {
+			return $send_json( 404, array( 'message' => 'Not Found' ), 'asset_missing', $fixture );
+		}
+		return $send_redirect( $location, $endpoint, $fixture );
 	};
 
 	if ( '/__e2e/ready' === $path ) {
@@ -203,6 +248,56 @@ return ( static function (): bool {
 	}
 
 	$repositories = is_array( $manifest['repositories'] ?? null ) ? $manifest['repositories'] : array();
+
+	$find_branch_by_sha_in = static function ( array $branches, string $ref ): ?array {
+		foreach ( $branches as $candidate_branch ) {
+			if ( is_array( $candidate_branch ) && is_string( $candidate_branch['sha'] ?? null ) && 0 === strcasecmp( $candidate_branch['sha'], $ref ) ) {
+				return $candidate_branch;
+			}
+		}
+		return null;
+	};
+
+	$find_branch_ref_in = static function ( array $branches, string $ref ) use ( $find_branch_by_sha_in ): ?array {
+		return is_array( $branches[ $ref ] ?? null ) ? $branches[ $ref ] : $find_branch_by_sha_in( $branches, $ref );
+	};
+
+	$find_release_asset_path = static function ( array $repo_entry, int $asset_id ): ?string {
+		$repo_releases = is_array( $repo_entry['releases'] ?? null ) ? $repo_entry['releases'] : array();
+		foreach ( $repo_releases as $release ) {
+			if ( ! is_array( $release ) || ! is_array( $release['assets'] ?? null ) ) {
+				continue;
+			}
+			foreach ( $release['assets'] as $asset ) {
+				if ( is_array( $asset ) && (int) ( $asset['id'] ?? 0 ) === $asset_id && is_string( $asset['file_path'] ?? null ) ) {
+					return $asset['file_path'];
+				}
+			}
+		}
+		return null;
+	};
+
+	if ( 1 === preg_match( '#\A/github-production-release-asset/([^/]+)/([^/]+)/([0-9]+)\z#', $path, $asset_dl_match ) ) {
+		$dl_full_name  = rawurldecode( $asset_dl_match[1] ) . '/' . rawurldecode( $asset_dl_match[2] );
+		$dl_repo       = is_array( $repositories[ $dl_full_name ] ?? null ) ? $repositories[ $dl_full_name ] : null;
+		$dl_fixture_id = null !== $dl_repo && is_string( $dl_repo['full_name'] ?? null ) ? $dl_repo['full_name'] : ( null !== $dl_repo ? $dl_full_name : '' );
+		$asset_path    = null !== $dl_repo ? $find_release_asset_path( $dl_repo, (int) $asset_dl_match[3] ) : null;
+		return null !== $asset_path
+			? $serve_redirected_archive( $asset_path, 'application/octet-stream', 'release_asset_download', $dl_fixture_id, array( 'release-assets.githubusercontent.com', 'objects.githubusercontent.com' ) )
+			: $send_json( 404, array( 'message' => 'Not Found' ), 'release_asset_download_not_found', $dl_fixture_id );
+	}
+
+	if ( 1 === preg_match( '#\A/([^/]+)/([^/]+)/legacy\.zip/(.+)\z#', $path, $zip_dl_match )
+		&& ! in_array( rawurldecode( $zip_dl_match[1] ), array( 'repos', 'users', 'repositories', '__e2e' ), true ) ) {
+		$dl_full_name  = rawurldecode( $zip_dl_match[1] ) . '/' . rawurldecode( $zip_dl_match[2] );
+		$dl_repo       = is_array( $repositories[ $dl_full_name ] ?? null ) ? $repositories[ $dl_full_name ] : null;
+		$dl_fixture_id = null !== $dl_repo && is_string( $dl_repo['full_name'] ?? null ) ? $dl_repo['full_name'] : ( null !== $dl_repo ? $dl_full_name : '' );
+		$dl_branch     = null !== $dl_repo && is_array( $dl_repo['branches'] ?? null ) ? $find_branch_ref_in( $dl_repo['branches'], rawurldecode( $zip_dl_match[3] ) ) : null;
+		$dl_zip_path   = is_array( $dl_branch ) && is_string( $dl_branch['zip_path'] ?? null ) ? $dl_branch['zip_path'] : null;
+		return null !== $dl_zip_path
+			? $serve_redirected_archive( $dl_zip_path, 'application/zip', 'zipball_download', $dl_fixture_id, array( 'codeload.github.com' ) )
+			: $send_json( 404, array( 'message' => 'Not Found' ), 'zipball_download_not_found', $dl_fixture_id );
+	}
 
 	$public_repo_payload = static function ( array $repo ): array {
 		$fields = array( 'id', 'name', 'full_name', 'private', 'default_branch', 'html_url', 'owner' );
@@ -281,9 +376,11 @@ return ( static function (): bool {
 		return $send_json( 404, array( 'message' => 'Not Found' ), 'route_not_found' );
 	}
 
-	$full_name = rawurldecode( $repo_match[1] ) . '/' . rawurldecode( $repo_match[2] );
-	$sub_path  = $repo_match[3] ?? '';
-	$repo      = is_array( $repositories[ $full_name ] ?? null ) ? $repositories[ $full_name ] : null;
+	$repo_owner = rawurldecode( $repo_match[1] );
+	$repo_name  = rawurldecode( $repo_match[2] );
+	$full_name  = $repo_owner . '/' . $repo_name;
+	$sub_path   = $repo_match[3] ?? '';
+	$repo       = is_array( $repositories[ $full_name ] ?? null ) ? $repositories[ $full_name ] : null;
 	if ( null === $repo ) {
 		return $send_json( 404, array( 'message' => 'Not Found' ), 'repository_not_found' );
 	}
@@ -301,17 +398,8 @@ return ( static function (): bool {
 	$branches = is_array( $repo['branches'] ?? null ) ? $repo['branches'] : array();
 	$releases = is_array( $repo['releases'] ?? null ) ? $repo['releases'] : array();
 
-	$find_branch_by_sha = static function ( string $ref ) use ( $branches ): ?array {
-		foreach ( $branches as $candidate_branch ) {
-			if ( is_array( $candidate_branch ) && is_string( $candidate_branch['sha'] ?? null ) && 0 === strcasecmp( $candidate_branch['sha'], $ref ) ) {
-				return $candidate_branch;
-			}
-		}
-		return null;
-	};
-	$find_branch_ref    = static function ( string $ref ) use ( $branches, $find_branch_by_sha ): ?array {
-		return is_array( $branches[ $ref ] ?? null ) ? $branches[ $ref ] : $find_branch_by_sha( $ref );
-	};
+	$find_branch_by_sha = static fn ( string $ref ): ?array => $find_branch_by_sha_in( $branches, $ref );
+	$find_branch_ref    = static fn ( string $ref ): ?array => $find_branch_ref_in( $branches, $ref );
 
 	if ( '/branches' === $sub_path ) {
 		$page = is_scalar( $query['page'] ?? null ) ? (int) $query['page'] : 1;
@@ -407,25 +495,16 @@ return ( static function (): bool {
 
 	if ( 1 === preg_match( '#\A/releases/assets/([0-9]+)\z#', $sub_path, $asset_match ) ) {
 		$asset_id = (int) $asset_match[1];
-		foreach ( $releases as $release ) {
-			if ( ! is_array( $release ) || ! is_array( $release['assets'] ?? null ) ) {
-				continue;
-			}
-			foreach ( $release['assets'] as $asset ) {
-				if ( is_array( $asset ) && (int) ( $asset['id'] ?? 0 ) === $asset_id && is_string( $asset['file_path'] ?? null ) ) {
-					return $send_binary( $asset['file_path'], 'application/octet-stream', 'release_asset', $fixture_id );
-				}
-			}
-		}
-		return $send_json( 404, array( 'message' => 'Not Found' ), 'release_asset_not_found', $fixture_id );
+		$location = 'https://release-assets.githubusercontent.com/github-production-release-asset/' . rawurlencode( $repo_owner ) . '/' . rawurlencode( $repo_name ) . '/' . (string) $asset_id;
+		return $redirect_archive_or_404( $find_release_asset_path( $repo, $asset_id ), 'release_asset_not_found', $location, 'release_asset', $fixture_id );
 	}
 
 	if ( 1 === preg_match( '#\A/zipball/(.+)\z#', $sub_path, $zip_match ) ) {
-		$branch_data = $find_branch_ref( rawurldecode( $zip_match[1] ) );
-		if ( null !== $branch_data && is_string( $branch_data['zip_path'] ?? null ) ) {
-			return $send_binary( $branch_data['zip_path'], 'application/zip', 'zipball', $fixture_id );
-		}
-		return $send_json( 404, array( 'message' => 'Not Found' ), 'zipball_not_found', $fixture_id );
+		$zip_ref     = rawurldecode( $zip_match[1] );
+		$branch_data = $find_branch_ref( $zip_ref );
+		$zip_path    = null !== $branch_data && is_string( $branch_data['zip_path'] ?? null ) ? $branch_data['zip_path'] : null;
+		$location    = 'https://codeload.github.com/' . rawurlencode( $repo_owner ) . '/' . rawurlencode( $repo_name ) . '/legacy.zip/' . rawurlencode( $zip_ref );
+		return $redirect_archive_or_404( $zip_path, 'zipball_not_found', $location, 'zipball', $fixture_id );
 	}
 
 	if ( 1 === preg_match( '#\A/contents/(.+)\z#', $sub_path, $contents_match ) ) {

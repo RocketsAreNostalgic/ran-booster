@@ -138,6 +138,7 @@ if ( ! defined( 'ABSPATH' ) ) {
 		'github.com',
 		'codeload.github.com',
 		'objects.githubusercontent.com',
+		'release-assets.githubusercontent.com',
 		'api.bitbucket.org',
 		'bitbucket.org',
 	);
@@ -213,7 +214,10 @@ if ( ! defined( 'ABSPATH' ) ) {
 			$headers         = is_array( $parsed_args['headers'] ?? null ) ? $parsed_args['headers'] : array();
 			$has_auth_header = false;
 			foreach ( $headers as $header_name => $header_value ) {
-				if ( is_string( $header_name ) && 'authorization' === strtolower( $header_name ) && is_scalar( $header_value ) && '' !== trim( (string) $header_value ) ) {
+				if ( is_string( $header_name )
+					&& in_array( strtolower( $header_name ), array( 'authorization', 'proxy-authorization', 'private-token' ), true )
+					&& is_scalar( $header_value )
+					&& '' !== trim( (string) $header_value ) ) {
 					$has_auth_header = true;
 					break;
 				}
@@ -284,11 +288,19 @@ if ( ! defined( 'ABSPATH' ) ) {
 						'has_auth_header' => $has_auth_header,
 					)
 				);
-				$forward_url                        = $stub_url . $path . ( '' !== $query ? '?' . $query : '' );
-				$forward_args                       = $parsed_args;
-				$forward_args['redirection']        = 0;
-				$forward_args['reject_unsafe_urls'] = false;
-				$forward_args['sslverify']          = false;
+				$forward_url     = $stub_url . $path . ( '' !== $query ? '?' . $query : '' );
+				$forward_args    = $parsed_args;
+				$forward_headers = is_array( $forward_args['headers'] ?? null ) ? $forward_args['headers'] : array();
+				foreach ( array_keys( $forward_headers ) as $header_name ) {
+					if ( is_string( $header_name ) && 'x-ran-e2e-target-host' === strtolower( $header_name ) ) {
+						unset( $forward_headers[ $header_name ] );
+					}
+				}
+				$forward_headers['X-RAN-E2E-Target-Host'] = $host;
+				$forward_args['headers']                  = $forward_headers;
+				$forward_args['redirection']              = 0;
+				$forward_args['reject_unsafe_urls']       = false;
+				$forward_args['sslverify']                = false;
 				return wp_remote_request( $forward_url, $forward_args );
 			}
 

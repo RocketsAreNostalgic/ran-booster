@@ -47,6 +47,7 @@ import {
 	waitForPaintSettle,
 } from '../helpers/harness-state.mjs';
 import {
+	assertCrossHostArchiveRedirect,
 	assertOwnedFixtureFilePath,
 	assertSanitizedStubJournal,
 	buildStubRepository,
@@ -1269,7 +1270,7 @@ test.describe('J06: Webhooks, Signing Secrets & Delivery', () => {
 			expect(stubEndpoints.has('hooks_create')).toBe(true);
 			expect(stubEndpoints.has('hook_ping')).toBe(true);
 			expect(stubEndpoints.has('hook_delete')).toBe(true);
-			expect(stubEndpoints.has('zipball')).toBe(true);
+			assertCrossHostArchiveRedirect(logs, 'zipball', BRANCH_REPO);
 			assertSanitizedStubJournal(logs);
 
 			await assertNoPhpErrors(page, {

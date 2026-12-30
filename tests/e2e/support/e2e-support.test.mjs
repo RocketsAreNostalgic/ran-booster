@@ -3,8 +3,12 @@
  * - provider-stub-router.php webhook secret sanitization across manifest-seeded
  *   hooks, disk-loaded hooks state, GET list/item responses, POST/PATCH, and
  *   sanitized request logs.
- * - e2e-http-intercept.php strict HTTPS origin validation on
- *   `ran_e2e_webhook_public_origin`.
+ * - provider-stub-router.php cross-host `302` archive redirects (`api.github.com`
+ *   -> `release-assets.githubusercontent.com` and `codeload.github.com`) and
+ *   fail-closed `403` refusal when credential headers reach download hosts.
+ * - e2e-http-intercept.php provider host forwarding (`X-RAN-E2E-Target-Host`,
+ *   `redirection = 0`, auth-header boolean logging) and strict HTTPS origin
+ *   validation on `ran_e2e_webhook_public_origin`.
  */
 
 import assert from 'node:assert/strict';
@@ -358,6 +362,197 @@ test('provider-stub-router honors method-scoped hooks_errors and bounded delay_m
 			);
 		}
 	);
+});
+
+test('provider-stub-router emits cross-host 302 archive redirects and rejects forwarded auth headers on download hosts', async () => {
+	const token = 'redirect_auth_token_canary_4477';
+	const sha = 'a1b2c3d4e5'.repeat(4);
+	const relHost = 'release-assets.githubusercontent.com';
+	const zipHost = 'codeload.github.com';
+	const hdr = 'X-RAN-E2E-Target-Host';
+
+	await withStubServer(
+		'ran-e2e-stub-redirects-',
+		{ repositories: {} },
+		async ({ root, baseUrl, stubLogPath, writeManifest }) => {
+			const relZip = path.join(root, 'rel.zip');
+			const zipZip = path.join(root, 'zip.zip');
+			fs.writeFileSync(relZip, 'PK-release-bytes', 'utf8');
+			fs.writeFileSync(zipZip, 'PK-branch-bytes', 'utf8');
+			const missing = path.join(root, 'miss.zip');
+			const repo = buildStubRepository({
+				id: 9905,
+				slug: 'r',
+				repo: 'e2e-fixtures/r',
+				branches: {
+					main: { sha, zip_path: zipZip },
+					'no-zip': { sha: 'b'.repeat(40) },
+					gone: { sha: 'c'.repeat(40), zip_path: missing },
+				},
+				releases: [
+					{
+						id: 701,
+						tag_name: 'v2.0.0',
+						assets: [
+							{ id: 801, name: 'a.zip', file_path: relZip },
+							{ id: 802, name: 'b.zip', file_path: missing },
+						],
+					},
+				],
+			});
+			writeManifest({ repositories: { 'e2e-fixtures/r': repo } });
+
+			const get = (p, headers = {}, redirect = 'follow') =>
+				fetch(`${baseUrl}${p}`, { headers, redirect });
+			const upSha = sha.toUpperCase();
+			const relLoc = `https://${relHost}/github-production-release-asset/e2e-fixtures/r/801`;
+			const zipLoc = `https://${zipHost}/e2e-fixtures/r/legacy.zip/${upSha}`;
+			const relAuth = [
+				['Authorization', `Bearer ${token}`],
+				['Proxy-Authorization', `Basic ${token}`],
+				['Private-Token', token],
+			];
+			const cases = [
+				[
+					'/repos/e2e-fixtures/r/releases/assets/801',
+					relLoc,
+					relHost,
+					'PK-release-bytes',
+					relAuth,
+				],
+				[
+					`/repos/e2e-fixtures/r/zipball/${upSha}`,
+					zipLoc,
+					zipHost,
+					'PK-branch-bytes',
+					relAuth.slice(0, 1),
+				],
+			];
+
+			for (const [p1, loc, dlHost, bytes, authCases] of cases) {
+				const h1 = await get(
+					p1,
+					{
+						Authorization: `Bearer ${token}`,
+						[hdr]: 'api.github.com',
+					},
+					'manual'
+				);
+				assert.equal(h1.status, 302);
+				assert.equal(await h1.text(), '');
+				assert.equal(h1.headers.get('location'), loc);
+				const dlPath = new URL(loc).pathname;
+				const h2 = await get(dlPath, { [hdr]: dlHost });
+				assert.equal(h2.status, 200);
+				assert.equal(await h2.text(), bytes);
+				for (const [k, v] of authCases) {
+					const leaked = await get(dlPath, { [k]: v, [hdr]: dlHost });
+					assert.equal(leaked.status, 403);
+					assert.equal((await leaked.text()).includes(token), false);
+				}
+				assert.equal(
+					(await get(dlPath, { [hdr]: 'api.github.com' })).status,
+					400
+				);
+			}
+
+			for (const p of [
+				'/releases/assets/999',
+				'/releases/assets/802',
+				'/zipball/no-zip',
+				'/zipball/gone',
+			]) {
+				assert.equal(
+					(await get(`/repos/e2e-fixtures/r${p}`, {}, 'manual'))
+						.status,
+					404
+				);
+			}
+
+			const rawLog = fs.readFileSync(stubLogPath, 'utf8');
+			assert.equal(rawLog.includes(token), false);
+			const logged = new Set(
+				rawLog
+					.trim()
+					.split('\n')
+					.map((l) => {
+						const e = JSON.parse(l);
+						return `${e.endpoint}|${e.host}|${e.status}|${e.has_auth_header}`;
+					})
+			);
+			for (const expected of [
+				'release_asset|api.github.com|302|true',
+				`release_asset_download|${relHost}|200|false`,
+				`release_asset_download_auth_leaked|${relHost}|403|true`,
+				'zipball|api.github.com|302|true',
+				`zipball_download|${zipHost}|200|false`,
+				`zipball_download_auth_leaked|${zipHost}|403|true`,
+			]) {
+				assert.equal(
+					logged.has(expected),
+					true,
+					`Missing: ${expected}`
+				);
+			}
+		}
+	);
+});
+
+test('e2e-http-intercept forwards release-assets and codeload hosts with X-RAN-E2E-Target-Host, redirection=0, and sanitized auth flags', () => {
+	const root = fs.mkdtempSync(path.join(os.tmpdir(), 'ran-e2e-ic-hosts-'));
+	try {
+		const logPath = path.join(root, 'intercept.jsonl');
+		const token = 'intercept_secret_canary_3399';
+		const script = `
+			define( 'ABSPATH', ${JSON.stringify(`${root}/`)} );
+			define( 'RAN_E2E_STUB_URL', 'http://127.0.0.1:45555' );
+			define( 'RAN_E2E_INTERCEPT_LOG', ${JSON.stringify(logPath)} );
+			define( 'RAN_E2E_HEARTBEAT_FILE', ${JSON.stringify(path.join(root, 'hb.txt'))} );
+			class WP_Error { public function __construct( public string $code, public string $message ) {} }
+			$GLOBALS['f'] = array(); $GLOBALS['fwd'] = array();
+			function get_option( $n, $d = false ) { return 'siteurl' === $n ? 'http://127.0.0.1:41234' : $d; }
+			function add_filter( $t, $cb, $p = 10, $a = 1 ) { $GLOBALS['f'][ $t ][] = $cb; }
+			function wp_parse_url( $u, $c = -1 ) { return parse_url( $u, $c ); }
+			function wp_json_encode( $d ) { return json_encode( $d ); }
+			function wp_remote_request( $u, $a ) { $GLOBALS['fwd'][] = array( $u, $a['redirection'] ?? null, $a['headers'] ?? array() ); return array( 'response' => array( 'code' => 200 ) ); }
+			require ${JSON.stringify(INTERCEPT_MU_PATH)};
+			$cb = $GLOBALS['f']['pre_http_request'][0];
+			$cb( false, array( 'method' => 'GET', 'redirection' => 5, 'headers' => array( 'Authorization' => 'Bearer ' . ${JSON.stringify(token)}, 'x-ran-e2e-target-host' => 'spoofed.invalid' ) ), 'https://api.github.com/repos/o/r/releases/assets/1' );
+			$cb( false, array( 'method' => 'GET', 'redirection' => 0, 'headers' => array() ), 'https://release-assets.githubusercontent.com/github-production-release-asset/o/r/1' );
+			$cb( false, array( 'method' => 'GET', 'redirection' => 0, 'headers' => array( 'Private-Token' => ${JSON.stringify(token)} ) ), 'https://codeload.github.com/o/r/legacy.zip/main' );
+			$b = $cb( false, array( 'method' => 'GET', 'headers' => array() ), 'https://unlisted.example.invalid/a.zip' );
+			echo json_encode( array( 'fwd' => $GLOBALS['fwd'], 'blocked' => $b instanceof WP_Error ? $b->code : null ) );`;
+		const res = JSON.parse(
+			execFileSync(resolvePhpBin(), ['-r', script], { encoding: 'utf8' })
+		);
+		assert.equal(res.blocked, 'ran_e2e_outbound_blocked');
+		assert.deepEqual(
+			res.fwd.map(
+				([u, r, h]) => `${u}|${r}|${h['X-RAN-E2E-Target-Host']}`
+			),
+			[
+				'http://127.0.0.1:45555/repos/o/r/releases/assets/1|0|api.github.com',
+				'http://127.0.0.1:45555/github-production-release-asset/o/r/1|0|release-assets.githubusercontent.com',
+				'http://127.0.0.1:45555/o/r/legacy.zip/main|0|codeload.github.com',
+			]
+		);
+		assert.equal('x-ran-e2e-target-host' in res.fwd[0][2], false);
+		const rawLog = fs.readFileSync(logPath, 'utf8');
+		assert.equal(rawLog.includes(token), false);
+		const rows = rawLog
+			.trim()
+			.split('\n')
+			.map((l) => JSON.parse(l))
+			.map((e) => `${e.kind}|${e.host}|${e.has_auth_header}`);
+		assert.deepEqual(rows, [
+			'intercepted|api.github.com|true',
+			'intercepted|release-assets.githubusercontent.com|false',
+			'intercepted|codeload.github.com|true',
+			'blocked_outbound|unlisted.example.invalid|false',
+		]);
+	} finally {
+		fs.rmSync(root, { recursive: true, force: true });
+	}
 });
 
 test('e2e-http-intercept strictly validates ran_e2e_webhook_public_origin as https://<host>[:<port>] only', () => {

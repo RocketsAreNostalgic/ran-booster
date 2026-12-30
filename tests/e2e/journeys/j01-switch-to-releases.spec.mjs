@@ -25,6 +25,7 @@ import path from 'node:path';
 import { scanBoosterAccessibility } from '../helpers/axe.mjs';
 import { assertNoHorizontalOverflow, VIEWPORTS } from '../helpers/geometry.mjs';
 import {
+	assertCrossHostArchiveRedirect,
 	assertSanitizedStubJournal,
 	buildReleaseAssetDescriptor,
 	buildStubRepository,
@@ -461,7 +462,9 @@ test.describe('J01: Switch to Releases (Plugin)', () => {
 		await expect(wcCheckNowBtn).toBeEnabled();
 		await expect(wcCheckNowBtn).toHaveAttribute('aria-disabled', 'false');
 
-		assertSanitizedStubJournal(assertZeroBlockedOutbound());
+		const logs = assertZeroBlockedOutbound();
+		assertCrossHostArchiveRedirect(logs, 'release_asset', SWITCH_REPO);
+		assertSanitizedStubJournal(logs);
 		errors.assertClean();
 	});
 
@@ -564,7 +567,8 @@ test.describe('J01: Switch to Releases (Plugin)', () => {
 		).toBeGreaterThan(1);
 		expect(durableReadback.version).toBe('2.0.0');
 
-		assertZeroBlockedOutbound();
+		const logs = assertZeroBlockedOutbound();
+		assertCrossHostArchiveRedirect(logs, 'release_asset', SWITCH_REPO);
 		await assertNoPhpErrors(page, { logOffset: phpLogOffset });
 		errors.assertClean();
 	});

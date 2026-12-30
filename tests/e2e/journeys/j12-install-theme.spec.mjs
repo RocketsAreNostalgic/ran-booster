@@ -36,6 +36,7 @@ import {
 	waitForPaintSettle,
 } from '../helpers/harness-state.mjs';
 import {
+	assertCrossHostArchiveRedirect,
 	assertNoThemeCollisions,
 	assertOwnedFixtureFilePath,
 	assertSanitizedStubJournal,
@@ -465,7 +466,7 @@ test.describe('J12: Install a Theme', () => {
 			expect(stubEndpoints.has('repository_not_found')).toBe(true);
 			expect(stubEndpoints.has('repository')).toBe(true);
 			expect(stubEndpoints.has('releases')).toBe(true);
-			expect(stubEndpoints.has('release_asset')).toBe(true);
+			assertCrossHostArchiveRedirect(logs, 'release_asset', THEME_REPO);
 			assertSanitizedStubJournal(logs);
 
 			await assertNoPhpErrors(page, {
@@ -617,9 +618,7 @@ test.describe('J12: Install a Theme', () => {
 					(entry) => entry.endpoint === 'repository_not_found'
 				)
 			).toBe(true);
-			expect(
-				logs.stub.some((entry) => entry.endpoint === 'zipball')
-			).toBe(true);
+			assertCrossHostArchiveRedirect(logs, 'zipball', THEME_REPO);
 
 			await assertNoPhpErrors(page, {
 				logOffset: phpLogOffset,

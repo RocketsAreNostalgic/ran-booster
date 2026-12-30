@@ -33,10 +33,15 @@ import path from 'node:path';
 import { scanBoosterAccessibility } from '../helpers/axe.mjs';
 import { assertNoHorizontalOverflow, VIEWPORTS } from '../helpers/geometry.mjs';
 import {
+	cleanupActivityRows,
+	fillSecretInput,
+	prepareCleanHarnessStorage,
+	restoreHarnessStorage,
 	runTeardownSteps,
 	waitForPaintSettle,
 } from '../helpers/harness-state.mjs';
 import {
+	assertCrossHostArchiveRedirect,
 	assertNoThemeCollisions,
 	assertOwnedFixtureFilePath,
 	assertSanitizedStubJournal,
@@ -44,6 +49,8 @@ import {
 	buildStubRepository,
 	cleanupOwnedActivity,
 	cleanupOwnedThemes,
+	inspectEncryptedStorePosture,
+	mutateOwnedState,
 	readThemeState,
 	seedOwnedThemes,
 	snapshotOwnedJourneyBaselines,
@@ -74,14 +81,18 @@ const RELEASE_V2_SHA = 'b'.repeat(40);
 const RELEASE_V1_SHA = 'c'.repeat(40);
 
 const J14_SLUG_PATTERN = '/\\Ae2e-j14-[a-z0-9-]+\\z/';
+const J14_CREDENTIAL_LABEL = 'E2E J14 Redirect Auth';
+const J14_SYNTHETIC_PAT = `${'github_pat_'}${'j14r'.repeat(10)}`;
 const SNAPSHOTTED_OPTIONS = [
 	'ran_booster_general_settings',
 	'ran_booster_overview_presentation',
 	'ran_booster_repository_branch_check_evidence',
 	'ran_booster_switch_to_releases_check',
+	'ran_booster_credential_expiry_observations',
+	'ran_booster_public_repository_lookup_profiles',
 ];
 
-function seedJ14Fixtures(runtime) {
+function seedJ14Fixtures(runtime, { privateRepo = false, user = null } = {}) {
 	const releaseV2ZipPath = assertOwnedFixtureFilePath(
 		runtime,
 		path.join(runtime.fixturesDir, `${THEME_SLUG}-2.0.0.zip`),
@@ -169,11 +180,13 @@ function seedJ14Fixtures(runtime) {
 
 	writeStubManifest(
 		{
+			...(user ? { user } : {}),
 			repositories: {
 				[THEME_REPO]: buildStubRepository({
 					id: THEME_REPO_ID,
 					slug: THEME_SLUG,
 					repo: THEME_REPO,
+					privateRepo,
 					htmlUrl: THEME_UPDATE_URI,
 					branches: {
 						main: {
@@ -271,7 +284,7 @@ function readJ14ThemeState(runtime) {
 	return readThemeState(runtime, THEME_SLUG);
 }
 
-function prepareJ14TestState(runtime, teardownSteps) {
+function prepareJ14TestState(runtime, teardownSteps, options = {}) {
 	assertNoThemeCollisions(runtime, J14_SLUG_PATTERN, [THEME_SLUG]);
 	resetE2eLogs(runtime);
 	const {
@@ -290,9 +303,9 @@ function prepareJ14TestState(runtime, teardownSteps) {
 		() => cleanupJ14Fixtures(runtime, priorMaxPackageId, priorMaxAttemptId),
 	]);
 
-	seedJ14Fixtures(runtime);
+	seedJ14Fixtures(runtime, options);
 
-	return { priorMaxPackageId };
+	return { preTestMaxActivityId, priorMaxPackageId };
 }
 
 async function openThemeEditViaManagedThemes(page) {
@@ -333,16 +346,73 @@ test.describe('J14: Theme Edit & Source Switch (Branch <-> Releases)', () => {
 
 		const teardownSteps = [];
 		try {
-			const { priorMaxPackageId } = prepareJ14TestState(
-				runtime,
-				teardownSteps
-			);
+			const preparedStorage = prepareCleanHarnessStorage(runtime, 'j14');
+			teardownSteps.push([
+				'j14-storage-restore',
+				() => restoreHarnessStorage(preparedStorage),
+			]);
+			const { preTestMaxActivityId, priorMaxPackageId } =
+				prepareJ14TestState(runtime, teardownSteps, {
+					privateRepo: true,
+					user: {
+						login: 'e2e-bot',
+						fixture: 'j14-github-user',
+						status: 200,
+					},
+				});
+			teardownSteps.push([
+				'j14-credential-activity-cleanup',
+				() =>
+					cleanupActivityRows(
+						preTestMaxActivityId,
+						'credential.validate',
+						'gh'
+					),
+			]);
 
 			const errors = trackBrowserErrors(page);
 			const phpLogOffset = capturePhpLogOffset(runtime);
 			await page.setViewportSize(VIEWPORTS.desktop);
 
 			await loginAsAdmin(page, runtime);
+			await navigateToBoosterSection(page, 'GitHub');
+			await page
+				.getByRole('link', { name: 'Add credential' })
+				.first()
+				.click();
+			const dlg = page.getByRole('dialog', {
+				name: 'Add GitHub repository credential',
+			});
+			await dlg.getByLabel('Label (required)').fill(J14_CREDENTIAL_LABEL);
+			await dlg
+				.getByLabel('Credential type')
+				.selectOption('fine-grained');
+			await dlg
+				.getByLabel('Resource owner (required)')
+				.fill('e2e-fixtures');
+			await fillSecretInput(
+				dlg.getByLabel('Personal access token'),
+				J14_SYNTHETIC_PAT
+			);
+			await dlg.getByRole('button', { name: 'Save credential' }).click();
+			await expect(dlg).toHaveCount(0, { timeout: 15_000 });
+			const store = inspectEncryptedStorePosture(
+				runtime.scratchDir,
+				[J14_SYNTHETIC_PAT],
+				{ runtime }
+			);
+			expect(store.containsPlaintextToken).toBe(false);
+			mutateOwnedState(runtime, {
+				packageUpdate: {
+					package: THEME_SLUG,
+					updates: {
+						private: 1,
+						credential_id: store.profiles[0].id,
+					},
+				},
+			});
+			resetE2eLogs(runtime);
+
 			await openThemeEditViaManagedThemes(page);
 
 			await expect(
@@ -698,10 +768,24 @@ test.describe('J14: Theme Edit & Source Switch (Branch <-> Releases)', () => {
 				logs.stub.map((entry) => entry.endpoint)
 			);
 			expect(stubEndpoints.has('releases')).toBe(true);
-			expect(stubEndpoints.has('release_asset')).toBe(true);
 			expect(stubEndpoints.has('commit_branch')).toBe(true);
-			expect(stubEndpoints.has('zipball')).toBe(true);
+			assertCrossHostArchiveRedirect(logs, 'release_asset', THEME_REPO, {
+				expectInitialAuth: true,
+			});
+			assertCrossHostArchiveRedirect(logs, 'zipball', THEME_REPO, {
+				expectInitialAuth: true,
+			});
 			assertSanitizedStubJournal(logs);
+			expect(
+				fs
+					.readFileSync(runtime.stubLogPath, 'utf8')
+					.includes(J14_SYNTHETIC_PAT)
+			).toBe(false);
+			expect(
+				fs
+					.readFileSync(runtime.interceptLogPath, 'utf8')
+					.includes(J14_SYNTHETIC_PAT)
+			).toBe(false);
 
 			await assertNoPhpErrors(page, {
 				logOffset: phpLogOffset,
@@ -908,12 +992,8 @@ test.describe('J14: Theme Edit & Source Switch (Branch <-> Releases)', () => {
 			await expect(nojsThemeRow).toContainText(TARGET_RETURN_BRANCH);
 
 			const logs = assertZeroBlockedOutbound(runtime);
-			expect(
-				logs.stub.some((entry) => entry.endpoint === 'release_asset')
-			).toBe(true);
-			expect(
-				logs.stub.some((entry) => entry.endpoint === 'zipball')
-			).toBe(true);
+			assertCrossHostArchiveRedirect(logs, 'release_asset', THEME_REPO);
+			assertCrossHostArchiveRedirect(logs, 'zipball', THEME_REPO);
 
 			await assertNoPhpErrors(page, {
 				logOffset: phpLogOffset,

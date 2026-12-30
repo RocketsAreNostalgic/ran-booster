@@ -36,6 +36,7 @@ function makeRoot(opts = {}) {
 		exhausted: false,
 		includeList: true,
 		rows: range(25),
+		selectedActivityId: '',
 		selectedPackage: '["gh","plugin","example/example.php"]',
 		selectedProvider: 'gh',
 		unavailable: false,
@@ -55,13 +56,14 @@ function makeRoot(opts = {}) {
 		);
 	});
 	list.querySelectorAll = (s) => (s.includes('row') ? list.children : []);
-	const href = `https://example.test/wp-admin/admin.php?page=ran-booster&tab=troubleshooting&panel=activity&activity_provider=${o.selectedProvider}&activity_package=${encodeURIComponent(o.selectedPackage)}&before=${o.cursor}`;
+	const href = `https://example.test/wp-admin/admin.php?page=ran-booster&tab=troubleshooting&panel=activity&activity_provider=${o.selectedProvider}&activity_package=${encodeURIComponent(o.selectedPackage)}${o.selectedActivityId ? `&activity_id=${encodeURIComponent(o.selectedActivityId)}` : ''}&before=${o.cursor}`;
 	const loadOlder = o.cursor ? el({ href }, { parentElement: el() }) : null;
 	const progress = el({}, { hidden: true });
 	const error = el({}, { hidden: true });
 	const announcement = el({ class: 'screen-reader-text' });
 	let runner = o.hasRunner ? el({ method: 'post' }) : null;
 	const provider = { value: o.selectedProvider };
+	const activityId = { value: o.selectedActivityId };
 	const map = {
 		'[data-ran-booster-activity-list]': o.includeList ? list : null,
 		'[data-ran-booster-activity-load-older]': loadOlder,
@@ -73,6 +75,7 @@ function makeRoot(opts = {}) {
 			{},
 			{ before: (node) => (runner = node) }
 		),
+		'[name="activity_id"]': activityId,
 		'[name="activity_provider"]': provider,
 		'[name="activity_package"]': { value: o.selectedPackage },
 	};
@@ -82,6 +85,7 @@ function makeRoot(opts = {}) {
 			dataset: {
 				ranBoosterActivityFilter: o.filter,
 				ranBoosterActivityHasCursor: o.hasCursor ? '1' : '0',
+				ranBoosterActivityId: o.selectedActivityId,
 				ranBoosterActivityPackage: o.selectedPackage,
 				ranBoosterActivityProvider: o.selectedProvider,
 				ranBoosterActivityUnavailable: o.unavailable ? '1' : '0',
@@ -93,6 +97,7 @@ function makeRoot(opts = {}) {
 		}
 	);
 	return {
+		activityId,
 		announcement,
 		error,
 		list,
@@ -250,6 +255,7 @@ test('Load older rejects malformed, mismatched, duplicate, login, unavailable, a
 		],
 		[200, pageRoot({ selectedProvider: 'bb' })],
 		[200, pageRoot({ selectedPackage: '["bb","theme","example"]' })],
+		[200, pageRoot({ selectedActivityId: 'a'.repeat(32) })],
 		[200, pageRoot({ filter: 'b'.repeat(64) })],
 		[200, pageRoot({ hasCursor: false })],
 		[200, pageRoot({ rows: range(25) })],
@@ -304,4 +310,69 @@ test('Load older imports queued runner once and announces exhausted pages', asyn
 	);
 	assert.equal(done.initial.announcement.getAttribute('tabindex'), '-1');
 	assert.equal(done.initial.announcement.focusCount, 1);
+});
+
+test('Load older preserves activity_id across pages and rejects stale or mismatched activity_id', async () => {
+	const activityId = 'e'.repeat(32);
+	const first = makeRoot({ selectedActivityId: activityId });
+	const requests = [];
+	const doc = makeEl({
+		activeElement: null,
+		readyState: 'complete',
+		querySelector: (s) => (s.includes('activity') ? first.root : null),
+		getElementById: () => null,
+	});
+	first.loadOlder.ownerDocument = doc;
+	const parsed = [
+		pageRoot({ selectedActivityId: activityId }),
+		pageRoot({ selectedActivityId: activityId, cursor: cursor(75) }),
+	];
+	// Alter the second response's next href to drop activity_id.
+	parsed[1].loadOlder.setAttribute(
+		'href',
+		`https://example.test/wp-admin/admin.php?page=ran-booster&tab=troubleshooting&panel=activity&activity_provider=gh&activity_package=${encodeURIComponent('["gh","plugin","example/example.php"]')}&before=${cursor(75)}`
+	);
+	const responses = [ok(), ok()];
+	const htmx = {
+		ajax(method, url, ctx) {
+			requests.push({ ctx, method, url });
+			const res = responses.shift();
+			res.xhr.responseURL ||= url;
+			return Promise.resolve(res).then((r) => {
+				ctx.handler(ctx.source, r);
+				return r;
+			});
+		},
+	};
+	const win = {
+		location: new URL(
+			'https://example.test/wp-admin/admin.php?page=ran-booster&tab=troubleshooting&panel=activity'
+		),
+	};
+	const DOMParser = class {
+		parseFromString() {
+			const r = parsed.shift()?.root ?? null;
+			return {
+				querySelectorAll: (s) =>
+					s.includes('activity') && r ? [r] : [],
+			};
+		}
+	};
+	const globals = { DOMParser, URL, htmx };
+	globals.globalThis = globals;
+	runAsset(source, { doc, win, globals });
+
+	assert.equal(first.loadOlder.trigger('click'), true);
+	await settle();
+	assert.equal(
+		new URL(requests[0].url).searchParams.get('activity_id'),
+		activityId
+	);
+	assert.equal(first.list.children.length, 50);
+
+	// Second response whose next link drops activity_id is rejected.
+	assert.equal(first.loadOlder.trigger('click'), true);
+	await settle();
+	assert.equal(first.list.children.length, 50);
+	assert.equal(first.error.hidden, false);
 });

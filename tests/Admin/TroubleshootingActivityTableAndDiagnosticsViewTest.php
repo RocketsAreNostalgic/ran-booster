@@ -59,6 +59,58 @@ final class TroubleshootingActivityTableAndDiagnosticsViewTest extends Troublesh
 		self::assertStringNotContainsString( '&amp;before=', $latest );
 	}
 
+	public function test_activity_id_filter_renders_accessible_input_auto_expands_single_match_and_shows_pruned_empty_state(): void {
+		$activity_id = str_repeat( 'd', 32 );
+		$matched     = self::render_attempts(
+			'index',
+			array(
+				'filter_state' => array(
+					'provider'    => '',
+					'package'     => '',
+					'activity_id' => $activity_id,
+				),
+				'items'        => array(
+					self::json_row( '{"record_source":"activity","activity_record_id":"77","created_at":"2026-12-20 11:00:00","completed_at":"2026-12-20 11:00:02","state":"failed","provider":"gh","provider_label":"GitHub","package_type":"plugin","package_slug":"demo/demo.php","subject_identity":"demo/demo.php","operation":"release.check","reason":"provider_failed","correlation":"' . $activity_id . '"}' ),
+				),
+				'unavailable'  => false,
+			)
+		);
+		self::assert_contains_all(
+			$matched,
+			array(
+				'<label class="screen-reader-text" for="ran-booster-activity-id">Activity ID</label>',
+				'id="ran-booster-activity-id"',
+				'name="activity_id"',
+				'value="' . $activity_id . '"',
+				'data-ran-booster-activity-id="' . $activity_id . '"',
+				'ran-booster-package-list-filters__clear',
+				'ran-booster-attempt-row--matched',
+				'data-ran-booster-activity-matched="1"',
+				'<details data-ran-booster-ui-disclosure-fallback class="ran-booster-disclosure" open>',
+			)
+		);
+
+		$missing = self::render_attempts(
+			'index',
+			array(
+				'filter_state' => array(
+					'provider'    => '',
+					'package'     => '',
+					'activity_id' => $activity_id,
+				),
+				'items'        => array(),
+				'unavailable'  => false,
+			)
+		);
+		self::assert_contains_all(
+			$missing,
+			array(
+				'No retained activity matches that Activity ID.',
+				'ran-booster-package-list-filters__clear',
+			)
+		);
+	}
+
 	public function test_activity_runner_and_resolution_forms_require_nonces_and_explicit_confirmation(): void {
 		$index = self::render_attempts(
 			'index',

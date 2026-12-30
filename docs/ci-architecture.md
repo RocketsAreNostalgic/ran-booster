@@ -11,7 +11,7 @@ The common policy remains:
 - make repository aggregates (`composer check`, `pnpm check`) authoritative for their code surfaces; and
 - preserve product-specific installation, compatibility, packaging and provenance evidence in Core.
 
-Protected `main` continues to require `Runtime archive`, terminal `Quality`, and `Release candidate install readback`. Terminal `Quality` fans in the full repository and WordPress/database lanes for ordinary changes, or the exact candidate install/readback lane for a Release Please candidate. The Profile B migration does not weaken those contexts or change their enforcement.
+Protected `main` requires `Runtime archive`, terminal `Quality`, `Release candidate install readback`, and `Playwright smoke`. Terminal `Quality` fans in the full repository and WordPress/database lanes for ordinary changes, or the exact candidate install/readback lane for a Release Please candidate. The Profile B migration does not weaken those contexts or change their enforcement.
 
 ## Fail-fast check order and parallel topology
 
@@ -40,14 +40,14 @@ These checks install the built ZIP on a disposable WordPress site and use Booste
 | Check | What it proves | When it runs | What it doesn't cover |
 | --- | --- | --- | --- |
 | Booster self-update, in `Quality` | An older Booster updates itself to the built ZIP; managed packages, settings, and saved credentials survive; the updated Booster can then update another plugin | Ordinary pull requests and pushes to `main`, on WordPress 7.2 with MySQL 8.4 and MariaDB 10.11 | Real GitHub: responses are simulated. Release proposals skip it. |
-| `Playwright smoke` | Main admin tasks in Chromium, with and without JavaScript | Always emits the terminal `Playwright smoke` gate on every pull request: runs `Detect Playwright scope`, shards `chromium-smoke` + `chromium-nojs-smoke` 2-way (`Playwright smoke 1/2`, `Playwright smoke 2/2`) when scoped UI/runtime/E2E paths change, or skips the browser shards cleanly on non-UI PRs; runs unsharded `Playwright full + no-JS` (`chromium-full` + `chromium-nojs`) nightly on `main` and by default on `workflow_dispatch` | Real GitHub or Bitbucket |
+| `Playwright smoke` | Main admin tasks in Chromium, with and without JavaScript | Always emits the terminal `Playwright smoke` gate on every pull request and on canonical bot-owned Release Please candidates (auto-dispatched as `workflow_dispatch` `suite=smoke` when `Release Please` completes on `main` with successful candidate `Quality`). Runs `Detect Playwright scope`, shards `chromium-smoke` + `chromium-nojs-smoke` 2-way (`Playwright smoke 1/2`, `Playwright smoke 2/2`) when scoped UI/runtime/E2E paths change, fast-skips the browser shards on non-UI PRs and on canonical Release Please candidates verified by `scripts/validate-release-candidate.sh` (strict 4-file metadata diff only; any unexpected diff or validator tampering fails closed into the 2-shard smoke suite), and runs unsharded `Playwright full + no-JS` (`chromium-full` + `chromium-nojs`) nightly on `main` and by default on `workflow_dispatch` | Real GitHub or Bitbucket |
 | `Live provider smoke` | Branch and release installs and updates of a public example plugin from the real GitHub | Twice a week, after `Quality` passes on a release proposal, and by hand | Private repositories and Bitbucket |
 
-`Quality` includes only the first check. Protected `main` requires `Runtime archive`, `Quality`, and `Release candidate install readback`; `Playwright smoke` always reports its single fail-closed `Playwright smoke` gate check context on pull requests so `main` rulesets can require it directly without stalling on docs- or unit-only PRs, while `Live provider smoke` remains outside `Quality` (check its results in the Actions tab).
+`Quality` includes only the first check. Protected `main` requires `Runtime archive`, `Quality`, `Release candidate install readback`, and `Playwright smoke`; `Playwright smoke` reports its single fail-closed `Playwright smoke` gate check context directly on pull-request and dispatched Release Please candidate head SHAs without stalling on docs-only, unit-only, or verified release-metadata-only PRs, while `Live provider smoke` remains outside `Quality` (check its results in the Actions tab).
 
 Live provider smoke uses no token. If GitHub's anonymous rate limit stops it, that is neither a pass nor a provider regression: run it again later.
 
-Private repositories are checked by hand before each release. See [Contributor release checks](../RELEASE.md#contributor-release-checks).
+Private repositories are checked by hand before `rc`, `1.0` / minor / major releases, and any beta release that changes provider, credential, or release-custody code; routine non-custody beta cuts rely on automated `Release candidate install readback` and `Live provider smoke`. See [Contributor release checks](../RELEASE.md#contributor-release-checks).
 
 ## Release promotion boundary
 

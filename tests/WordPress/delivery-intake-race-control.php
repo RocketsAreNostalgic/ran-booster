@@ -263,6 +263,47 @@ function ran_booster_delivery_http_poll( wpdb $wpdb, string $run_id ): void {
 	WP_CLI::line( $state . '|' . $outcome . '|' . ( $idle ? 'idle' : 'busy' ) ); // @phpstan-ignore class.notFound (External WP-CLI contract supplied by the installed eval-file process, outside the Composer-locked WordPress dependencies.)
 }
 
+/**
+ * Verify loopback HTTP interception and two-hop 302 zipball redirect evidence without credential leaks.
+ *
+ * @param list<array<string, mixed>> $intercepted  Sanitized intercept journal entries.
+ * @param list<array<string, mixed>> $stub_entries Sanitized provider stub journal entries.
+ */
+function ran_booster_delivery_assert_http_evidence( int $heartbeat, array $intercepted, array $stub_entries, string $repo ): void {
+	$blocked_outbound  = array_filter( $intercepted, static fn ( array $entry ): bool => 'blocked_outbound' === ( $entry['kind'] ?? null ) );
+	$intercepted_api   = array_filter( $intercepted, static fn ( array $entry ): bool => 'intercepted' === ( $entry['kind'] ?? null ) && 'api.github.com' === ( $entry['host'] ?? null ) );
+	$intercepted_dl    = array_filter( $intercepted, static fn ( array $entry ): bool => 'intercepted' === ( $entry['kind'] ?? null ) && 'codeload.github.com' === ( $entry['host'] ?? null ) );
+	$intercepted_leaks = array_filter( $intercepted_dl, static fn ( array $entry ): bool => false !== ( $entry['has_auth_header'] ?? null ) );
+
+	$zipball_hop1 = array_filter( $stub_entries, static fn ( array $entry ): bool => 'zipball' === ( $entry['endpoint'] ?? null ) && ( $entry['fixture'] ?? null ) === $repo );
+	$zipball_hop2 = array_filter( $stub_entries, static fn ( array $entry ): bool => 'zipball_download' === ( $entry['endpoint'] ?? null ) && ( $entry['fixture'] ?? null ) === $repo );
+	$stub_faults  = array_filter(
+		$stub_entries,
+		static fn ( array $entry ): bool => is_string( $entry['endpoint'] ?? null )
+			&& ( str_ends_with( $entry['endpoint'], '_auth_leaked' ) || str_ends_with( $entry['endpoint'], '_wrong_host' ) )
+	);
+
+	$hop1_valid = array() !== $zipball_hop1 && array() === array_filter(
+		$zipball_hop1,
+		static fn ( array $entry ): bool => 302 !== ( $entry['status'] ?? null ) || 'api.github.com' !== ( $entry['host'] ?? null )
+	);
+	$hop2_valid = array() !== $zipball_hop2 && array() === array_filter(
+		$zipball_hop2,
+		static fn ( array $entry ): bool => 200 !== ( $entry['status'] ?? null ) || 'codeload.github.com' !== ( $entry['host'] ?? null ) || false !== ( $entry['has_auth_header'] ?? null )
+	);
+
+	if ( $heartbeat < 2
+		|| array() !== $blocked_outbound
+		|| array() === $intercepted_api
+		|| array() === $intercepted_dl
+		|| array() !== $intercepted_leaks
+		|| array() !== $stub_faults
+		|| ! $hop1_valid
+		|| ! $hop2_valid ) {
+		throw new RuntimeException( 'Loopback HTTP interception or local provider stub zipball redirect evidence failed.' );
+	}
+}
+
 /** Assert that normal WP-Cron deployed v2.0.0 on disk, updated persisted Booster state, and used loopback HTTP. */
 function ran_booster_delivery_http_assert_deployed( CoreContainer $container, wpdb $wpdb, string $run_id, string $temp_dir ): void {
 	$roots   = ran_booster_delivery_assert_disposable_site();
@@ -287,14 +328,13 @@ function ran_booster_delivery_http_assert_deployed( CoreContainer $container, wp
 	ran_booster_delivery_assert_verified( $container, $fixture['repo_id'], $state['secret_id'] );
 
 	// phpcs:ignore WordPress.WP.AlternativeFunctions.file_get_contents_file_get_contents -- Read owned temporary heartbeat count outside WordPress.
-	$heartbeat   = is_file( $temp_dir . '/heartbeat' ) ? (int) trim( (string) file_get_contents( $temp_dir . '/heartbeat' ) ) : 0;
-	$intercepted = ran_booster_delivery_read_jsonl( $temp_dir . '/intercept.jsonl' );
-	if ( $heartbeat < 2
-		|| array() !== array_filter( $intercepted, static fn ( array $e ): bool => 'blocked_outbound' === ( $e['kind'] ?? null ) )
-		|| array() === array_filter( $intercepted, static fn ( array $e ): bool => 'intercepted' === ( $e['kind'] ?? null ) && 'api.github.com' === ( $e['host'] ?? null ) )
-		|| array() === array_filter( ran_booster_delivery_read_jsonl( $temp_dir . '/stub.jsonl' ), static fn ( array $e ): bool => 'zipball' === ( $e['endpoint'] ?? null ) && ( $e['fixture'] ?? null ) === $fixture['repo'] && 200 === ( $e['status'] ?? null ) ) ) {
-		throw new RuntimeException( 'Loopback HTTP interception or local provider stub zipball evidence failed.' );
-	}
+	$heartbeat = is_file( $temp_dir . '/heartbeat' ) ? (int) trim( (string) file_get_contents( $temp_dir . '/heartbeat' ) ) : 0;
+	ran_booster_delivery_assert_http_evidence(
+		$heartbeat,
+		ran_booster_delivery_read_jsonl( $temp_dir . '/intercept.jsonl' ),
+		ran_booster_delivery_read_jsonl( $temp_dir . '/stub.jsonl' ),
+		$fixture['repo']
+	);
 	WP_CLI::success( 'HTTP Push-to-Deploy proof passed: signed webhook POST queued deployment, normal WordPress HTTP triggered WP-Cron, and plugin files updated to 2.0.0 on disk.' ); // @phpstan-ignore class.notFound (External WP-CLI contract supplied by the installed eval-file process, outside the Composer-locked WordPress dependencies.)
 }
 

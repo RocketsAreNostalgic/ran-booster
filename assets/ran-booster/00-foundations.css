@@ -103,11 +103,6 @@
 	--ran-booster-font-size-lg: var(--wpds-typography-font-size-lg);
 	--ran-booster-font-size-md: var(--wpds-typography-font-size-md);
 	--ran-booster-font-size-sm: var(--wpds-typography-font-size-sm);
-
-	/* Scoped Documentation prose scale (long-form reading surface only). */
-	--ran-booster-font-size-doc-chapter: 18px;
-	--ran-booster-font-size-doc-body: 14px;
-	--ran-booster-line-height-prose: 1.65;
 	--ran-booster-font-weight-heading: var(
 		--wpds-typography-font-weight-emphasis
 	);

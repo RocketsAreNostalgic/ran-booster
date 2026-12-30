@@ -54,6 +54,7 @@
 	gap: var(--ran-booster-space-12);
 }
 
+.ran-booster-admin .ran-booster-documentation__index-chapter h4,
 .ran-booster-admin .ran-booster-documentation__chapter > h3 {
 	display: flex;
 	align-items: center;
@@ -61,24 +62,14 @@
 	margin: 0 0 var(--ran-booster-space-8);
 	padding-block-end: var(--ran-booster-space-8);
 	border-block-end: 1px solid var(--ran-booster-divider);
-	font-size: var(--ran-booster-font-size-doc-chapter);
+	font-size: var(--ran-booster-font-size-lg);
 	font-weight: var(--ran-booster-font-weight-semibold);
-	line-height: var(--ran-booster-line-height-tight);
+	line-height: var(--ran-booster-line-height-heading);
 }
 
 .ran-booster-admin .ran-booster-documentation__index-chapter h4 {
-	display: flex;
-	align-items: center;
 	gap: var(--ran-booster-space-6);
-	margin: 0 0 var(--ran-booster-space-8);
-	padding-block-end: var(--ran-booster-space-8);
-	border-block-end: 1px solid var(--ran-booster-divider);
-	color: var(--ran-booster-text-subtle);
-	font-size: var(--ran-booster-font-size-sm);
-	font-weight: var(--ran-booster-font-weight-semibold);
-	letter-spacing: 0.04em;
-	text-transform: uppercase;
-	line-height: var(--ran-booster-line-height-tight);
+	font-size: var(--ran-booster-font-size-md);
 }
 
 .ran-booster-admin .ran-booster-documentation__provider-webhook > h4 {
@@ -101,9 +92,7 @@
 	padding-inline: var(--ran-booster-space-8);
 	border-radius: var(--ran-booster-radius-control);
 	color: var(--ran-booster-text);
-	font-size: var(--ran-booster-font-size-md);
-	font-weight: 400;
-	line-height: var(--ran-booster-line-height-base);
+	font-weight: var(--ran-booster-font-weight-semibold);
 	text-decoration: none;
 }
 
@@ -112,11 +101,6 @@
 	.ran-booster-documentation__index-link[aria-current="location"] {
 	color: var(--ran-booster-link-strong);
 	background: var(--ran-booster-surface-subtle);
-}
-
-.ran-booster-admin
-	.ran-booster-documentation__index-link[aria-current="location"] {
-	font-weight: var(--ran-booster-font-weight-semibold);
 }
 
 .ran-booster-admin .ran-booster-documentation__index-link:focus-visible,
@@ -175,30 +159,16 @@
 	outline-offset: 2px;
 }
 
-/*
- * Keep native pre-enhancement <summary> and mounted CollapsibleCard triggers
- * identical at 15px/600 so mounting causes zero layout shift. Padding and
- * marker rules stay on > summary so mounted 8px 16px padding from
- * 25-admin-primitives.css remains intact.
- */
+/* Keep native pre-enhancement geometry equal to the compact public header. */
 @media screen {
-	.ran-booster-admin
-		.ran-booster-documentation__section.ran-booster-disclosure
-		> summary,
-	.ran-booster-admin
-		.ran-booster-documentation
-		.ran-booster-ui-disclosure__header
-		> [role="button"] {
-		font-size: var(--ran-booster-font-size-lg);
-		font-weight: var(--ran-booster-font-weight-semibold);
-		line-height: var(--ran-booster-line-height-heading);
-	}
-
 	.ran-booster-admin
 		.ran-booster-documentation__section.ran-booster-disclosure
 		> summary {
 		padding-block: var(--ran-booster-space-8);
 		padding-inline-end: calc(3 * var(--ran-booster-space-16));
+		font-size: var(--ran-booster-font-size-md);
+		font-weight: var(--ran-booster-font-weight-medium);
+		line-height: 20px;
 		list-style-position: outside;
 	}
 
@@ -227,20 +197,18 @@
 }
 
 .ran-booster-admin .ran-booster-documentation__content {
-	max-inline-size: 68ch;
+	max-inline-size: 860px;
 }
 
 /* Article headings stay below the chapter heading, including contributed ones. */
 .ran-booster-admin .ran-booster-documentation__content :is(h3, h4) {
-	margin-block: var(--ran-booster-space-20) var(--ran-booster-space-8);
-	font-size: var(--ran-booster-font-size-doc-body);
-	font-weight: var(--ran-booster-font-weight-semibold);
-	line-height: var(--ran-booster-line-height-heading);
+	font-size: var(--ran-booster-font-size-md);
 }
 
-.ran-booster-admin .ran-booster-documentation__content :is(p, li, dt, dd) {
-	font-size: var(--ran-booster-font-size-doc-body);
-	line-height: var(--ran-booster-line-height-prose);
+.ran-booster-admin .ran-booster-documentation__content p,
+.ran-booster-admin .ran-booster-documentation__content li,
+.ran-booster-admin .ran-booster-documentation__content dd {
+	line-height: var(--ran-booster-line-height-relaxed);
 }
 
 .ran-booster-admin .ran-booster-documentation__content ol,

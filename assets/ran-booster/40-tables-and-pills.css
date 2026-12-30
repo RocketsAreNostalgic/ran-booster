@@ -281,7 +281,7 @@
 .ran-booster-admin .ran-booster-repository-record__policy-detail {
 	margin: var(--ran-booster-space-4) 0 0;
 	color: var(--ran-booster-text-muted);
-	font-size: var(--ran-booster-font-size-md);
+	font-size: var(--ran-booster-font-size-sm);
 	line-height: 1.4;
 }
 

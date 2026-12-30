@@ -351,6 +351,24 @@ test.describe('J04: General Settings & Secure Storage', () => {
 		}
 		await expect(pathConfiguredText).toBeVisible({ timeout: 15_000 });
 		await expect(page.getByText('Booster default').first()).toBeVisible();
+		const storageCard = page.locator('#ran-booster-storage');
+		await expect(
+			storageCard.locator('[data-ran-booster-ui-notice-intent="warning"]')
+		).toHaveCount(0);
+		await expect(
+			storageCard.getByText(
+				'Placed automatically for standard hosting layouts.'
+			)
+		).toBeVisible();
+		const placementPopoverTrigger = storageCard.getByRole('button', {
+			name: 'About automatic placement',
+		});
+		await expect(placementPopoverTrigger).toBeVisible();
+		await placementPopoverTrigger.click();
+		await expect(
+			page.getByText('RAN_BOOSTER_ENCRYPTED_SECRETS_DIR').first()
+		).toBeVisible();
+		await page.keyboard.press('Escape');
 		await scanBoosterAccessibility(page, {
 			journey: 'J04',
 			state: 'storage-path-configured',

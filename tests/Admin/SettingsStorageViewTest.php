@@ -338,6 +338,93 @@ final class SettingsStorageViewTest extends TestCase {
 		self::assertStringNotContainsString( 'panel=installation', $render( false ) );
 	}
 
+	public function test_storage_guidance_popovers_inline_code_and_aria_describedby_contracts(): void {
+		$assert_describedby_outside_popovers = static function ( \DOMXPath $xpath, string $context ): void {
+			$nodes = $xpath->query( '//*[@aria-describedby]' );
+			self::assertInstanceOf( \DOMNodeList::class, $nodes, $context );
+			foreach ( $nodes as $node ) {
+				self::assertInstanceOf( \DOMElement::class, $node, $context );
+				$target_ids = preg_split( '/\s+/', trim( $node->getAttribute( 'aria-describedby' ) ) );
+				foreach ( is_array( $target_ids ) ? $target_ids : array() as $target_id ) {
+					if ( '' === $target_id ) {
+						continue;
+					}
+					self::assertSame( 1.0, $xpath->evaluate( 'count(//*[@id="' . $target_id . '"])' ), "{$context}: missing #{$target_id}" );
+					self::assertSame( 0.0, $xpath->evaluate( 'count(//details[@data-ran-booster-popover]//*[@id="' . $target_id . '"])' ), "{$context}: #{$target_id} must not live inside a Popover" );
+				}
+			}
+		};
+
+		// 1. Healthy automatic storage: 1-line cue + Popover, calm delete note, zero warning banner, inline <code> in Popover.
+		$healthy = self::dom_xpath(
+			$this->render_storage(
+				array(
+					'status'      => 'storage_healthy',
+					'reason_code' => '',
+					'message'     => 'Storage is healthy.',
+				)
+			)
+		);
+		self::assertSame( 0.0, $healthy->evaluate( 'count(//*[@data-ran-booster-ui-notice-intent="warning"])' ) );
+		self::assertSame( 1.0, $healthy->evaluate( 'count(//div[@data-ran-booster-storage-placement-guidance]/p[@class="description" and normalize-space(.)="Placed automatically for standard hosting layouts."])' ) );
+		self::assertSame( 1.0, $healthy->evaluate( 'count(//div[@data-ran-booster-storage-placement-guidance]/details[@data-ran-booster-popover]/summary/span[@class="screen-reader-text" and normalize-space(.)="About automatic placement"])' ) );
+		self::assertSame( 4.0, $healthy->evaluate( 'count(//div[@data-ran-booster-storage-placement-guidance]//div[@data-ran-booster-popover-content]//code[@class="ran-booster-onboarding__storage-inline"])' ) );
+		self::assertSame( 1.0, $healthy->evaluate( 'count(//p[@id="ran-booster-storage-shared-path-warning" and contains(@class, "ran-booster-onboarding__storage-delete-note")])' ) );
+		$assert_describedby_outside_popovers( $healthy, 'healthy' );
+
+		// 2. Setup available merges hosting layout into existing setup Popover without standalone placement paragraph.
+		$setup = self::dom_xpath(
+			$this->render_storage(
+				array(
+					'status'        => 'setup_available',
+					'reason_code'   => 'setup_available',
+					'message'       => 'Setup available.',
+					'can_provision' => true,
+				)
+			)
+		);
+		self::assertSame( 0.0, $setup->evaluate( 'count(//*[@data-ran-booster-storage-placement-guidance])' ) );
+		self::assertSame( 2.0, $setup->evaluate( 'count(//form[input[@value="create-secure-storage"]]//div[@data-ran-booster-popover-content]/p)' ) );
+		self::assertStringContainsString( 'RAN_BOOSTER_ENCRYPTED_SECRETS_DIR', (string) $setup->evaluate( 'string(//form[input[@value="create-secure-storage"]]//div[@data-ran-booster-popover-content])' ) );
+		$assert_describedby_outside_popovers( $setup, 'setup' );
+
+		// 3. Reset recovery keeps Blueprint consequence visible inline and moves transfer details to Popover.
+		$reset = self::dom_xpath(
+			$this->render_storage(
+				array(
+					'status'      => 'storage_needs_attention',
+					'reason_code' => 'storage_file_missing',
+					'message'     => 'Missing.',
+					'recovery'    => array(
+						'state'              => 'reset_available',
+						'message'            => 'Orphaned key.',
+						'can_adopt'          => false,
+						'can_reset'          => true,
+						'reset_confirmation' => SecretsStorageProvisioner::RESET_CONFIRMATION,
+					),
+				)
+			)
+		);
+		self::assertSame( 1.0, $reset->evaluate( 'count(//p[@class="description" and normalize-space(.)="A Transporter Blueprint is not a complete credential backup and never contains webhook secrets."])' ) );
+		self::assertSame( 1.0, $reset->evaluate( 'count(//details[@data-ran-booster-popover]/summary/span[@class="screen-reader-text" and normalize-space(.)="What a Blueprint transfers"])' ) );
+		$assert_describedby_outside_popovers( $reset, 'reset' );
+
+		// 4. Manual override keeps wp-cron.php caveat visible inline and moves placement mechanics into Popover.
+		$manual = self::dom_xpath(
+			$this->render_storage(
+				array(
+					'status'      => 'manual_required',
+					'reason_code' => 'automatic_path_unavailable',
+					'message'     => 'Manual setup required.',
+				)
+			)
+		);
+		self::assertSame( 1.0, $manual->evaluate( 'count(//details[@data-ran-booster-popover]/summary/span[@class="screen-reader-text" and normalize-space(.)="About automatic placement"])' ) );
+		self::assertSame( 1.0, $manual->evaluate( 'count(//details[@data-ran-booster-popover]/summary/span[@class="screen-reader-text" and normalize-space(.)="Why wp-config.php placement matters"])' ) );
+		self::assertSame( 1.0, $manual->evaluate( 'count(//p[@class="description" and contains(normalize-space(.), "If you run wp-cron.php from server cron, define a literal path near the top of wp-config.php.")])' ) );
+		$assert_describedby_outside_popovers( $manual, 'manual' );
+	}
+
 	/**
 	 * @param array<string, mixed>                     $secrets_storage
 	 * @param array{key: string, message: string}|null $secrets_storage_error

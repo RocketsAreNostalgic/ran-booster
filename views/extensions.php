@@ -292,7 +292,9 @@ foreach ( $extensions as $candidate ) {
 			$release_version          = is_string( $extension['release_version'] ?? null ) ? $extension['release_version'] : '';
 			$installed_version        = $extension['installed'] && is_string( $extension['installed_version'] ?? null ) ? $extension['installed_version'] : '';
 			$repository               = is_string( $extension['repository'] ?? null ) ? $extension['repository'] : '';
-			$repository_url           = is_string( $extension['canonical_update_uri'] ?? null ) ? $extension['canonical_update_uri'] : '';
+			$repository_url           = $extension_http_url( $extension['canonical_update_uri'] ?? null );
+			$docs_url                 = $extension_http_url( $extension['docs_url'] ?? null );
+			$support_url              = $extension_http_url( $extension['support_url'] ?? null );
 			$changelog_entries        = $extension_changelog_entries( $extension );
 			$release_page_url         = $extension_http_url( $extension['manual_install_url'] ?? null );
 			$changelog_file_url       = $extension_http_url( $extension['changelog_url'] ?? null );
@@ -406,14 +408,18 @@ foreach ( $extensions as $candidate ) {
 							</dd>
 						<?php if ( '' !== $repository && '' !== $repository_url ) : ?>
 							<dt><?php esc_html_e( 'Source', 'ran-booster' ); ?></dt>
-							<dd><a href="<?php echo esc_url( $repository_url ); ?>"><?php echo esc_html( $repository ); ?></a></dd>
+							<dd><a class="ran-booster-extension-details__link" href="<?php echo esc_url( $repository_url ); ?>"><?php \RAN\Admin\Component\AdminIcon::print( 'repo', 'ran-booster-extension-details__link-icon', 14 ); ?><span><?php echo esc_html( $repository ); ?></span></a></dd>
 						<?php endif; ?>
 						</dl>
-						<p><a href="<?php echo esc_url( $extension['docs_url'] ); ?>"><?php esc_html_e( 'Documentation', 'ran-booster' ); ?></a></p>
-						<?php if ( '' !== $release_page_url ) : ?>
-							<p><a href="<?php echo esc_url( $release_page_url ); ?>"><?php esc_html_e( 'Release page', 'ran-booster' ); ?></a></p>
+						<?php if ( '' !== $docs_url ) : ?>
+							<p><a class="ran-booster-extension-details__link" href="<?php echo esc_url( $docs_url ); ?>"><?php \RAN\Admin\Component\AdminIcon::print( 'book', 'ran-booster-extension-details__link-icon', 14 ); ?><span><?php esc_html_e( 'Documentation', 'ran-booster' ); ?></span></a></p>
 						<?php endif; ?>
-						<p><a href="<?php echo esc_url( $extension['support_url'] ); ?>"><?php esc_html_e( 'Issues', 'ran-booster' ); ?></a></p>
+						<?php if ( '' !== $release_page_url ) : ?>
+							<p><a class="ran-booster-extension-details__link" href="<?php echo esc_url( $release_page_url ); ?>"><?php \RAN\Admin\Component\AdminIcon::print( 'tag', 'ran-booster-extension-details__link-icon', 14 ); ?><span><?php esc_html_e( 'Release page', 'ran-booster' ); ?></span></a></p>
+						<?php endif; ?>
+						<?php if ( '' !== $support_url ) : ?>
+							<p><a class="ran-booster-extension-details__link" href="<?php echo esc_url( $support_url ); ?>"><?php \RAN\Admin\Component\AdminIcon::print( 'issue-opened', 'ran-booster-extension-details__link-icon', 14 ); ?><span><?php esc_html_e( 'Issues', 'ran-booster' ); ?></span></a></p>
+						<?php endif; ?>
 					</div>
 				</div>
 			</section>

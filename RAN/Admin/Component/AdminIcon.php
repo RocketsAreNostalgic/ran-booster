@@ -18,7 +18,7 @@ use RAN\Extension\ExtensionMetadata;
  * Keeps NoticeIcon focused on 24x24 status/notice semantics while owning:
  * - 8 Booster-owned 24x24 stroke domain/tool glyphs,
  * - 2 Series 0100 24x24 two-tone filled role fallback glyphs (git-host, migrator),
- * - 30 crisp 16x16 filled marks (Primer Octicons),
+ * - 31 crisp 16x16 filled marks (Primer Octicons),
  * - validated path-list SVG construction from RAN\Extension\ExtensionMetadata
  *   with a 3-case contrast-guarded color model (never accepting raw SVG XML),
  * - the 40x40 single-icon entity identity mark,
@@ -63,6 +63,10 @@ final class AdminIcon {
 		),
 		'tag'           => array(
 			'M1 7.775V2.75C1 1.784 1.784 1 2.75 1h5.025c.464 0 .91.184 1.238.513l6.25 6.25a1.75 1.75 0 0 1 0 2.474l-5.026 5.026a1.75 1.75 0 0 1-2.474 0l-6.25-6.25A1.752 1.752 0 0 1 1 7.775Zm1.5 0c0 .066.026.13.073.177l6.25 6.25a.25.25 0 0 0 .354 0l5.025-5.025a.25.25 0 0 0 0-.354l-6.25-6.25a.25.25 0 0 0-.177-.073H2.75a.25.25 0 0 0-.25.25ZM6 5a1 1 0 1 1 0 2 1 1 0 0 1 0-2Z',
+		),
+		'issue-opened'  => array(
+			'M8 9.5a1.5 1.5 0 1 0 0-3 1.5 1.5 0 0 0 0 3Z',
+			'M8 0a8 8 0 1 1 0 16A8 8 0 0 1 8 0ZM1.5 8a6.5 6.5 0 1 0 13 0 6.5 6.5 0 0 0-13 0Z',
 		),
 		'beaker'        => array(
 			'M5 5.782V2.5h-.25a.75.75 0 0 1 0-1.5h6.5a.75.75 0 0 1 0 1.5H11v3.282l3.666 5.76C15.619 13.04 14.543 15 12.767 15H3.233c-1.776 0-2.852-1.96-1.899-3.458Zm-2.4 6.565a.75.75 0 0 0 .633 1.153h9.534a.75.75 0 0 0 .633-1.153L12.225 10.5h-8.45ZM9.5 2.5h-3V6c0 .143-.04.283-.117.403L4.73 9h6.54L9.617 6.403A.746.746 0 0 1 9.5 6Z',

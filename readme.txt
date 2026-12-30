@@ -313,7 +313,7 @@ the GPL license; they are used solely to identify compatible services.
 
 Third-party admin icons in `RAN/Admin/Component/AdminIcon.php`:
 
-* GitHub Primer Octicons (`@primer/octicons`): 30 UI and domain glyphs
+* GitHub Primer Octicons (`@primer/octicons`): 31 UI and domain glyphs
   (including `repo` via `git-merge`) adapted and bundled under the MIT License
   (Copyright (c) 2026 GitHub Inc.).
 

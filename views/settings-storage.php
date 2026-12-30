@@ -1,7 +1,11 @@
 <?php // phpcs:disable WordPress.NamingConventions.PrefixAllGlobals.NonPrefixedVariableFound -- Included view bindings are supplied by the caller; declarations and hooks still require prefixes.
 
 /**
- * Privileged Settings-only payload from Dashboard::get_settings().
+ * Renders the Settings -> General -> Secure credential storage disclosure card.
+ *
+ * Consumes the privileged Settings-only payload from Dashboard::get_settings(),
+ * keeping background hosting mechanics in Popover hints and reserving warning
+ * AdminNotice callouts for active risks and destructive recovery flows.
  *
  * @var array<string, mixed>|null $secrets_storage
  * @var array{key: string, message: string}|null $secrets_storage_error
@@ -115,12 +119,28 @@ $storage_can_confirm_origin       = null !== $secrets_storage && true === ( $sec
 $storage_confirm_unavailable      = $storage_file_mods_disabled && $storage_site_origin_mismatch && ! $storage_can_confirm_origin;
 $storage_manual_override_docs_url = str_replace( '#ran-booster-credential-storage', '#ran-booster-manual-storage-override', $credential_storage_documentation_url );
 // The Card rests closed only while storage is healthy and nothing needs a decision; every other state, and any recovery route, server-cron path warning, site-address mismatch, or action failure, opens it.
-$has_storage_action_error             = is_array( $secrets_storage_error ?? null )
+$has_storage_action_error    = is_array( $secrets_storage_error ?? null )
 	&& is_string( $secrets_storage_error['key'] ?? null )
 	&& is_string( $secrets_storage_error['message'] ?? null );
-$storage_card_open                    = 'storage_healthy' !== $storage_status || null !== $storage_recovery || $has_storage_action_error || $storage_cli_cron_risk || $storage_site_origin_mismatch;
-$storage_self_config_warning          = __( 'When you configure credential storage yourself, you are responsible for keeping it private. Choose a directory outside every location the web server serves, including aliases, and verify it stays private.', 'ran-booster' );
-$storage_automatic_placement_guidance = __( 'Automatic placement supports standard hosting layouts outside DOCUMENT_ROOT, ABSPATH, and standard webroot names (public_html, htdocs, www, httpdocs, public, web, html). On custom-named nested virtual hosts, set RAN_BOOSTER_ENCRYPTED_SECRETS_DIR explicitly in wp-config.php.', 'ran-booster' );
+$storage_card_open           = 'storage_healthy' !== $storage_status || null !== $storage_recovery || $has_storage_action_error || $storage_cli_cron_risk || $storage_site_origin_mismatch;
+$storage_inline_code_allowed = array( 'code' => array( 'class' => true ) );
+$storage_inline_code         = static fn ( string $text ): string => '<code class="ran-booster-onboarding__storage-inline">' . esc_html( $text ) . '</code>';
+$storage_code_html           = static fn ( string $template, string ...$codes ): string => wp_kses(
+	vsprintf( esc_html( $template ), array_map( $storage_inline_code, $codes ) ),
+	$storage_inline_code_allowed
+);
+$storage_echo_code           = static function ( string $template, string ...$codes ) use ( $storage_inline_code, $storage_inline_code_allowed ): void {
+	echo wp_kses( vsprintf( esc_html( $template ), array_map( $storage_inline_code, $codes ) ), $storage_inline_code_allowed );
+};
+$storage_self_config_warning = __( 'When you configure storage yourself, you are responsible for keeping it private: choose a directory outside every web-served path (including aliases) and verify it stays private.', 'ran-booster' );
+/* translators: 1: DOCUMENT_ROOT server key, 2: ABSPATH constant, 3: directory constant name, 4: wp-config.php filename. */
+$storage_automatic_placement_html  = '<p>' . $storage_code_html( __( 'Automatic placement supports standard hosting layouts outside %1$s, %2$s, and standard webroot names (public_html, htdocs, www, httpdocs, public, web, html). On custom-named nested virtual hosts, set %3$s explicitly in %4$s.', 'ran-booster' ), 'DOCUMENT_ROOT', 'ABSPATH', 'RAN_BOOSTER_ENCRYPTED_SECRETS_DIR', 'wp-config.php' ) . '</p>';
+$storage_print_automatic_placement = static function () use ( $storage_automatic_placement_html ): void {
+	echo '<div class="ran-booster-popover-anchor ran-booster-onboarding__storage-guidance" data-ran-booster-storage-placement-guidance>';
+	echo '<p class="description">' . esc_html__( 'Placed automatically for standard hosting layouts.', 'ran-booster' ) . '</p>';
+	\RAN\Admin\Component\Popover::print( __( 'About automatic placement', 'ran-booster' ), $storage_automatic_placement_html );
+	echo '</div>';
+};
 
 ?>
 	<?php
@@ -145,7 +165,7 @@ $storage_automatic_placement_guidance = __( 'Automatic placement supports standa
 				?>
 			<?php } ?>
 			<?php if ( '' !== $storage_reason_code && in_array( $storage_status, array( 'storage_needs_attention', 'manual_required', 'unsupported' ), true ) ) { ?>
-				<p class="description"><strong><?php esc_html_e( 'Diagnostic code:', 'ran-booster' ); ?></strong> <code><?php echo esc_html( $storage_reason_code ); ?></code></p>
+				<p class="description"><strong><?php esc_html_e( 'Diagnostic code:', 'ran-booster' ); ?></strong> <code class="ran-booster-onboarding__storage-inline"><?php echo esc_html( $storage_reason_code ); ?></code></p>
 			<?php } ?>
 			<?php if ( null !== $storage_diagnostic_details && in_array( $storage_status, array( 'storage_needs_attention', 'manual_required', 'unsupported' ), true ) ) { ?>
 				<dl class="ran-booster-onboarding__storage-facts" data-ran-booster-storage-diagnostic-details>
@@ -195,10 +215,12 @@ $storage_automatic_placement_guidance = __( 'Automatic placement supports standa
 					<?php \RAN\Admin\Component\NonceField::print( 'ran-booster-create-secure-storage' ); ?>
 					<input type="hidden" name="ran_booster[action]" value="create-secure-storage">
 					<button type="submit" class="<?php echo esc_attr( \RAN\Admin\Component\ButtonClasses::primary() ); ?>" data-ran-booster-busy-label="<?php esc_attr_e( 'Setting up…', 'ran-booster' ); ?>" data-ran-booster-busy-message="<?php esc_attr_e( 'Setting up default secure storage. This can take a few seconds.', 'ran-booster' ); ?>"><?php esc_html_e( 'Set up default storage', 'ran-booster' ); ?></button>
-					<?php \RAN\Admin\Component\Popover::print( __( 'About default storage setup', 'ran-booster' ), '<p>' . esc_html__( 'Booster checks a private location and, if it is safe, updates wp-config.php. The encrypted file and its separate database key are created when you save the first credential.', 'ran-booster' ) . '</p>' ); ?>
+					<?php
+					/* translators: %s: wp-config.php filename. */
+					\RAN\Admin\Component\Popover::print( __( 'About default storage setup', 'ran-booster' ), '<p>' . $storage_code_html( __( 'Booster checks a private location and, if it is safe, updates %s. The encrypted file and its separate database key are created when you save the first credential.', 'ran-booster' ), 'wp-config.php' ) . '</p>' . $storage_automatic_placement_html );
+					?>
 					<span class="screen-reader-text" role="status" aria-live="polite" data-ran-booster-submit-busy-status></span>
 				</form>
-				<p class="description" data-ran-booster-storage-placement-guidance><?php echo esc_html( $storage_automatic_placement_guidance ); ?></p>
 			<?php } elseif ( $storage_setup_unavailable ) { ?>
 				<p class="ran-booster-onboarding__storage-actions">
 					<button type="button" class="<?php echo esc_attr( \RAN\Admin\Component\ButtonClasses::primary() ); ?>" disabled aria-disabled="true" aria-describedby="ran-booster-storage-file-mods-reason"><?php esc_html_e( 'Set up default storage', 'ran-booster' ); ?></button>
@@ -227,14 +249,8 @@ $storage_automatic_placement_guidance = __( 'Automatic placement supports standa
 							<?php
 							\RAN\Admin\Component\AdminNotice::print(
 								'warning',
-								'<p>' . wp_kses(
-									sprintf(
-										/* translators: %s: encrypted secrets file name. */
-										esc_html__( 'Verify that this storage directory is not shared with a live or sibling WordPress site on this server (for example, after copying a live database to staging) before reconnecting it. Reconnecting a shared directory causes both sites to use the same %s file, so editing, rotating, or deleting credentials on staging will modify the other site’s secrets.', 'ran-booster' ),
-										'<code class="ran-booster-onboarding__storage-inline">ran-booster-store.json</code>'
-									),
-									array( 'code' => array( 'class' => true ) )
-								) . '</p>',
+								/* translators: %s: encrypted secrets file name. */
+								'<p>' . $storage_code_html( __( 'Verify this folder is not shared with a live or sibling site on this server (such as after copying a live database to staging) before reconnecting. Reconnecting a shared %s file means editing, rotating, or deleting credentials here changes the other site’s secrets.', 'ran-booster' ), 'ran-booster-store.json' ) . '</p>',
 								array(
 									'id'         => 'ran-booster-storage-shared-path-warning',
 									'title'      => __( 'Check for a shared staging or live storage path before reconnecting', 'ran-booster' ),
@@ -250,7 +266,10 @@ $storage_automatic_placement_guidance = __( 'Automatic placement supports standa
 									<input type="hidden" name="ran_booster[action]" value="adopt-secure-storage">
 									<input type="hidden" name="ran_booster[recovery_token]" value="<?php echo esc_attr( $storage_recovery['token'] ); ?>">
 									<button type="submit" class="<?php echo esc_attr( \RAN\Admin\Component\ButtonClasses::primary() ); ?>" aria-describedby="ran-booster-storage-shared-path-warning" data-ran-booster-busy-label="<?php esc_attr_e( 'Reconnecting…', 'ran-booster' ); ?>" data-ran-booster-busy-message="<?php esc_attr_e( 'Reconnecting existing secure storage. This can take a few seconds.', 'ran-booster' ); ?>"><?php esc_html_e( 'Reconnect existing storage', 'ran-booster' ); ?></button>
-									<?php \RAN\Admin\Component\Popover::print( __( 'What this check proves', 'ran-booster' ), '<p>' . esc_html__( 'This proves decryption, canonical storage and the current registered Git provider credential shape. It does not contact a Git provider or prove that a credential is still active. Reconnecting changes only Booster’s owned wp-config.php pointer; it does not move or delete files.', 'ran-booster' ) . '</p>' ); ?>
+									<?php
+									/* translators: %s: wp-config.php filename. */
+									\RAN\Admin\Component\Popover::print( __( 'What this check proves', 'ran-booster' ), '<p>' . $storage_code_html( __( 'This proves decryption, canonical storage and the current registered Git provider credential shape. It does not contact a Git provider or prove that a credential is still active. Reconnecting changes only Booster’s owned %s pointer; it does not move or delete files.', 'ran-booster' ), 'wp-config.php' ) . '</p>' );
+									?>
 									<span class="screen-reader-text" role="status" aria-live="polite" data-ran-booster-submit-busy-status></span>
 								</form>
 							<?php } elseif ( $storage_adopt_unavailable ) { ?>
@@ -258,7 +277,8 @@ $storage_automatic_placement_guidance = __( 'Automatic placement supports standa
 									<button type="button" class="<?php echo esc_attr( \RAN\Admin\Component\ButtonClasses::primary() ); ?>" disabled aria-disabled="true" aria-describedby="ran-booster-storage-file-mods-reason"><?php esc_html_e( 'Reconnect existing storage', 'ran-booster' ); ?></button>
 								</p>
 							<?php } else { ?>
-								<p><?php esc_html_e( 'Update the constant in wp-config.php to reconnect this verified storage path:', 'ran-booster' ); ?></p>
+								<?php /* translators: %s: wp-config.php filename. */ ?>
+								<p><?php $storage_echo_code( __( 'Update the constant in %s to reconnect this verified storage path:', 'ran-booster' ), 'wp-config.php' ); ?></p>
 								<?php
 								$snippet_value      = (string) $storage_recovery['config_alternatives']['define'];
 								$snippet_label      = __( 'Reconnect wp-config.php line', 'ran-booster' );
@@ -282,21 +302,19 @@ $storage_automatic_placement_guidance = __( 'Automatic placement supports standa
 								: __( 'Reset credential storage', 'ran-booster' );
 							?>
 							<?php if ( $storage_is_key_reset ) { ?>
-								<p><strong><?php esc_html_e( 'Permanent reset:', 'ran-booster' ); ?></strong> <?php esc_html_e( 'This removes only the ran_booster_secrets_key_v1 database option on this site without touching any files on disk. If this site is a staging copy, the source site’s files are untouched and this site can set up fresh isolated storage immediately. Any encrypted file that still relies on this site’s copy of the key will become unreadable here.', 'ran-booster' ); ?></p>
+								<p>
+									<strong><?php esc_html_e( 'Permanent reset:', 'ran-booster' ); ?></strong>
+									<?php
+									/* translators: %s: database encryption key option name. */
+									$storage_echo_code( __( 'Removes only the %s database option on this site without touching files on disk. On a staging copy, the source site’s files stay untouched and this site can create fresh isolated storage. Any encrypted file relying on this key becomes unreadable here.', 'ran-booster' ), 'ran_booster_secrets_key_v1' );
+									?>
+								</p>
 							<?php } else { ?>
 								<?php
 								\RAN\Admin\Component\AdminNotice::print(
 									'warning',
-									'<p>' . wp_kses(
-										sprintf(
-											/* translators: 1: directory constant name, 2: wp-config.php filename, 3: encrypted secrets file name. */
-											esc_html__( 'Before resetting credential storage or deleting Booster, verify that %1$s is not shared with another WordPress site on this server (such as a live site after copying %2$s to staging). Confirming storage reset can delete %3$s at the configured path on disk, erasing another site’s credentials.', 'ran-booster' ),
-											'<code class="ran-booster-onboarding__storage-inline">RAN_BOOSTER_ENCRYPTED_SECRETS_DIR</code>',
-											'<code class="ran-booster-onboarding__storage-inline">wp-config.php</code>',
-											'<code class="ran-booster-onboarding__storage-inline">ran-booster-store.json</code>'
-										),
-										array( 'code' => array( 'class' => true ) )
-									) . '</p>',
+									/* translators: 1: directory constant name, 2: wp-config.php filename, 3: encrypted secrets file name. */
+									'<p>' . $storage_code_html( __( 'Verify that %1$s is not shared with another site on this server (such as a live site after copying %2$s to staging). Confirming reset can delete %3$s on disk and erase the other site’s credentials.', 'ran-booster' ), 'RAN_BOOSTER_ENCRYPTED_SECRETS_DIR', 'wp-config.php', 'ran-booster-store.json' ) . '</p>',
 									array(
 										'id'         => 'ran-booster-storage-shared-path-warning',
 										'title'      => __( 'Check for a shared staging or live storage path before resetting', 'ran-booster' ),
@@ -306,9 +324,18 @@ $storage_automatic_placement_guidance = __( 'Automatic placement supports standa
 									)
 								);
 								?>
-								<p><strong><?php esc_html_e( 'Permanent reset:', 'ran-booster' ); ?></strong> <?php esc_html_e( 'Restore the matching ran-booster-store.json and database key from the same backup first if they are available. Resetting abandons every repository credential and webhook secret that cannot be recovered from that matching pair.', 'ran-booster' ); ?></p>
+								<p>
+									<strong><?php esc_html_e( 'Permanent reset:', 'ran-booster' ); ?></strong>
+									<?php
+									/* translators: %s: encrypted secrets file name. */
+									$storage_echo_code( __( 'Restore the matching %s and database key from the same backup first if available. Resetting abandons every repository credential and webhook secret that cannot be recovered from that pair.', 'ran-booster' ), 'ran-booster-store.json' );
+									?>
+								</p>
 							<?php } ?>
-							<p class="description"><?php esc_html_e( 'A Transporter Blueprint is not a complete credential backup. It may transfer selected repository credentials for applicable package rows, including explicit credential-only recovery for an already-managed package, but it never contains webhook secrets.', 'ran-booster' ); ?></p>
+							<div class="ran-booster-popover-anchor ran-booster-onboarding__storage-guidance">
+								<p class="description"><?php esc_html_e( 'A Transporter Blueprint is not a complete credential backup and never contains webhook secrets.', 'ran-booster' ); ?></p>
+								<?php \RAN\Admin\Component\Popover::print( __( 'What a Blueprint transfers', 'ran-booster' ), '<p>' . esc_html__( 'A Blueprint may transfer selected repository credentials for applicable package rows, including explicit credential-only recovery for an already-managed package, but it never contains webhook secrets.', 'ran-booster' ) . '</p>' ); ?>
+							</div>
 							<?php if ( $storage_can_reset ) { ?>
 								<?php
 								$storage_reset_action    = $storage_is_key_reset ? 'reset-database-key' : 'reset-empty-storage';
@@ -359,16 +386,8 @@ $storage_automatic_placement_guidance = __( 'Automatic placement supports standa
 						<p>
 							<strong><?php esc_html_e( 'Keep existing credentials:', 'ran-booster' ); ?></strong>
 							<?php
-							echo wp_kses(
-								sprintf(
-									/* translators: 1: encrypted secrets file name, 2: lock file name, 3: wp-config.php filename. */
-									esc_html__( 'Restore the backed-up %1$s and %2$s files into a private 0700 directory owned by PHP on the new server (mode 0600 on both files), then update the constant in %3$s to match.', 'ran-booster' ),
-									'<code class="ran-booster-onboarding__storage-inline">ran-booster-store.json</code>',
-									'<code class="ran-booster-onboarding__storage-inline">ran-booster-store.json.lock</code>',
-									'<code class="ran-booster-onboarding__storage-inline">wp-config.php</code>'
-								),
-								array( 'code' => array( 'class' => true ) )
-							);
+							/* translators: 1: encrypted secrets file name, 2: lock file name, 3: wp-config.php filename. */
+							$storage_echo_code( __( 'Restore the backed-up %1$s and %2$s files into a private 0700 directory owned by PHP on the new server (mode 0600 on both files), then update the constant in %3$s to match.', 'ran-booster' ), 'ran-booster-store.json', 'ran-booster-store.json.lock', 'wp-config.php' );
 							?>
 						</p>
 						<p>
@@ -378,8 +397,8 @@ $storage_automatic_placement_guidance = __( 'Automatic placement supports standa
 								sprintf(
 									/* translators: 1: directory constant name, 2: wp-config.php filename, 3: Reset database key button label. */
 									esc_html__( 'Remove any %1$s definition from %2$s and reload this screen so it can offer %3$s (when a database key is present) or fresh storage setup.', 'ran-booster' ),
-									'<code class="ran-booster-onboarding__storage-inline">RAN_BOOSTER_ENCRYPTED_SECRETS_DIR</code>',
-									'<code class="ran-booster-onboarding__storage-inline">wp-config.php</code>',
+									$storage_inline_code( 'RAN_BOOSTER_ENCRYPTED_SECRETS_DIR' ),
+									$storage_inline_code( 'wp-config.php' ),
 									'<strong>' . esc_html__( 'Reset database key', 'ran-booster' ) . '</strong>'
 								),
 								array(
@@ -394,12 +413,14 @@ $storage_automatic_placement_guidance = __( 'Automatic placement supports standa
 
 				<?php if ( $shows_storage_override ) { ?>
 					<?php ob_start(); ?>
-							<p><?php esc_html_e( 'Use a durable absolute path. Create a real directory owned by the PHP process user with mode 0700. Booster manages ran-booster-store.json and its lock inside it; if the file already exists, it must be owned by PHP with mode 0600.', 'ran-booster' ); ?></p>
+							<?php /* translators: %s: encrypted secrets file name. */ ?>
+							<p><?php $storage_echo_code( __( 'Use a durable absolute path. Create a real directory owned by the PHP process user with mode 0700. Booster manages %s and its lock inside it; if the file already exists, it must be owned by PHP with mode 0600.', 'ran-booster' ), 'ran-booster-store.json' ); ?></p>
 							<?php if ( '' !== $storage_env_context_html ) { ?>
 								<?php echo $storage_env_context_html; // phpcs:ignore WordPress.Security.EscapeOutput.OutputNotEscaped -- Escaped when built above from privileged Settings context. ?>
 							<?php } ?>
-							<p class="description" data-ran-booster-storage-placement-guidance><?php echo esc_html( $storage_automatic_placement_guidance ); ?></p>
-							<p><?php esc_html_e( 'Define this directory constant in wp-config.php before WordPress loads plugins. Replace the example path with your verified private directory:', 'ran-booster' ); ?></p>
+							<?php $storage_print_automatic_placement(); ?>
+							<?php /* translators: %s: wp-config.php filename. */ ?>
+							<p><?php $storage_echo_code( __( 'Define this directory constant in %s before WordPress loads plugins. Replace the example path with your verified private directory:', 'ran-booster' ), 'wp-config.php' ); ?></p>
 							<?php
 							$snippet_value      = 'define( \'RAN_BOOSTER_ENCRYPTED_SECRETS_DIR\', \'/absolute/private/path\' );';
 							$snippet_label      = __( 'Example wp-config.php line', 'ran-booster' );
@@ -413,8 +434,8 @@ $storage_automatic_placement_guidance = __( 'Automatic placement supports standa
 							$snippet_copy_label = __( 'Copy example WP-CLI command', 'ran-booster' );
 							include __DIR__ . '/copy-setup-snippet.php';
 							?>
-							<p><?php esc_html_e( 'When the server mapping is unavailable, use the literal definition near the top of the loaded configuration, before imports or custom PHP. Imported or computed settings need enough server context for Booster to verify the location.', 'ran-booster' ); ?></p>
-							<p><?php esc_html_e( 'For environment-managed hosting, replace the existing definition with this wp-config.php bridge. An environment variable by itself is not read by Booster:', 'ran-booster' ); ?></p>
+							<?php /* translators: %s: wp-config.php filename. */ ?>
+							<p><?php $storage_echo_code( __( 'For environment-managed hosting, replace the existing definition with this %s bridge. An environment variable by itself is not read by Booster:', 'ran-booster' ), 'wp-config.php' ); ?></p>
 							<?php
 							$snippet_value      = '$ran_booster_secrets_dir = getenv( \'RAN_BOOSTER_ENCRYPTED_SECRETS_DIR\' );
 if ( is_string( $ran_booster_secrets_dir ) && \'\' !== trim( $ran_booster_secrets_dir ) ) {
@@ -424,23 +445,18 @@ if ( is_string( $ran_booster_secrets_dir ) && \'\' !== trim( $ran_booster_secret
 							$snippet_copy_label = __( 'Copy environment-managed wp-config.php bridge', 'ran-booster' );
 							include __DIR__ . '/copy-setup-snippet.php';
 							?>
-							<p class="description">
+							<div class="ran-booster-popover-anchor ran-booster-onboarding__storage-guidance">
+								<?php /* translators: 1: wp-cron.php filename, 2: wp-config.php filename. */ ?>
+								<p class="description"><?php $storage_echo_code( __( 'If you run %1$s from server cron, define a literal path near the top of %2$s.', 'ran-booster' ), 'wp-cron.php', 'wp-config.php' ); ?></p>
 								<?php
-								echo wp_kses(
-									sprintf(
-										/* translators: 1: wp-cron.php filename, 2: getenv() call, 3: require keyword. */
-										esc_html__( 'A server cron job that runs %1$s directly with PHP will refuse a %2$s path when PHP has no document root; write a plain-text path before any %3$s, computed definition, or custom PHP if you run one.', 'ran-booster' ),
-										'<code class="ran-booster-onboarding__storage-inline">wp-cron.php</code>',
-										'<code class="ran-booster-onboarding__storage-inline">getenv()</code>',
-										'<code class="ran-booster-onboarding__storage-inline">require</code>'
-									),
-									array( 'code' => array( 'class' => true ) )
-								);
+								/* translators: 1: wp-cron.php filename, 2: getenv() call, 3: require keyword. */
+								\RAN\Admin\Component\Popover::print( __( 'Why wp-config.php placement matters', 'ran-booster' ), '<p>' . $storage_code_html( __( 'When server mapping is unavailable — such as a server cron job running %1$s directly with PHP without a document root — Booster refuses a %2$s path, imported setting, or computed definition. Write a literal path near the top of the loaded configuration, before any %3$s, computed definition, or custom PHP.', 'ran-booster' ), 'wp-cron.php', 'getenv()', 'require' ) . '</p>' );
 								?>
-							</p>
+							</div>
 							<p><?php esc_html_e( 'If you are replacing a Booster-written setting, remove the existing definition and its “RAN Booster encrypted secrets storage.” comment before adding your own verified path.', 'ran-booster' ); ?></p>
 							<?php if ( $storage_is_key_reset ) { ?>
-								<p><?php esc_html_e( 'If you want to keep existing credentials from a full backup, point this constant at this site’s own copy of the matching ran-booster-store.json and lock file; otherwise use Reset database key above to start fresh with isolated storage.', 'ran-booster' ); ?></p>
+								<?php /* translators: %s: encrypted secrets file name. */ ?>
+								<p><?php $storage_echo_code( __( 'If you want to keep existing credentials from a full backup, point this constant at this site’s own copy of the matching %s and lock file; otherwise use Reset database key above to start fresh with isolated storage.', 'ran-booster' ), 'ran-booster-store.json' ); ?></p>
 							<?php } else { ?>
 								<p><?php esc_html_e( 'If credentials already exist, move the secrets file together with its matching database key; do not copy or reset only one half.', 'ran-booster' ); ?></p>
 							<?php } ?>
@@ -463,12 +479,13 @@ if ( is_string( $ran_booster_secrets_dir ) && \'\' !== trim( $ran_booster_secret
 							<p class="description"><?php echo esc_html( $storage_self_config_warning ); ?></p>
 						<?php } ?>
 						<p><?php echo esc_html( $secrets_storage['manual_preflight'] ); ?></p>
-						<p><?php esc_html_e( 'Use an absolute private directory on durable local storage. It must be owned by PHP, readable and writable by PHP, and mode 0700; Booster manages ran-booster-store.json within it.', 'ran-booster' ); ?></p>
+						<?php /* translators: %s: encrypted secrets file name. */ ?>
+						<p><?php $storage_echo_code( __( 'Use an absolute private directory on durable local storage. It must be owned by PHP, readable and writable by PHP, and mode 0700; Booster manages %s within it.', 'ran-booster' ), 'ran-booster-store.json' ); ?></p>
 						<?php if ( '' !== $storage_env_context_html ) { ?>
 							<?php echo $storage_env_context_html; // phpcs:ignore WordPress.Security.EscapeOutput.OutputNotEscaped -- Escaped when built above from privileged Settings context. ?>
 						<?php } ?>
 						<?php if ( ! $secrets_storage['can_provision'] ) { ?>
-							<p class="description" data-ran-booster-storage-placement-guidance><?php echo esc_html( $storage_automatic_placement_guidance ); ?></p>
+							<?php $storage_print_automatic_placement(); ?>
 						<?php } ?>
 						<ol>
 							<li>
@@ -488,7 +505,8 @@ if ( is_string( $ran_booster_secrets_dir ) && \'\' !== trim( $ran_booster_secret
 								<p><?php esc_html_e( 'Then choose one configuration method, not both:', 'ran-booster' ); ?></p>
 								<ul>
 									<li>
-										<?php esc_html_e( 'Add this line to wp-config.php:', 'ran-booster' ); ?>
+										<?php /* translators: %s: wp-config.php filename. */ ?>
+										<?php $storage_echo_code( __( 'Add this line to %s:', 'ran-booster' ), 'wp-config.php' ); ?>
 										<?php
 											$snippet_value      = $secrets_storage['config_alternatives']['define'];
 											$snippet_label      = __( 'wp-config.php line', 'ran-booster' );
@@ -535,7 +553,7 @@ if ( is_string( $ran_booster_secrets_dir ) && \'\' !== trim( $ran_booster_secret
 							<?php if ( is_array( $discarded_candidate ) && is_string( $discarded_candidate['directory'] ?? null ) && is_string( $discarded_candidate['code'] ?? null ) && is_string( $discarded_candidate['reason'] ?? null ) ) { ?>
 								<li>
 									<code><?php echo esc_html( $discarded_candidate['directory'] ); ?></code>
-									<p class="description"><strong><?php esc_html_e( 'Reason:', 'ran-booster' ); ?></strong> <?php echo esc_html( $discarded_candidate['reason'] ); ?> <code><?php echo esc_html( $discarded_candidate['code'] ); ?></code></p>
+									<p class="description"><strong><?php esc_html_e( 'Reason:', 'ran-booster' ); ?></strong> <?php echo esc_html( $discarded_candidate['reason'] ); ?> <code class="ran-booster-onboarding__storage-inline"><?php echo esc_html( $discarded_candidate['code'] ); ?></code></p>
 									<?php if ( is_string( $discarded_candidate['component'] ?? null ) ) { ?>
 										<p class="description"><strong><?php esc_html_e( 'Blocking component:', 'ran-booster' ); ?></strong> <code><?php echo esc_html( $discarded_candidate['component'] ); ?></code></p>
 									<?php } ?>
@@ -584,18 +602,8 @@ if ( is_string( $ran_booster_secrets_dir ) && \'\' !== trim( $ran_booster_secret
 					<?php
 					\RAN\Admin\Component\AdminNotice::print(
 						'warning',
-						'<p>' . wp_kses(
-							sprintf(
-								/* translators: 1: directory constant name, 2: wp-config.php filename, 3: getenv() call, 4: require keyword, 5: wp-cron.php filename. */
-								esc_html__( 'Booster can’t confirm how %1$s is set in %2$s. This happens when the line uses %3$s or comes after a %4$s, computed definition, or custom PHP. Storage works when PHP knows the site’s document root, but a server cron job that runs %5$s directly with PHP will refuse it, so private packages won’t update there. To fix this, write the folder’s path as plain text in %2$s, before any %4$s, computed definition, or custom PHP.', 'ran-booster' ),
-								'<code class="ran-booster-onboarding__storage-inline">RAN_BOOSTER_ENCRYPTED_SECRETS_DIR</code>',
-								'<code class="ran-booster-onboarding__storage-inline">wp-config.php</code>',
-								'<code class="ran-booster-onboarding__storage-inline">getenv()</code>',
-								'<code class="ran-booster-onboarding__storage-inline">require</code>',
-								'<code class="ran-booster-onboarding__storage-inline">wp-cron.php</code>'
-							),
-							array( 'code' => array( 'class' => true ) )
-						) . '</p>',
+						/* translators: 1: directory constant name, 2: wp-config.php filename, 3: getenv() call, 4: require keyword, 5: wp-cron.php filename. */
+						'<p>' . $storage_code_html( __( 'Booster can’t confirm how %1$s is set in %2$s (for example, via %3$s or after a %4$s, computed definition, or custom PHP). Web requests still work, but server cron running %5$s directly with PHP will refuse this path and skip private package updates. Define a literal path near the top of %2$s before any %4$s or custom PHP.', 'ran-booster' ), 'RAN_BOOSTER_ENCRYPTED_SECRETS_DIR', 'wp-config.php', 'getenv()', 'require', 'wp-cron.php' ) . '</p>',
 						array(
 							'id'         => 'ran-booster-storage-cli-cron-warning',
 							'title'      => __( 'Some server cron jobs will refuse this storage path', 'ran-booster' ),
@@ -662,30 +670,33 @@ if ( is_string( $ran_booster_secrets_dir ) && \'\' !== trim( $ran_booster_secret
 					<?php } ?>
 				</dl>
 				<?php if ( ! $shows_storage_override && 'automatic' === $storage_path_source ) { ?>
-					<p class="description" data-ran-booster-storage-placement-guidance><?php echo esc_html( $storage_automatic_placement_guidance ); ?></p>
+					<?php $storage_print_automatic_placement(); ?>
 				<?php } ?>
-				<?php if ( null === $storage_recovery && ! $storage_site_origin_mismatch && ( 'storage_healthy' === $storage_status || 'storage_directory_unusable' === $storage_reason_code ) ) { ?>
-					<?php
-					\RAN\Admin\Component\AdminNotice::print(
-						'warning',
-						'<p>' . wp_kses(
-							sprintf(
-								/* translators: 1: wp-config.php filename, 2: encrypted secrets file name. */
-								esc_html__( 'Before you delete Booster, check that no other site on this server uses this storage folder. This can happen when you copy a live site’s %1$s and database to staging. Deleting Booster here also deletes %2$s, so the other site would lose its saved credentials. If they share the folder, give this site its own first.', 'ran-booster' ),
-								'<code class="ran-booster-onboarding__storage-inline">wp-config.php</code>',
-								'<code class="ran-booster-onboarding__storage-inline">ran-booster-store.json</code>'
-							),
-							array( 'code' => array( 'class' => true ) )
-						) . '</p>',
-						array(
-							'id'         => 'ran-booster-storage-shared-path-warning',
-							'title'      => __( 'Check for a shared staging or live storage path before deleting Booster', 'ran-booster' ),
-							'attributes' => array(
-								'data-ran-booster-storage-shared-path-warning' => 'delete',
-							),
-						)
-					);
-					?>
+				<?php if ( null === $storage_recovery && ! $storage_site_origin_mismatch ) { ?>
+					<?php if ( 'storage_directory_unusable' === $storage_reason_code ) { ?>
+						<?php
+						\RAN\Admin\Component\AdminNotice::print(
+							'warning',
+							/* translators: 1: wp-config.php filename, 2: encrypted secrets file name. */
+							'<p>' . $storage_code_html( __( 'Before deleting Booster, verify that no other site on this server (such as a cloned staging or live copy) shares this folder in %1$s. Deleting Booster also deletes %2$s, so give a shared site its own folder first.', 'ran-booster' ), 'wp-config.php', 'ran-booster-store.json' ) . '</p>',
+							array(
+								'id'         => 'ran-booster-storage-shared-path-warning',
+								'title'      => __( 'Check for a shared staging or live storage path before deleting Booster', 'ran-booster' ),
+								'attributes' => array(
+									'data-ran-booster-storage-shared-path-warning' => 'delete',
+								),
+							)
+						);
+						?>
+					<?php } elseif ( 'storage_healthy' === $storage_status ) { ?>
+						<p id="ran-booster-storage-shared-path-warning" class="description ran-booster-onboarding__storage-delete-note" data-ran-booster-storage-shared-path-warning="delete">
+							<strong><?php esc_html_e( 'Before deleting Booster:', 'ran-booster' ); ?></strong>
+							<?php
+							/* translators: 1: wp-config.php filename, 2: encrypted secrets file name. */
+							$storage_echo_code( __( 'check that no other site on this server (such as a cloned staging or live copy) shares this folder in %1$s. Deleting Booster also deletes %2$s, so give a shared site its own folder first.', 'ran-booster' ), 'wp-config.php', 'ran-booster-store.json' );
+							?>
+						</p>
+					<?php } ?>
 				<?php } ?>
 			<?php } ?>
 			<p class="ran-booster-onboarding__storage-documentation">

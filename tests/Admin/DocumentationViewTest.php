@@ -105,6 +105,34 @@ final class DocumentationViewTest extends TestCase {
 		self::assertSame( $blank_links, substr_count( $html, 'rel="noopener noreferrer"' ) );
 	}
 
+	public function test_documentation_icons_use_16px_inline_and_toc_baseline_with_18px_chapter_headings(): void {
+		$xpath = self::dom_xpath( $this->render_view( $this->provider_documentation() ) );
+
+		self::assertGreaterThanOrEqual(
+			3.0,
+			$xpath->evaluate( 'count(//div[contains(@class, "ran-booster-documentation__index-chapter")]/h4/*[local-name()="svg" and @width="16" and @height="16" and @aria-hidden="true" and @focusable="false"])' )
+		);
+		self::assert_xpath_count(
+			0,
+			$xpath,
+			'//div[contains(@class, "ran-booster-documentation__index-chapter")]/h4/*[local-name()="svg" and (@width!="16" or @height!="16")]'
+		);
+		self::assertGreaterThanOrEqual(
+			3.0,
+			$xpath->evaluate( 'count(//section[contains(@class, "ran-booster-documentation__chapter")]/h3/*[local-name()="svg" and @width="18" and @height="18" and @aria-hidden="true" and @focusable="false"])' )
+		);
+		self::assert_xpath_count(
+			0,
+			$xpath,
+			'//section[contains(@class, "ran-booster-documentation__chapter")]/h3/*[local-name()="svg" and (@width!="18" or @height!="18")]'
+		);
+		self::assert_xpath_count(
+			0,
+			$xpath,
+			'//*[local-name()="svg" and (@width="14" or @width="15" or @height="14" or @height="15")]'
+		);
+	}
+
 	public function test_reserved_anchors_core_guides_and_duplicate_ids_cannot_be_hijacked_by_addons(): void {
 		$providers        = $this->provider_documentation();
 		$providers[]      = $this->gitlab_provider(

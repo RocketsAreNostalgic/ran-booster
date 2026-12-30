@@ -322,13 +322,13 @@ unset( $chapter );
 					<h4>
 						<?php
 						if ( 'core' === $chapter_id ) {
-							\RAN\Admin\Component\AdminIcon::print( 'compass', 'ran-booster-icon--muted', 14 );
+							\RAN\Admin\Component\AdminIcon::print( 'compass', 'ran-booster-icon--muted', 16 );
 						} elseif ( 'reference' === $chapter_id ) {
-							\RAN\Admin\Component\AdminIcon::print( 'bookmark', 'ran-booster-icon--muted', 14 );
+							\RAN\Admin\Component\AdminIcon::print( 'bookmark', 'ran-booster-icon--muted', 16 );
 						} elseif ( str_starts_with( $chapter_id, 'provider-' ) ) {
-							\RAN\Admin\Component\AdminIcon::print_provider( $documentation_chapter_extensions[ $chapter_id ] ?? null, '', 14, true );
+							\RAN\Admin\Component\AdminIcon::print_provider( $documentation_chapter_extensions[ $chapter_id ] ?? null, '', 16, true );
 						} else {
-							\RAN\Admin\Component\AdminIcon::print_extension( $documentation_chapter_extensions[ $chapter_id ] ?? null, \RAN\Admin\Component\AdminIcon::FALLBACK_ADDON, 'ran-booster-icon--muted', 14, true );
+							\RAN\Admin\Component\AdminIcon::print_extension( $documentation_chapter_extensions[ $chapter_id ] ?? null, \RAN\Admin\Component\AdminIcon::FALLBACK_ADDON, 'ran-booster-icon--muted', 16, true );
 						}
 						?>
 						<span><?php echo esc_html( $chapter['title'] ); ?></span>
@@ -360,7 +360,7 @@ unset( $chapter );
 	<div class="ran-booster-page-shell__body">
 		<div class="ran-booster-documentation__sections">
 		<section class="ran-booster-documentation__chapter" aria-labelledby="<?php echo esc_attr( $chapters['core']['heading_id'] ); ?>">
-			<h3 id="<?php echo esc_attr( $chapters['core']['heading_id'] ); ?>"><?php \RAN\Admin\Component\AdminIcon::print( 'compass', 'ran-booster-icon--muted', 16 ); ?><span><?php echo esc_html( $chapters['core']['title'] ); ?></span></h3>
+			<h3 id="<?php echo esc_attr( $chapters['core']['heading_id'] ); ?>"><?php \RAN\Admin\Component\AdminIcon::print( 'compass', 'ran-booster-icon--muted', 18 ); ?><span><?php echo esc_html( $chapters['core']['title'] ); ?></span></h3>
 		<div class="ran-booster-card" data-ran-booster-card="documentation"><div class="ran-wp-ui-card ran-wp-ui-box-sizing ran-booster-card__surface"><div class="ran-booster-card__content">
 		<details id="ran-booster-quick-start" class="ran-booster-documentation__section ran-booster-disclosure" data-ran-booster-documentation-section name="ran-booster-documentation" tabindex="-1"<?php echo $documentation_initial_open ? '' : ' open'; ?>>
 			<summary><?php esc_html_e( 'Quick start', 'ran-booster' ); ?></summary>
@@ -387,7 +387,7 @@ unset( $chapter );
 							<ul class="ran-booster-documentation__inline-links">
 								<?php foreach ( $provider_documentation as $provider_guide ) { ?>
 									<?php if ( isset( $provider_guide['code'], $provider_guide['label'], $tab_urls[ $provider_guide['code'] ] ) ) { ?>
-										<li><a class="<?php echo esc_attr( \RAN\Admin\Component\ButtonClasses::secondary( false, true ) ); ?>" href="<?php echo esc_url( $tab_urls[ $provider_guide['code'] ] ); ?>"><?php \RAN\Admin\Component\AdminIcon::print_provider( $documentation_provider_extension( $provider_guide ), '', 15, true ); ?><span><?php echo esc_html( $provider_guide['label'] ); ?></span></a></li>
+										<li><a class="<?php echo esc_attr( \RAN\Admin\Component\ButtonClasses::secondary( false, true ) ); ?>" href="<?php echo esc_url( $tab_urls[ $provider_guide['code'] ] ); ?>"><?php \RAN\Admin\Component\AdminIcon::print_provider( $documentation_provider_extension( $provider_guide ), '', 16, true ); ?><span><?php echo esc_html( $provider_guide['label'] ); ?></span></a></li>
 									<?php } ?>
 								<?php } ?>
 							</ul>
@@ -441,7 +441,7 @@ unset( $chapter );
 				<p><?php esc_html_e( 'Complete database copies inside the supported MySQL or MariaDB and InnoDB envelope are best effort. A Transporter Blueprint is the supported reconstruction route when the copied Booster tables cannot be trusted, but the target database must still satisfy Booster’s requirements. Booster does not convert custom tables between database engines.', 'ran-booster' ); ?></p>
 				<p><?php esc_html_e( 'Deployment attempts and delivery-replay history, webhook secrets and hooks registered with the Git provider, constants, locks and worker state, and source deployment policy remain target-local. Every installed or connected package starts with deployment Disabled, so an administrator must deliberately choose a new target policy.', 'ran-booster' ); ?></p>
 				<p><strong><?php esc_html_e( 'Transporter workflow:', 'ran-booster' ); ?></strong> <?php esc_html_e( 'Select packages for a Transporter Blueprint on this site, open it on the other site, review what would change for each package, then apply only the selected changes. Excluded and unchecked packages remain untouched. Reviewing a Transporter Blueprint never installs anything, changes package settings, or stores the uploaded file — nothing happens until you apply it.', 'ran-booster' ); ?></p>
-				<p><a class="<?php echo esc_attr( \RAN\Admin\Component\ButtonClasses::secondary( false, true ) ); ?>" href="<?php echo esc_url( $portability_url ); ?>"><?php \RAN\Admin\Component\AdminIcon::print( 'transporter', 'ran-booster-icon--muted', 15 ); ?><span><?php esc_html_e( 'Open Transporter', 'ran-booster' ); ?></span></a></p>
+				<p><a class="<?php echo esc_attr( \RAN\Admin\Component\ButtonClasses::secondary( false, true ) ); ?>" href="<?php echo esc_url( $portability_url ); ?>"><?php \RAN\Admin\Component\AdminIcon::print( 'transporter', 'ran-booster-icon--muted', 16 ); ?><span><?php esc_html_e( 'Open Transporter', 'ran-booster' ); ?></span></a></p>
 
 				<h4><?php esc_html_e( 'Step-by-step: moving a package to another site', 'ran-booster' ); ?></h4>
 				<ol>
@@ -944,7 +944,7 @@ if ( is_string( $ran_booster_secrets_dir ) &amp;&amp; '' !== trim( $ran_booster_
 			$settings_url    = $tab_urls[ $provider_code ] ?? '';
 			?>
 			<section class="ran-booster-documentation__chapter" aria-labelledby="<?php echo esc_attr( $chapters[ 'provider-' . $provider_code ]['heading_id'] ); ?>">
-				<h3 id="<?php echo esc_attr( $chapters[ 'provider-' . $provider_code ]['heading_id'] ); ?>"><?php \RAN\Admin\Component\AdminIcon::print_provider( $documentation_provider_extension( $provider_guide ), '', 16, true ); ?><span><?php echo esc_html( $provider_label ); ?></span></h3>
+				<h3 id="<?php echo esc_attr( $chapters[ 'provider-' . $provider_code ]['heading_id'] ); ?>"><?php \RAN\Admin\Component\AdminIcon::print_provider( $documentation_provider_extension( $provider_guide ), '', 18, true ); ?><span><?php echo esc_html( $provider_label ); ?></span></h3>
 			<div class="ran-booster-card" data-ran-booster-card="documentation"><div class="ran-wp-ui-card ran-wp-ui-box-sizing ran-booster-card__surface"><div class="ran-booster-card__content">
 			<details class="ran-booster-documentation__section ran-booster-disclosure" data-ran-booster-documentation-section name="ran-booster-documentation" id="ran-booster-documentation-provider-<?php echo esc_attr( $provider_code ); ?>" tabindex="-1">
 				<summary>
@@ -958,7 +958,7 @@ if ( is_string( $ran_booster_secrets_dir ) &amp;&amp; '' !== trim( $ran_booster_
 						<h4><?php esc_html_e( 'Minimum credential permissions', 'ran-booster' ); ?></h4>
 						<p><?php echo esc_html( $credentials['summary'] ?? '' ); ?></p>
 						<?php if ( '' !== $settings_url ) { ?>
-							<p><a class="<?php echo esc_attr( \RAN\Admin\Component\ButtonClasses::secondary( false, true ) ); ?>" href="<?php echo esc_url( $settings_url ); ?>"><?php \RAN\Admin\Component\AdminIcon::print_provider( $documentation_provider_extension( $provider_guide ), '', 15, true ); ?><span>
+							<p><a class="<?php echo esc_attr( \RAN\Admin\Component\ButtonClasses::secondary( false, true ) ); ?>" href="<?php echo esc_url( $settings_url ); ?>"><?php \RAN\Admin\Component\AdminIcon::print_provider( $documentation_provider_extension( $provider_guide ), '', 16, true ); ?><span>
 								<?php
 								/* translators: %s: Repository provider name. */
 								echo esc_html( sprintf( _x( 'Open %s settings', 'Repository provider settings link', 'ran-booster' ), $provider_label ) );
@@ -996,12 +996,12 @@ if ( is_string( $ran_booster_secrets_dir ) &amp;&amp; '' !== trim( $ran_booster_
 				continue; }
 			?>
 			<section class="ran-booster-documentation__chapter" aria-labelledby="<?php echo esc_attr( $chapter['heading_id'] ); ?>">
-				<h3 id="<?php echo esc_attr( $chapter['heading_id'] ); ?>"><?php \RAN\Admin\Component\AdminIcon::print_extension( $documentation_chapter_extensions[ $chapter_id ] ?? null, \RAN\Admin\Component\AdminIcon::FALLBACK_ADDON, 'ran-booster-icon--muted', 16, true ); ?><span><?php echo esc_html( $chapter['title'] ); ?></span></h3>
+				<h3 id="<?php echo esc_attr( $chapter['heading_id'] ); ?>"><?php \RAN\Admin\Component\AdminIcon::print_extension( $documentation_chapter_extensions[ $chapter_id ] ?? null, \RAN\Admin\Component\AdminIcon::FALLBACK_ADDON, 'ran-booster-icon--muted', 18, true ); ?><span><?php echo esc_html( $chapter['title'] ); ?></span></h3>
 				<?php $documentation_hooks->render_prepared_sections( $chapter['sections'] ); ?>
 			</section>
 		<?php } ?>
 		<section class="ran-booster-documentation__chapter" aria-labelledby="<?php echo esc_attr( $chapters['reference']['heading_id'] ); ?>">
-			<h3 id="<?php echo esc_attr( $chapters['reference']['heading_id'] ); ?>"><?php \RAN\Admin\Component\AdminIcon::print( 'bookmark', 'ran-booster-icon--muted', 16 ); ?><span><?php echo esc_html( $chapters['reference']['title'] ); ?></span></h3>
+			<h3 id="<?php echo esc_attr( $chapters['reference']['heading_id'] ); ?>"><?php \RAN\Admin\Component\AdminIcon::print( 'bookmark', 'ran-booster-icon--muted', 18 ); ?><span><?php echo esc_html( $chapters['reference']['title'] ); ?></span></h3>
 			<?php $documentation_hooks->render_prepared_sections( $chapters['reference']['sections'] ); ?>
 
 			<div class="ran-booster-card" data-ran-booster-card="documentation"><div class="ran-wp-ui-card ran-wp-ui-box-sizing ran-booster-card__surface"><div class="ran-booster-card__content">

@@ -151,35 +151,37 @@ final class AdminIcon {
 	);
 
 	/**
-	 * Series 0100 24x24 pure filled role fallback path pairs (secondary painted before primary).
+	 * Series 0100 24x24 pure filled role fallback path pairs (secondary painted before primary),
+	 * optically balanced to match 16x16 Primer Octicons at 16px-22px.
 	 *
 	 * @var array<string, array{secondary: string, primary: string}>
 	 */
 	private const array ROLE_FALLBACK_24_PATHS = array(
 		self::FALLBACK_PROVIDER => array(
-			'secondary' => 'M5.63 8.55H7.87V13.20H5.63Z M10.50 15.88H14.35A2.28 2.28 0 0 0 16.63 13.60V10.10H18.87V13.60A4.52 4.52 0 0 1 14.35 18.12H10.50Z M3.40 5.50A3.35 3.35 0 1 1 10.10 5.50A3.35 3.35 0 1 1 3.40 5.50Z M5.50 5.50A1.25 1.25 0 1 0 8.00 5.50A1.25 1.25 0 1 0 5.50 5.50Z M14.40 7.25A3.35 3.35 0 1 1 21.10 7.25A3.35 3.35 0 1 1 14.40 7.25Z M16.50 7.25A1.25 1.25 0 1 0 19.00 7.25A1.25 1.25 0 1 0 16.50 7.25Z',
-			'primary'   => 'M4.85 13.00H8.65A2.10 2.10 0 0 1 10.75 15.10V18.90A2.10 2.10 0 0 1 8.65 21.00H4.85A2.10 2.10 0 0 1 2.75 18.90V15.10A2.10 2.10 0 0 1 4.85 13.00Z',
+			'secondary' => 'M4.85 8.55H7.35V13.85H4.85Z M10.40 16.90H14.75A2.60 2.60 0 0 0 17.35 14.30V10.35H19.85V14.30A5.10 5.10 0 0 1 14.75 19.40H10.40Z M2.30 5.10A3.80 3.80 0 1 1 9.90 5.10A3.80 3.80 0 1 1 2.30 5.10Z M4.70 5.10A1.40 1.40 0 1 0 7.50 5.10A1.40 1.40 0 1 0 4.70 5.10Z M14.80 7.10A3.80 3.80 0 1 1 22.40 7.10A3.80 3.80 0 1 1 14.80 7.10Z M17.20 7.10A1.40 1.40 0 1 0 20.00 7.10A1.40 1.40 0 1 0 17.20 7.10Z',
+			'primary'   => 'M3.95 13.60H8.25A2.40 2.40 0 0 1 10.65 16.00V20.30A2.40 2.40 0 0 1 8.25 22.70H3.95A2.40 2.40 0 0 1 1.55 20.30V16.00A2.40 2.40 0 0 1 3.95 13.60Z',
 		),
 		self::FALLBACK_MIGRATOR => array(
-			'secondary' => 'M5.38 11.00V7.50A3.62 3.62 0 0 1 9.00 3.88H15.00A3.62 3.62 0 0 1 18.62 7.50V8.86L19.88 7.59A0.88 0.88 0 1 1 21.12 8.81L18.37 11.61A0.88 0.88 0 0 1 17.13 11.61L14.38 8.81A0.88 0.88 0 1 1 15.62 7.59L16.88 8.86V7.50A1.88 1.88 0 0 0 15.00 5.62H9.00A1.88 1.88 0 0 0 7.12 7.50V11.00A0.88 0.88 0 0 1 5.38 11.00Z M15.90 13.10H19.60A2.30 2.30 0 0 1 21.90 15.40V19.10A2.30 2.30 0 0 1 19.60 21.40H15.90A2.30 2.30 0 0 1 13.60 19.10V15.40A2.30 2.30 0 0 1 15.90 13.10Z M15.90 14.90A0.50 0.50 0 0 0 15.40 15.40V19.10A0.50 0.50 0 0 0 15.90 19.60H19.60A0.50 0.50 0 0 0 20.10 19.10V15.40A0.50 0.50 0 0 0 19.60 14.90Z',
-			'primary'   => 'M4.40 13.10H8.10A2.30 2.30 0 0 1 10.40 15.40V19.10A2.30 2.30 0 0 1 8.10 21.40H4.40A2.30 2.30 0 0 1 2.10 19.10V15.40A2.30 2.30 0 0 1 4.40 13.10Z',
+			'secondary' => 'M4.95 10.20V6.10A4.00 4.00 0 0 1 8.95 2.10H15.05A4.00 4.00 0 0 1 19.05 6.10V7.70L20.35 6.40A1.00 1.00 0 1 1 21.77 7.82L18.76 10.83A1.00 1.00 0 0 1 17.34 10.83L14.33 7.82A1.00 1.00 0 1 1 15.75 6.40L17.05 7.70V6.10A2.00 2.00 0 0 0 15.05 4.10H8.95A2.00 2.00 0 0 0 6.95 6.10V10.20A1.00 1.00 0 0 1 4.95 10.20Z M16.00 13.00H20.10A2.40 2.40 0 0 1 22.50 15.40V19.50A2.40 2.40 0 0 1 20.10 21.90H16.00A2.40 2.40 0 0 1 13.60 19.50V15.40A2.40 2.40 0 0 1 16.00 13.00Z M16.20 15.00A0.60 0.60 0 0 0 15.60 15.60V19.30A0.60 0.60 0 0 0 16.20 19.90H19.90A0.60 0.60 0 0 0 20.50 19.30V15.60A0.60 0.60 0 0 0 19.90 15.00Z',
+			'primary'   => 'M3.90 13.00H8.00A2.40 2.40 0 0 1 10.40 15.40V19.50A2.40 2.40 0 0 1 8.00 21.90H3.90A2.40 2.40 0 0 1 1.50 19.50V15.40A2.40 2.40 0 0 1 3.90 13.00Z',
 		),
 	);
 
 	/**
-	 * Booster-owned 24x24 stroke domain/tool glyphs.
+	 * Booster-owned 24x24 stroke domain/tool glyphs optically balanced to match
+	 * 16x16 Primer Octicons in live footprint and stroke weight without viewBox clipping.
 	 *
 	 * @var array<string, string>
 	 */
 	private const array CUSTOM_24_SHAPES = array(
-		'blocks'           => '<rect x="3.5" y="13.5" width="7" height="7" rx="1.2" stroke-width="1.8"/><rect x="13.5" y="13.5" width="7" height="7" rx="1.2" stroke-width="1.8"/><rect x="3.5" y="3.5" width="7" height="7" rx="1.2" stroke-width="1.8"/><rect x="14.5" y="2.5" width="7" height="7" rx="1.2" stroke-width="1.8"/>',
-		'site-frame'       => '<rect x="3" y="4" width="18" height="16" rx="2" stroke-width="1.8"/><line x1="3" y1="9" x2="21" y2="9" stroke-width="1.8"/><line x1="9.5" y1="9" x2="9.5" y2="20" stroke-width="1.8"/>',
-		'transporter'      => '<path d="M12 3 4.5 7.2v9.6L12 21l7.5-4.2V7.2L12 3Z" stroke-width="1.75" stroke-linejoin="round"/><path d="M4.5 7.2 12 11.4l7.5-4.2M12 11.4V21" stroke-width="1.6" stroke-linejoin="round"/><path d="m8.25 5.1 7.5 4.2" stroke-width="1.5" stroke-linecap="round" opacity="0.65"/>',
-		'blueprint-export' => '<path d="M5.5 13v5.2L12 21.8l6.5-3.6V13" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round"/><path d="M5.5 13 12 16.5 18.5 13M12 16.5v5.3" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"/><path d="M5.5 13 2.3 10.6 5.2 8.7 6.8 10.1" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"/><path d="M18.5 13 21.7 10.6 18.8 8.7 17.2 10.1" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"/><path d="M12 2.6v9.6m0 0L9.5 9.7M12 12.2l2.5-2.5" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round"/>',
-		'blueprint-import' => '<path d="M5.5 13v5.2L12 21.8l6.5-3.6V13" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round"/><path d="M5.5 13 12 16.5 18.5 13M12 16.5v5.3" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"/><path d="M5.5 13 2.3 10.6 5.2 8.7 6.8 10.1" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"/><path d="M18.5 13 21.7 10.6 18.8 8.7 17.2 10.1" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"/><path d="M12 12.6V2.6m0 0L9.4 5.2M12 2.6l2.6 2.6" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round"/>',
-		'extensions'       => '<rect x="3.5" y="3.5" width="7" height="7" rx="1.3" stroke-width="1.8"/><rect x="3.5" y="13.5" width="7" height="7" rx="1.3" stroke-width="1.8"/><rect x="13.5" y="13.5" width="7" height="7" rx="1.3" stroke-width="1.8"/><path d="M17 3.5v7M13.5 7h7" stroke-width="1.8" stroke-linecap="round"/>',
-		'layers'           => '<polygon points="12,3.5 20.5,8 12,12.5 3.5,8" stroke-width="1.75" stroke-linejoin="round"/><path d="m3.5 12 8.5 4.5L20.5 12M3.5 16l8.5 4.5L20.5 16" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round"/>',
-		'compass'          => '<circle cx="12" cy="12" r="9" stroke-width="1.75"/><polygon points="15.8,8.2 13.4,13.4 8.2,15.8 10.6,10.6" stroke-width="1.65" stroke-linejoin="round"/>',
+		'blocks'           => '<rect x="2.5" y="14.3" width="7.2" height="7.2" rx="1.4" stroke-width="2"/><rect x="13.3" y="14.3" width="7.2" height="7.2" rx="1.4" stroke-width="2"/><rect x="2.5" y="3.5" width="7.2" height="7.2" rx="1.4" stroke-width="2"/><rect x="14.3" y="2.5" width="7.2" height="7.2" rx="1.4" stroke-width="2"/>',
+		'site-frame'       => '<rect x="2.25" y="3.25" width="19.5" height="17.5" rx="2.2" stroke-width="2"/><line x1="2.25" y1="8.75" x2="21.75" y2="8.75" stroke-width="2"/><line x1="9.25" y1="8.75" x2="9.25" y2="20.75" stroke-width="2"/>',
+		'transporter'      => '<path d="M12 2.25 3.25 7.1v9.8L12 21.75l8.75-4.85V7.1L12 2.25Z" stroke-width="2" stroke-linejoin="round"/><path d="M3.25 7.1 12 11.95l8.75-4.85M12 11.95v9.8" stroke-width="1.85" stroke-linejoin="round"/><path d="M7.65 4.7 16.35 9.5" stroke-width="1.7" stroke-linecap="round" opacity="0.7"/>',
+		'blueprint-export' => '<path d="M5 12.8v5.3L12 21.8l7-3.7v-5.3" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/><path d="M5 12.8 12 16.5l7-3.7M12 16.5v5.3" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/><path d="M5 12.8 2 10.4 5 8.5 6.8 10" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/><path d="M19 12.8 22 10.4 19 8.5 17.2 10" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/><path d="M12 2.2v10m0 0-2.7-2.7M12 12.2l2.7-2.7" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/>',
+		'blueprint-import' => '<path d="M5 12.8v5.3L12 21.8l7-3.7v-5.3" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/><path d="M5 12.8 12 16.5l7-3.7M12 16.5v5.3" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/><path d="M5 12.8 2 10.4 5 8.5 6.8 10" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/><path d="M19 12.8 22 10.4 19 8.5 17.2 10" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/><path d="M12 12.4V2.2m0 0L9.3 4.9M12 2.2l2.7 2.7" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/>',
+		'extensions'       => '<rect x="2.5" y="2.5" width="7.6" height="7.6" rx="1.4" stroke-width="2"/><rect x="2.5" y="13.9" width="7.6" height="7.6" rx="1.4" stroke-width="2"/><rect x="13.9" y="13.9" width="7.6" height="7.6" rx="1.4" stroke-width="2"/><path d="M17.7 2.5v7.6M13.9 6.3h7.6" stroke-width="2" stroke-linecap="round"/>',
+		'layers'           => '<polygon points="12,2.25 21.75,7.25 12,12.25 2.25,7.25" stroke-width="2" stroke-linejoin="round"/><path d="M2.25 12 12 17l9.75-5M2.25 16.75 12 21.75l9.75-5" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/>',
+		'compass'          => '<circle cx="12" cy="12" r="10" stroke-width="2"/><polygon points="16.4,7.6 13.6,13.6 7.6,16.4 10.4,10.4" stroke-width="1.85" stroke-linejoin="round"/>',
 	);
 
 	/**

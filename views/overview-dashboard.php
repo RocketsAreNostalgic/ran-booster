@@ -122,7 +122,7 @@ if ( 'activity' === $dashboard_section ) {
 									<span class="ran-booster-overview-activity__operation ran-booster-inline-label ran-booster-inline-label--tight">
 										<?php
 										if ( '' !== $activity_operation_icon ) {
-											\RAN\Admin\Component\AdminIcon::print( $activity_operation_icon, 'ran-booster-icon--muted', 14 );
+											\RAN\Admin\Component\AdminIcon::print( $activity_operation_icon, 'ran-booster-icon--muted', 16 );
 										}
 										?>
 										<span><?php echo esc_html( $activity_operation ); ?></span>

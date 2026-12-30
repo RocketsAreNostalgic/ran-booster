@@ -273,10 +273,10 @@ $render_storage_site_origin_warning    = static function () use ( $overview_stor
 										? $provider_extensions[ $provider['code'] ]
 										: null;
 									?>
-									<a class="<?php echo esc_attr( \RAN\Admin\Component\ButtonClasses::secondary( false, true ) ); ?>" href="<?php echo esc_url( $provider['url'] ); ?>"><?php \RAN\Admin\Component\AdminIcon::print_provider( $onboarding_provider_extension, '', 15, true ); ?><span><?php echo esc_html( $provider['label'] ); ?></span></a>
+									<a class="<?php echo esc_attr( \RAN\Admin\Component\ButtonClasses::secondary( false, true ) ); ?>" href="<?php echo esc_url( $provider['url'] ); ?>"><?php \RAN\Admin\Component\AdminIcon::print_provider( $onboarding_provider_extension, '', 16, true ); ?><span><?php echo esc_html( $provider['label'] ); ?></span></a>
 								<?php } ?>
 								<?php if ( ! $onboarding_has_extension_provider ) { ?>
-									<a class="<?php echo esc_attr( \RAN\Admin\Component\ButtonClasses::secondary( false, true ) ); ?>" href="<?php echo esc_url( $onboarding_extensions_url ); ?>"><?php \RAN\Admin\Component\AdminIcon::print( 'extensions', 'ran-booster-icon--muted', 15 ); ?><span><?php esc_html_e( 'Browse extensions', 'ran-booster' ); ?></span></a>
+									<a class="<?php echo esc_attr( \RAN\Admin\Component\ButtonClasses::secondary( false, true ) ); ?>" href="<?php echo esc_url( $onboarding_extensions_url ); ?>"><?php \RAN\Admin\Component\AdminIcon::print( 'extensions', 'ran-booster-icon--muted', 16 ); ?><span><?php esc_html_e( 'Browse extensions', 'ran-booster' ); ?></span></a>
 								<?php } ?>
 							</p>
 						</li>
@@ -297,8 +297,8 @@ $render_storage_site_origin_warning    = static function () use ( $overview_stor
 								<p class="ran-booster-onboarding__step-description"><?php esc_html_e( 'Install from a Git repository, or connect one already on this site.', 'ran-booster' ); ?></p>
 							</div>
 							<p class="ran-booster-onboarding__actions">
-								<a class="<?php echo esc_attr( \RAN\Admin\Component\ButtonClasses::primary( false, true ) ); ?>" href="<?php echo esc_url( $onboarding['install_plugin_url'] ); ?>"><?php \RAN\Admin\Component\AdminIcon::print( 'blocks', '', 15 ); ?><span><?php esc_html_e( 'Install a plugin', 'ran-booster' ); ?></span></a>
-								<a class="<?php echo esc_attr( \RAN\Admin\Component\ButtonClasses::secondary( false, true ) ); ?>" href="<?php echo esc_url( $onboarding['install_theme_url'] ); ?>"><?php \RAN\Admin\Component\AdminIcon::print( 'site-frame', 'ran-booster-icon--muted', 15 ); ?><span><?php esc_html_e( 'Install a theme', 'ran-booster' ); ?></span></a>
+								<a class="<?php echo esc_attr( \RAN\Admin\Component\ButtonClasses::primary( false, true ) ); ?>" href="<?php echo esc_url( $onboarding['install_plugin_url'] ); ?>"><?php \RAN\Admin\Component\AdminIcon::print( 'blocks', '', 16 ); ?><span><?php esc_html_e( 'Install a plugin', 'ran-booster' ); ?></span></a>
+								<a class="<?php echo esc_attr( \RAN\Admin\Component\ButtonClasses::secondary( false, true ) ); ?>" href="<?php echo esc_url( $onboarding['install_theme_url'] ); ?>"><?php \RAN\Admin\Component\AdminIcon::print( 'site-frame', 'ran-booster-icon--muted', 16 ); ?><span><?php esc_html_e( 'Install a theme', 'ran-booster' ); ?></span></a>
 							</p>
 						</li>
 						<li class="ran-booster-onboarding__step" data-ran-booster-onboarding-step="storage" data-ran-booster-onboarding-state="<?php echo $onboarding_storage_ready ? 'done' : ( $overview_storage_problem ? 'attention' : 'optional' ); ?>">
@@ -343,7 +343,7 @@ $render_storage_site_origin_warning    = static function () use ( $overview_stor
 								</p>
 							</div>
 							<p class="ran-booster-onboarding__actions">
-								<a class="<?php echo esc_attr( \RAN\Admin\Component\ButtonClasses::secondary( false, true ) ); ?>" href="<?php echo esc_url( $overview_storage_url ); ?>"><?php \RAN\Admin\Component\AdminIcon::print( 'lock', 'ran-booster-icon--muted', 15 ); ?><span><?php esc_html_e( 'Review storage', 'ran-booster' ); ?></span></a>
+								<a class="<?php echo esc_attr( \RAN\Admin\Component\ButtonClasses::secondary( false, true ) ); ?>" href="<?php echo esc_url( $overview_storage_url ); ?>"><?php \RAN\Admin\Component\AdminIcon::print( 'lock', 'ran-booster-icon--muted', 16 ); ?><span><?php esc_html_e( 'Review storage', 'ran-booster' ); ?></span></a>
 							</p>
 						</li>
 						<li class="ran-booster-onboarding__step" data-ran-booster-onboarding-step="migration" data-ran-booster-onboarding-state="optional">
@@ -359,7 +359,7 @@ $render_storage_site_origin_warning    = static function () use ( $overview_stor
 								<p class="ran-booster-onboarding__step-description"><?php esc_html_e( 'Export or import a Booster Blueprint with Transporter.', 'ran-booster' ); ?></p>
 							</div>
 							<p class="ran-booster-onboarding__actions">
-								<a class="<?php echo esc_attr( \RAN\Admin\Component\ButtonClasses::secondary( false, true ) ); ?>" href="<?php echo esc_url( $onboarding['portability_url'] ); ?>"><?php \RAN\Admin\Component\AdminIcon::print( 'transporter', 'ran-booster-icon--muted', 15 ); ?><span><?php esc_html_e( 'Transporter', 'ran-booster' ); ?></span></a>
+								<a class="<?php echo esc_attr( \RAN\Admin\Component\ButtonClasses::secondary( false, true ) ); ?>" href="<?php echo esc_url( $onboarding['portability_url'] ); ?>"><?php \RAN\Admin\Component\AdminIcon::print( 'transporter', 'ran-booster-icon--muted', 16 ); ?><span><?php esc_html_e( 'Transporter', 'ran-booster' ); ?></span></a>
 							</p>
 						</li>
 					</ul>
@@ -373,7 +373,7 @@ $render_storage_site_origin_warning    = static function () use ( $overview_stor
 						<p class="ran-booster-onboarding__extensions-description"><?php esc_html_e( 'Add more Git providers, migration tools, and site integrations as you need them.', 'ran-booster' ); ?></p>
 					</div>
 					<p class="ran-booster-onboarding__actions ran-booster-onboarding__extensions-actions">
-						<a class="<?php echo esc_attr( \RAN\Admin\Component\ButtonClasses::secondary( false, true ) ); ?>" href="<?php echo esc_url( $onboarding_extensions_url ); ?>"><?php \RAN\Admin\Component\AdminIcon::print( 'extensions', 'ran-booster-icon--muted', 15 ); ?><span><?php esc_html_e( 'Browse extensions', 'ran-booster' ); ?></span></a>
+						<a class="<?php echo esc_attr( \RAN\Admin\Component\ButtonClasses::secondary( false, true ) ); ?>" href="<?php echo esc_url( $onboarding_extensions_url ); ?>"><?php \RAN\Admin\Component\AdminIcon::print( 'extensions', 'ran-booster-icon--muted', 16 ); ?><span><?php esc_html_e( 'Browse extensions', 'ran-booster' ); ?></span></a>
 					</p>
 				</div>
 			</div></div></section>

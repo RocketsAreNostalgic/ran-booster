@@ -28,6 +28,7 @@ use RAN\Storage\ThemeRepository;
 use RAN\Tests\Support\AssertsNoPhpWarnings;
 use RAN\Tests\Support\CapturesBoosterLog;
 use RAN\Tests\Support\InMemoryWpdb;
+use RAN\Tests\Support\TempDirectoryTrait;
 use RAN\WordPress\CoreSelfUpdatePolicy;
 
 /**
@@ -39,6 +40,7 @@ use RAN\WordPress\CoreSelfUpdatePolicy;
 final class GeneralPreferenceStoreTest extends TestCase {
 	use AssertsNoPhpWarnings;
 	use CapturesBoosterLog;
+	use TempDirectoryTrait;
 
 	private const PREFERENCE_CONSTANTS = array(
 		'RAN_BOOSTER_HIDE_GITHUB_UI',
@@ -188,6 +190,95 @@ final class GeneralPreferenceStoreTest extends TestCase {
 
 		self::assertTrue( $outcome['saved'], (string) ( $outcome['feedback'] ?? '' ) );
 		self::assertSame( array( 'update_plugins', 'update_themes' ), $GLOBALS['ran_booster_uninstall_deleted_transients'] );
+	}
+
+	#[RunInSeparateProcess]
+	#[PreserveGlobalState( false )]
+	public function test_general_settings_admin_service_locks_self_update_discovery_by_provenance_and_allows_verified_release(): void {
+		self::assert_constants_undefined();
+		require_once dirname( __DIR__ ) . '/Support/WordPressTestStubs.php';
+		require_once dirname( __DIR__ ) . '/Uninstall/UninstallWordPressFunctions.php';
+
+		$GLOBALS['ran_booster_uninstall_deleted_transients'] = array();
+		$GLOBALS['ran_booster_uninstall_transients']         = array();
+		$this->seed( array( 'self_update_discovery' => false ) );
+		$dormant = $GLOBALS['ran_booster_general_preference_raw'];
+
+		$service = new GeneralSettingsAdminService(
+			$this->createStub( PluginRepository::class ),
+			$this->createStub( ThemeRepository::class ),
+			$this->store,
+			new GitHubVisibility( $this->store, null, $this->database )
+		);
+
+		$plugin_dir  = $this->make_temp_dir( 'ran-booster-settings-provenance-' );
+		$plugin_file = $plugin_dir . '/ran-booster.php';
+
+		// Missing release marker refuses mutation and preserves dormant saved value.
+		$missing = $service->save(
+			array(
+				'scope'       => 'self_update_discovery',
+				'token'       => $this->tokens()['self_update_discovery'],
+				'preferences' => array( 'self_update_discovery' => '1' ),
+			),
+			$plugin_file,
+			'1.2.3'
+		);
+		self::assertFalse( $missing['saved'] );
+		self::assertTrue( $missing['save_level_error'] );
+		self::assertStringContainsString( 'cannot verify its release information', (string) ( $missing['feedback'] ?? '' ) );
+		self::assertSame( $dormant, $GLOBALS['ran_booster_general_preference_raw'] );
+
+		// Source checkout refuses mutation and preserves dormant saved value.
+		self::make_dir( $plugin_dir . '/.git' );
+		$source = $service->save(
+			array(
+				'scope'       => 'self_update_discovery',
+				'token'       => $this->tokens()['self_update_discovery'],
+				'preferences' => array( 'self_update_discovery' => '1' ),
+			),
+			$plugin_file,
+			'1.2.3'
+		);
+		self::assertFalse( $source['saved'] );
+		self::assertTrue( $source['save_level_error'] );
+		self::assertStringContainsString( 'development copy cannot receive Booster core updates', (string) ( $source['feedback'] ?? '' ) );
+		self::assertSame( $dormant, $GLOBALS['ran_booster_general_preference_raw'] );
+
+		// Verified release allows toggling self_update_discovery on and off normally.
+		self::remove_tree( $plugin_dir . '/.git' );
+		$marker_payload = array(
+			'schema'         => 'ran-booster-core-release',
+			'schema_version' => 1,
+			'version'        => '1.2.3',
+			'commit'         => str_repeat( 'a', 40 ),
+		);
+		// phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_file_put_contents,WordPress.WP.AlternativeFunctions.json_encode_json_encode -- Write isolated release marker fixture.
+		self::assertIsInt( file_put_contents( $plugin_dir . '/ran-booster-release.json', json_encode( $marker_payload, JSON_THROW_ON_ERROR ) ) );
+		$enabled = $service->save(
+			array(
+				'scope'       => 'self_update_discovery',
+				'token'       => $this->tokens()['self_update_discovery'],
+				'preferences' => array( 'self_update_discovery' => '1' ),
+			),
+			$plugin_file,
+			'1.2.3'
+		);
+		self::assertTrue( $enabled['saved'], (string) ( $enabled['feedback'] ?? '' ) );
+		self::assertTrue( $this->store->projection( true )['self_update_discovery']['value'] );
+
+		$disabled = $service->save(
+			array(
+				'scope'       => 'self_update_discovery',
+				'token'       => $this->tokens()['self_update_discovery'],
+				'preferences' => array( 'self_update_discovery' => '0' ),
+			),
+			$plugin_file,
+			'1.2.3'
+		);
+		self::assertTrue( $disabled['saved'], (string) ( $disabled['feedback'] ?? '' ) );
+		self::assertFalse( $this->store->projection( true )['self_update_discovery']['value'] );
+		self::assertSame( array( 'update_plugins' ), $GLOBALS['ran_booster_uninstall_deleted_transients'] );
 	}
 
 	#[RunInSeparateProcess]
@@ -511,6 +602,15 @@ final class GeneralPreferenceStoreTest extends TestCase {
 		$this->assert_save( 'saved', $this->submission( array( 'history_rows' => '300' ), array( 'hide_github' ) ), hide_eligible: false );
 		self::assertTrue( $this->stored_document()['hide_github'] );
 		$this->assert_save( 'stale', self::BASE_SUBMISSION, hide_eligible: false );
+		$this->reset_case();
+
+		// Provenance-ineligible self_update_discovery preserves dormant value and rejects submissions targeting it.
+		$this->seed( array( 'self_update_discovery' => false ) );
+		$this->assert_save( 'invalid', array( 'self_update_discovery' => '1' ), scope: 'self_update_discovery', self_update_eligible: false );
+		$this->assert_save( 'invalid', self::BASE_SUBMISSION, self_update_eligible: false );
+		$this->assert_save( 'saved', $this->submission( array( 'history_rows' => '300' ), array( 'self_update_discovery' ) ), self_update_eligible: false );
+		self::assertFalse( $this->stored_document()['self_update_discovery'] );
+		self::assertSame( 300, $this->stored_document()['history_rows'] );
 		$this->reset_case();
 	}
 
@@ -885,7 +985,7 @@ final class GeneralPreferenceStoreTest extends TestCase {
 	 * @param 'saved'|'unchanged'|'stale'|'invalid'|'failed' $expected
 	 * @param array<string,mixed>                            $submitted
 	 */
-	private function assert_save( string $expected, array $submitted, ?string $token = null, string $scope = 'all', bool $hide_eligible = true, string $message = '' ): void {
+	private function assert_save( string $expected, array $submitted, ?string $token = null, string $scope = 'all', bool $hide_eligible = true, string $message = '', bool $self_update_eligible = true ): void {
 		$resolved_token = $token ?? ( 'all' === $scope ? $this->store->snapshot()['token'] : $this->tokens()[ $scope ] );
 		self::assertSame(
 			$expected,
@@ -894,7 +994,8 @@ final class GeneralPreferenceStoreTest extends TestCase {
 				$submitted,
 				static fn ( callable $operation ): string => $operation(),
 				static fn (): bool => $hide_eligible,
-				$scope
+				$scope,
+				$self_update_eligible
 			),
 			$message
 		);

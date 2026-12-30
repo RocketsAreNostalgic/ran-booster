@@ -747,7 +747,7 @@ Shell sits outside that wrapper and keeps its own geometry.
 | Transporter                 | 1050px                                 | Standard           |
 
 Documentation's effective source limit is its 1050px outer wrapper, rather than
-the former nested 1400px declaration. Its index and 68ch prose limit remain
+the former nested 1400px declaration. Its index and 860px prose limit remain
 inner reading constraints. Package installation retains its 790px inner form;
 package settings retain their responsive main/sidebar grid. Transporter retains
 its prose limits and deliberate horizontal review-table scroller, including
@@ -1557,27 +1557,14 @@ neutral-surface fallback, so nothing breaks there. Without a token source the ty
 colour and spacing are all undefined and the screens render unstyled, so any
 change to how the styles load must keep a source on WordPress 7.0.x.
 
-| Role                                                                | Token                                | Size / weight        |
-| ------------------------------------------------------------------- | ------------------------------------ | -------------------- |
-| Page title, count numerals                                          | `--ran-booster-font-size-xl`         | 20px / 600           |
-| Documentation chapter heading (`h3`)                                | `--ran-booster-font-size-doc-chapter`| 18px / 600           |
-| Card title, prominent & Documentation disclosure headers, `h2`/`h3` | `--ran-booster-font-size-lg`         | 15px / 600           |
-| Documentation prose (`p`, `li`, `dt`, `dd`) and article `h3`/`h4`   | `--ran-booster-font-size-doc-body`   | 14px / 400 (600 `h`) |
-| Sub-heading (`h4`-`h6`), nested panel header, table header          | `--ran-booster-font-size-md`         | 13px / 600           |
-| Compact disclosure header, labels                                   | `--ran-booster-font-size-md`         | 13px / 500           |
-| Body, help text, field descriptions, sidebar & transition metadata  | `--ran-booster-font-size-md`         | 13px / 400           |
-| Compact badges, eyebrows, timestamps, tooltips, kickers, table code | `--ran-booster-font-size-sm`         | 12px / 400 (600 cap) |
-
-`13px` (`--ran-booster-font-size-md`) is the floor for readable UI prose,
-descriptions, and secondary metadata; `12px` (`--ran-booster-font-size-sm`) is
-reserved for compact badges/pills, uppercase eyebrows (`dt`, responsive
-`[data-label]::before`, and Documentation TOC chapter headers), timestamps,
-compact disclosure header metadata, tooltips, sub-captions/kickers/legends,
-table cell `code`, and the Documentation search hint. The three scoped
-Documentation tokens (`--ran-booster-font-size-doc-chapter`,
-`--ran-booster-font-size-doc-body`, and `--ran-booster-line-height-prose: 1.65`)
-apply only to `assets/ran-booster-documentation.css` with a `68ch` measure and
-`13px` inline `code`.
+| Role                                                       | Token                        | Size / weight |
+| ---------------------------------------------------------- | ---------------------------- | ------------- |
+| Page title, count numerals                                 | `--ran-booster-font-size-xl` | 20px / 600    |
+| Card title, prominent disclosure header, `h2`/`h3`         | `--ran-booster-font-size-lg` | 15px / 600    |
+| Sub-heading (`h4`-`h6`), nested panel header, table header | `--ran-booster-font-size-md` | 13px / 600    |
+| Compact disclosure header, labels                          | `--ran-booster-font-size-md` | 13px / 500    |
+| Body and help text                                         | `--ran-booster-font-size-md` | 13px / 400    |
+| Caption                                                    | `--ran-booster-font-size-sm` | 12px / 400    |
 
 Weights are `--ran-booster-font-weight-semibold` (and `-heading`, the same value),
 `-medium` (500) and the default 400. Bare `h2` to `h6` elements inside
@@ -1595,13 +1582,12 @@ Every standard header in a Card or disclosure takes its inset and block padding
 from four tokens in `assets/ran-booster/00-foundations.css`, so equivalent
 headers line up in mixed compositions and no page compensates for another.
 
-| Role                                                                                                                                                                | Inline inset                                                        | Block padding                                                                                                          | Type              |
-| ------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------- | ----------------- |
-| Section header: Card title (`.ran-booster-settings-section__header`)                                                                                                | `--ran-booster-header-inset-inline` (24px; 16px at 480px and below) | 24px above, 14px below the title, then a rule                                                                          | 15/600, `h2`/`h3` |
-| Section trigger: prominent disclosure (Update source, Danger zone, Overview attention, Settings cards, Installation entries)                                        | `--ran-booster-header-inset-inline`                                 | `--ran-booster-header-trigger-inset-block` (18px) around a 24px line (16px on Settings cards and Installation entries) | 15/600            |
-| Nested panel header: a prominent disclosure inside another                                                                                                          | `--ran-booster-panel-header-inset-inline` (18px)                    | `--ran-booster-panel-header-inset-block` (16px)                                                                        | 13/600, `h3`/`h4` |
-| Documentation article disclosure trigger (native `<summary>` and mounted `CollapsibleCard`)                                                                         | 16px                                                                | 8px                                                                                                                    | 15/600            |
-| Compact disclosure trigger (Release readiness, Release track, Branch readiness, Switch disclosures & disabled working-copy triggers, webhook setup, release workflow) | 16px                                                                | 8px                                                                                                                    | 13/500            |
+| Role                                                                                                                                                                                 | Inline inset                                                        | Block padding                                                                                                          | Type              |
+| ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ | ------------------------------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------- | ----------------- |
+| Section header: Card title (`.ran-booster-settings-section__header`)                                                                                                                 | `--ran-booster-header-inset-inline` (24px; 16px at 480px and below) | 24px above, 14px below the title, then a rule                                                                          | 15/600, `h2`/`h3` |
+| Section trigger: prominent disclosure (Update source, Danger zone, Overview attention, Settings cards, Installation entries)                                                         | `--ran-booster-header-inset-inline`                                 | `--ran-booster-header-trigger-inset-block` (18px) around a 24px line (16px on Settings cards and Installation entries) | 15/600            |
+| Nested panel header: a prominent disclosure inside another                                                                                                                           | `--ran-booster-panel-header-inset-inline` (18px)                    | `--ran-booster-panel-header-inset-block` (16px)                                                                        | 13/600, `h3`/`h4` |
+| Compact disclosure trigger (Documentation, Release readiness, Release track, Branch readiness, Switch disclosures & disabled working-copy triggers, webhook setup, release workflow) | 16px                                                                | 8px                                                                                                                    | 13/500            |
 
 - **Disclosure primitive (`RAN\Admin\Component\AdminDisclosure`, `RAN/Admin/Component/AdminDisclosure.php`):**
   Interactive `@wordpress/ui` `CollapsibleCard` disclosures, structured disclosure cards (`.ran-booster-disclosure-card`), non-collapsible static header cards (`AdminDisclosure::static_card()`), and permanently disabled working-copy switch triggers (`AdminDisclosure::disabled_trigger()`, rendering `<h3|h4><button disabled>`) share one-way static entrypoints without caller-mode flags. Every interactive disclosure emits explicit `data-ran-booster-ui-disclosure-density="compact|prominent"`, attaches caller styling classes to the outer host so styles survive `details.replaceWith(mount)`, and when a heading level is declared emits `<span data-ran-booster-ui-disclosure-heading="h3|h4" role="heading" aria-level="3|4">` (with optional `id` directly on that span, never `.ran-booster-section__title`). On mount, `assets/ran-booster-cards.js` hoists `heading.id` onto the real `CollapsibleCard.Header` heading while stripping `id` from the moved inner `<span>` (and restoring it on unmount or error recovery), preventing dangling `aria-labelledby` targets and `duplicate-id-aria` violations in both JS and no-JS modes. Dynamically unlockable `repository_changed_blocked` switch disclosures keep `[data-ran-booster-ui-disclosure]` + `data-ran-booster-disclosure-disabled="true"` (with CSS blocking no-JS pointer toggle and panel reveal) so live JS unlocking preserves the panel DOM. Documentation exclusive accordions, borderless `.ran-booster-usage-disclosure` inline `<details>`, `.hide-if-js` dialog fallbacks, and `Popover` remain separate.
@@ -1636,11 +1622,8 @@ headers line up in mixed compositions and no page compensates for another.
   782px and below.
 - The native `<details>` fallback measures the same as the mounted header,
   including a nested trigger's 13px title.
-- The compact profile keeps its slim `8px 16px` padding and `13/500` type on
-  compact Update source, readiness, and switch disclosures. Documentation
-  article disclosures keep the slim `8px 16px` padding without a minimum height
-  while taking `15/600` article-title type in both native `<summary>` and
-  mounted `CollapsibleCard` states.
+- The compact profile keeps its slim padding and 13/500 type: Documentation
+  disclosures never take the section padding or a minimum height.
 - A sub-heading inside a section is 13/600 through the bare `h4`-`h6` rule (for
   example the inline Branch readiness `h4` in Switch to branch) or a nested
   prominent disclosure trigger, in the mounted and native fallback states alike.

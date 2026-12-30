@@ -439,6 +439,9 @@ test.describe('J01: Switch to Releases (Plugin)', () => {
 			'package-release-track',
 		]);
 		const allSamples = [...branchSamples, ...releaseSamples];
+		expect(
+			new Set(allSamples.map((s) => `${s.fontSize}/${s.fontWeight}`)).size
+		).toBe(1);
 		const allHeights = allSamples.map((s) => s.height);
 		const unbadgedHeights = allSamples
 			.filter((s) =>
@@ -668,9 +671,12 @@ test.describe('J01: Switch to Releases (Plugin)', () => {
 			'package-release-track',
 		]);
 		await assertHeadingHierarchy(page, 'J01 no-JS releases');
-		const nojsHeights = [...nojsBranch, ...nojsReleases].map(
-			(s) => s.height
-		);
+		const nojsSamples = [...nojsBranch, ...nojsReleases];
+		expect(
+			new Set(nojsSamples.map((s) => `${s.fontSize}/${s.fontWeight}`))
+				.size
+		).toBe(1);
+		const nojsHeights = nojsSamples.map((s) => s.height);
 		expect(
 			Math.max(...nojsHeights) - Math.min(...nojsHeights)
 		).toBeLessThanOrEqual(4);

@@ -281,7 +281,7 @@ function evaluateShellParity(S) {
 			const ok = b?.content && b.content !== 'none';
 			const w = Math.max(r.width, ok ? parseFloat(b.width) || 0 : 0);
 			const h = Math.max(r.height, ok ? parseFloat(b.height) || 0 : 0);
-			if (w < 23.5 || h < 23.5) {
+			if (w < 23.9 || h < 23.9) {
 				issues.push(`target<24px (${Math.round(w)}x${Math.round(h)})`);
 			}
 		}
@@ -316,6 +316,9 @@ function evaluateShellParity(S) {
 	for (const shell of qa(document, '.ran-booster-page-shell').filter(vis)) {
 		const hdr = q(shell, ':scope>header.ran-booster-identity-header');
 		if (!vis(hdr)) {
+			if (!shell.classList.contains('ran-booster-onboarding--setup')) {
+				issues.push('page-shell missing visible identity-header');
+			}
 			continue;
 		}
 		const kids = [...shell.children];

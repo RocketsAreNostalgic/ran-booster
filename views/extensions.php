@@ -127,7 +127,6 @@ foreach ( $extensions as $candidate ) {
 			<?php
 			$details_id                = 'ran-booster-extension-details-' . $extension['id'];
 			$details_url               = '#' . $details_id;
-			$compatibility_id          = 'ran-booster-extension-compatibility-' . $extension['id'];
 			$availability_label        = $extension['availability'];
 			$state_label               = $extension_state_labels[ $extension['state'] ] ?? $extension['state'];
 			$manual_install_url        = is_string( $extension['manual_install_url'] ?? null ) ? $extension['manual_install_url'] : '';
@@ -164,7 +163,7 @@ foreach ( $extensions as $candidate ) {
 						<ul class="plugin-action-buttons">
 								<li><div id="<?php echo esc_attr( 'ran-booster-extension-action-' . $extension['id'] ); ?>" class="ran-booster-extension-card__action">
 								<?php if ( $extension['installed'] && ! $extension['compatible'] ) : ?>
-									<button type="button" class="<?php echo esc_attr( \RAN\Admin\Component\ButtonClasses::secondary() ); ?>" disabled aria-describedby="<?php echo esc_attr( $compatibility_id ); ?>"><?php esc_html_e( 'Incompatible', 'ran-booster' ); ?></button>
+									<button type="button" class="<?php echo esc_attr( \RAN\Admin\Component\ButtonClasses::secondary() ); ?>" disabled aria-disabled="true"><?php esc_html_e( 'Incompatible', 'ran-booster' ); ?></button>
 								<?php elseif ( $extension['active'] ) : ?>
 									<button type="button" class="<?php echo esc_attr( \RAN\Admin\Component\ButtonClasses::secondary() ); ?>" disabled aria-disabled="true"><?php esc_html_e( 'Active', 'ran-booster' ); ?></button>
 								<?php elseif ( 'Installed, inactive' === $extension['state'] && current_user_can( 'activate_plugin', $extension['plugin'] ) && ! ( is_multisite() && is_network_only_plugin( $extension['plugin'] ) ) ) : ?>
@@ -226,9 +225,12 @@ foreach ( $extensions as $candidate ) {
 						<?php $beta_label = __( 'Beta', 'ran-booster' ); ?>
 						<?php echo \RAN\Admin\Component\StatusBadge::for_intent( (string) $beta_label, 'none', array( 'class' => 'ran-booster-extension-card__badge' ) ); // phpcs:ignore WordPress.Security.EscapeOutput.OutputNotEscaped -- StatusBadge escapes every value. ?>
 						<?php echo \RAN\Admin\Component\StatusBadge::for_intent( (string) $state_label, (string) $extension_state_intents[ $extension['state_kind'] ] ); // phpcs:ignore WordPress.Security.EscapeOutput.OutputNotEscaped -- StatusBadge escapes every value. ?>
+						<?php if ( ! $extension['compatible'] && 'Incompatible' !== $extension['state'] ) : ?>
+							<?php echo \RAN\Admin\Component\StatusBadge::for_intent( $extension_state_labels['Incompatible'], 'high' ); // phpcs:ignore WordPress.Security.EscapeOutput.OutputNotEscaped -- StatusBadge escapes every value. ?>
+						<?php endif; ?>
 					</div>
-					<div class="column-compatibility">
 					<?php if ( $extension['compatible'] ) : ?>
+					<div class="column-compatibility">
 						<span class="ran-booster-extension-card__compatibility ran-booster-extension-card__compatibility--compatible">
 							<?php echo \RAN\Admin\Component\NoticeIcon::status_markup( 'success', '', 16 ); // phpcs:ignore WordPress.Security.EscapeOutput.OutputNotEscaped -- status_markup() escapes the class and path data; the remaining SVG structure is constant. ?>
 							<span>
@@ -239,13 +241,8 @@ foreach ( $extensions as $candidate ) {
 							<?php endif; ?>
 							</span>
 						</span>
-					<?php else : ?>
-						<span id="<?php echo esc_attr( $compatibility_id ); ?>" class="ran-booster-extension-card__compatibility ran-booster-extension-card__compatibility--incompatible">
-							<?php echo \RAN\Admin\Component\NoticeIcon::status_markup( 'error', '', 16 ); // phpcs:ignore WordPress.Security.EscapeOutput.OutputNotEscaped -- status_markup() escapes the class and path data; the remaining SVG structure is constant. ?>
-							<span><?php echo esc_html( $compatibility_label ); ?></span>
-						</span>
-					<?php endif; ?>
 					</div>
+					<?php endif; ?>
 				</div>
 			</div></div></div>
 		<?php endforeach; ?>

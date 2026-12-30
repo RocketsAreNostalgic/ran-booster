@@ -175,16 +175,35 @@ const SCENARIOS = [
 		section: 'Extensions',
 		setup: (ctx) => ctx.seedInertExtension('bitbucket', '0.0.1'),
 		async verify(ctx) {
-			await ctx.text('[data-extension="ran-booster-bitbucket"]', [
-				'Incompatible',
-				'requires a different version of Booster',
-			]);
+			const bitbucket = ctx.loc(
+				'[data-extension="ran-booster-bitbucket"]'
+			);
+			await ctx.see(
+				bitbucket
+					.locator('[data-ran-booster-badge-intent="high"]')
+					.filter({ hasText: /^Incompatible$/ })
+			);
+			await ctx.disabled(ctx.btn('Incompatible', bitbucket));
+			await ctx.absent(
+				bitbucket.getByText(/requires a different version of Booster/i)
+			);
 			await ctx.text(
 				'[data-extension="ran-booster-wp-pusher-migrator"]',
 				'Not installed'
 			);
 		},
 		async afterCapture(ctx) {
+			await ctx
+				.loc('[data-extension="ran-booster-bitbucket"]')
+				.getByRole('link', {
+					name: 'More details about RAN Booster for Bitbucket Cloud',
+				})
+				.last()
+				.click();
+			await ctx.see(
+				ctx.page.getByRole('dialog'),
+				/requires a different version of Booster/i
+			);
 			await ctx.gotoAdmin(
 				'admin.php?page=ran-booster-extensions&ran_booster_extension_result=incompatible&ran_booster_extension_id=ran-booster-bitbucket'
 			);

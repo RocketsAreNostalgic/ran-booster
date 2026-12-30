@@ -198,8 +198,8 @@ final class ExtensionsPageTest extends TestCase {
 		$migrator  = 'ran-booster-wp-pusher-migrator/ran-booster-wp-pusher-migrator.php';
 
 		return array(
-			'provider api 12 rejects api 17 bitbucket' => array( 12, 18, 6, 3, array( $bitbucket => array( 'Name' => 'Bitbucket' ) ), array( $bitbucket ), array( 'disabled aria-describedby="ran-booster-extension-compatibility-ran-booster-bitbucket">Incompatible</button>' ), array( '>Active<', 'name="action" value="ran_booster_extension_activate"' ) ),
-			'portability api 3 rejects api 6 migrator' => array( 17, 18, 3, 3, array( $migrator => array( 'Name' => 'Migrator' ) ), array( $migrator ), array( 'disabled aria-describedby="ran-booster-extension-compatibility-ran-booster-wp-pusher-migrator">Incompatible</button>' ), array( '>Active<' ) ),
+			'provider api 12 rejects api 17 bitbucket' => array( 12, 18, 6, 3, array( $bitbucket => array( 'Name' => 'Bitbucket' ) ), array( $bitbucket ), array( 'disabled aria-disabled="true">Incompatible</button>' ), array( 'ran-booster-extension-compatibility-', '>Active<', 'name="action" value="ran_booster_extension_activate"' ) ),
+			'portability api 3 rejects api 6 migrator' => array( 17, 18, 3, 3, array( $migrator => array( 'Name' => 'Migrator' ) ), array( $migrator ), array( 'disabled aria-disabled="true">Incompatible</button>' ), array( 'ran-booster-extension-compatibility-', '>Active<' ) ),
 			'portability api 5 hides install for api 6 migrator' => array( 17, 18, 5, 3, array(), array(), array( 'name="extension_id" value="ran-booster-bitbucket"' ), array( 'name="extension_id" value="ran-booster-wp-pusher-migrator"' ) ),
 			'older installed migrator directs update in Plugins' => array(
 				17,
@@ -264,6 +264,58 @@ final class ExtensionsPageTest extends TestCase {
 		$output = $this->render();
 		self::assert_contains_all( $output, $contains );
 		self::assert_omits_all( $output, $excludes );
+	}
+
+	#[RunInSeparateProcess]
+	#[PreserveGlobalState( false )]
+	public function test_incompatible_cards_show_high_intent_badge_and_keep_full_warning_in_details_dialog(): void {
+		$this->define_apis( 12, 18, 6, 3 );
+		$bitbucket = 'ran-booster-bitbucket/ran-booster-bitbucket.php';
+		$warning   = 'requires a different version of Booster. Review its documentation before installing or updating.';
+
+		// Uninstalled incompatible card shows [Free] [Beta] [Not installed] [Incompatible] without footer sentence.
+		$uninstalled = $this->parse_html( $this->render() );
+		self::assertSame(
+			array(
+				array( 'Free', 'none' ),
+				array( 'Beta', 'none' ),
+				array( 'Not installed', 'none' ),
+				array( 'Incompatible', 'high' ),
+			),
+			$this->card_badges( $uninstalled, 'ran-booster-bitbucket' )
+		);
+		self::assertSame( 0, $this->node_count( $uninstalled, '//*[@data-extension="ran-booster-bitbucket"]//*[contains(concat(" ", normalize-space(@class), " "), " column-compatibility ")]' ) );
+		self::assertStringNotContainsString( $warning, $this->node_text( $uninstalled, '//*[@data-extension="ran-booster-bitbucket"]' ) );
+		self::assertStringContainsString( $warning, $this->node_text( $uninstalled, '//*[@id="ran-booster-extension-details-ran-booster-bitbucket"]//*[contains(@class, "ran-booster-extension-details__compatibility--incompatible")]' ) );
+
+		// Compatible card retains its footer compatibility presentation and never renders an Incompatible badge.
+		self::assertSame(
+			array(
+				array( 'Free', 'none' ),
+				array( 'Beta', 'none' ),
+				array( 'Not installed', 'none' ),
+			),
+			$this->card_badges( $uninstalled, 'ran-booster-wp-pusher-migrator' )
+		);
+		self::assertStringContainsString( 'Compatible with your version of Booster', $this->node_text( $uninstalled, '//*[@data-extension="ran-booster-wp-pusher-migrator"]//*[contains(concat(" ", normalize-space(@class), " "), " column-compatibility ")]' ) );
+
+		// Installed incompatible card shows a single red Incompatible badge, omits the footer sentence, and keeps valid button ARIA.
+		$GLOBALS['ran_booster_extensions_plugins'][ $bitbucket ] = array( 'Name' => 'Bitbucket' );
+		$GLOBALS['ran_booster_extensions_active_plugins']        = array( $bitbucket );
+		$installed = $this->parse_html( $this->render() );
+		self::assertSame(
+			array(
+				array( 'Free', 'none' ),
+				array( 'Beta', 'none' ),
+				array( 'Incompatible', 'high' ),
+			),
+			$this->card_badges( $installed, 'ran-booster-bitbucket' )
+		);
+		self::assertSame( 0, $this->node_count( $installed, '//*[@data-extension="ran-booster-bitbucket"]//*[contains(concat(" ", normalize-space(@class), " "), " column-compatibility ")]' ) );
+		self::assertStringNotContainsString( $warning, $this->node_text( $installed, '//*[@data-extension="ran-booster-bitbucket"]' ) );
+		self::assertSame( 1, $this->node_count( $installed, '//*[@data-extension="ran-booster-bitbucket"]//button[@disabled and @aria-disabled="true" and not(@aria-describedby) and normalize-space(.)="Incompatible"]' ) );
+		self::assertSame( 0, $this->node_count( $installed, '//*[@aria-describedby]' ) );
+		self::assertStringContainsString( $warning, $this->node_text( $installed, '//*[@id="ran-booster-extension-details-ran-booster-bitbucket"]//*[contains(@class, "ran-booster-extension-details__compatibility--incompatible")]' ) );
 	}
 
 	public function test_denied_request_renders_nothing_and_inventory_failure_redacts_details(): void {
@@ -416,6 +468,43 @@ final class ExtensionsPageTest extends TestCase {
 		define( 'RAN_BOOSTER_ADDON_API_VERSION', $addon );
 		define( 'RAN_BOOSTER_PORTABILITY_API_VERSION', $portability );
 		define( 'RAN_BOOSTER_ADMIN_INTERACTION_API_VERSION', $interaction );
+	}
+
+	private function parse_html( string $html ): \DOMXPath {
+		$document = new \DOMDocument();
+		$previous = libxml_use_internal_errors( true );
+		$document->loadHTML( '<?xml encoding="utf-8" ?>' . $html );
+		libxml_clear_errors();
+		libxml_use_internal_errors( $previous );
+		return new \DOMXPath( $document );
+	}
+
+	/** @return list<array{string, string}> */
+	private function card_badges( \DOMXPath $xpath, string $extension_id ): array {
+		$nodes  = $xpath->query( '//*[@data-extension="' . $extension_id . '"]//*[contains(concat(" ", normalize-space(@class), " "), " ran-booster-extension-card__metadata ")]//*[@data-ran-booster-badge]' );
+		$badges = array();
+		if ( false !== $nodes ) {
+			foreach ( $nodes as $node ) {
+				if ( $node instanceof \DOMElement ) {
+					$badges[] = array( $this->xpath_text( $xpath, 'normalize-space(.)', $node ), $node->getAttribute( 'data-ran-booster-badge-intent' ) );
+				}
+			}
+		}
+		return $badges;
+	}
+
+	private function node_count( \DOMXPath $xpath, string $expression ): int {
+		$nodes = $xpath->query( $expression );
+		return false === $nodes ? 0 : $nodes->length;
+	}
+
+	private function node_text( \DOMXPath $xpath, string $expression ): string {
+		return $this->xpath_text( $xpath, 'normalize-space(' . $expression . ')' );
+	}
+
+	private function xpath_text( \DOMXPath $xpath, string $expression, ?\DOMNode $context = null ): string {
+		$value = $xpath->evaluate( $expression, $context );
+		return is_string( $value ) ? $value : '';
 	}
 
 	private function render( ?CoreContainer $container = null ): string {

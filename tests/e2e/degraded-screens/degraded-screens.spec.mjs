@@ -515,15 +515,22 @@ const SCENARIOS = [
 			const migrator = ctx.loc(
 				'[data-extension="ran-booster-wp-pusher-migrator"]'
 			);
-			const bbIncompatible = ctx
-				.loc('[data-extension="ran-booster-bitbucket"]')
-				.getByText(/requires a different version of Booster/i);
+			const bitbucket = ctx.loc(
+				'[data-extension="ran-booster-bitbucket"]'
+			);
+			const bbIncompatibleBadge = bitbucket
+				.locator('[data-ran-booster-badge-intent="high"]')
+				.filter({ hasText: /^Incompatible$/ });
 			await ctx.absent(ctx.btn(/^Install\b/));
 			await ctx.text(
 				migrator,
 				'You do not have permission to install plugins.'
 			);
-			await ctx.see(bbIncompatible);
+			await ctx.see(bbIncompatibleBadge);
+			await ctx.text(bitbucket, 'Not installed');
+			await ctx.absent(
+				bitbucket.getByText(/requires a different version of Booster/i)
+			);
 			await ctx.assertAxeClean('cat9-extensions-no-install-cap');
 
 			ctx.seedInertExtension('migrator', '0.1.0-beta.15');
@@ -534,7 +541,23 @@ const SCENARIOS = [
 				migrator,
 				'You do not have permission to activate this plugin.'
 			);
-			await ctx.see(bbIncompatible);
+			await ctx.see(bbIncompatibleBadge);
+			await ctx.absent(
+				bitbucket.getByText(/requires a different version of Booster/i)
+			);
+		},
+		async afterCapture(ctx) {
+			await ctx
+				.loc('[data-extension="ran-booster-bitbucket"]')
+				.getByRole('link', {
+					name: 'More details about RAN Booster for Bitbucket Cloud',
+				})
+				.last()
+				.click();
+			await ctx.see(
+				ctx.page.getByRole('dialog'),
+				/requires a different version of Booster/i
+			);
 		},
 	},
 	{

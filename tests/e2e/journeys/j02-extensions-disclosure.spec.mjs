@@ -6,7 +6,7 @@
  * - Desktop (1280x800) and mobile (390x844) geometry checks: zero horizontal
  *   overflow and title/icon/action non-overlap on Extensions cards scoped
  *   semantically by heading (no private data-* attributes).
- * - Required Install action vs compatibility notice assertions on fixed-catalogue
+ * - Required Install action vs Incompatible badge assertions on fixed-catalogue
  *   extension cards derived from Core's active API compatibility constants.
  * - Mounted disclosure keyboard interaction (Settings) and Details dialog
  *   keyboard dismissal + focus return on Extensions.
@@ -199,9 +199,14 @@ async function assertExtensionsCardGeometry(
 				`${extensionName} Install button vs More details link (${viewportLabel})`
 			);
 		} else {
+			const incompatibleBadge = card
+				.locator('[data-ran-booster-badge-intent="high"]')
+				.filter({ hasText: /^Incompatible$/ });
+			await expect(incompatibleBadge).toHaveCount(1);
+			await expect(incompatibleBadge).toBeVisible();
 			await expect(
 				card.getByText(/requires a different version of Booster/i)
-			).toBeVisible();
+			).toHaveCount(0);
 		}
 	}
 }
@@ -266,6 +271,14 @@ test.describe('J02: Extensions Disclosure, Dialog & Geometry', () => {
 				name: 'RAN Booster for Bitbucket Cloud',
 			})
 		).toBeVisible();
+		const bitbucketCard = extensionCards.find(
+			(card) => card.id === 'ran-booster-bitbucket'
+		);
+		if (bitbucketCard?.mismatchedApis?.length) {
+			await expect(
+				dialog.getByText(/requires a different version of Booster/i)
+			).toBeVisible();
+		}
 		await scanBoosterAccessibility(page, {
 			journey: 'J02',
 			state: 'extensions-details-dialog',
@@ -395,6 +408,18 @@ test.describe('J02: Extensions Disclosure, Dialog & Geometry', () => {
 		await expect(
 			page.getByRole('heading', { name: 'Requirements' }).first()
 		).toBeVisible();
+		const bitbucketCard = extensionCards.find(
+			(card) => card.id === 'ran-booster-bitbucket'
+		);
+		if (bitbucketCard?.mismatchedApis?.length) {
+			await expect(
+				page
+					.locator(
+						'#ran-booster-extension-details-ran-booster-bitbucket'
+					)
+					.getByText(/requires a different version of Booster/i)
+			).toBeVisible();
+		}
 
 		// Verify native <details> disclosure and <noscript> notice on Settings without JS.
 		await navigateToBoosterSection(page, 'Settings');

@@ -1723,7 +1723,7 @@ final class PackageAdminController {
 				);
 				?>
 				<div class="ran-booster-switch-confirmation__changes">
-					<h5><?php esc_html_e( 'What changes', 'ran-booster' ); ?></h5>
+					<h3><?php esc_html_e( 'What changes', 'ran-booster' ); ?></h3>
 					<ul>
 						<li><?php esc_html_e( 'Installs the selected branch immediately and replaces the current package files.', 'ran-booster' ); ?></li>
 						<li>

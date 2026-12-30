@@ -393,11 +393,8 @@ $render_storage_site_origin_warning    = static function () use ( $overview_stor
 				|| 'unsupported' === $overview_storage_status
 				|| array() !== $provider_attention;
 			$attention_scrollable   = count( $overview_attention['items'] ) > 5;
+			ob_start();
 			?>
-			<div class="ran-booster-overview-attention<?php echo $attention_has_critical ? '' : ' ran-booster-overview-attention--warning'; ?>" data-ran-booster-ui-disclosure="overview-attention" data-ran-booster-ui-disclosure-density="prominent"<?php echo $attention_has_critical ? ' data-ran-booster-ui-disclosure-tone="danger"' : ''; ?>>
-			<details class="ran-booster-disclosure" data-ran-booster-ui-disclosure-fallback open>
-			<summary><span id="ran-booster-overview-attention" data-ran-booster-ui-disclosure-heading="h3"><span class="ran-booster-inline-label"><?php \RAN\Admin\Component\NoticeIcon::print_status( $attention_has_critical ? 'error' : 'warning' ); ?><span><?php esc_html_e( 'Needs attention', 'ran-booster' ); ?></span></span></span><span data-ran-booster-ui-disclosure-meta><?php echo \RAN\Admin\Component\StatusBadge::for_intent( (string) $attention_count_label, $attention_has_critical ? 'high' : 'medium' ); // phpcs:ignore WordPress.Security.EscapeOutput.OutputNotEscaped -- StatusBadge escapes every value. ?></span></summary>
-			<div class="ran-booster-disclosure__body ran-booster-overview-attention__body" data-ran-booster-ui-disclosure-content>
 				<?php if ( array() !== $overview_attention['items'] ) { ?>
 					<ul class="ran-booster-overview-attention__list<?php echo $attention_scrollable ? ' ran-booster-overview-attention__list--scrollable' : ''; ?>">
 						<?php
@@ -519,9 +516,24 @@ $render_storage_site_origin_warning    = static function () use ( $overview_stor
 					<p class="ran-booster-overview-attention__system"><?php echo wp_kses( $overview_storage_problem_html, $allowed_inline_link ); ?></p>
 				<?php } ?>
 				<p class="ran-booster-overview-attention__footnote"><?php esc_html_e( 'Release updates aren’t shown here yet.', 'ran-booster' ); ?></p>
-			</div>
-			</details>
-			</div>
+			<?php
+			\RAN\Admin\Component\AdminDisclosure::print(
+				'overview-attention',
+				__( 'Needs attention', 'ran-booster' ),
+				(string) ob_get_clean(),
+				array(
+					'density'      => 'prominent',
+					'open'         => true,
+					'heading_tag'  => 'h3',
+					'heading_id'   => 'ran-booster-overview-attention',
+					'label_html'   => '<span class="ran-booster-inline-label">' . \RAN\Admin\Component\NoticeIcon::status_markup( $attention_has_critical ? 'error' : 'warning' ) . '<span>' . esc_html__( 'Needs attention', 'ran-booster' ) . '</span></span>',
+					'classes'      => $attention_has_critical ? array( 'ran-booster-overview-attention' ) : array( 'ran-booster-overview-attention', 'ran-booster-overview-attention--warning' ),
+					'meta_html'    => \RAN\Admin\Component\StatusBadge::for_intent( (string) $attention_count_label, $attention_has_critical ? 'high' : 'medium' ),
+					'body_classes' => array( 'ran-booster-overview-attention__body' ),
+					'tone'         => $attention_has_critical ? 'danger' : '',
+				)
+			);
+			?>
 		<?php } ?>
 
 		<div class="ran-booster-overview-grid ran-booster-overview-grid--dashboard">

@@ -37,12 +37,12 @@
 	const activeKeys = new Map();
 
 	function focusAfterMove(host, active) {
+		const ae = host.ownerDocument.activeElement;
 		if (
 			active &&
 			active.isConnected &&
 			host.contains(active) &&
-			(host.ownerDocument.activeElement === document.body ||
-				!host.ownerDocument.activeElement)
+			(ae === document.body || !ae)
 		) {
 			active.focus({ preventScroll: true });
 		}
@@ -57,15 +57,14 @@
 			restoreNavigation(host, entry);
 			return;
 		}
+		const doc = host.ownerDocument;
 		if (entry.switchInput) {
 			const focused =
-				entry.mount.contains(host.ownerDocument.activeElement) ||
+				entry.mount.contains(doc.activeElement) ||
 				(entry.recoveryPending && entry.recoveryFocus);
 			try {
 				entry.root.unmount();
-			} catch {
-				// The native checkbox remains authoritative.
-			}
+			} catch {}
 			entry.mount.replaceChildren();
 			entry.fallback.hidden = false;
 			entry.label.htmlFor = entry.switchInput.id;
@@ -76,18 +75,15 @@
 			}
 			return;
 		}
-		let active = host.contains(host.ownerDocument.activeElement)
-			? host.ownerDocument.activeElement
+		let active = host.contains(doc.activeElement)
+			? doc.activeElement
 			: null;
 		if (entry.disclosure) {
 			const trigger = entry.mount.querySelector('[role=button]');
 			if (trigger && active === trigger) {
 				active = entry.summary;
 			}
-			if (
-				!active &&
-				host.ownerDocument.activeElement === host.ownerDocument.body
-			) {
+			if (!active && doc.activeElement === doc.body) {
 				if (entry.body.contains(entry.lastFocus)) {
 					active = entry.lastFocus;
 				} else if (entry.lastFocusWasTrigger) {
@@ -105,6 +101,9 @@
 			entry.mount.removeEventListener('focusin', entry.trackFocus);
 			entry.mount.removeEventListener('focusout', entry.clearFocus);
 			entry.mount.replaceWith(entry.details);
+			if (entry.headingId) {
+				entry.heading.id = entry.headingId;
+			}
 		}
 		if (entry.button) {
 			const button = entry.mount.querySelector('button');
@@ -118,9 +117,7 @@
 		}
 		try {
 			entry.root.unmount();
-		} catch {
-			// Native content remains authoritative if React cleanup fails.
-		}
+		} catch {}
 		entry.mount.replaceChildren();
 		if (entry.disclosure) {
 			entry.mount.remove();
@@ -151,7 +148,7 @@
 
 	function cleanup(target) {
 		restoreAll(
-			Array.from(roots.keys()).filter((host) => {
+			[...roots.keys()].filter((host) => {
 				if (target === host || target.contains(host)) {
 					return true;
 				}
@@ -532,11 +529,14 @@
 		const documentation =
 			kind === 'documentation' &&
 			host.closest('.ran-booster-documentation');
-		const details = host.querySelector(
+		const q = (el, s) => el?.querySelector(s);
+		const details = q(
+			host,
 			':scope > details[data-ran-booster-ui-disclosure-fallback]'
 		);
-		const summary = details?.querySelector(':scope > summary');
-		const body = details?.querySelector(
+		const summary = q(details, ':scope > summary');
+		const body = q(
+			details,
 			':scope > div[data-ran-booster-ui-disclosure-content]'
 		);
 		const remembered = details?.id
@@ -558,11 +558,9 @@
 			details.children[1] === body;
 		const ui = window.ranBoosterUI?.CollapsibleCard,
 			e = window.wp?.element;
-		const meta = summary?.querySelector(
+		const meta = q(
+			summary,
 			':scope > [data-ran-booster-ui-disclosure-meta]'
-		);
-		const heading = summary?.querySelector(
-			':scope > [data-ran-booster-ui-disclosure-heading]'
 		);
 		const text = (n) => {
 			if (n === meta || n.getAttribute?.('aria-hidden') === 'true') {
@@ -573,9 +571,8 @@
 				: n.textContent;
 		};
 		const title = summary ? text(summary).replace(/\s+/g, ' ').trim() : '';
-		const label =
-			summary?.getAttribute('aria-label') ||
-			(kind === 'installation-component' ? '' : title);
+		const label = summary?.getAttribute('aria-label') || title;
+		const doc = host.ownerDocument;
 		if (
 			(kind === 'documentation' && !documentation) ||
 			!details ||
@@ -584,10 +581,8 @@
 			!supportedChildren ||
 			!body.children.length ||
 			!label ||
-			(details.contains(host.ownerDocument.activeElement) &&
-				!(
-					restoreFocus && host.ownerDocument.activeElement === summary
-				)) ||
+			(details.contains(doc.activeElement) &&
+				!(restoreFocus && doc.activeElement === summary)) ||
 			!ui?.Root ||
 			!ui?.Header ||
 			!ui?.Content ||
@@ -597,6 +592,11 @@
 		) {
 			return;
 		}
+		const heading = q(
+			summary,
+			':scope > [data-ran-booster-ui-disclosure-heading]'
+		);
+		const headingId = heading?.id || '';
 		const mount = document.createElement('div');
 		let root;
 		try {
@@ -637,6 +637,10 @@
 						'data-ran-booster-ui-disclosure-heading'
 					) || 'h4'
 				);
+				if (headingId) {
+					headerProps.id = headingId;
+					heading.removeAttribute('id');
+				}
 			}
 			let updateOpen;
 			function Disclosure() {
@@ -722,7 +726,7 @@
 			const panelId = panel.id;
 			if (
 				panelId &&
-				(host.ownerDocument.getElementById(panelId) ||
+				(doc.getElementById(panelId) ||
 					mount.querySelectorAll('#' + window.CSS.escape(panelId))
 						.length !== 1)
 			) {
@@ -749,6 +753,7 @@
 				disclosure: true,
 				documentation,
 				heading,
+				headingId,
 				meta,
 				metaSlot,
 				synchronize: (pressed, echo) => {
@@ -791,6 +796,10 @@
 			if (documentation) {
 				details.hidden = false;
 			}
+			[heading, meta].forEach(
+				(n) =>
+					n && n.parentElement !== summary && summary.appendChild(n)
+			);
 			if (body.parentElement !== details) {
 				details.appendChild(body);
 			}
@@ -798,6 +807,9 @@
 				root?.unmount();
 			} catch {}
 			mount.remove();
+			if (headingId) {
+				heading.id = headingId;
+			}
 		}
 	}
 
@@ -965,12 +977,12 @@
 	);
 	document.addEventListener('htmx:beforeHistorySave', () => {
 		const restoredDisclosure =
-			Array.from(roots.entries()).find(
+			[...roots.entries()].find(
 				([host, entry]) =>
 					entry.disclosure &&
 					host.contains(host.ownerDocument.activeElement)
 			)?.[0] || null;
-		restoreAll(Array.from(roots.keys()));
+		restoreAll([...roots.keys()]);
 		initialize(document, restoredDisclosure);
 	});
 	document.addEventListener('htmx:load', (event) =>

@@ -47,29 +47,9 @@
 	padding-inline: var(--ran-booster-header-inset-inline);
 }
 
-.ran-booster-admin .ran-booster-advanced-source-settings {
-	margin-block-start: var(--ran-booster-card-gap);
-}
-
 .ran-booster-admin .ran-booster-settings-disclosure__label {
 	display: inline;
 	color: inherit;
-}
-
-.ran-booster-admin .ran-booster-settings-disclosure > summary small {
-	float: inline-end;
-	max-inline-size: min(100%, 32rem);
-	margin-inline-start: var(--ran-booster-space-12);
-	color: var(--ran-booster-text-subtle);
-	font-size: var(--ran-booster-font-size-sm);
-	font-weight: 400;
-	text-align: end;
-}
-
-.ran-booster-admin .ran-booster-settings-disclosure > summary::after {
-	display: block;
-	clear: both;
-	content: "";
 }
 
 .ran-booster-admin .ran-booster-package-source-shell,
@@ -544,14 +524,6 @@
 	margin-block-start: var(--ran-booster-card-gap);
 }
 
-.ran-booster-admin .ran-booster-release-track-section {
-	margin-block-start: var(--ran-booster-space-18);
-}
-
-.ran-booster-admin .ran-booster-release-track-section h3 {
-	margin: 0;
-}
-
 .ran-booster-admin .ran-booster-release-track-control {
 	min-inline-size: 0;
 	margin: 0;
@@ -780,20 +752,6 @@
 }
 
 .ran-booster-admin
-	.ran-booster-readiness-disclosure
-	> summary
-	.ran-booster-section__title,
-.ran-booster-admin
-	[data-ran-booster-ui-disclosure-density="compact"]
-	> details[data-ran-booster-ui-disclosure-fallback]
-	> summary
-	.ran-booster-section__title {
-	font-size: inherit;
-	font-weight: inherit;
-	line-height: inherit;
-}
-
-.ran-booster-admin
 	.ran-booster-readiness-disclosure__body.ran-booster-disclosure__body {
 	padding: 0;
 }
@@ -910,19 +868,71 @@
 	cursor: not-allowed;
 }
 
+/* Block no-JS pointer toggle and panel reveal while keeping the live panel DOM for JS unlock. */
+.ran-booster-admin [data-ran-booster-disclosure-disabled="true"] > details {
+	cursor: not-allowed;
+}
+
+.ran-booster-admin
+	[data-ran-booster-disclosure-disabled="true"]
+	> details
+	> summary[aria-disabled="true"] {
+	pointer-events: none;
+}
+
+.ran-booster-admin
+	[data-ran-booster-disclosure-disabled="true"]
+	> details
+	> [data-ran-booster-ui-disclosure-content] {
+	display: none;
+}
+
+.ran-booster-admin
+	[data-ran-booster-disclosure-disabled="true"]
+	> details[open]
+	> summary {
+	box-shadow: none;
+}
+
+.ran-booster-admin
+	[data-ran-booster-disclosure-disabled="true"]
+	> details[open]
+	> summary::after {
+	transform: none;
+}
+
+.ran-booster-admin .ran-booster-switch-disclosure--disabled {
+	border-radius: var(--wpds-border-radius-lg);
+}
+
+.ran-booster-admin .ran-booster-switch-disclosure__heading {
+	margin: 0;
+	font: inherit;
+}
+
 .ran-booster-admin .ran-booster-switch-disclosure__disabled-trigger {
 	display: flex;
 	align-items: center;
 	inline-size: 100%;
-	padding-block: var(--ran-booster-space-12);
+	padding-block: var(--ran-booster-space-8);
 	padding-inline: var(--ran-booster-space-16);
 	border: 0;
+	border-radius: inherit;
 	background: var(--ran-booster-surface-subtle);
 	color: var(--ran-booster-text-muted);
 	font-size: var(--ran-booster-font-size-md);
-	font-weight: var(--ran-booster-font-weight-semibold);
+	font-weight: var(--ran-booster-font-weight-medium);
+	line-height: 20px;
 	text-align: start;
 	cursor: not-allowed;
+}
+
+.ran-booster-admin
+	.ran-booster-switch-disclosure__disabled-trigger
+	.ran-booster-section__title {
+	font-size: inherit;
+	font-weight: inherit;
+	line-height: inherit;
 }
 
 .ran-booster-admin .ran-booster-release-switch-form,
@@ -981,15 +991,12 @@
 	margin-block: var(--ran-booster-space-16) 0;
 }
 
-.ran-booster-admin .ran-booster-package-danger-zone {
-	margin-block-end: var(--ran-booster-space-18);
+.ran-booster-admin .ran-booster-package-danger-zone .ran-booster-ui-disclosure,
+.ran-booster-admin
+	.ran-booster-package-danger-zone
+	> details[data-ran-booster-ui-disclosure-fallback] {
 	border-color: var(--ran-booster-status-error-border);
 	border-width: var(--ran-booster-space-2);
-}
-
-.ran-booster-admin .ran-booster-package-danger-zone > summary small {
-	min-inline-size: 0;
-	overflow-wrap: anywhere;
 }
 
 .ran-booster-admin .ran-booster-package-danger-zone__actions {
@@ -1073,7 +1080,7 @@
 }
 
 /*
- * Settings Cards are collapsible Disclosure Cards (see settings-card.php). The
+ * Settings Cards are collapsible Disclosure Cards (see AdminDisclosure::card()). The
  * header, the body and the footer band share one inline inset, so the title,
  * the content, the badge and chevron and the footer action line up. Block
  * padding: the header keeps its 16px (see the Installation rule) and an open
@@ -1751,14 +1758,6 @@ body.js:not(.ran-booster-settings-ready)
  * SC 2.5.8 (24x24px) directly without relying on neighboring spacing.
  */
 @media screen and (max-width: 782px) {
-	.ran-booster-admin .ran-booster-settings-disclosure > summary small {
-		display: block;
-		float: none;
-		margin-block-start: var(--ran-booster-space-4);
-		margin-inline-start: 0;
-		text-align: start;
-	}
-
 	.ran-booster-admin .ran-booster-source-choices,
 	.ran-booster-admin .ran-booster-settings-fields,
 	.ran-booster-admin .ran-booster-package-summary,

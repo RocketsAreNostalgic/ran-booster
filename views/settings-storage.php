@@ -393,10 +393,7 @@ $storage_automatic_placement_guidance = __( 'Automatic placement supports standa
 				<?php } ?>
 
 				<?php if ( $shows_storage_override ) { ?>
-					<div class="ran-booster-onboarding__storage-manual" data-ran-booster-ui-disclosure="settings-storage" data-ran-booster-ui-disclosure-density="compact">
-					<details class="ran-booster-onboarding__storage-manual ran-booster-disclosure" open data-ran-booster-ui-disclosure-fallback>
-						<summary><?php echo esc_html( 'storage_needs_attention' === $storage_status ? __( 'Use a different storage location', 'ran-booster' ) : __( 'Set a storage location manually', 'ran-booster' ) ); ?></summary>
-						<div class="ran-booster-disclosure__body" data-ran-booster-ui-disclosure-content>
+					<?php ob_start(); ?>
 							<p><?php esc_html_e( 'Use a durable absolute path. Create a real directory owned by the PHP process user with mode 0700. Booster manages ran-booster-store.json and its lock inside it; if the file already exists, it must be owned by PHP with mode 0600.', 'ran-booster' ); ?></p>
 							<?php if ( '' !== $storage_env_context_html ) { ?>
 								<?php echo $storage_env_context_html; // phpcs:ignore WordPress.Security.EscapeOutput.OutputNotEscaped -- Escaped when built above from privileged Settings context. ?>
@@ -447,16 +444,21 @@ if ( is_string( $ran_booster_secrets_dir ) && \'\' !== trim( $ran_booster_secret
 							<?php } else { ?>
 								<p><?php esc_html_e( 'If credentials already exist, move the secrets file together with its matching database key; do not copy or reset only one half.', 'ran-booster' ); ?></p>
 							<?php } ?>
-					</div>
-				</details>
-				</div>
+					<?php
+					\RAN\Admin\Component\AdminDisclosure::print(
+						'settings-storage',
+						'storage_needs_attention' === $storage_status ? __( 'Use a different storage location', 'ran-booster' ) : __( 'Set a storage location manually', 'ran-booster' ),
+						(string) ob_get_clean(),
+						array(
+							'open'    => true,
+							'classes' => array( 'ran-booster-onboarding__storage-manual' ),
+						)
+					);
+					?>
 			<?php } ?>
 
 			<?php if ( null !== $secrets_storage['config_alternatives'] ) { ?>
-				<div class="ran-booster-onboarding__storage-manual" data-ran-booster-ui-disclosure="settings-storage" data-ran-booster-ui-disclosure-density="compact">
-				<details data-ran-booster-ui-disclosure-fallback class="ran-booster-onboarding__storage-manual ran-booster-disclosure" <?php echo esc_attr( 'manual_required' === $storage_status ? 'open' : '' ); ?>>
-					<summary><?php echo esc_html( $secrets_storage['can_provision'] ? __( 'Custom setup instructions', 'ran-booster' ) : __( 'Manual setup instructions', 'ran-booster' ) ); ?></summary>
-					<div class="ran-booster-disclosure__body" data-ran-booster-ui-disclosure-content>
+				<?php ob_start(); ?>
 						<?php if ( 'setup_available' === $storage_status ) { ?>
 							<p class="description"><?php echo esc_html( $storage_self_config_warning ); ?></p>
 						<?php } ?>
@@ -508,16 +510,21 @@ if ( is_string( $ran_booster_secrets_dir ) && \'\' !== trim( $ran_booster_secret
 								</ul>
 							</li>
 						</ol>
-					</div>
-				</details>
-				</div>
+				<?php
+				\RAN\Admin\Component\AdminDisclosure::print(
+					'settings-storage',
+					$secrets_storage['can_provision'] ? __( 'Custom setup instructions', 'ran-booster' ) : __( 'Manual setup instructions', 'ran-booster' ),
+					(string) ob_get_clean(),
+					array(
+						'open'    => 'manual_required' === $storage_status,
+						'classes' => array( 'ran-booster-onboarding__storage-manual' ),
+					)
+				);
+				?>
 			<?php } ?>
 
 			<?php if ( array() !== $storage_discarded_candidates ) { ?>
-				<div class="ran-booster-onboarding__storage-discarded" data-ran-booster-ui-disclosure="settings-storage" data-ran-booster-ui-disclosure-density="compact">
-				<details class="ran-booster-onboarding__storage-discarded ran-booster-disclosure" data-ran-booster-ui-disclosure-fallback>
-					<summary><?php esc_html_e( 'Why automatic setup is unavailable', 'ran-booster' ); ?></summary>
-					<div class="ran-booster-disclosure__body" data-ran-booster-ui-disclosure-content>
+				<?php ob_start(); ?>
 					<h4><?php esc_html_e( 'Automatic locations considered and discarded', 'ran-booster' ); ?></h4>
 					<p class="description"><?php esc_html_e( 'This check is read-only; Booster did not create files in these locations.', 'ran-booster' ); ?></p>
 					<?php if ( '' !== $storage_env_context_html ) { ?>
@@ -536,9 +543,14 @@ if ( is_string( $ran_booster_secrets_dir ) && \'\' !== trim( $ran_booster_secret
 							<?php } ?>
 						<?php } ?>
 					</ul>
-					</div>
-				</details>
-				</div>
+				<?php
+				\RAN\Admin\Component\AdminDisclosure::print(
+					'settings-storage',
+					__( 'Why automatic setup is unavailable', 'ran-booster' ),
+					(string) ob_get_clean(),
+					array( 'classes' => array( 'ran-booster-onboarding__storage-discarded' ) )
+				);
+				?>
 			<?php } ?>
 
 			<?php if ( $storage_site_origin_mismatch ) { ?>
@@ -683,17 +695,21 @@ if ( is_string( $ran_booster_secrets_dir ) && \'\' !== trim( $ran_booster_secret
 				<?php } ?>
 			</p>
 		<?php
-		$card_body        = (string) ob_get_clean();
-		$card_id          = 'ran-booster-storage';
-		$card_modifier    = 'ran-booster-settings__card--storage';
-		$card_title       = '<span class="ran-booster-inline-label">' . \RAN\Admin\Component\AdminIcon::markup( 'lock', 'ran-booster-icon--muted', 16 ) . '<span>' . esc_html__( 'Secure credential storage', 'ran-booster' ) . '</span></span>';
-		$card_description = $has_storage_action_error
-			? esc_html__( 'Review the message below to finish setting up secure credential storage.', 'ran-booster' )
-			: esc_html( $secrets_storage['message'] );
-		$card_badge       = \RAN\Admin\Component\StatusBadge::for_intent( (string) $storage_status_label, (string) ( $storage_status_intents[ $storage_status ] ?? 'none' ), array( 'data-ran-booster-storage-status' => (string) $storage_status ) );
-		$card_open        = $storage_card_open;
-		$card_body_class  = '';
-		$card_attributes  = array( 'data-ran-booster-storage-reason' => $storage_reason_code );
-		require __DIR__ . '/settings-card.php';
+		\RAN\Admin\Component\AdminDisclosure::print_card(
+			'settings-card',
+			'<span class="ran-booster-inline-label">' . \RAN\Admin\Component\AdminIcon::markup( 'lock', 'ran-booster-icon--muted', 16 ) . '<span>' . esc_html__( 'Secure credential storage', 'ran-booster' ) . '</span></span>',
+			(string) ob_get_clean(),
+			array(
+				'description_html' => $has_storage_action_error
+					? esc_html__( 'Review the message below to finish setting up secure credential storage.', 'ran-booster' )
+					: esc_html( $secrets_storage['message'] ),
+				'meta_html'        => \RAN\Admin\Component\StatusBadge::for_intent( (string) $storage_status_label, (string) ( $storage_status_intents[ $storage_status ] ?? 'none' ), array( 'data-ran-booster-storage-status' => (string) $storage_status ) ),
+				'id'               => 'ran-booster-storage',
+				'classes'          => array( 'ran-booster-settings__card', 'ran-booster-settings__card--storage' ),
+				'attributes'       => array( 'data-ran-booster-storage-reason' => $storage_reason_code ),
+				'open'             => $storage_card_open,
+				'body_classes'     => array( 'ran-booster-settings__card-body' ),
+			)
+		);
 	}
 	?>

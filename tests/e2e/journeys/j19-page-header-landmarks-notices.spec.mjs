@@ -183,9 +183,13 @@ test('J19: PageHeader landmarks, 48px->40px grid, entity metadata, and flush pro
 			}
 			const axe = await new AxeBuilder({ page })
 				.include('#wpbody-content')
-				.withRules(['landmark-banner-is-top-level'])
+				.withRules([
+					'landmark-banner-is-top-level',
+					'heading-order',
+					'duplicate-id-aria',
+				])
 				.analyze();
-			expect(axe.violations, `${name} banner landmark`).toEqual([]);
+			expect(axe.violations, `${name} landmark/heading/id`).toEqual([]);
 		}
 		expect(Math.max(...gaps) - Math.min(...gaps)).toBeLessThanOrEqual(1);
 

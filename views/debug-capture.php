@@ -136,42 +136,50 @@ if ( 'active' === $capture_state && '' !== $capture_until ) {
 			<?php } elseif ( 'unavailable' === $capture_state ) { ?>
 				<?php \RAN\Admin\Component\AdminNotice::print_text( 'error', __( 'Temporary logging capture is unavailable because Booster cannot safely use its capture file location.', 'ran-booster' ) ); ?>
 			<?php } ?>
-			<div data-ran-booster-ui-disclosure="troubleshooting-logging" data-ran-booster-ui-disclosure-density="compact">
-			<details data-ran-booster-ui-disclosure-fallback id="ran-booster-logging-details" data-ran-booster-logging-disclosure class="ran-booster-debug-capture__wordpress-help ran-booster-troubleshooting__disclosure ran-booster-disclosure">
-				<summary><?php esc_html_e( 'Logging details', 'ran-booster' ); ?></summary>
-				<div data-ran-booster-ui-disclosure-content class="ran-booster-troubleshooting__disclosure-body ran-booster-disclosure__body">
-					<p>
-					<?php
-					if ( null !== $configured_path ) {
-						?>
-						<?php /* translators: %s: configured temporary Booster capture path. */ ?><?php printf( esc_html__( 'Booster capture location: %s.', 'ran-booster' ), '<code>' . esc_html( $configured_path ) . '</code>' ); ?>
-						<?php
-					} else {
-						?>
-						<?php esc_html_e( 'Booster capture location is unavailable.', 'ran-booster' ); ?><?php } ?></p>
-					<p><?php esc_html_e( 'Starting a new capture replaces any retained capture.', 'ran-booster' ); ?></p>
-					<p><?php esc_html_e( 'For PHP, WordPress, theme and plugin errors, add these to wp-config.php before the “stop editing” line:', 'ran-booster' ); ?></p>
-					<?php
-					$snippet_value      = "define( 'WP_DEBUG', true );\n" . $wp_debug_log_example . "\ndefine( 'WP_DEBUG_DISPLAY', false );";
-					$snippet_label      = __( 'Example wp-config.php lines', 'ran-booster' );
-					$snippet_copy_label = __( 'Copy example wp-config.php lines', 'ran-booster' );
-					$snippet_rows       = 3;
-					require __DIR__ . '/copy-setup-snippet.php';
+			<?php ob_start(); ?>
+				<p>
+				<?php
+				if ( null !== $configured_path ) {
 					?>
-					<p>
-						<?php if ( $wp_debug_log_hidden ) { ?>
-							<?php esc_html_e( 'A custom log destination is configured. Review wp-config.php for its location.', 'ran-booster' ); ?>
-						<?php } else { ?>
-							<?php
-							/* translators: %s: WordPress debug log path. */
-							printf( esc_html__( 'Log location when enabled: %s.', 'ran-booster' ), '<code>' . esc_html( $wp_debug_log_path ) . '</code>' );
-							?>
-						<?php } ?>
-					</p>
-					<p><?php esc_html_e( 'Turn off debugging when done. Review the log privately before sharing it.', 'ran-booster' ); ?></p>
-					<p><a href="https://developer.wordpress.org/advanced-administration/debug/debug-wordpress/"><?php esc_html_e( 'WordPress debugging documentation', 'ran-booster' ); ?></a></p>
-				</div>
-			</details></div>
+					<?php /* translators: %s: configured temporary Booster capture path. */ ?><?php printf( esc_html__( 'Booster capture location: %s.', 'ran-booster' ), '<code>' . esc_html( $configured_path ) . '</code>' ); ?>
+					<?php
+				} else {
+					?>
+					<?php esc_html_e( 'Booster capture location is unavailable.', 'ran-booster' ); ?><?php } ?></p>
+				<p><?php esc_html_e( 'Starting a new capture replaces any retained capture.', 'ran-booster' ); ?></p>
+				<p><?php esc_html_e( 'For PHP, WordPress, theme and plugin errors, add these to wp-config.php before the “stop editing” line:', 'ran-booster' ); ?></p>
+				<?php
+				$snippet_value      = "define( 'WP_DEBUG', true );\n" . $wp_debug_log_example . "\ndefine( 'WP_DEBUG_DISPLAY', false );";
+				$snippet_label      = __( 'Example wp-config.php lines', 'ran-booster' );
+				$snippet_copy_label = __( 'Copy example wp-config.php lines', 'ran-booster' );
+				$snippet_rows       = 3;
+				require __DIR__ . '/copy-setup-snippet.php';
+				?>
+				<p>
+					<?php if ( $wp_debug_log_hidden ) { ?>
+						<?php esc_html_e( 'A custom log destination is configured. Review wp-config.php for its location.', 'ran-booster' ); ?>
+					<?php } else { ?>
+						<?php
+						/* translators: %s: WordPress debug log path. */
+						printf( esc_html__( 'Log location when enabled: %s.', 'ran-booster' ), '<code>' . esc_html( $wp_debug_log_path ) . '</code>' );
+						?>
+					<?php } ?>
+				</p>
+				<p><?php esc_html_e( 'Turn off debugging when done. Review the log privately before sharing it.', 'ran-booster' ); ?></p>
+				<p><a href="https://developer.wordpress.org/advanced-administration/debug/debug-wordpress/"><?php esc_html_e( 'WordPress debugging documentation', 'ran-booster' ); ?></a></p>
+			<?php
+			\RAN\Admin\Component\AdminDisclosure::print(
+				'troubleshooting-logging',
+				__( 'Logging details', 'ran-booster' ),
+				(string) ob_get_clean(),
+				array(
+					'classes'            => array( 'ran-booster-debug-capture__wordpress-help' ),
+					'details_id'         => 'ran-booster-logging-details',
+					'details_attributes' => array( 'data-ran-booster-logging-disclosure' => true ),
+					'body_classes'       => array( 'ran-booster-troubleshooting__disclosure-body' ),
+				)
+			);
+			?>
 			<?php if ( 'retained' === $capture_state ) { ?>
 				<p class="description"><?php esc_html_e( 'Starting a new capture replaces any retained capture.', 'ran-booster' ); ?></p>
 			<?php } ?>

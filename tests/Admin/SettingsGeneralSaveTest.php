@@ -243,18 +243,21 @@ final class SettingsGeneralSaveTest extends TestCase {
 	}
 
 	public function test_settings_card_escapes_untrusted_id_and_attributes(): void {
-		$card_id          = 'ran-card" onclick="alert(1)';
-		$card_modifier    = '';
-		$card_title       = esc_html( 'Card title' );
-		$card_description = esc_html( 'Card summary' );
-		$card_badge       = '<span>Badge</span>';
-		$card_open        = true;
-		$card_body        = '<p>Body</p>';
-		$card_attributes  = array( 'data-test' => 'val"><script>alert(1)</script>' );
-		ob_start();
-		require dirname( __DIR__, 2 ) . '/views/settings-card.php';
-		$card_xpath = SettingsPageTest::xpath_of( (string) ob_get_clean() );
-		unset( $card_id, $card_modifier, $card_title, $card_description, $card_badge, $card_open, $card_body, $card_attributes );
+		$html       = \RAN\Admin\Component\AdminDisclosure::card(
+			'settings-card',
+			esc_html( 'Card title' ),
+			'<p>Body</p>',
+			array(
+				'description_html' => esc_html( 'Card summary' ),
+				'meta_html'        => '<span>Badge</span>',
+				'id'               => 'ran-card" onclick="alert(1)',
+				'classes'          => array( 'ran-booster-settings__card' ),
+				'attributes'       => array( 'data-test' => 'val"><script>alert(1)</script>' ),
+				'open'             => true,
+				'body_classes'     => array( 'ran-booster-settings__card-body' ),
+			)
+		);
+		$card_xpath = SettingsPageTest::xpath_of( $html );
 		self::assertSame( 0.0, $card_xpath->evaluate( 'count(//script)' ) );
 		self::assertSame( 0.0, $card_xpath->evaluate( 'count(//*[@onclick])' ) );
 	}

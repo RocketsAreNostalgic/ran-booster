@@ -877,7 +877,14 @@
 	margin-block-start: var(--ran-booster-space-14);
 }
 
-.ran-booster-admin .ran-booster-portability__credential-packages > summary {
+.ran-booster-admin
+	.ran-booster-portability__credential-packages
+	> details
+	> summary,
+.ran-booster-admin
+	.ran-booster-portability__credential-packages
+	.ran-booster-ui-disclosure__header
+	> [role="button"] {
 	color: var(--ran-booster-text-muted);
 }
 

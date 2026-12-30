@@ -323,18 +323,7 @@ $webhook_action_label = __( 'Manage webhooks', 'ran-booster' );
 
 ?>
 <section id="ran-booster-branch-readiness" class="ran-booster-package-source-readiness" aria-labelledby="ran-booster-branch-readiness-heading">
-	<div data-ran-booster-ui-disclosure="package-branch-readiness" data-ran-booster-ui-disclosure-density="compact"<?php echo '' !== $readiness_session_key ? ' data-ran-booster-readiness-session-key="' . esc_attr( $readiness_session_key ) . '"' : ''; ?>>
-		<details id="ran-booster-branch-readiness-disclosure" class="ran-booster-settings-disclosure ran-booster-readiness-disclosure ran-booster-disclosure" data-ran-booster-ui-disclosure-fallback data-ran-booster-package-disclosure<?php echo $branch_readiness_open ? ' open' : ''; ?>>
-			<summary>
-				<span id="ran-booster-branch-readiness-heading" class="ran-booster-section__title ran-booster-settings-disclosure__label" data-ran-booster-ui-disclosure-heading="h4"><?php esc_html_e( 'Branch readiness', 'ran-booster' ); ?></span>
-				<?php if ( $needs_attention ) { ?>
-					<small class="ran-booster-advanced-source-summary" data-ran-booster-ui-disclosure-meta>
-						<?php $needs_attention_label = __( 'Needs attention', 'ran-booster' ); ?>
-						<?php echo \RAN\Admin\Component\StatusBadge::for_intent( (string) $needs_attention_label, 'high' ); // phpcs:ignore WordPress.Security.EscapeOutput.OutputNotEscaped -- StatusBadge escapes every value. ?>
-					</small>
-				<?php } ?>
-			</summary>
-			<div data-ran-booster-ui-disclosure-content class="ran-booster-settings-disclosure__body ran-booster-disclosure__body ran-booster-readiness-disclosure__body">
+	<?php ob_start(); ?>
 			<ul class="ran-booster-readiness-list">
 				<li class="ran-booster-readiness-item <?php echo esc_attr( $repository_state_class ); ?>">
 					<?php \RAN\Admin\Component\NoticeIcon::print_state( $repository_state_class ); ?>
@@ -476,7 +465,23 @@ $webhook_action_label = __( 'Manage webhooks', 'ran-booster' );
 					<?php } ?>
 				</span>
 			</div>
-			</div>
-		</details>
-	</div>
+	<?php
+	\RAN\Admin\Component\AdminDisclosure::print(
+		'package-branch-readiness',
+		__( 'Branch readiness', 'ran-booster' ),
+		(string) ob_get_clean(),
+		array(
+			'open'               => $branch_readiness_open,
+			'heading_tag'        => 'h4',
+			'heading_id'         => 'ran-booster-branch-readiness-heading',
+			'attributes'         => '' !== $readiness_session_key ? array( 'data-ran-booster-readiness-session-key' => $readiness_session_key ) : array(),
+			'details_id'         => 'ran-booster-branch-readiness-disclosure',
+			'details_attributes' => array( 'data-ran-booster-package-disclosure' => true ),
+			'meta_html'          => $needs_attention ? \RAN\Admin\Component\StatusBadge::for_intent( __( 'Needs attention', 'ran-booster' ), 'high' ) : '',
+			'meta_tag'           => 'small',
+			'meta_classes'       => array( 'ran-booster-advanced-source-summary' ),
+			'body_classes'       => array( 'ran-booster-readiness-disclosure__body' ),
+		)
+	);
+	?>
 </section>

@@ -347,10 +347,7 @@ $origin_labels = array(
 					?>
 					<tr class="ran-booster-attempt-row__details-row">
 						<td colspan="5" class="ran-booster-attempt-row__details-cell">
-							<div class="ran-booster-attempt-row__details" data-ran-booster-ui-disclosure="activity-details" data-ran-booster-ui-disclosure-density="compact">
-							<details data-ran-booster-ui-disclosure-fallback class="ran-booster-disclosure"<?php echo $row_reconcile_error ? ' open' : ''; ?>>
-								<summary aria-label="<?php echo esc_attr( $details_label ); ?>"><?php esc_html_e( 'View details', 'ran-booster' ); ?></summary>
-								<div data-ran-booster-ui-disclosure-content class="ran-booster-disclosure__body">
+							<?php ob_start(); ?>
 								<?php if ( $recorded_check ) { ?>
 									<dl class="ran-booster-activity__details">
 										<div><dt><?php esc_html_e( 'Reported by', 'ran-booster' ); ?></dt><dd><?php echo esc_html( 'core' === ( $item['provenance'] ?? '' ) ? __( 'Recorded by Core', 'ran-booster' ) : __( 'Reported by Git provider', 'ran-booster' ) ); ?></dd></div>
@@ -487,8 +484,18 @@ $origin_labels = array(
 									</form>
 								<?php } ?>
 								<?php } ?>
-								</div>
-							</details></div>
+							<?php
+							\RAN\Admin\Component\AdminDisclosure::print(
+								'activity-details',
+								__( 'View details', 'ran-booster' ),
+								(string) ob_get_clean(),
+								array(
+									'open'               => $row_reconcile_error,
+									'classes'            => array( 'ran-booster-attempt-row__details' ),
+									'summary_aria_label' => $details_label,
+								)
+							);
+							?>
 						</td>
 					</tr>
 				</tbody>

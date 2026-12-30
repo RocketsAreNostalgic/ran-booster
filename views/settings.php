@@ -27,25 +27,24 @@ if ( ! defined( 'WPINC' ) ) {
 			$settings_installation_url = current_user_can( 'manage_options' )
 				? \RAN\Admin\AdminRoutes::admin_url( 'admin.php?page=ran-booster&tab=troubleshooting&panel=installation' ) . '#ran-booster-installation-storage'
 				: null;
-			$card_id                   = 'ran-booster-storage';
-			$card_modifier             = 'ran-booster-settings__card--storage';
-			$card_title                = '<span class="ran-booster-inline-label">' . \RAN\Admin\Component\AdminIcon::markup( 'lock', 'ran-booster-icon--muted', 16 ) . '<span>' . esc_html__( 'Secure credential storage', 'ran-booster' ) . '</span></span>';
-			$card_description          = wp_kses(
-				\RAN\Admin\WebhookManagement\Display\WebhookDisplayModel::link_sentence(
-					/* translators: 1: opening link tag to Troubleshooting -> Installation, or nothing; 2: closing link tag, or nothing. */
-					__( 'Storage status is unavailable. No setup or recovery action has been performed. Check %1$sTroubleshooting → Installation%2$s for storage details and next steps.', 'ran-booster' ),
-					$settings_installation_url,
-					true,
-					false
-				),
-				array( 'a' => array( 'href' => true ) )
+			$storage_unavailable_card  = \RAN\Admin\Component\AdminDisclosure::static_card(
+				'<span class="ran-booster-inline-label">' . \RAN\Admin\Component\AdminIcon::markup( 'lock', 'ran-booster-icon--muted', 16 ) . '<span>' . esc_html__( 'Secure credential storage', 'ran-booster' ) . '</span></span>',
+				array(
+					'description_html' => wp_kses(
+						\RAN\Admin\WebhookManagement\Display\WebhookDisplayModel::link_sentence(
+							/* translators: 1: opening link tag to Troubleshooting -> Installation, or nothing; 2: closing link tag, or nothing. */
+							__( 'Storage status is unavailable. No setup or recovery action has been performed. Check %1$sTroubleshooting → Installation%2$s for storage details and next steps.', 'ran-booster' ),
+							$settings_installation_url,
+							true,
+							false
+						),
+						array( 'a' => array( 'href' => true ) )
+					),
+					'id'               => 'ran-booster-storage',
+					'classes'          => array( 'ran-booster-settings__card', 'ran-booster-settings__card--storage' ),
+				)
 			);
-			$card_badge      = '';
-			$card_open       = true;
-			$card_body       = '';
-			$card_body_class = '';
-			$card_attributes = array();
-			require __DIR__ . '/settings-card.php';
+			echo $storage_unavailable_card; // phpcs:ignore WordPress.Security.EscapeOutput.OutputNotEscaped -- static_card() escapes owned attributes and slots are escaped here.
 			?>
 		<?php } else { ?>
 			<?php require __DIR__ . '/settings-storage.php'; ?>

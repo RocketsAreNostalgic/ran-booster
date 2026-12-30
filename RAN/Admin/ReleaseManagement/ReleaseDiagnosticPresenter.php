@@ -784,24 +784,24 @@ final readonly class ReleaseDiagnosticPresenter {
 				$admin_base
 			) . '#' . $docs_anchor
 			: '';
+		ob_start();
 		?>
-		<div data-ran-booster-ui-disclosure="release-failure-help" data-ran-booster-ui-disclosure-density="compact">
-		<details data-ran-booster-ui-disclosure-fallback class="ran-booster-disclosure">
-			<summary><?php esc_html_e( 'Why this happened and how to fix it', 'ran-booster' ); ?></summary>
-			<div data-ran-booster-ui-disclosure-content class="ran-booster-disclosure__body">
-			<p><strong><?php esc_html_e( 'What Booster found:', 'ran-booster' ); ?></strong> <?php echo esc_html( '' !== $message ? $message : $this->diagnostic_message( $code, $reason, $detail ) ); ?></p>
-			<p><strong><?php esc_html_e( 'What to do:', 'ran-booster' ); ?></strong> <?php echo esc_html( $this->diagnostic_action( $code, $reason, $detail ) ); ?></p>
-			<p>
-				<?php if ( '' !== $documentation_url ) { ?>
-					<a href="<?php echo esc_url( $documentation_url ); ?>"><?php esc_html_e( 'Read documentation', 'ran-booster' ); ?></a>
-					<span aria-hidden="true"> · </span>
-				<?php } ?>
-				<a href="<?php echo esc_url( $troubleshooting_url ); ?>"><?php echo esc_html( $troubleshooting_label ); ?></a>
-			</p>
-			<p><strong><?php esc_html_e( 'Technical reason:', 'ran-booster' ); ?></strong> <code><?php echo esc_html( $code ); ?></code></p>
-			</div>
-		</details></div>
+		<p><strong><?php esc_html_e( 'What Booster found:', 'ran-booster' ); ?></strong> <?php echo esc_html( '' !== $message ? $message : $this->diagnostic_message( $code, $reason, $detail ) ); ?></p>
+		<p><strong><?php esc_html_e( 'What to do:', 'ran-booster' ); ?></strong> <?php echo esc_html( $this->diagnostic_action( $code, $reason, $detail ) ); ?></p>
+		<p>
+			<?php if ( '' !== $documentation_url ) { ?>
+				<a href="<?php echo esc_url( $documentation_url ); ?>"><?php esc_html_e( 'Read documentation', 'ran-booster' ); ?></a>
+				<span aria-hidden="true"> · </span>
+			<?php } ?>
+			<a href="<?php echo esc_url( $troubleshooting_url ); ?>"><?php echo esc_html( $troubleshooting_label ); ?></a>
+		</p>
+		<p><strong><?php esc_html_e( 'Technical reason:', 'ran-booster' ); ?></strong> <code><?php echo esc_html( $code ); ?></code></p>
 		<?php
+		\RAN\Admin\Component\AdminDisclosure::print(
+			'release-failure-help',
+			__( 'Why this happened and how to fix it', 'ran-booster' ),
+			(string) ob_get_clean()
+		);
 	}
 
 	/** @param ReleaseTrackingEligibility $eligibility */

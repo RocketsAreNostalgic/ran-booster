@@ -263,7 +263,7 @@
 	gap: var(--ran-booster-space-8);
 }
 
-.ran-booster-switch-confirmation__changes h5 {
+.ran-booster-switch-confirmation__changes :is(h3, h5) {
 	margin: 0 0 var(--ran-booster-space-5);
 	font-size: inherit;
 }

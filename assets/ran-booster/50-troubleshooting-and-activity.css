@@ -152,7 +152,7 @@
 
 .ran-booster-admin
 	.ran-booster-troubleshooting__specific
-	.ran-booster-troubleshooting__entry-description {
+	.ran-booster-disclosure-card__description {
 	margin-block-start: 0;
 	font-size: var(--ran-booster-font-size-sm);
 	font-weight: 400;
@@ -489,14 +489,14 @@
 
 .ran-booster-admin
 	.ran-booster-debug-capture__wordpress-help
-	> .ran-booster-disclosure__body {
+	.ran-booster-disclosure__body {
 	display: grid;
 	gap: var(--ran-booster-space-16);
 }
 
 .ran-booster-admin
 	.ran-booster-debug-capture__wordpress-help
-	> .ran-booster-disclosure__body
+	.ran-booster-disclosure__body
 	> * {
 	margin: 0;
 }

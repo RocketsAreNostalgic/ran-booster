@@ -52,6 +52,29 @@ $themes_list_url     = $admin_base . '?page=ran-booster-themes';
 	<h3 id="ran-booster-installation-heading" class="ran-booster-section__title ran-booster-section__title--ruled"><?php esc_html_e( 'Installation', 'ran-booster' ); ?></h3>
 </div>
 <?php
+$render_installation_entry = static function ( string $title_html, string $description_html, string $badge_html, string $body_html, string $id = '', bool $open = false ): void {
+	$shared = array(
+		'heading_tag'      => 'h4',
+		'description_html' => $description_html,
+		'id'               => $id,
+		'classes'          => array( 'ran-booster-troubleshooting__installation-entry' ),
+	);
+	if ( '' === trim( $body_html ) ) {
+		echo \RAN\Admin\Component\AdminDisclosure::static_card( $title_html, $shared + array( 'badge_html' => $badge_html ) ); // phpcs:ignore WordPress.Security.EscapeOutput.OutputNotEscaped -- static_card() escapes owned attributes and slots are escaped by callers.
+		return;
+	}
+	\RAN\Admin\Component\AdminDisclosure::print_card(
+		'installation-section',
+		$title_html,
+		$body_html,
+		$shared + array(
+			'meta_html'    => $badge_html,
+			'open'         => $open,
+			'body_classes' => array( 'ran-booster-troubleshooting__disclosure-body' ),
+		)
+	);
+};
+
 // 1. Environment.
 ob_start();
 if ( array() === $environment ) {
@@ -73,12 +96,7 @@ if ( array() !== $environment_details ) {
 		</dl>
 	<?php
 }
-$entry_body  = (string) ob_get_clean();
-$entry_title = esc_html__( 'Environment', 'ran-booster' );
-$entry_badge = '';
-$entry_id    = 'ran-booster-installation-environment';
-$entry_open  = false;
-require __DIR__ . '/troubleshooting-installation-entry.php';
+$render_installation_entry( esc_html__( 'Environment', 'ran-booster' ), $entry_description, '', (string) ob_get_clean(), 'ran-booster-installation-environment', false );
 
 // 2. Booster (version, API versions, runtime mode, and folded Core updates).
 $self_update_mode    = $core_self_update['effective_mode'] ?? null;
@@ -163,12 +181,14 @@ if ( array() !== $core_update_fields || 'preference_disabled' === $self_update_r
 	</div>
 	<?php
 }
-$entry_body  = (string) ob_get_clean();
-$entry_title = esc_html__( 'Booster', 'ran-booster' );
-$entry_badge = \RAN\Admin\Component\StatusBadge::for_intent( (string) $self_update_label, 'enabled' === $self_update_mode ? 'stable' : 'none' );
-$entry_id    = 'ran-booster-installation-booster';
-$entry_open  = false;
-require __DIR__ . '/troubleshooting-installation-entry.php';
+$render_installation_entry(
+	esc_html__( 'Booster', 'ran-booster' ),
+	$entry_description,
+	\RAN\Admin\Component\StatusBadge::for_intent( (string) $self_update_label, 'enabled' === $self_update_mode ? 'stable' : 'none' ),
+	(string) ob_get_clean(),
+	'ran-booster-installation-booster',
+	false
+);
 
 // 3. Secure storage & database (unified credential storage + database storage with worst-case rollup).
 $storage_message          = is_string( $storage['message'] ?? null ) && '' !== $storage['message']
@@ -317,12 +337,14 @@ ob_start();
 	</div>
 	<?php } ?>
 <?php
-$entry_body  = (string) ob_get_clean();
-$entry_title = esc_html__( 'Secure storage & database', 'ran-booster' );
-$entry_badge = \RAN\Admin\Component\StatusBadge::for_intent( (string) $unified_storage_badge[0], (string) $unified_storage_badge[1] );
-$entry_id    = 'ran-booster-installation-storage';
-$entry_open  = $storage_needs_attention || $database_needs_attention || 'unknown' === $storage_state;
-require __DIR__ . '/troubleshooting-installation-entry.php';
+$render_installation_entry(
+	esc_html__( 'Secure storage & database', 'ran-booster' ),
+	$entry_description,
+	\RAN\Admin\Component\StatusBadge::for_intent( (string) $unified_storage_badge[0], (string) $unified_storage_badge[1] ),
+	(string) ob_get_clean(),
+	'ran-booster-installation-storage',
+	$storage_needs_attention || $database_needs_attention || 'unknown' === $storage_state
+);
 
 // 4. Managed Plugins & Themes.
 if ( null !== $package_inventory ) {
@@ -351,12 +373,14 @@ if ( null !== $package_inventory ) {
 	<?php } ?>
 	<p class="ran-booster-standalone-link-row"><a href="<?php echo esc_url( $plugins_list_url ); ?>"><?php esc_html_e( 'Managed plugins', 'ran-booster' ); ?></a> · <a href="<?php echo esc_url( $themes_list_url ); ?>"><?php esc_html_e( 'Managed themes', 'ran-booster' ); ?></a> · <a href="<?php echo esc_url( $diagnostics_url ); ?>"><?php esc_html_e( 'Open Diagnostics', 'ran-booster' ); ?></a></p>
 	<?php
-	$entry_body  = (string) ob_get_clean();
-	$entry_title = esc_html__( 'Managed Plugins & Themes', 'ran-booster' );
-	$entry_badge = \RAN\Admin\Component\StatusBadge::for_intent( (string) $inventory_badge[0], (string) $inventory_badge[1] );
-	$entry_id    = 'ran-booster-installation-package-inventory';
-	$entry_open  = 'ready' !== $inventory_state;
-	require __DIR__ . '/troubleshooting-installation-entry.php';
+	$render_installation_entry(
+		esc_html__( 'Managed Plugins & Themes', 'ran-booster' ),
+		$entry_description,
+		\RAN\Admin\Component\StatusBadge::for_intent( (string) $inventory_badge[0], (string) $inventory_badge[1] ),
+		(string) ob_get_clean(),
+		'ran-booster-installation-package-inventory',
+		'ready' !== $inventory_state
+	);
 }
 ?>
 </section>
@@ -464,13 +488,14 @@ foreach ( $components as $component ) {
 </dl>
 		<?php
 	}
-	$entry_body        = (string) ob_get_clean();
-	$entry_title       = esc_html( $component_name ) . $version_markup;
-	$entry_description = null !== $source || isset( $component['Provider'] ) ? esc_html( $source ?? __( 'Provider source unknown', 'ran-booster' ) ) : '';
-	$entry_badge       = \RAN\Admin\Component\StatusBadge::for_intent( (string) $component_status, $badge_intent );
-	$entry_id          = $is_github ? 'ran-booster-github-provider-diagnostics' : '';
-	$entry_open        = $is_unavailable;
-	require __DIR__ . '/troubleshooting-installation-entry.php';
+	$render_installation_entry(
+		esc_html( $component_name ) . $version_markup,
+		null !== $source || isset( $component['Provider'] ) ? esc_html( $source ?? __( 'Provider source unknown', 'ran-booster' ) ) : '',
+		\RAN\Admin\Component\StatusBadge::for_intent( (string) $component_status, $badge_intent ),
+		(string) ob_get_clean(),
+		$is_github ? 'ran-booster-github-provider-diagnostics' : '',
+		$is_unavailable
+	);
 }
 ?>
 </section>

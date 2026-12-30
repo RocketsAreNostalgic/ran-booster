@@ -235,11 +235,7 @@ $repository_placeholder = array() === $locator_examples
 			);
 			?>
 
-		<div class="ran-booster-troubleshooting__specific" data-ran-booster-ui-disclosure="troubleshooting-credential-check" data-ran-booster-ui-disclosure-density="compact">
-		<details data-ran-booster-ui-disclosure-fallback class="ran-booster-troubleshooting__disclosure ran-booster-disclosure"<?php echo $show_specific_form ? ' open' : ''; ?>>
-			<summary><span class="ran-booster-troubleshooting__entry-heading" data-ran-booster-ui-disclosure-heading><span class="ran-booster-troubleshooting__entry-title"><?php esc_html_e( 'Check credential or repository access (optional)', 'ran-booster' ); ?></span>
-				<span class="ran-booster-troubleshooting__entry-description"><?php esc_html_e( 'Checks credential and repository access only.', 'ran-booster' ); ?></span></span></summary>
-			<div data-ran-booster-ui-disclosure-content class="ran-booster-troubleshooting__disclosure-body ran-booster-troubleshooting__fields ran-booster-disclosure__body">
+			<?php ob_start(); ?>
 				<?php if ( $has_multiple_providers ) { ?>
 				<div class="ran-booster-troubleshooting__field">
 					<label for="ran-booster-troubleshooting-provider"><?php esc_html_e( 'Git provider', 'ran-booster' ); ?> <span class="description"><?php esc_html_e( '(optional)', 'ran-booster' ); ?></span></label>
@@ -305,8 +301,21 @@ $repository_placeholder = array() === $locator_examples
 						<input id="ran-booster-troubleshooting-repository" type="text" name="ran_booster[repository]" value="<?php echo esc_attr( $repository ); ?>" maxlength="512" placeholder="<?php echo esc_attr( $repository_placeholder ); ?>">
 					<span class="description"><?php esc_html_e( 'Without a credential, Booster only checks public repos.', 'ran-booster' ); ?></span>
 				</p>
-			</div>
-		</details></div>
+			<?php
+			\RAN\Admin\Component\AdminDisclosure::print_card(
+				'troubleshooting-credential-check',
+				esc_html__( 'Check credential or repository access (optional)', 'ran-booster' ),
+				(string) ob_get_clean(),
+				array(
+					'heading_tag'      => 'h4',
+					'density'          => 'compact',
+					'description_html' => esc_html__( 'Checks credential and repository access only.', 'ran-booster' ),
+					'classes'          => array( 'ran-booster-troubleshooting__specific' ),
+					'open'             => $show_specific_form,
+					'body_classes'     => array( 'ran-booster-troubleshooting__disclosure-body', 'ran-booster-troubleshooting__fields' ),
+				)
+			);
+			?>
 
 		<div class="ran-booster-card-footer"><button type="submit" class="<?php echo esc_attr( \RAN\Admin\Component\ButtonClasses::primary() ); ?>"><?php esc_html_e( 'Run diagnostics', 'ran-booster' ); ?></button></div>
 	</form>

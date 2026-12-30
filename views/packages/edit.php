@@ -188,15 +188,19 @@ $package_updates_icon        = ! $release_managed && 'automatic' === $stored_dep
 
 $edit_header_badges_html = ( $provider_unavailable && '' !== $package_provider_label ? \RAN\Admin\Component\StatusBadge::markup( $package_provider_label, 'warning' ) : '' )
 	. ( true === ( $package_working_copy ?? false ) ? \RAN\Admin\Component\StatusBadge::markup( __( 'Working copy', 'ran-booster' ), 'warning' ) : '' );
-$edit_header_meta_items  = array(
-	'<span class="ran-booster-inline-label ran-booster-inline-label--tight">'
-		. \RAN\Admin\Component\AdminIcon::provider_markup( $package_provider_extension, '', 14, ! $provider_unavailable )
-		. ( '' !== $package_provider_label ? '<span class="screen-reader-text">' . esc_html( $package_provider_label ) . '</span>' : '' )
-		. '<code>' . esc_html( (string) $package->get_repository() ) . '</code></span>',
-);
+$edit_header_meta_items  = array();
 if ( '' !== $aside_installed_version ) {
 	/* translators: %s: installed package version without leading v. */
 	$edit_header_meta_items[] = '<span>' . esc_html( sprintf( __( 'v%s installed', 'ran-booster' ), $aside_installed_version ) ) . '</span>';
+}
+$edit_header_meta_items[] = '<span class="ran-booster-inline-label ran-booster-inline-label--tight">'
+	. \RAN\Admin\Component\AdminIcon::provider_markup( $package_provider_extension, '', 14, ! $provider_unavailable )
+	. ( '' !== $package_provider_label ? '<span class="screen-reader-text">' . esc_html( $package_provider_label ) . '</span>' : '' )
+	. '<code>' . esc_html( (string) $package->get_repository() ) . '</code></span>';
+if ( '' !== $source_summary ) {
+	$edit_header_meta_items[] = '<span class="ran-booster-inline-label ran-booster-inline-label--tight">'
+		. \RAN\Admin\Component\AdminIcon::markup( $package_source_icon, 'ran-booster-icon--muted', 14 )
+		. '<span>' . esc_html( $source_summary ) . '</span></span>';
 }
 
 ?>

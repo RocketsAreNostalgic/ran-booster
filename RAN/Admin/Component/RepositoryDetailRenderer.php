@@ -23,20 +23,24 @@ final class RepositoryDetailRenderer {
 	/**
 	 * Build `PageHeader` HTML for a selected managed repository.
 	 *
-	 * Keeps header metadata concise (provider identity + connected package count) without
-	 * duplicating the sidebar's Push-to-Deploy status badge.
+	 * Includes provider identity, connected package count, and the shared Push-to-Deploy status badge.
 	 *
 	 * @param array<string, mixed>            $row
 	 * @param array<string, string|bool|null> $heading_attributes
+	 * @param array<string, mixed>            $summary_context
 	 */
 	public static function header_markup(
 		array $row,
 		string $provider_label,
 		?ExtensionMetadata $provider_extension = null,
-		array $heading_attributes = array()
+		array $heading_attributes = array(),
+		bool $receiver_ready = true,
+		array $summary_context = array()
 	): string {
 		$repository    = is_string( $row['repository'] ?? null ) ? $row['repository'] : '';
-		$package_total = count( self::extract_packages( $row ) ) + max( 0, (int) ( $row['package_summaries_omitted'] ?? 0 ) );
+		$packages      = self::extract_packages( $row );
+		$package_total = count( $packages ) + max( 0, (int) ( $row['package_summaries_omitted'] ?? 0 ) );
+		$push_state    = self::resolve_push_state( $row, $packages, $receiver_ready, $summary_context );
 		$meta_items    = array();
 		if ( '' !== $provider_label ) {
 			$meta_items[] = '<span class="ran-booster-inline-label ran-booster-inline-label--tight">'
@@ -45,6 +49,10 @@ final class RepositoryDetailRenderer {
 		}
 		/* translators: %d: number of packages connected to this repository. */
 		$meta_items[] = '<span>' . esc_html( sprintf( _n( '%d connected package', '%d connected packages', $package_total, 'ran-booster' ), $package_total ) ) . '</span>';
+		$meta_items[] = '<span class="ran-booster-inline-label ran-booster-inline-label--tight">'
+			. AdminIcon::markup( 'broadcast', 'ran-booster-icon--muted', 14 )
+			. StatusBadge::for_intent( $push_state['label'], $push_state['intent'] )
+			. '</span>';
 
 		return PageHeader::markup( 'repo', $repository, 'ran-booster-provider-heading', meta_items: $meta_items, heading_attributes: $heading_attributes );
 	}
@@ -68,10 +76,9 @@ final class RepositoryDetailRenderer {
 		$has_branch_consumer   = in_array( $source_key, array( 'branch', 'mixed' ), true ) || true === ( $row['has_branch_consumer'] ?? false );
 		$packages              = self::extract_packages( $row );
 		$omitted               = max( 0, (int) ( $row['package_summaries_omitted'] ?? 0 ) );
-		$verified_at           = $this->verified_at( $row );
+		$verified_at           = self::verified_at( $row );
 		$coverage              = is_string( $row['local_secret_coverage'] ?? null ) ? $row['local_secret_coverage'] : 'unknown';
-		$automatic_branch      = $this->has_automatic_branch( $row, $packages );
-		$push_state            = $this->push_state( $summary_context, $has_branch_consumer, $receiver_ready, $coverage, $verified_at, $automatic_branch );
+		$push_state            = self::resolve_push_state( $row, $packages, $receiver_ready, $summary_context );
 		$provider_extension    = ( $summary_context['provider_extension'] ?? null ) instanceof ExtensionMetadata
 			? $summary_context['provider_extension']
 			: null;
@@ -584,7 +591,7 @@ final class RepositoryDetailRenderer {
 	}
 
 	/** @param array<string, mixed> $row */
-	private function verified_at( array $row ): ?string {
+	private static function verified_at( array $row ): ?string {
 		foreach ( is_array( $row['details'] ?? null ) ? $row['details'] : array() as $detail ) {
 			if ( is_array( $detail ) && 'core:webhook-last-verified' === ( $detail['key'] ?? null ) && is_string( $detail['datetime'] ?? null ) && '' !== trim( $detail['datetime'] ) ) {
 				return $detail['datetime'];
@@ -598,7 +605,7 @@ final class RepositoryDetailRenderer {
 	 * @param array<string, mixed>      $row
 	 * @param list<array<string,mixed>> $packages
 	 */
-	private function has_automatic_branch( array $row, array $packages ): bool {
+	private static function has_automatic_branch( array $row, array $packages ): bool {
 		if ( true === ( $row['has_automatic_branch_consumer'] ?? false ) ) {
 			return true;
 		}
@@ -612,16 +619,18 @@ final class RepositoryDetailRenderer {
 	}
 
 	/**
-	 * @param array<string, mixed> $summary_context
+	 * Resolve the repository's Push-to-Deploy status label and intent once for header and sidebar.
+	 *
+	 * @param array<string, mixed>      $row
+	 * @param list<array<string,mixed>> $packages
+	 * @param array<string, mixed>      $summary_context
 	 * @return array{label:string,intent:string}
 	 */
-	private function push_state(
-		array $summary_context,
-		bool $has_branch_consumer,
+	private static function resolve_push_state(
+		array $row,
+		array $packages,
 		bool $receiver_ready,
-		string $coverage,
-		?string $verified_at,
-		bool $automatic_branch
+		array $summary_context = array()
 	): array {
 		$override = $summary_context['push_state'] ?? null;
 		if ( is_array( $override ) && is_string( $override['label'] ?? null ) && is_string( $override['intent'] ?? null ) ) {
@@ -631,12 +640,16 @@ final class RepositoryDetailRenderer {
 			);
 		}
 
+		$source_key          = is_string( $row['source_key'] ?? null ) ? $row['source_key'] : '';
+		$has_branch_consumer = in_array( $source_key, array( 'branch', 'mixed' ), true ) || true === ( $row['has_branch_consumer'] ?? false );
+		$coverage            = is_string( $row['local_secret_coverage'] ?? null ) ? $row['local_secret_coverage'] : 'unknown';
+
 		return WebhookDisplayModel::push_to_deploy_state(
 			$has_branch_consumer,
 			$receiver_ready,
 			$coverage,
-			$verified_at,
-			$automatic_branch
+			self::verified_at( $row ),
+			self::has_automatic_branch( $row, $packages )
 		);
 	}
 

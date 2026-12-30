@@ -237,7 +237,7 @@ $provider_heading_attributes = is_array( $active_confirm_action )
 			heading_attributes: $provider_heading_attributes
 		);
 	} elseif ( $is_repository_detail && is_array( $selected_repository_row ) ) {
-		echo \RAN\Admin\Component\RepositoryDetailRenderer::header_markup( $selected_repository_row, (string) $provider['label'], $provider_extension, $provider_heading_attributes ); // phpcs:ignore WordPress.Security.EscapeOutput.OutputNotEscaped -- RepositoryDetailRenderer::header_markup() delegates to PageHeader::markup() and escapes every value.
+		echo \RAN\Admin\Component\RepositoryDetailRenderer::header_markup( $selected_repository_row, (string) $provider['label'], $provider_extension, $provider_heading_attributes, $webhook_assistance_site_ready ); // phpcs:ignore WordPress.Security.EscapeOutput.OutputNotEscaped -- RepositoryDetailRenderer::header_markup() delegates to PageHeader::markup() and escapes every value.
 	} elseif ( $is_repository_detail ) {
 		\RAN\Admin\Component\PageHeader::print( 'repo', __( 'Repository unavailable', 'ran-booster' ), 'ran-booster-provider-heading', __( 'Managed repository details and Push-to-Deploy status.', 'ran-booster' ), heading_attributes: $provider_heading_attributes );
 	} else {

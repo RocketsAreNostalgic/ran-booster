@@ -78,6 +78,7 @@ function inspectHeader(page) {
 					]
 				: null,
 			metaBadge: Boolean(meta?.querySelector('[data-ran-booster-badge]')),
+			metaText: meta?.textContent?.replace(/\s+/g, ' ').trim() ?? '',
 			notice: Boolean(
 				pR &&
 				hR &&
@@ -170,9 +171,12 @@ test('J19: PageHeader landmarks, 48px->40px grid, entity metadata, and flush pro
 					['rgba(0, 0, 0, 0)', '0px', '500'],
 					'\u2022',
 				]);
+				expect(m.metaText, `${name} meta order`).toMatch(
+					/v[\d.]+\s+installed\s*\u2022.*e2e-fixtures\/e2e-j19-header-fixture.*\u2022.*Branch/u
+				);
 			}
 			if (flags.includes('r')) {
-				expect([m.metaBadge, m.sep], name).toEqual([false, '\u2022']);
+				expect([m.metaBadge, m.sep], name).toEqual([true, '\u2022']);
 			}
 			if (flags.includes('p')) {
 				expect(m.notice, `${name} notice`).toBe(true);

@@ -68,32 +68,27 @@ final class RepositoryDetailRendererTest extends TestCase {
 	}
 
 	public function test_unified_view_renders_read_only_packages_parent_of_active_branch_only_counts_and_hides_releases_only_fields(): void {
-		$mixed_html = $this->render_detail(
-			array(
-				'repository'            => 'owner/shared',
-				'repository_url'        => 'https://github.com/owner/shared',
-				'source_key'            => 'mixed',
-				'local_secret_coverage' => 'repository',
-				'package_summaries'     => array(
-					$this->pkg( 'plugin', 'owner/plugin.php', 'Plugin <script>x</script>', 'branch', 'automatic', 'Active', 'stable', 'main', 'packages/plugin' ),
-					array_merge(
-						$this->pkg( 'theme', 'owner-parent', 'Parent <script>y</script>', 'release_asset', 'automatic', 'Parent of active', 'informational' ),
-						array( 'settings_url' => '' )
-					),
-				),
-				'details'               => array(
-					array_combine(
-						array( 'key', 'label', 'value', 'datetime' ),
-						array( 'core:webhook-last-verified', 'Last verified', '2026-08-20T01:02:03Z', '2026-08-20T01:02:03Z' )
-					),
+		$mixed_row  = array(
+			'repository'            => 'owner/shared',
+			'repository_url'        => 'https://github.com/owner/shared',
+			'source_key'            => 'mixed',
+			'local_secret_coverage' => 'repository',
+			'package_summaries'     => array(
+				$this->pkg( 'plugin', 'owner/plugin.php', 'Plugin <script>x</script>', 'branch', 'automatic', 'Active', 'stable', 'main', 'packages/plugin' ),
+				array_merge(
+					$this->pkg( 'theme', 'owner-parent', 'Parent <script>y</script>', 'release_asset', 'automatic', 'Parent of active', 'informational' ),
+					array( 'settings_url' => '' )
 				),
 			),
-			'GitHub',
-			true,
-			'',
-			null,
-			array( 'webhook_secret_label' => 'Repo hook (Repository)' )
+			'details'               => array(
+				array_combine(
+					array( 'key', 'label', 'value', 'datetime' ),
+					array( 'core:webhook-last-verified', 'Last verified', '2026-08-20T01:02:03Z', '2026-08-20T01:02:03Z' )
+				),
+			),
 		);
+		$mixed_html = $this->render_detail( $mixed_row, 'GitHub', true, '', null, array( 'webhook_secret_label' => 'Repo hook (Repository)' ) );
+		self::assertStringContainsString( 'data-ran-booster-badge-intent="stable">Active</span>', RepositoryDetailRenderer::header_markup( $mixed_row, 'GitHub', null, array(), true ) );
 
 		self::assertStringContainsString( 'Conflicting sources.', $mixed_html );
 		self::assertStringContainsString( 'Plugin &lt;script&gt;x&lt;/script&gt;', $mixed_html );
@@ -223,6 +218,7 @@ final class RepositoryDetailRendererTest extends TestCase {
 		$header_html = RepositoryDetailRenderer::header_markup(
 			array(
 				'repository'                => $unsafe,
+				'source_key'                => 'branch',
 				'package_summaries'         => array( $this->pkg( 'plugin', 'acme/a.php', 'Alpha', 'branch', 'automatic', 'Active', 'stable' ) ),
 				'package_summaries_omitted' => 1,
 			),
@@ -231,14 +227,15 @@ final class RepositoryDetailRendererTest extends TestCase {
 			array(
 				'data-ran-booster-provider-profile-focus' => true,
 				'tabindex'                                => '-1',
-			)
+			),
+			false
 		);
 		self::assertStringNotContainsString( $unsafe, $header_html );
 		self::assertStringContainsString( 'id="ran-booster-provider-heading"', $header_html );
 		self::assertStringContainsString( 'data-ran-booster-provider-profile-focus tabindex="-1">' . esc_html( $unsafe ) . '</h2>', $header_html );
 		self::assertStringContainsString( '<span>' . esc_html( $unsafe ) . '</span>', $header_html );
 		self::assertStringContainsString( '<span class="ran-booster-identity-header__sep" aria-hidden="true">&bull;</span><span>2 connected packages</span>', $header_html );
-		self::assertStringNotContainsString( 'data-ran-booster-badge-intent', $header_html );
+		self::assertStringContainsString( 'data-ran-booster-badge-intent="medium">Not ready</span>', $header_html );
 		self::assertStringNotContainsString( '&middot;', $header_html );
 
 		$html = $this->render_detail(

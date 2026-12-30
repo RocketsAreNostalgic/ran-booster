@@ -286,12 +286,12 @@ final class AdminDecomposedServicesTest extends TestCase {
 
 	public function test_profile_list_presenter_matches_credential_and_webhook_rows_by_profile_id(): void {
 		$credentials = array(
-			self::credential_profile_fixture( 'cred_019a4f8c2b7e', 'Primary Deploy Token' ),
-			self::credential_profile_fixture( 'cred_998z7y6x5w4v', 'Staging Read Token' ),
+			self::credential_profile_fixture( 'cred_fixture_0001', 'Primary Deploy' ),
+			self::credential_profile_fixture( 'cred_fixture_0002', 'Staging Read' ),
 		);
 		$webhooks    = array(
 			array(
-				'id'         => 'wh_8f3e2d1c9a0b',
+				'id'         => 'wh_fixture_0001',
 				'label'      => 'Production Hook',
 				'scope'      => 'repository',
 				'target'     => 'owner/repo-a',
@@ -305,7 +305,7 @@ final class AdminDecomposedServicesTest extends TestCase {
 				),
 			),
 			array(
-				'id'         => 'wh_776655443322',
+				'id'         => 'wh_fixture_0002',
 				'label'      => 'Staging Hook',
 				'scope'      => 'repository',
 				'target'     => 'owner/repo-b',
@@ -322,10 +322,10 @@ final class AdminDecomposedServicesTest extends TestCase {
 		$presenter   = new ProviderProfileListPresenter();
 
 		$credential_cases = array(
-			'cred_019a4f8c2b7e' => array( 'cred_019a4f8c2b7e' ),
-			'CRED_019A4f8C2b7E' => array( 'cred_019a4f8c2b7e' ),
-			'4F8C2B'            => array( 'cred_019a4f8c2b7e' ),
-			'cred_deadbeef0000' => array(),
+			'cred_fixture_0001' => array( 'cred_fixture_0001' ),
+			'CRED_Fixture_0001' => array( 'cred_fixture_0001' ),
+			'FIXTURE_0001'      => array( 'cred_fixture_0001' ),
+			'cred_fixture_9999' => array(),
 		);
 		foreach ( $credential_cases as $query => $expected_ids ) {
 			$list = $presenter->project( self::profile_list_data( 'credentials', $query, $credentials, $webhooks ) )['credential_list'];
@@ -334,10 +334,10 @@ final class AdminDecomposedServicesTest extends TestCase {
 		}
 
 		$webhook_cases = array(
-			'wh_8f3e2d1c9a0b' => array( 'wh_8f3e2d1c9a0b' ),
-			'WH_8F3E2D1C9A0B' => array( 'wh_8f3e2d1c9a0b' ),
-			'2D1C9A'          => array( 'wh_8f3e2d1c9a0b' ),
-			'wh_000000000000' => array(),
+			'wh_fixture_0001' => array( 'wh_fixture_0001' ),
+			'WH_Fixture_0001' => array( 'wh_fixture_0001' ),
+			'FIXTURE_0001'    => array( 'wh_fixture_0001' ),
+			'wh_fixture_9999' => array(),
 		);
 		foreach ( $webhook_cases as $query => $expected_ids ) {
 			$list = $presenter->project( self::profile_list_data( 'signing-secrets', $query, $credentials, $webhooks ) )['webhook_list'];

@@ -166,6 +166,21 @@ final class WebhookDisplayModelTest extends TestCase {
 				self::assertArrayNotHasKey( 'listen', $panel['result'] ?? array() );
 			}
 		}
+
+		$active_owner = array(
+			'label'       => 'Shared org hook',
+			'scope'       => 'owner',
+			'scope_label' => 'Owner',
+		);
+		self::assertSame( 'Shared org hook (Owner)', WebhookDisplayModel::webhook_profile_placeholder( $active_owner, true ) );
+		self::assertSame( 'Env hook', WebhookDisplayModel::webhook_profile_placeholder( array( 'label' => 'Env hook' ), true ) );
+		self::assertSame( 'Choose a webhook secret', WebhookDisplayModel::webhook_profile_placeholder( $active_owner, false ) );
+		self::assertSame( 'Choose a webhook secret', WebhookDisplayModel::webhook_profile_placeholder( null, true ) );
+
+		$blocked_with_secret = $after->unavailable_panel( 'gh', 'GitHub', '101', 'owner/repo', $url, 'Site blocked.', null, $active_owner );
+		$blocked_empty       = $after->unavailable_panel( 'gh', 'GitHub', '101', 'owner/repo', $url, 'Site blocked.' );
+		self::assertSame( 'Shared org hook (Owner)', $blocked_with_secret['webhook_profile_placeholder'] );
+		self::assertSame( 'Choose a webhook secret', $blocked_empty['webhook_profile_placeholder'] );
 	}
 
 	/** @return iterable<string, array{string, string, ?string, 'secrets'|'webhooks', string, ?string, bool, bool, string}> */

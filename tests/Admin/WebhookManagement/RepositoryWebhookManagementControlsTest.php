@@ -654,11 +654,45 @@ final class RepositoryWebhookManagementControlsTest extends TestCase {
 		);
 		$manual_html  = $this->render_setup( $controls, has_webhook_settings: true );
 		$manual_xpath = self::dom_xpath( $manual_html );
-		self::assertSame( 'Shared org hook', self::xpath_text( $manual_xpath, '//*[@data-ran-booster-repository-webhook-secret]//strong' ) );
+		self::assertSame( 'Active secret', self::xpath_text( $manual_xpath, '//*[@data-ran-booster-repository-webhook-secret]//*[contains(@class,"ran-booster-repository-webhook-management__secret-cue")]' ) );
+		self::assertSame( 'Shared org hook', self::xpath_text( $manual_xpath, '//*[@data-ran-booster-repository-webhook-secret]//*[contains(@class,"ran-booster-repository-webhook-management__secret-name")]' ) );
+		self::assert_xpath_count( 0, $manual_xpath, '//*[@data-ran-booster-repository-webhook-secret]//strong' );
 		self::assertStringContainsString( 'Owner · owner', self::xpath_string( $manual_xpath, '//*[@data-ran-booster-repository-webhook-secret]' ) );
-		self::assert_xpath_count( 1, $manual_xpath, '//*[@data-ran-booster-repository-webhook-secret]//a[@data-modal="webhook" and @data-id="' . $owner_secret_id . '" and @data-scope="owner" and @data-webhook-in-use="1" and normalize-space(.)="Edit secret"]' );
+		self::assert_xpath_count( 1, $manual_xpath, '//*[@data-ran-booster-repository-webhook-secret]//a[@data-modal="webhook" and @data-id="' . $owner_secret_id . '" and @data-scope="owner" and @data-webhook-in-use="1" and contains(@class,"is-minimal") and contains(@class,"is-compact") and not(contains(@class,"is-outline")) and normalize-space(.)="Edit secret"]' );
+		self::assert_xpath_count( 1, $manual_xpath, '//label[@for="repository-webhook-management-webhook-profile"]/following-sibling::*[1][contains(@class,"ran-booster-repository-webhook-management__select-action")]' );
+		self::assert_xpath_count( 1, $manual_xpath, '//label[@for="repository-webhook-management-webhook-profile"]/following-sibling::*[@data-ran-booster-repository-webhook-secret and preceding-sibling::*[contains(@class,"ran-booster-repository-webhook-management__select-action")]]' );
+		self::assertSame( 'Choose a webhook secret', self::xpath_text( $manual_xpath, '//select[@id="repository-webhook-management-webhook-profile"]/option[@value=""]' ) );
 		self::assertStringContainsString( self::RETURN_URL . '&edit_webhook_secret=' . $owner_secret_id . '#ran-booster-webhook-editor', self::xpath_string( $manual_xpath, '//*[@data-ran-booster-repository-webhook-secret]//a[@data-modal="webhook"]/@href' ) );
 		self::assertStringContainsString( 'Manage webhook secrets', $manual_html );
+
+		// 1b. Blocked site reflects the resolved active secret in the disabled select instead of "Choose a webhook secret", while keeping the placeholder when no secret exists.
+		$blocked_with_secret = self::dom_xpath(
+			$this->render_setup(
+				$this->controls(
+					state_rows: self::state_rows( self::VERIFIED_AT, $owner_secret_id ),
+					plugins: $package,
+					credentials: $creds,
+					webhook_profiles: array( $owner_secret_id => $owner_secret ),
+					callback_url: 'http://localhost:10443/wp-json/ran-booster/v1/webhooks/gh'
+				),
+				has_webhook_settings: true
+			)
+		);
+		self::assertSame( 'Shared org hook (Owner)', self::xpath_text( $blocked_with_secret, '//select[@id="repository-webhook-management-webhook-profile" and @disabled]/option[@value="" and @selected]' ) );
+		self::assertStringNotContainsString( 'Choose a webhook secret', self::xpath_string( $blocked_with_secret, '//select[@id="repository-webhook-management-webhook-profile"]' ) );
+		self::assertSame( 'Shared org hook', self::xpath_text( $blocked_with_secret, '//*[@data-ran-booster-repository-webhook-secret]//*[contains(@class,"ran-booster-repository-webhook-management__secret-name")]' ) );
+
+		$blocked_without_secret = self::dom_xpath(
+			$this->render_setup(
+				$this->controls(
+					plugins: $package,
+					credentials: $creds,
+					callback_url: 'http://localhost:10443/wp-json/ran-booster/v1/webhooks/gh'
+				),
+				has_webhook_settings: true
+			)
+		);
+		self::assertSame( 'Choose a webhook secret', self::xpath_text( $blocked_without_secret, '//select[@id="repository-webhook-management-webhook-profile" and @disabled]/option[@value="" and @selected]' ) );
 
 		// 2. Assisted (Booster-created) and constant/immutable secrets omit Edit secret.
 		$assisted_html = $this->render_setup(

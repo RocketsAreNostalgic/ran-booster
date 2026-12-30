@@ -219,6 +219,11 @@ $webhook_profile_describedby   = $has_webhook_profile_error
 	? 'repository-webhook-management-webhook-profile-error repository-webhook-management-webhook-profile-hint'
 	: 'repository-webhook-management-webhook-profile-hint';
 $selected_profile              = $has_webhook_profile_error ? '' : ( is_string( $model['webhook_profile_id'] ?? null ) ? $model['webhook_profile_id'] : '' );
+$webhook_profile_placeholder   = \RAN\Admin\WebhookManagement\Display\WebhookDisplayModel::webhook_profile_placeholder(
+	$active_secret,
+	( $profile_disabled || $site_blocked ) && '' === $selected_profile,
+	is_string( $model['webhook_profile_placeholder'] ?? null ) ? $model['webhook_profile_placeholder'] : null
+);
 ?>
 <div class="ran-booster-repository-webhook-management">
 	<div class="ran-booster-repository-webhook-management__panel">
@@ -250,10 +255,9 @@ $selected_profile              = $has_webhook_profile_error ? '' : ( is_string( 
 
 				<div class="ran-booster-repository-webhook-management__field ran-booster-repository-webhook-management__field--wide ran-booster-settings-field">
 					<label class="ran-booster-public-lookup-profile__label" for="repository-webhook-management-webhook-profile"><?php esc_html_e( 'Webhook secret', 'ran-booster' ); ?></label>
-					<?php \RAN\Admin\Component\RepositoryDetailRenderer::render_active_webhook_secret( $active_secret, $file_mods_disabled ); ?>
 					<div class="ran-booster-repository-webhook-management__select-action">
 						<select id="repository-webhook-management-webhook-profile" name="webhook_profile_id" aria-describedby="<?php echo esc_attr( $webhook_profile_describedby ); ?>" data-error-target="repository-webhook-management-webhook-profile-error" data-error-message="<?php echo esc_attr( $webhook_profile_error_message ); ?>"<?php echo $has_webhook_profile_error ? ' aria-invalid="true" autofocus' : ''; ?><?php disabled( $profile_disabled || $site_blocked ); ?>>
-							<option value=""<?php selected( $selected_profile, '' ); ?>><?php echo esc_html( $model['webhook_profile_placeholder'] ); ?></option>
+							<option value=""<?php selected( $selected_profile, '' ); ?>><?php echo esc_html( $webhook_profile_placeholder ); ?></option>
 							<option value="create_repository_secret"<?php disabled( $file_mods_disabled ); ?>><?php esc_html_e( 'Create a repository webhook secret', 'ran-booster' ); ?></option>
 							<?php foreach ( $model['webhook_profile_choices'] as $choice ) : ?>
 								<option value="<?php echo esc_attr( $choice['id'] ); ?>"<?php selected( $selected_profile, $choice['id'] ); ?>><?php echo esc_html( $choice['label'] . ' (' . $choice['scope'] . ')' ); ?></option>
@@ -265,6 +269,7 @@ $selected_profile              = $has_webhook_profile_error ? '' : ( is_string( 
 					</div>
 					<p id="repository-webhook-management-webhook-profile-error" class="ran-wp-ui-reset-p ran-wp-ui-validity-indicator is-invalid" data-ran-booster-field-error="webhook_profile"<?php echo $has_webhook_profile_error ? '' : ' hidden'; ?>><?php echo \RAN\Admin\Component\NoticeIcon::validity_error_markup(); // phpcs:ignore WordPress.Security.EscapeOutput.OutputNotEscaped -- Static SVG markup from @wordpress/icons error path. ?><span><?php echo esc_html( $webhook_profile_error ); ?></span></p>
 					<span class="description" id="repository-webhook-management-webhook-profile-hint"><?php esc_html_e( 'Choose an applicable saved webhook secret, or create one only for this repository.', 'ran-booster' ); ?></span>
+					<?php \RAN\Admin\Component\RepositoryDetailRenderer::render_active_webhook_secret( $active_secret, $file_mods_disabled ); ?>
 				</div>
 
 				<span class="screen-reader-text" role="status" aria-live="polite" data-ran-booster-submit-busy-status></span>

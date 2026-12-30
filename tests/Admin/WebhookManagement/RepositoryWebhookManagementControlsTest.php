@@ -31,6 +31,7 @@ use RAN\Secrets\SecretsFile;
 use RAN\Secrets\SecretsStorageProvisioningResult;
 use RAN\Secrets\SecretsStorageUnavailable;
 use RAN\Storage\Database;
+use RAN\Tests\Support\AbsentWebhookManagementCapabilityProvider;
 use RAN\Tests\Support\AssertsMarkupStrings;
 use RAN\Tests\Support\CompleteWebhookManagementCapabilityProvider;
 use RAN\Tests\Support\DomXPathTrait;
@@ -346,6 +347,38 @@ final class RepositoryWebhookManagementControlsTest extends TestCase {
 		self::assertSame( 'ran-booster-webhook-delivery', $GLOBALS['ran_booster_repository_webhook_management_scripts'][0]['handle'] ?? null );
 		self::assertSame( array( 'ran-booster-htmx', 'ran-booster-enhanced-mutations', 'wp-dom-ready' ), $GLOBALS['ran_booster_repository_webhook_management_scripts'][0]['dependencies'] ?? null );
 		self::assertTrue( $GLOBALS['ran_booster_repository_webhook_management_scripts'][0]['in_footer'] ?? false );
+	}
+
+	public function test_enqueue_admin_assets_enqueues_style_only_for_manual_provider_and_skips_non_provider_tabs(): void {
+		$controls = $this->controls(
+			new ProviderRegistry(
+				array(
+					new CompleteWebhookManagementCapabilityProvider( 'gh', 'GitHub' ),
+					new AbsentWebhookManagementCapabilityProvider( 'bb', 'Bitbucket' ),
+				)
+			)
+		);
+		self::assertFalse( $controls->has_management_capability( 'bb' ) );
+
+		$_GET = array(
+			'page' => 'ran-booster',
+			'tab'  => 'bb',
+		);
+		$controls->enqueue_admin_assets( 'toplevel_page_ran-booster' );
+		self::assertSame( 'ran-booster-repository-webhook-management', $GLOBALS['ran_booster_repository_webhook_management_styles'][0]['handle'] ?? null );
+		self::assertSame( array(), $GLOBALS['ran_booster_repository_webhook_management_scripts'] );
+
+		foreach ( array( 'troubleshooting', 'unknown', '' ) as $tab ) {
+			$GLOBALS['ran_booster_repository_webhook_management_styles']  = array();
+			$GLOBALS['ran_booster_repository_webhook_management_scripts'] = array();
+			$_GET = array(
+				'page' => 'ran-booster',
+				'tab'  => $tab,
+			);
+			$controls->enqueue_admin_assets( 'toplevel_page_ran-booster' );
+			self::assertSame( array(), $GLOBALS['ran_booster_repository_webhook_management_styles'], 'Unexpected style for tab ' . $tab );
+			self::assertSame( array(), $GLOBALS['ran_booster_repository_webhook_management_scripts'], 'Unexpected script for tab ' . $tab );
+		}
 	}
 
 	#[RunInSeparateProcess]

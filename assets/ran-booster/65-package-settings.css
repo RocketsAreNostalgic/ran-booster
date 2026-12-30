@@ -1441,18 +1441,6 @@
 	--wpds-dimension-padding-sm: 8px;
 }
 
-.ran-booster-admin
-	.ran-booster-settings__switch-row
-	[data-ran-booster-badge].is-stable-intent {
-	/* stylelint-disable-next-line plugin-wpds/no-setting-wpds-custom-properties -- Use the owner-selected WordPress admin accent for enabled toggle status. */
-	--wpds-color-background-surface-success: var(--wp-admin-theme-color);
-	/* stylelint-disable-next-line plugin-wpds/no-setting-wpds-custom-properties, plugin-wpds/no-token-fallback-values -- Match the public brand foreground fallback for enabled toggle status. */
-	--wpds-color-foreground-content-success: var(
-		--wpds-color-foreground-interactive-brand-strong,
-		var(--ran-booster-color-neutral-0)
-	);
-}
-
 .ran-booster-admin .ran-booster-settings__switch {
 	position: relative;
 	display: inline-flex;

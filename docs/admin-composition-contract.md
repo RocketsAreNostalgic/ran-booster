@@ -125,12 +125,15 @@ bytes; zero new mounted component families).
   Releases and Switch to releases (`#1699`; no horizontal flex override on
   `.ran-booster-release-track-control`), with an owner-approved inline
   `StatusBadge` pill (`data-ran-booster-toggle-status`, `role="status"`) beside
-  the switch inside `.ran-booster-settings__switch-row` reading `"Off"` (`none`
-  intent) or `"On"` (`stable` intent tinted with `--wp-admin-theme-color`) as
-  the selection changes on all three surfaces, plus `"Saving…"` (`informational`
-  intent) while submitting on managed Releases edit (`#1638` / `#1637`). Its
-  disclosure summary reads `"Stable track"` or `"Preview track"` (or `"Unknown"`
-  when status is unavailable). On managed Releases edit, its hint reads `"Adds
+  the switch inside `.ran-booster-settings__switch-row` reading `"Inactive"`
+  (`draft` intent, flat borderless muted grey) or `"Active"` (`stable` intent,
+  native flat green) as the selection changes on all three surfaces, plus
+  `"Saving…"` (`informational` intent) while submitting on managed Releases
+  edit (`#1638` / `#1637`). Checked switches (both mounted `@wordpress/ui`
+  `Switch` and the no-JS fallback) render in WPDS default brand blue
+  (`#3858e9`) across WordPress admin colour schemes. Its disclosure summary
+  reads `"Stable track"` or `"Preview track"` (or `"Unknown"` when status is
+  unavailable). On managed Releases edit, its hint reads `"Adds
 alpha, beta and release-candidate builds to the releases below and to update
 offers. Saves when changed. Nothing installs until you choose a release."`
   (in Switch to releases: `"Adds alpha, beta and release-candidate builds to the
@@ -1108,9 +1111,10 @@ pill is static markup from `RAN\Admin\Component\StatusBadge` (`print_tone()`,
 `info`, `ok`, `success`, `warning`, `error`) and maps each to its Badge intent.
 Validators, presenters and renderers derive from it; none keeps its own list.
 
-- Intents: `none` for neutral or off, `stable` for ready or on, `medium` for
-  needs attention, `high` for failed, `informational` for a deliberate choice
-  that is neither, such as manual updates.
+- Intents: `none` for outlined neutral pills, `draft` for flat borderless
+  inactive toggle pills, `stable` for ready or active, `medium` for needs
+  attention, `high` for failed, `informational` for a deliberate choice that is
+  neither, such as manual updates or saving states.
 - A Badge carries its own text, so status is never colour alone. Coloured dots
   before text, tinted pill spans and middot status suffixes in headings are
   retired; the provider status summaries, package row states and the active
@@ -1120,8 +1124,10 @@ Validators, presenters and renderers derive from it; none keeps its own list.
   `inline-size: fit-content`), as the Packages list summary Badge is, with the
   gap taken from a `--ran-booster-space-*` token.
 - Booster CSS may lay a Badge out (margin, width, wrapping, alignment) but does
-  not repaint it. The owner-selected General settings spacing and accent are
-  set through the `--wpds-*` properties the Badge reads.
+  not repaint it. Toggle status Badges set only compact spacing through the
+  `--wpds-*` padding properties the Badge reads, keeping upstream `@wordpress/ui`
+  `Badge` colours (`is-stable-intent`, `is-draft-intent`,
+  `is-informational-intent`) intact.
 - A sentence, a control state (a live selection count, a switch, a radio, a tab
   decoration), a step marker beside a heading or a `kbd` key cap is not a Badge.
 - `AdminAssetContractTest` rejects pill and dot radii in Booster stylesheets
@@ -1571,7 +1577,7 @@ headers line up in mixed compositions and no page compensates for another.
 - **Disclosure primitive (`RAN\Admin\Component\AdminDisclosure`, `RAN/Admin/Component/AdminDisclosure.php`):**
   Interactive `@wordpress/ui` `CollapsibleCard` disclosures, structured disclosure cards (`.ran-booster-disclosure-card`), non-collapsible static header cards (`AdminDisclosure::static_card()`), and permanently disabled working-copy switch triggers (`AdminDisclosure::disabled_trigger()`, rendering `<h3|h4><button disabled>`) share one-way static entrypoints without caller-mode flags. Every interactive disclosure emits explicit `data-ran-booster-ui-disclosure-density="compact|prominent"`, attaches caller styling classes to the outer host so styles survive `details.replaceWith(mount)`, and when a heading level is declared emits `<span data-ran-booster-ui-disclosure-heading="h3|h4" role="heading" aria-level="3|4">` (with optional `id` directly on that span, never `.ran-booster-section__title`). On mount, `assets/ran-booster-cards.js` hoists `heading.id` onto the real `CollapsibleCard.Header` heading while stripping `id` from the moved inner `<span>` (and restoring it on unmount or error recovery), preventing dangling `aria-labelledby` targets and `duplicate-id-aria` violations in both JS and no-JS modes. Dynamically unlockable `repository_changed_blocked` switch disclosures keep `[data-ran-booster-ui-disclosure]` + `data-ran-booster-disclosure-disabled="true"` (with CSS blocking no-JS pointer toggle and panel reveal) so live JS unlocking preserves the panel DOM. Documentation exclusive accordions, borderless `.ran-booster-usage-disclosure` inline `<details>`, `.hide-if-js` dialog fallbacks, and `Popover` remain separate.
 - **Switch-row primitive (`RAN\Admin\Component\SwitchRow`, `RAN/Admin/Component/SwitchRow.php`):**
-  General Settings (`general-preference`) and package Release track (`release-channel`) toggles share `SwitchRow::markup()` / `SwitchRow::print()`, scoped strictly to `<label class="ran-booster-settings__switch-label">` plus `<div class="ran-booster-settings__switch-row">` (`[data-ran-booster-ui-switch]` with a single `<span>` fallback wrapper and paired `StatusBadge`). Callers retain `<fieldset>`, `<legend>`, hidden `0` inputs, help text, and submit buttons, and can pass distinct `checked` vs. `badge_checked`, `form_id`, and `input_attributes`. Because every switch uses a single `<label for>` and a `<span>` fallback, `assets/ran-booster-cards.js` enforces `SPAN`-only fallbacks, and `assets/ran-booster/65-package-settings.css` scales all `[data-ran-booster-ui-switch]` tracks to `24px` (`--wpds-dimension-size-2xs`) at `<= 782px` for uniform WCAG 2.2 AA SC 2.5.8 sizing.
+  General Settings (`general-preference`) and package Release track (`release-channel`) toggles share `SwitchRow::markup()` / `SwitchRow::print()`, scoped strictly to `<label class="ran-booster-settings__switch-label">` plus `<div class="ran-booster-settings__switch-row">` (`[data-ran-booster-ui-switch]` with a single `<span>` fallback wrapper and paired `StatusBadge` rendering `Active` with `stable` intent or `Inactive` with `draft` intent). Callers retain `<fieldset>`, `<legend>`, hidden `0` inputs, help text, and submit buttons, and can pass distinct `checked` vs. `badge_checked`, `form_id`, and `input_attributes`. Because every switch uses a single `<label for>` and a `<span>` fallback, `assets/ran-booster-cards.js` enforces `SPAN`-only fallbacks, `assets/ran-booster/00-foundations.css` pins `--wpds-color-background-interactive-brand-strong` to WPDS default blue (`#3858e9`) on `[data-ran-booster-ui-switch]` hosts across admin colour schemes, and `assets/ran-booster/65-package-settings.css` scales all `[data-ran-booster-ui-switch]` tracks to `24px` (`--wpds-dimension-size-2xs`) at `<= 782px` for uniform WCAG 2.2 AA SC 2.5.8 sizing.
 - **Package readiness list primitive (`RAN\Admin\Component\ReadinessList`, `RAN/Admin/Component/ReadinessList.php`):**
   All seven 3-column package readiness checklists (`views/packages/branch-readiness.php` and `RAN/Admin/ReleaseManagement/ReleaseManagementDisplay.php`) share `ReadinessList::markup()` / `print()` / `items_markup()`, rendering `<span class="ran-booster-readiness-item__message">` (replacing positional `> span:last-child` styling), supporting plain `{state, label, message, fix_url, fix_label}` and pre-escaped `message_html` / `value_id` rows, and naming each list consistently with `aria-label`. Provider Push-to-Deploy's 4-column variant (`views/provider/overview.php`) stays separate on shared CSS.
 - A section trigger is as tall as a section header (60px against 60.5px for the
@@ -1740,10 +1746,15 @@ unset defaults are the WordPress admin colour (`--wp-admin-theme-color` and its
 
 `--ran-booster-brand` (the navy identity colour used by onboarding) is a
 different token and is not part of the seam. Disabled and neutral tokens are
-not bridged. To brand Booster, set these tokens
-on `:root` or on the roots above; do not set `--wpds-color-*` brand tokens in
-any other Booster stylesheet (an asset test enforces this). Status colours
-stay separate from brand colours.
+not bridged. Checked `@wordpress/ui` `Switch` hosts
+(`.ran-booster-admin [data-ran-booster-ui-switch]`) restore
+`--wpds-color-background-interactive-brand-strong` to WPDS default blue
+(`--ran-booster-switch-checked-bg`, `#3858e9`) right beside the bridge rule in
+`00-foundations.css`, keeping checked switches consistent across admin colour
+schemes while Buttons and focus rings continue following the admin-accent
+bridge. To brand Booster, set these tokens on `:root` or on the roots above;
+do not set `--wpds-color-*` brand tokens in any other Booster stylesheet (an
+asset test enforces this). Status colours stay separate from brand colours.
 
 #### Action placement
 

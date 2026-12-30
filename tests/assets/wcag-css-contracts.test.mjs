@@ -705,3 +705,64 @@ test('SwitchRow, ReadinessList, table focus-visible, and colocated confirm-actio
 	assert.doesNotMatch(onboarding, /\.ran-booster-data-table-wrap/);
 	assert.doesNotMatch(cardsJs, /fallback\?\.tagName !== 'LABEL'/);
 });
+
+test('checked Switch WPDS blue and flat Active/Inactive status pills meet WCAG 2.2 AA contrast contracts', () => {
+	const wpdsTokens = readCss('../../assets/lib/ran-booster-wpds-tokens.css');
+	const wpUiStatic = readCss('../../assets/lib/ran-booster-wp-ui-static.css');
+	const settingsJs = readCss('../../assets/ran-booster-settings.js');
+
+	const checkedSwitchBg = resolveColorToken(
+		foundations,
+		'--ran-booster-switch-checked-bg'
+	);
+	assert.equal(checkedSwitchBg, '#3858e9');
+	for (const [bg, minRatio, label] of [
+		['#ffffff', 3.0, 'white surface'],
+		['#f0f0f1', 3.0, 'neutral-100 surface'],
+	]) {
+		assert.ok(
+			contrastRatio(checkedSwitchBg, bg) >= minRatio,
+			`Checked Switch fill (${checkedSwitchBg}) must meet ${minRatio.toFixed(1)}:1 on ${label}`
+		);
+	}
+	assert.ok(
+		contrastRatio('#ffffff', checkedSwitchBg) >= 3.0,
+		'Checked Switch thumb (#ffffff) must meet 3.0:1 against WPDS blue track'
+	);
+
+	// Verify native @wordpress/ui Badge stable (Active) and draft (Inactive) contrast >= 4.5:1.
+	const wpdsColors = Object.fromEntries(
+		[...wpdsTokens.matchAll(/--wpds-color-([a-z-]+):\s*([^;]+);/g)].map(
+			([, name, value]) => [name, value.trim()]
+		)
+	);
+	const stableBg = wpdsColors['background-surface-success'];
+	const stableFg = wpdsColors['foreground-content-success'];
+	const draftBg = wpdsColors['background-surface-neutral-weak'];
+	const draftFg = wpdsColors['foreground-content-neutral'];
+	assert.ok(
+		contrastRatio(stableFg, stableBg) >= 4.5,
+		`is-stable-intent (${stableFg} on ${stableBg}) must meet 4.5:1`
+	);
+	assert.ok(
+		contrastRatio(draftFg, draftBg) >= 4.5,
+		`is-draft-intent (${draftFg} on ${draftBg}) must meet 4.5:1`
+	);
+	assert.match(wpUiStatic, /\.ran-wp-ui-badge\.is-draft-intent\{/);
+	assert.doesNotMatch(
+		wpUiStatic,
+		/\.ran-wp-ui-badge\.is-draft-intent\{[^}]*border:/,
+		'is-draft-intent must remain borderless'
+	);
+
+	assert.doesNotMatch(
+		settings,
+		/\[data-ran-booster-badge\]\.is-stable-intent/,
+		'65-package-settings.css must not repaint active toggle pills with --wp-admin-theme-color'
+	);
+	assert.match(
+		settingsJs,
+		/state\.confirmed\s*\?\s*__\('Active',\s*'ran-booster'\)\s*:\s*__\('Inactive',\s*'ran-booster'\)/
+	);
+	assert.match(settingsJs, /state\.confirmed\s*\?\s*'stable'\s*:\s*'draft'/);
+});

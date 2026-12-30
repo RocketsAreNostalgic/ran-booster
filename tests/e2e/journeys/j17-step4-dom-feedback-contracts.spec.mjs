@@ -979,7 +979,7 @@ test.describe('J17: Step 4 DOM/feedback contracts (#1607, #1283, #1289, #1293, #
 					'[data-ran-booster-toggle-status]'
 				);
 				if (badge) {
-					badge.textContent = nextConfirmed ? 'On' : 'Off';
+					badge.textContent = nextConfirmed ? 'Active' : 'Inactive';
 				}
 				const tokenInput = form.querySelector(
 					'input[name="ran_booster[token]"]'
@@ -989,7 +989,7 @@ test.describe('J17: Step 4 DOM/feedback contracts (#1607, #1283, #1289, #1293, #
 				return {
 					html: clone.outerHTML,
 					initialConfirmed: currentConfirmed,
-					initialBadge: currentConfirmed ? 'On' : 'Off',
+					initialBadge: currentConfirmed ? 'Active' : 'Inactive',
 					originalToken,
 				};
 			}, nextToken);
@@ -1370,7 +1370,9 @@ test.describe('J17: Step 4 DOM/feedback contracts (#1607, #1283, #1289, #1293, #
 			return {
 				html: clone.outerHTML,
 				initialBadge:
-					form.dataset.ranBoosterConfirmed === '1' ? 'On' : 'Off',
+					form.dataset.ranBoosterConfirmed === '1'
+						? 'Active'
+						: 'Inactive',
 				originalToken: form.querySelector(
 					'input[name="ran_booster[token]"]'
 				).value,
@@ -1696,7 +1698,8 @@ test.describe('J17: Step 4 DOM/feedback contracts (#1607, #1283, #1289, #1293, #
 			return {
 				html: region.outerHTML,
 				initialConfirmed: currentConfirmed,
-				initialBadge: currentConfirmed ? 'On' : 'Off',
+				initialBadge: currentConfirmed ? 'Active' : 'Inactive',
+				initialSavedLabel: currentConfirmed ? 'On' : 'Off',
 			};
 		});
 
@@ -1728,7 +1731,7 @@ test.describe('J17: Step 4 DOM/feedback contracts (#1607, #1283, #1289, #1293, #
 			'Settings changed before confirmation'
 		);
 		await expect(toggleConflictPrimary).toContainText(
-			toggleConflictFixture.initialBadge
+			toggleConflictFixture.initialSavedLabel
 		);
 		await expect(
 			conflictToggleForm.locator('[data-ran-booster-toggle-status]')

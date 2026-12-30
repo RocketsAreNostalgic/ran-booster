@@ -309,13 +309,13 @@ const syncPreviewToggleBadge = (input, checked, saving = false) => {
 		return;
 	}
 	const __ = (typeof wp !== 'undefined' && wp?.i18n?.__) || ((text) => text);
-	let label = __('Off', 'ran-booster');
-	let intent = 'none';
+	let label = __('Inactive', 'ran-booster');
+	let intent = 'draft';
 	if (saving) {
 		label = __('Saving…', 'ran-booster');
 		intent = 'informational';
 	} else if (checked) {
-		label = __('On', 'ran-booster');
+		label = __('Active', 'ran-booster');
 		intent = 'stable';
 	}
 	if (
@@ -8512,6 +8512,7 @@ function initializeCreateReleaseWorkflow() {
 			: null;
 	if (channelInput && !channelInput.checked) {
 		channelInput.checked = true;
+		syncPreviewToggleBadge(channelInput, true);
 		if (typeof CustomEvent === 'function') {
 			channelInput.dispatchEvent?.(
 				new CustomEvent('ran-booster:ui-switch-update', {

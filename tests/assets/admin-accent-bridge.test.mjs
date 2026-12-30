@@ -72,6 +72,17 @@ const bridge = (() => {
 	return foundations.slice(start, foundations.indexOf('\n}', start) + 2);
 })();
 
+const switchBrandOverride = (() => {
+	const selector = '.ran-booster-admin [data-ran-booster-ui-switch] {';
+	const start = foundations.indexOf(selector);
+	assert.notEqual(
+		start,
+		-1,
+		'The checked Switch WPDS brand-blue override must exist in 00-foundations.css.'
+	);
+	return foundations.slice(start, foundations.indexOf('\n}', start) + 2);
+})();
+
 const mapped = Object.fromEntries(
 	[...bridge.matchAll(/(--wpds-color-[a-z-]+):\s*var\(([\s\S]*?)\);/g)].map(
 		(match) => [match[1], match[2].replace(/\s+/g, ' ').trim()]
@@ -162,7 +173,34 @@ test('disabled and non-brand tokens are not bridged', () => {
 	);
 });
 
-test('no other Booster stylesheet sets a brand token outside the bridge', () => {
+test('checked Switch hosts restore WPDS default blue without altering Buttons or other brand tokens', () => {
+	const declarations = [
+		...switchBrandOverride.matchAll(
+			/(--wpds-color-[a-z-]+):\s*var\(([\s\S]*?)\);/g
+		),
+	].map((match) => [
+		match[1].replace(/^--wpds-color-/, ''),
+		match[2].replace(/\s+/g, ' ').trim(),
+	]);
+	assert.deepEqual(declarations, [
+		[
+			'background-interactive-brand-strong',
+			'--ran-booster-switch-checked-bg',
+		],
+	]);
+	assert.ok(
+		foundations.includes('--ran-booster-color-wpds-blue: #3858e9;'),
+		'The WPDS brand-blue palette token must stay #3858e9.'
+	);
+	assert.ok(
+		foundations.includes(
+			'--ran-booster-switch-checked-bg: var(--ran-booster-color-wpds-blue);'
+		),
+		'The checked Switch background token must alias --ran-booster-color-wpds-blue.'
+	);
+});
+
+test('no other Booster stylesheet sets a brand token outside the bridge and switch override', () => {
 	const sheets = [
 		...fs
 			.readdirSync(new URL('ran-booster/', assetsDirectory))
@@ -172,7 +210,9 @@ test('no other Booster stylesheet sets a brand token outside the bridge', () => 
 			.filter((file) => file.endsWith('.css')),
 	];
 	for (const sheet of sheets) {
-		const css = read(sheet).replace(bridge, '');
+		const css = read(sheet)
+			.replace(bridge, '')
+			.replace(switchBrandOverride, '');
 		assert.doesNotMatch(
 			css,
 			/--wpds-color-[a-z-]*(interactive-brand|stroke-focus)[a-z-]*:/,
@@ -183,10 +223,11 @@ test('no other Booster stylesheet sets a brand token outside the bridge', () => 
 
 test('the bridge never reaches :root, html or body', () => {
 	assert.doesNotMatch(
-		foundations.replace(bridge, ''),
+		foundations.replace(bridge, '').replace(switchBrandOverride, ''),
 		/(^|\n)(:root|html|body)[^{]*\{[^}]*interactive-brand/
 	);
 	assert.doesNotMatch(bridge, /:root|html|body/);
+	assert.doesNotMatch(switchBrandOverride, /:root|html|body/);
 });
 
 test('the secondary Button is the brand outline', () => {

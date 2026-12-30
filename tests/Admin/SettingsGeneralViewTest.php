@@ -228,14 +228,14 @@ final class SettingsGeneralViewTest extends TestCase {
 			'reason'         => $reason,
 		);
 		return array(
-			'source checkout default true'      => array( $field( true, 'default', false ), $status( 'disabled', 'source_checkout' ), true, false, '0', 'Off', 'This development copy cannot receive Booster core updates.' ),
-			'source checkout dormant false'     => array( $field( false, 'saved', false ), $status( 'disabled', 'source_checkout' ), true, false, '0', 'Off', 'This development copy cannot receive Booster core updates.' ),
-			'source checkout constant auto'     => array( $field( true, 'code', true ), $status( 'disabled', 'source_checkout' ), true, false, '0', 'Off', 'This development copy cannot receive Booster core updates.' ),
-			'missing or invalid release marker' => array( $field( true, 'default', false ), $status( 'disabled', 'release_marker_missing_or_invalid' ), true, false, '0', 'Off', 'This installation cannot verify its release information.' ),
-			'constant enabled override'         => array( $field( true, 'code', true ), $status( 'enabled', 'configuration_enabled' ), true, true, '1', 'On', 'Booster core updates are enabled.' ),
-			'constant disabled override'        => array( $field( false, 'code', true ), $status( 'disabled', 'configuration_disabled' ), true, false, '0', 'Off', 'Your site configuration has turned Booster core updates off.' ),
-			'verified release enabled'          => array( $field( true, 'default', false ), $status( 'enabled', 'verified_release' ), false, true, '1', 'On', 'Booster core updates are enabled.' ),
-			'verified release preference off'   => array( $field( false, 'saved', false ), $status( 'disabled', 'preference_disabled' ), false, false, '0', 'Off', 'Booster core updates are turned off. Enable the switch to turn them on.' ),
+			'source checkout default true'      => array( $field( true, 'default', false ), $status( 'disabled', 'source_checkout' ), true, false, '0', 'Inactive', 'This development copy cannot receive Booster core updates.' ),
+			'source checkout dormant false'     => array( $field( false, 'saved', false ), $status( 'disabled', 'source_checkout' ), true, false, '0', 'Inactive', 'This development copy cannot receive Booster core updates.' ),
+			'source checkout constant auto'     => array( $field( true, 'code', true ), $status( 'disabled', 'source_checkout' ), true, false, '0', 'Inactive', 'This development copy cannot receive Booster core updates.' ),
+			'missing or invalid release marker' => array( $field( true, 'default', false ), $status( 'disabled', 'release_marker_missing_or_invalid' ), true, false, '0', 'Inactive', 'This installation cannot verify its release information.' ),
+			'constant enabled override'         => array( $field( true, 'code', true ), $status( 'enabled', 'configuration_enabled' ), true, true, '1', 'Active', 'Booster core updates are enabled.' ),
+			'constant disabled override'        => array( $field( false, 'code', true ), $status( 'disabled', 'configuration_disabled' ), true, false, '0', 'Inactive', 'Your site configuration has turned Booster core updates off.' ),
+			'verified release enabled'          => array( $field( true, 'default', false ), $status( 'enabled', 'verified_release' ), false, true, '1', 'Active', 'Booster core updates are enabled.' ),
+			'verified release preference off'   => array( $field( false, 'saved', false ), $status( 'disabled', 'preference_disabled' ), false, false, '0', 'Inactive', 'Booster core updates are turned off. Enable the switch to turn them on.' ),
 		);
 	}
 

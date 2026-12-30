@@ -57,8 +57,8 @@ final class SwitchRow {
 			. ( $checked ? ' checked="checked"' : '' ) . ( true === ( $args['disabled'] ?? false ) ? ' disabled="disabled"' : '' )
 			. ( '' !== $form_id ? ' form="' . esc_attr( $form_id ) . '"' : '' ) . ( true === ( $args['invalid'] ?? false ) ? ' aria-invalid="true"' : '' ) . $extra_attrs;
 		$badge_html  = StatusBadge::for_intent(
-			$badge_checked ? __( 'On', 'ran-booster' ) : __( 'Off', 'ran-booster' ),
-			$badge_checked ? 'stable' : 'none',
+			$badge_checked ? __( 'Active', 'ran-booster' ) : __( 'Inactive', 'ran-booster' ),
+			$badge_checked ? 'stable' : 'draft',
 			array(
 				'data-ran-booster-toggle-status' => '',
 				'role'                           => 'status',

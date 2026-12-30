@@ -44,9 +44,28 @@ function bootCreateHydration(attempted, options = {}) {
 	}
 	const form = el('form', { selectors: fSel, dispatchEvent: NOOP }, fAttrs);
 	const switchEvents = [];
+	const toggleStatus = el(
+		'span',
+		{
+			className:
+				'ran-wp-ui-text is-body-sm ran-wp-ui-badge is-draft-intent',
+			textContent: 'Inactive',
+		},
+		{
+			'data-ran-booster-badge': '',
+			'data-ran-booster-badge-intent': 'draft',
+			'data-ran-booster-toggle-status': '',
+		}
+	);
+	const switchRow = el('div', {
+		className: 'ran-booster-settings__switch-row',
+		selectors: { '[data-ran-booster-toggle-status]': toggleStatus },
+	});
 	const channelInput = el('input', {
 		value: 'prerelease',
 		checked: false,
+		closest: (selector) =>
+			selector === '.ran-booster-settings__switch-row' ? switchRow : null,
 		dispatchEvent: (event) => switchEvents.push(event.type),
 	});
 	const channelControl = el('div', {
@@ -155,7 +174,15 @@ function bootCreateHydration(attempted, options = {}) {
 			badgeOf(bBadge),
 			badgeOf(rBadge),
 		].join('|');
-	return { doc, flush, state, channelInput, switchEvents, fetchBodies };
+	return {
+		doc,
+		flush,
+		state,
+		channelInput,
+		toggleStatus,
+		switchEvents,
+		fetchBodies,
+	};
 }
 
 test('attempted create hydration keeps Branch selected until a fresh lookup', async () => {
@@ -174,13 +201,22 @@ test('fresh create hydration without data-ran-booster-attempted auto-selects Rel
 	assert.equal(env.state(), '1|release_asset|true|false|true||Selected');
 });
 
-test('failed release install restoration checks preview channel, syncs switch, and keeps Branch ready while hydrating Releases', async () => {
+test('failed release install restoration checks preview channel, syncs switch and badge, and keeps Branch ready while hydrating Releases', async () => {
 	const env = bootCreateHydration(false, {
 		releaseInstallFailed: true,
 		returnReleaseChannel: 'prerelease',
 	});
 	await env.flush();
 	assert.equal(env.channelInput.checked, true);
+	assert.equal(env.toggleStatus.textContent, 'Active');
+	assert.equal(
+		env.toggleStatus.getAttribute('data-ran-booster-badge-intent'),
+		'stable'
+	);
+	assert.equal(
+		env.toggleStatus.className,
+		'ran-wp-ui-text is-body-sm ran-wp-ui-badge is-stable-intent'
+	);
 	assert.deepEqual(env.switchEvents, ['ran-booster:ui-switch-update']);
 	assert.equal(env.state(), '1||false|true|false|Selected|Available');
 	assert.ok(

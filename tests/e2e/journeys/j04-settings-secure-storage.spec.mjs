@@ -277,7 +277,7 @@ test.describe('J04: General Settings & Secure Storage', () => {
 		const notificationsStatus = notificationsGroup
 			.getByRole('status')
 			.first();
-		await expect(notificationsStatus).toHaveText('On');
+		await expect(notificationsStatus).toHaveText('Active');
 		await assertNoElementOverlap(
 			emailSwitch,
 			notificationsStatus,
@@ -290,13 +290,13 @@ test.describe('J04: General Settings & Secure Storage', () => {
 		await expect(emailSwitch).toHaveAttribute('aria-checked', 'false', {
 			timeout: 15_000,
 		});
-		await expect(notificationsStatus).toHaveText('Off');
+		await expect(notificationsStatus).toHaveText('Inactive');
 
 		await page.reload({ waitUntil: 'domcontentloaded' });
 		await expect(allSwitches).toHaveCount(6);
 		await expect(emailSwitch).toHaveCount(1);
 		await expect(emailSwitch).toHaveAttribute('aria-checked', 'false');
-		await expect(notificationsStatus).toHaveText('Off');
+		await expect(notificationsStatus).toHaveText('Inactive');
 
 		// 1 durable WP-CLI readback confirming saved General Settings preference.
 		const savedEmailsFlag = wpEval(
@@ -310,7 +310,7 @@ test.describe('J04: General Settings & Secure Storage', () => {
 		await expect(emailSwitch).toHaveAttribute('aria-checked', 'true', {
 			timeout: 15_000,
 		});
-		await expect(notificationsStatus).toHaveText('On');
+		await expect(notificationsStatus).toHaveText('Active');
 
 		// Exercise numeric settings validation error state and scoped Axe scan.
 		const maxRecordsInput = page.getByLabel('Maximum records');

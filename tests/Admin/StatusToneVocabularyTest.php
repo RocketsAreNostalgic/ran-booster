@@ -187,7 +187,11 @@ final class StatusToneVocabularyTest extends TestCase {
 		if ( 1 !== preg_match( '/const badgeIntents = \[([^\]]*)\]/', $script, $match ) ) {
 			self::fail( 'The script badge intent list was not found.' );
 		}
-		self::assertSame( StatusBadge::SUPPORTED_INTENTS, array_map( static fn ( string $item ): string => trim( $item, " '\"" ), explode( ',', $match[1] ) ) );
+		preg_match_all( "/'([a-z-]+)'/", $match[1], $items );
+		self::assertSame( StatusBadge::SUPPORTED_INTENTS, $items[1] );
+		self::assertContains( 'draft', StatusBadge::SUPPORTED_INTENTS );
+		self::assertSame( 'none', StatusBadge::intent_for( 'neutral' ) );
+		self::assertStringContainsString( 'is-draft-intent" data-ran-booster-badge data-ran-booster-badge-intent="draft">Inactive</span>', StatusBadge::for_intent( 'Inactive', 'draft' ) );
 	}
 
 	public function test_no_presenter_or_view_carries_the_retired_badge_class_vocabulary(): void {

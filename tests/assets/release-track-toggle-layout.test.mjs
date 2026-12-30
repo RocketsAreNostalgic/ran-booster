@@ -5,10 +5,11 @@ import test from 'node:test';
 /*
  * Every release-track control (Install Releases, Edit managed Releases and
  * Switch to Releases) shares the stacked switch layout used in Settings:
- * heading label on its own line, inline switch + On/Off badge row below it,
- * and description paragraph below that. A horizontal flex override on the
- * create-pane fieldset placed the label beside the switch row and shrink-wrapped
- * the switch row tightly enough for the badge to wrap onto a second line.
+ * heading label on its own line, inline switch + Active/Inactive badge row
+ * below it, and description paragraph below that. A horizontal flex override on
+ * the create-pane fieldset placed the label beside the switch row and
+ * shrink-wrapped the switch row tightly enough for the badge to wrap onto a
+ * second line.
  */
 
 const assetsDir = new URL('../../assets/', import.meta.url);
@@ -230,6 +231,23 @@ test('release track markup orders SwitchRow (label, inline switch row with badge
 	assert.ok(
 		switchRowSource.includes('StatusBadge::for_intent('),
 		'SwitchRow must compose StatusBadge::for_intent()'
+	);
+	assert.match(
+		switchRowSource,
+		/\$badge_checked\s*\?\s*__\(\s*'Active',\s*'ran-booster'\s*\)\s*:\s*__\(\s*'Inactive',\s*'ran-booster'\s*\)/,
+		'SwitchRow must emit Active/Inactive toggle pill labels'
+	);
+	assert.match(
+		switchRowSource,
+		/\$badge_checked\s*\?\s*'stable'\s*:\s*'draft'/,
+		'SwitchRow must pair stable and draft intents for active/inactive toggle pills'
+	);
+	assert.equal(
+		packageSettingsRules.some((rule) =>
+			rule.selector.includes('[data-ran-booster-badge].is-stable-intent')
+		),
+		false,
+		'65-package-settings.css must not repaint .is-stable-intent toggle badges'
 	);
 });
 

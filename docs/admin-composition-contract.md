@@ -2535,12 +2535,13 @@ removed without aliases; requests for `?panel=status` or
 state. **Repositories** renders the managed repository table, showing the
 incomplete-inventory note alongside shown records when repository inventory is
 unavailable (or the unavailable status when no records exist), regardless of
-provider webhook capability. **Push-to-Deploy** holds, in order: site webhook
+provider webhook capability. The **Repository integrations** card header renders
+an end-aligned **Activity log** link outside the HTMX-swapped tab panel so it
+stays visible across both tabs. **Push-to-Deploy** holds, in order: site webhook
 delivery readiness, the `WebhookReadiness` readiness roll-up and verified Branch
 repository counts, the shared receiver setup card (or the provider-unavailable
-guidance fallback), the **Webhook secrets** overview card, and the standalone
-**View activity** link row (not duplicated above the tabs). Every provider link
-and list form uses the network-aware admin base (`is_multisite() ?
+guidance fallback), and the **Webhook secrets** overview card. Every provider
+link and list form uses the network-aware admin base (`is_multisite() ?
 network_admin_url() : admin_url()`). Both tabs remain plain links when
 JavaScript is disabled and move focus to the active tab on HTMX swaps per
 [enhanced-admin-interactions.md](enhanced-admin-interactions.md).

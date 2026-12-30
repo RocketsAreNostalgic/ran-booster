@@ -48,7 +48,6 @@ final class AdminAssetControlsAndFormsContractTest extends AdminAssetContractTes
 		foreach (
 			array(
 				'views/onboarding.php',
-				'views/provider/overview.php',
 				'views/troubleshooting-installation.php',
 			) as $file
 		) {

@@ -563,6 +563,49 @@ final class ProviderSettingsWebhooksAndRepositoriesViewTest extends Troubleshoot
 		self::assertStringNotContainsString( 'Payload URL', $html );
 	}
 
+	public function test_repository_integrations_header_renders_activity_log_link_persistently_across_panels(): void {
+		$ready              = $this->site_readiness( 'ready', callback_url: self::GH_CALLBACK, repositories: array() );
+		$panels             = $this->render_provider_panels( $ready, $this->branch_and_release_repositories() );
+		$manual_only_panels = $this->render_provider_panels(
+			$ready,
+			$this->branch_and_release_repositories(),
+			static fn ( array $data ): array => array_merge( $data, array( 'webhook_management' => null ) )
+		);
+		$no_webhooks_html   = $this->render_provider(
+			$this->provider( 'fixture', 'Fixture', webhooks: false ),
+			'push-to-deploy',
+			array( 'provider_repositories' => self::inventory( array(), false ) )
+		);
+
+		$rendered_cases = array(
+			'repositories tab'                      => $panels['repositories'],
+			'push-to-deploy tab with receiver tabs' => $panels['push-to-deploy'],
+			'push-to-deploy manual-only'            => $manual_only_panels['push-to-deploy'],
+			'push-to-deploy without webhooks'       => $no_webhooks_html,
+		);
+
+		foreach ( $rendered_cases as $case => $html ) {
+			$xpath = $this->xpath( $html );
+			$links = $xpath->query( '//header[contains(concat(" ",normalize-space(@class)," ")," ran-booster-provider-section__header--with-action ")][h3[@id="ran-booster-repository-integrations-heading"]]/a[contains(concat(" ",normalize-space(@class)," ")," ran-wp-ui-button ") and contains(concat(" ",normalize-space(@class)," ")," is-neutral ") and contains(concat(" ",normalize-space(@class)," ")," is-outline ") and contains(concat(" ",normalize-space(@class)," ")," is-compact ")]' );
+			self::assertNotFalse( $links, $case );
+			self::assertCount( 1, $links, $case );
+			self::assertInstanceOf( DOMElement::class, $links->item( 0 ), $case );
+			self::assertSame( 'https://example.test/wp-admin/admin.php?page=ran-booster&tab=troubleshooting&panel=activity', $links->item( 0 )->getAttribute( 'href' ), $case );
+			self::assertSame( 'Activity log', trim( $links->item( 0 )->textContent ), $case );
+			self::assertSame( 1.0, $xpath->evaluate( 'count(.//svg[@aria-hidden="true" and @focusable="false"])', $links->item( 0 ) ), $case );
+			self::assertSame( 0.0, $xpath->evaluate( 'count(//h3[@id="ran-booster-repository-integrations-heading"]//a)' ), $case );
+			self::assertSame( 0.0, $xpath->evaluate( 'count(//*[@id="ran-booster-provider-task-panel"]//p[contains(concat(" ",normalize-space(@class)," ")," ran-booster-standalone-link-row ")])' ), $case );
+			self::assertStringNotContainsString( 'View activity', $html, $case );
+		}
+
+		$empty_activity_html = $this->render_provider_panels(
+			$ready,
+			$this->branch_and_release_repositories(),
+			static fn ( array $data ): array => array_merge( $data, array( 'activity_url' => '' ) )
+		)['repositories'];
+		self::assertSame( 0.0, $this->xpath( $empty_activity_html )->evaluate( 'count(//header[h3[@id="ran-booster-repository-integrations-heading"]]/a)' ) );
+	}
+
 	/**
 	 * @param list<array<string, mixed>> $repositories
 	 * @param list<string>|null          $owners

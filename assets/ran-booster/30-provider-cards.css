@@ -120,6 +120,15 @@
 	padding-inline: var(--ran-booster-header-inset-inline);
 }
 
+/* Flex row for a section heading paired with an end-aligned header action. */
+.ran-booster-admin .ran-booster-provider-section__header--with-action {
+	display: flex;
+	flex-wrap: wrap;
+	align-items: center;
+	justify-content: space-between;
+	gap: var(--ran-booster-space-8) var(--ran-booster-space-16);
+}
+
 .ran-booster-admin .ran-booster-provider-section__header p,
 .ran-booster-admin .ran-booster-provider-task-panel__heading p {
 	max-inline-size: 850px;
@@ -246,7 +255,7 @@
 
 .ran-booster-admin
 	.ran-booster-provider-task-panel
-	> :is(.ran-booster-settings-section, .ran-booster-standalone-link-row) {
+	> .ran-booster-settings-section {
 	margin-block: var(--ran-booster-space-16) 0;
 }
 

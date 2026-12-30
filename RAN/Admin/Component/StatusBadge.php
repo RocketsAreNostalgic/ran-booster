@@ -32,7 +32,7 @@ final class StatusBadge {
 	 *
 	 * @var list<string>
 	 */
-	public const SUPPORTED_INTENTS = array( 'none', 'stable', 'medium', 'high', 'informational' );
+	public const SUPPORTED_INTENTS = array( 'none', 'draft', 'stable', 'medium', 'high', 'informational' );
 
 	/**
 	 * Returns the Badge intent for a tone. Unknown tones are neutral.

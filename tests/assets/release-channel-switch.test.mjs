@@ -88,13 +88,13 @@ function bootChannel(
 		},
 		{ 'data-ran-booster-managed-release-channel': '' }
 	);
-	const initialIntent = current === 'prerelease' ? 'stable' : 'none';
+	const initialIntent = current === 'prerelease' ? 'stable' : 'draft';
 	const toggleStatus = add(
 		row,
 		'span',
 		{
 			className: `ran-wp-ui-text is-body-sm ran-wp-ui-badge is-${initialIntent}-intent`,
-			textContent: current === 'prerelease' ? 'On' : 'Off',
+			textContent: current === 'prerelease' ? 'Active' : 'Inactive',
 		},
 		{
 			'data-ran-booster-badge': '',
@@ -326,7 +326,7 @@ test('falls back to window.confirm when AlertDialog runtime is unavailable and r
 	assert.equal(env.form.dataset.ranBoosterChannelFailed, '1');
 });
 
-test('updates the On/Off status pill through Saving, failure restore, retry, and dialog cancel', () => {
+test('updates the Active/Inactive status pill through Saving, failure restore, retry, and dialog cancel', () => {
 	const badgeCalls = [];
 	const withHelper = bootChannel(
 		{ current: 'stable', policy: 'manual' },
@@ -347,13 +347,13 @@ test('updates the On/Off status pill through Saving, failure restore, retry, and
 	withHelper.doc.fire('htmx:responseError', {
 		detail: { elt: withHelper.form },
 	});
-	assertPill(withHelper, 'Off', 'none');
+	assertPill(withHelper, 'Inactive', 'draft');
 	withHelper.doc.fire('submit', makeEvent({ target: withHelper.form }));
 	assertPill(withHelper, 'Saving…', 'informational');
 	withHelper.doc.fire('htmx:afterRequest', {
 		detail: { elt: withHelper.form },
 	});
-	assertPill(withHelper, 'Off', 'none');
+	assertPill(withHelper, 'Inactive', 'draft');
 
 	const dialog = createDialogSpy();
 	const leaving = bootChannel(
@@ -366,10 +366,10 @@ test('updates the On/Off status pill through Saving, failure restore, retry, and
 		{ openDialog: dialog.openDialog }
 	);
 	toggle(leaving, false);
-	assertPill(leaving, 'On', 'stable');
+	assertPill(leaving, 'Active', 'stable');
 	dialog.calls[0].onCancel();
 	assert.equal(leaving.input.checked, true);
-	assertPill(leaving, 'On', 'stable', true);
+	assertPill(leaving, 'Active', 'stable', true);
 	toggle(leaving, false);
 	dialog.calls[1].onConfirm();
 	assertPill(leaving, 'Saving…', 'informational', true);
@@ -397,7 +397,7 @@ test('holds Saving… across 2xx HX-Location redirect until follow-up GET finish
 
 	const failed = bootRedirect('stable');
 	fireBody(failed, 'htmx:responseError');
-	assertPill(failed, 'Off', 'none');
+	assertPill(failed, 'Inactive', 'draft');
 	assert.equal(failed.saveButton.hidden, false);
 	assert.equal(failed.form.dataset.ranBoosterChannelSubmitting, undefined);
 
@@ -406,7 +406,7 @@ test('holds Saving… across 2xx HX-Location redirect until follow-up GET finish
 		successful: true,
 		xhr: { status: 204 },
 	});
-	assertPill(noSwap, 'On', 'stable');
+	assertPill(noSwap, 'Active', 'stable');
 	assert.equal(noSwap.saveButton.hidden, true);
 	assert.equal(noSwap.form.dataset.ranBoosterChannelSubmitting, undefined);
 
@@ -417,7 +417,7 @@ test('holds Saving… across 2xx HX-Location redirect until follow-up GET finish
 		xhr: { status: 0 },
 	});
 	fireBody(sendErr, 'htmx:sendError', { xhr: { status: 0 } });
-	assertPill(sendErr, 'Off', 'none');
+	assertPill(sendErr, 'Inactive', 'draft');
 	assert.equal(sendErr.saveButton.hidden, false);
 	assert.equal(sendErr.form.dataset.ranBoosterChannelFailed, '1');
 	assert.equal(sendErr.form.dataset.ranBoosterChannelSubmitting, undefined);

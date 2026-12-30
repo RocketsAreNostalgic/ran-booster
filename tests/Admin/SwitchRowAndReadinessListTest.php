@@ -36,8 +36,8 @@ final class SwitchRowAndReadinessListTest extends TestCase {
 		self::assertSame( 1, substr_count( $html, '<label ' ) );
 		self::assertStringContainsString( '<label id="ran-booster-hide-github-label" class="ran-booster-settings__switch-label" for="ran-booster-hide-github">Hide &lt;GitHub&gt; UI</label>', $html );
 		self::assertStringContainsString( '<span data-ran-booster-ui-switch="general-preference"><span class="ran-booster-settings__switch" data-ran-booster-ui-switch-fallback><input id="ran-booster-hide-github" type="checkbox" role="switch" aria-labelledby="ran-booster-hide-github-label" aria-describedby="ran-booster-hide-github-help ran-booster-hide-github-error" name="ran_booster[preferences][hide_github]" value="1" checked="checked" disabled="disabled" aria-invalid="true"><span class="ran-booster-settings__switch-control" aria-hidden="true"></span></span><span data-ran-booster-ui-switch-mount></span></span>', $html );
-		self::assertStringContainsString( 'is-none-intent', $html );
-		self::assertStringContainsString( 'data-ran-booster-toggle-status role="status">Off</span>', $html );
+		self::assertStringContainsString( 'is-draft-intent', $html );
+		self::assertStringContainsString( 'data-ran-booster-toggle-status role="status">Inactive</span>', $html );
 	}
 
 	public function test_switch_row_supports_form_id_and_custom_input_attributes_while_blocking_reserved(): void {
@@ -63,7 +63,7 @@ final class SwitchRowAndReadinessListTest extends TestCase {
 		self::assertSame( 1, substr_count( $html, '<label ' ) );
 		self::assertStringContainsString( 'value="prerelease" checked="checked" form="ran-booster-track-form" data-ran-booster-release-channel data-extra="v&quot;1">', $html );
 		self::assertStringContainsString( 'is-stable-intent', $html );
-		self::assertStringContainsString( '>On</span>', $html );
+		self::assertStringContainsString( '>Active</span>', $html );
 		self::assertStringNotContainsString( 'ignored', $html );
 	}
 

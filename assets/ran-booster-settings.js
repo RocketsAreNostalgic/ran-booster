@@ -202,12 +202,12 @@
 		let message;
 		if (state.toggle) {
 			message = state.confirmed
-				? __('On', 'ran-booster')
-				: __('Off', 'ran-booster');
+				? __('Active', 'ran-booster')
+				: __('Inactive', 'ran-booster');
 			window.ranBoosterBadge?.update(
 				status,
 				message,
-				state.confirmed ? 'stable' : 'none'
+				state.confirmed ? 'stable' : 'draft'
 			);
 		} else {
 			message = dirty

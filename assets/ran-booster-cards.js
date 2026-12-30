@@ -7,7 +7,14 @@
 	}
 	window.ranBoosterCardsInitialized = true;
 	// Scripts that change a Badge status in place go through this one helper.
-	const badgeIntents = ['none', 'stable', 'medium', 'high', 'informational'];
+	const badgeIntents = [
+		'none',
+		'draft',
+		'stable',
+		'medium',
+		'high',
+		'informational',
+	];
 	window.ranBoosterBadge = {
 		update(badge, label, intent) {
 			if (!badge || !badgeIntents.includes(intent)) {

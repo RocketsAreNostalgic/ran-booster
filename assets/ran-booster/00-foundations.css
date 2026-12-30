@@ -31,6 +31,7 @@
 	--ran-booster-color-blue-300: #2271b1;
 	--ran-booster-color-blue-400: #135e96;
 	--ran-booster-color-blue-500: #0a4b78;
+	--ran-booster-color-wpds-blue: #3858e9;
 	--ran-booster-color-green-500: #007c1d;
 	--ran-booster-color-amber-200: #dba617;
 	--ran-booster-color-amber-400: #8a5c00;
@@ -49,6 +50,9 @@
 
 	/* Form control boundary: at least 3:1 on white and on the grey page surface. */
 	--ran-booster-control-border: var(--ran-booster-color-neutral-450);
+
+	/* WPDS 4.0.0 default brand blue for checked Switch tracks across admin colour schemes. */
+	--ran-booster-switch-checked-bg: var(--ran-booster-color-wpds-blue);
 	--ran-booster-surface: var(--ran-booster-color-neutral-0);
 	--ran-booster-surface-subtle: var(--ran-booster-color-neutral-100);
 	--ran-booster-text: var(--ran-booster-color-neutral-700);
@@ -221,6 +225,20 @@
 	);
 }
 /* stylelint-enable plugin-wpds/no-setting-wpds-custom-properties */
+
+/*
+ * Checked Switches stay on WPDS 4.0.0 brand blue (--ran-booster-switch-checked-bg)
+ * across WordPress admin colour schemes, matching WordPress 7.2 design-tokens.css
+ * while Buttons and focus rings continue following the admin-accent bridge above.
+ */
+
+.ran-booster-admin [data-ran-booster-ui-switch] {
+	/* stylelint-disable-next-line plugin-wpds/no-setting-wpds-custom-properties -- Restores the WPDS 4.0.0 checked-Switch fill on Switch hosts without altering Buttons. */
+	--wpds-color-background-interactive-brand-strong: var(
+		--ran-booster-switch-checked-bg
+	);
+}
+
 .ran-booster-admin {
 	max-inline-size: var(--ran-booster-width-standard);
 }

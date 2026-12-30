@@ -32,6 +32,7 @@ const packages = readCss('../../assets/ran-booster/60-packages.css');
 const settings = readCss('../../assets/ran-booster/65-package-settings.css');
 const responsive = readCss('../../assets/ran-booster/80-responsive.css');
 const onboarding = readCss('../../assets/ran-booster-onboarding.css');
+const documentation = readCss('../../assets/ran-booster-documentation.css');
 const releaseManagement = readCss(
 	'../../assets/ran-booster-release-management.css'
 );
@@ -765,4 +766,70 @@ test('checked Switch WPDS blue and flat Active/Inactive status pills meet WCAG 2
 		/state\.confirmed\s*\?\s*__\('Active',\s*'ran-booster'\)\s*:\s*__\('Inactive',\s*'ran-booster'\)/
 	);
 	assert.match(settingsJs, /state\.confirmed\s*\?\s*'stable'\s*:\s*'draft'/);
+});
+
+test('UI 13px typography floor, scoped Documentation prose scale, JS/no-JS disclosure parity, and TOC eyebrow contrast hold', () => {
+	assert.equal(
+		extractTokenValue(foundations, '--ran-booster-font-size-doc-chapter'),
+		'18px'
+	);
+	assert.equal(
+		extractTokenValue(foundations, '--ran-booster-font-size-doc-body'),
+		'14px'
+	);
+	assert.equal(
+		extractTokenValue(foundations, '--ran-booster-line-height-prose'),
+		'1.65'
+	);
+	assert.ok(
+		contrastRatio(
+			resolveColorToken(foundations, '--ran-booster-text-subtle'),
+			'#ffffff'
+		) >= 4.5,
+		'Documentation TOC eyebrow (--ran-booster-text-subtle) must meet 4.5:1 on white.'
+	);
+
+	matchPairs([
+		[
+			documentation,
+			/\.ran-booster-admin\s+\.ran-booster-documentation__chapter\s*>\s*h3\s*\{[^}]*font-size:\s*var\(--ran-booster-font-size-doc-chapter\);[^}]*font-weight:\s*var\(--ran-booster-font-weight-semibold\);[^}]*line-height:\s*var\(--ran-booster-line-height-tight\);/,
+		],
+		[
+			documentation,
+			/\.ran-booster-admin\s+\.ran-booster-documentation__index-chapter\s+h4\s*\{[^}]*color:\s*var\(--ran-booster-text-subtle\);[^}]*font-size:\s*var\(--ran-booster-font-size-sm\);[^}]*letter-spacing:\s*0\.04em;[^}]*text-transform:\s*uppercase;/,
+		],
+		[
+			documentation,
+			/\.ran-booster-admin\s+\.ran-booster-documentation__index-link\s*\{[^}]*font-size:\s*var\(--ran-booster-font-size-md\);[^}]*font-weight:\s*400;/,
+		],
+		[
+			documentation,
+			/@media\s+screen\s*\{[\s\S]*?\.ran-booster-admin\s+\.ran-booster-documentation__section\.ran-booster-disclosure\s*>\s*summary,\s*\.ran-booster-admin\s+\.ran-booster-documentation\s+\.ran-booster-ui-disclosure__header\s*>\s*\[role="button"\]\s*\{[^}]*font-size:\s*var\(--ran-booster-font-size-lg\);[^}]*font-weight:\s*var\(--ran-booster-font-weight-semibold\);[^}]*line-height:\s*var\(--ran-booster-line-height-heading\);/,
+		],
+		[
+			documentation,
+			/\.ran-booster-admin\s+\.ran-booster-documentation__content\s*\{\s*max-inline-size:\s*68ch;\s*\}/,
+		],
+		[
+			documentation,
+			/\.ran-booster-admin\s+\.ran-booster-documentation__content\s+:is\(p,\s*li,\s*dt,\s*dd\)\s*\{[^}]*font-size:\s*var\(--ran-booster-font-size-doc-body\);[^}]*line-height:\s*var\(--ran-booster-line-height-prose\);/,
+		],
+		[
+			documentation,
+			/\.ran-booster-admin\s+\.ran-booster-documentation__content\s+:is\(h3,\s*h4\)\s*\{[^}]*font-size:\s*var\(--ran-booster-font-size-doc-body\);[^}]*font-weight:\s*var\(--ran-booster-font-weight-semibold\);/,
+		],
+		[
+			settings,
+			/\.ran-booster-admin\s+\.ran-booster-settings-field\s+\.description\s*\{[^}]*font-size:\s*var\(--ran-booster-font-size-md\);/,
+		],
+		[
+			settings,
+			/\.ran-booster-admin\s+\.ran-booster-package-summary__meta\s*\{[^}]*font-size:\s*var\(--ran-booster-font-size-md\);/,
+		],
+		[
+			onboarding,
+			/\.ran-booster-admin\s+\.ran-booster-overview-provider-origin\s*\{[^}]*font-size:\s*var\(--ran-booster-font-size-md\);/,
+		],
+	]);
+	assert.doesNotMatch(documentation, /max-inline-size:\s*860px/);
 });

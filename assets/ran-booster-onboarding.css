@@ -1140,7 +1140,7 @@
 
 .ran-booster-admin .ran-booster-overview-attention__condition {
 	color: var(--ran-booster-text-muted);
-	font-size: var(--ran-booster-font-size-sm);
+	font-size: var(--ran-booster-font-size-md);
 	line-height: var(--ran-booster-line-height-base);
 }
 
@@ -1170,7 +1170,7 @@
 
 .ran-booster-admin .ran-booster-overview-attention__footnote {
 	color: var(--ran-booster-text-subtle);
-	font-size: var(--ran-booster-font-size-sm);
+	font-size: var(--ran-booster-font-size-md);
 }
 
 .ran-booster-admin .ran-booster-overview-grid {
@@ -1588,7 +1588,7 @@
 .ran-booster-admin .ran-booster-overview-provider-origin {
 	display: block;
 	margin-block-start: var(--ran-booster-space-4);
-	font-size: var(--ran-booster-font-size-sm);
+	font-size: var(--ran-booster-font-size-md);
 }
 
 .ran-booster-admin

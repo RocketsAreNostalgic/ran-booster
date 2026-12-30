@@ -6164,7 +6164,8 @@ function initializeCreateReleaseWorkflow() {
 		}
 	};
 	let userSelectedSource = Boolean(
-		form.hasAttribute?.('data-ran-booster-attempted')
+		form.hasAttribute?.('data-ran-booster-attempted') ||
+		form.getAttribute?.('data-ran-booster-release-install-failed') === '1'
 	);
 	let programmaticSourceSwitch = false;
 	let installInFlight = false;
@@ -8501,6 +8502,24 @@ function initializeCreateReleaseWorkflow() {
 		clearInstallErrorNotice();
 		emitInstallSummarySync();
 	});
+
+	const channelInput =
+		form.getAttribute?.('data-ran-booster-return-release-channel') ===
+		'prerelease'
+			? channelControl?.querySelector?.(
+					'[data-ran-booster-release-channel]'
+				)
+			: null;
+	if (channelInput && !channelInput.checked) {
+		channelInput.checked = true;
+		if (typeof CustomEvent === 'function') {
+			channelInput.dispatchEvent?.(
+				new CustomEvent('ran-booster:ui-switch-update', {
+					bubbles: true,
+				})
+			);
+		}
+	}
 
 	if (isRepositoryFound()) {
 		scheduleDiscovery({ autoSelect: !userSelectedSource });

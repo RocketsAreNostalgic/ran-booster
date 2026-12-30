@@ -15,7 +15,7 @@ const badgeOf = (n) =>
 const U = 'https://example.test';
 const NOOP = () => {};
 
-function bootCreateHydration(attempted) {
+function bootCreateHydration(attempted, options = {}) {
 	const bBadge = el('span');
 	bBadge.appendChild(el('span', { textContent: 'Selected' }));
 	const rBadge = el('span');
@@ -35,7 +35,31 @@ function bootCreateHydration(attempted) {
 	if (attempted) {
 		fAttrs['data-ran-booster-attempted'] = '';
 	}
+	if (options.releaseInstallFailed) {
+		fAttrs['data-ran-booster-release-install-failed'] = '1';
+	}
+	if (options.returnReleaseChannel) {
+		fAttrs['data-ran-booster-return-release-channel'] =
+			options.returnReleaseChannel;
+	}
 	const form = el('form', { selectors: fSel, dispatchEvent: NOOP }, fAttrs);
+	const switchEvents = [];
+	const channelInput = el('input', {
+		value: 'prerelease',
+		checked: false,
+		dispatchEvent: (event) => switchEvents.push(event.type),
+	});
+	const channelControl = el('div', {
+		querySelector: (selector) => {
+			if (selector === '[data-ran-booster-release-channel]') {
+				return channelInput;
+			}
+			if (selector === '[data-ran-booster-release-channel]:checked') {
+				return channelInput.checked ? channelInput : null;
+			}
+			return null;
+		},
+	});
 	const clicks = [];
 	const bind = (t, o, src) =>
 		t.addEventListener('click', () => {
@@ -59,7 +83,10 @@ function bootCreateHydration(attempted) {
 		{ querySelectorAll: qOpt },
 		{ 'data-state': 'available' }
 	);
-	const sSel = { '[data-ran-booster-release-select]': el('select') };
+	const sSel = {
+		'[data-ran-booster-release-select]': el('select'),
+		'[data-ran-booster-release-channel-control]': channelControl,
+	};
 	const dSel = {};
 	dSel['[data-ran-booster-package-create]'] = form;
 	dSel['[data-ran-booster-source-choice="release_asset"]'] = rBtn;
@@ -71,10 +98,12 @@ function bootCreateHydration(attempted) {
 
 	const timers = [];
 	const fetches = [];
+	const fetchBodies = [];
 	const wp = createWpStub();
 	const body = async () => 'data-ran-booster-prospective-list-fragment';
-	const fetch = async (url) => (
+	const fetch = async (url, init) => (
 		fetches.push(url),
+		fetchBodies.push(init?.body),
 		{ ok: true, status: 200, text: body }
 	);
 	const cfg = { ajaxUrl: `${U}/a`, adminPostUrl: `${U}/p`, type: 'plugin' };
@@ -85,10 +114,16 @@ function bootCreateHydration(attempted) {
 	win.setTimeout = (fn) => timers.push(fn);
 	win.clearTimeout = NOOP;
 	win.ranBoosterReleaseManagement = cfg;
-	function FormData() {}
+	function FormData() {
+		this.entries = [];
+	}
 	Object.assign(FormData.prototype, {
-		set: NOOP,
-		append: NOOP,
+		set(k, v) {
+			this.entries.push([k, v]);
+		},
+		append(k, v) {
+			this.entries.push([k, v]);
+		},
 		delete: NOOP,
 	});
 	const ctx = {
@@ -120,7 +155,7 @@ function bootCreateHydration(attempted) {
 			badgeOf(bBadge),
 			badgeOf(rBadge),
 		].join('|');
-	return { doc, flush, state };
+	return { doc, flush, state, channelInput, switchEvents, fetchBodies };
 }
 
 test('attempted create hydration keeps Branch selected until a fresh lookup', async () => {
@@ -137,4 +172,20 @@ test('fresh create hydration without data-ran-booster-attempted auto-selects Rel
 	const env = bootCreateHydration(false);
 	await env.flush();
 	assert.equal(env.state(), '1|release_asset|true|false|true||Selected');
+});
+
+test('failed release install restoration checks preview channel, syncs switch, and keeps Branch ready while hydrating Releases', async () => {
+	const env = bootCreateHydration(false, {
+		releaseInstallFailed: true,
+		returnReleaseChannel: 'prerelease',
+	});
+	await env.flush();
+	assert.equal(env.channelInput.checked, true);
+	assert.deepEqual(env.switchEvents, ['ran-booster:ui-switch-update']);
+	assert.equal(env.state(), '1||false|true|false|Selected|Available');
+	assert.ok(
+		env.fetchBodies[0]?.entries.some(
+			([k, v]) => k === 'release_channel' && v === 'prerelease'
+		)
+	);
 });

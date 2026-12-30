@@ -56,6 +56,14 @@ final class ReleaseManagementControls {
 	private const string OTHER_PROVIDER_QUERY_KEY = 'ran_booster_release_other_provider';
 	private const string OTHER_REPO_QUERY_KEY     = 'ran_booster_release_other_repository';
 
+	/** @var array<string, string> Non-secret Create form fields carried on failed prospective release install redirects. */
+	private const array RETURN_FORM_QUERY_KEYS = array(
+		'provider'          => 'provider',
+		'repository'        => 'return_repository',
+		'credential_id'     => 'return_credential_id',
+		'deployment_policy' => 'return_deployment_policy',
+	);
+
 	/** @var \Closure(string, array<string, mixed>, string): ProspectiveReleaseResult */
 	private readonly \Closure $read_candidates;
 	private readonly ReleaseTrackingOperations $tracking;
@@ -453,7 +461,7 @@ final class ReleaseManagementControls {
 	): void {
 
 		$projection = $package instanceof PackageDisplayProjection ? $package : null;
-		$result     = $this->requested_result();
+		$result     = self::requested_result();
 		if ( null !== $result && ( 'edit' !== $mode || null === $projection
 			|| $result['type'] !== $type
 			|| $result['identifier'] !== $projection->identifier() ) ) {
@@ -856,7 +864,7 @@ final class ReleaseManagementControls {
 	}
 
 	public function render_operation_notice(): void {
-		$result = $this->requested_result();
+		$result = self::requested_result();
 		$code   = $result['code'] ?? '';
 		if ( null === $result || '' === $code || ReleaseSwitchWorkflowController::is_switch_confirmation_code( $code )
 			|| ! $this->result_matches_current_screen( $result )
@@ -996,9 +1004,39 @@ final class ReleaseManagementControls {
 			$url = is_string( $connect ) && '' !== $connect
 				? add_query_arg( 'connect', rawurlencode( $connect ), $create_url )
 				: $create_url;
+			if ( ! $outcome['successful'] && ! in_array( $outcome['code'], array( 'forbidden', 'invalid_request' ), true ) ) {
+				$package                = is_array( $request['ran_booster'] ?? null ) ? $request['ran_booster'] : array();
+				$outcome['return_form'] = array_filter(
+					array(
+						'provider'          => is_string( $package['provider'] ?? null ) ? sanitize_key( wp_unslash( $package['provider'] ) ) : '',
+						'repository'        => is_string( $package['repository'] ?? null ) ? trim( wp_unslash( $package['repository'] ) ) : '',
+						'credential_id'     => is_string( $package['credential_id'] ?? null ) ? trim( wp_unslash( $package['credential_id'] ) ) : '',
+						'deployment_policy' => is_string( $package['deployment_policy'] ?? null ) ? sanitize_key( wp_unslash( $package['deployment_policy'] ) ) : '',
+					),
+					static fn ( string $value ): bool => '' !== $value
+				);
+			}
 		}
 
 		return add_query_arg( $this->result_query_arguments( $outcome, ReleaseSwitchWorkflowController::release_channel_from( $request ) ), $url );
+	}
+
+	/**
+	 * Verify and return a failed prospective release install PRG result for the given Create screen type.
+	 *
+	 * @internal Read-only PRG verification helper for Dashboard::render_package_create().
+	 * @return array{channel:string,return_form:array<string,string>}|null
+	 */
+	public static function verified_failed_prospective_install_result( string $type ): ?array {
+		$result = in_array( $type, array( 'plugin', 'theme' ), true ) ? self::requested_result() : null;
+		if ( null === $result || $result['successful'] || $result['type'] !== $type || '' !== $result['identifier'] || in_array( $result['code'], array( 'forbidden', 'invalid_request' ), true ) ) {
+			return null;
+		}
+
+		return array(
+			'channel'     => $result['channel'],
+			'return_form' => $result['return_form'],
+		);
 	}
 
 
@@ -2528,7 +2566,20 @@ final class ReleaseManagementControls {
 	}
 
 	/**
-	 * @param array{type:string,identifier:string,code:string,successful:bool,reason?:string,check_reason?:string,detail?:string,return_branch?:string,other_provider?:string,other_repository?:string} $outcome
+	 * Validate one allowlisted non-secret Create form return field value.
+	 */
+	private static function normalize_return_form_field( string $field, string $value ): string {
+		return match ( $field ) {
+			'provider'          => ( 1 === preg_match( '/\A[a-z][a-z0-9_-]{0,31}\z/D', $value ) ? $value : '' ),
+			'repository'        => ( '' !== $value && PackageConnectionEligibility::is_supported_repository( $value ) ? $value : '' ),
+			'credential_id'     => ( 1 === preg_match( '/\A[A-Za-z0-9_-]{3,64}\z/D', $value ) ? $value : '' ),
+			'deployment_policy' => ( null !== DeploymentPolicy::tryFrom( $value ) ? $value : '' ),
+			default             => '',
+		};
+	}
+
+	/**
+	 * @param array{type:string,identifier:string,code:string,successful:bool,reason?:string,check_reason?:string,detail?:string,return_branch?:string,other_provider?:string,other_repository?:string,return_form?:array<string,string>} $outcome
 	 * @return array<string, string>
 	 */
 	private function result_query_arguments( array $outcome, string $channel = '' ): array {
@@ -2566,15 +2617,25 @@ final class ReleaseManagementControls {
 		if ( '' !== $other_repository ) {
 			$args[ self::OTHER_REPO_QUERY_KEY ] = rawurlencode( $other_repository );
 		}
+		$signed_return = array();
+		if ( ! $successful && '' === $identifier && ! in_array( $code, array( 'forbidden', 'invalid_request' ), true ) && is_array( $outcome['return_form'] ?? null ) ) {
+			foreach ( self::RETURN_FORM_QUERY_KEYS as $field_key => $query_key ) {
+				$value = self::normalize_return_form_field( $field_key, is_string( $outcome['return_form'][ $field_key ] ?? null ) ? $outcome['return_form'][ $field_key ] : '' );
+				if ( '' !== $value ) {
+					$args[ $query_key ]          = 'repository' === $field_key ? rawurlencode( $value ) : $value;
+					$signed_return[ $field_key ] = $value;
+				}
+			}
+		}
 		$args[ self::RESULT_NONCE_QUERY_KEY ] = wp_create_nonce(
-			$this->result_nonce_action( $code, $successful, $type, $identifier, $channel, $reason, $detail, $return_branch, $other_provider, $other_repository )
+			self::result_nonce_action( $code, $successful, $type, $identifier, $channel, $reason, $detail, $return_branch, $other_provider, $other_repository, $signed_return )
 		);
 
 		return $args;
 	}
 
-	/** @return array{code:string,successful:bool,type:string,identifier:string,channel:string,reason:string,detail:string,return_branch:string,other_provider:string,other_repository:string}|null */
-	private function requested_result(): ?array {
+	/** @return array{code:string,successful:bool,type:string,identifier:string,channel:string,reason:string,detail:string,return_branch:string,other_provider:string,other_repository:string,return_form:array<string,string>}|null */
+	private static function requested_result(): ?array {
 		// Ignore stale GET PRG release results during a POST response while preserving GET reload semantics.
 		if ( AdminHttpTransport::is_post_request() ) {
 			return null;
@@ -2620,8 +2681,25 @@ final class ReleaseManagementControls {
 			return null;
 		}
 
-		$successful = '1' === $success;
-		if ( false === wp_verify_nonce( $nonce, $this->result_nonce_action( $code, $successful, $type, $identifier, $channel, $reason, $detail, $return_branch, $other_provider, $other_repository ) ) ) {
+		$successful    = '1' === $success;
+		$signed_return = array();
+		if ( ! $successful && '' === $identifier && ! in_array( $code, array( 'forbidden', 'invalid_request' ), true ) ) {
+			foreach ( self::RETURN_FORM_QUERY_KEYS as $field_key => $query_key ) {
+				$raw = $_GET[ $query_key ] ?? ''; // phpcs:ignore WordPress.Security.NonceVerification.Recommended -- Verified display-only PRG result.
+				if ( ! is_string( $raw ) ) {
+					return null;
+				}
+				$value = wp_unslash( $raw );
+				if ( '' !== $value ) {
+					if ( self::normalize_return_form_field( $field_key, $value ) !== $value ) {
+						return null;
+					}
+					$signed_return[ $field_key ] = $value;
+				}
+			}
+		}
+
+		if ( false === wp_verify_nonce( $nonce, self::result_nonce_action( $code, $successful, $type, $identifier, $channel, $reason, $detail, $return_branch, $other_provider, $other_repository, $signed_return ) ) ) {
 			return null;
 		}
 
@@ -2636,6 +2714,7 @@ final class ReleaseManagementControls {
 			'return_branch'    => $return_branch,
 			'other_provider'   => $other_provider,
 			'other_repository' => $other_repository,
+			'return_form'      => $signed_return,
 		);
 	}
 
@@ -2655,7 +2734,8 @@ final class ReleaseManagementControls {
 		return 'ran-booster-confirm-channel-' . hash( 'sha256', is_string( $payload ) ? $payload : '' );
 	}
 
-	private function result_nonce_action(
+	/** @param array<string, string> $return_form */
+	private static function result_nonce_action(
 		string $code,
 		bool $successful,
 		string $type,
@@ -2665,12 +2745,14 @@ final class ReleaseManagementControls {
 		string $detail = '',
 		string $return_branch = '',
 		string $other_provider = '',
-		string $other_repository = ''
+		string $other_repository = '',
+		array $return_form = array()
 	): string {
 		// Absent optional values keep the original signed payload, so adding, removing or swapping one invalidates the nonce.
 		// A detail without a reason is signed with an empty reason slot, so it cannot match a reason-only payload.
 		$payload = wp_json_encode(
 			match ( true ) {
+				array() !== $return_form => array( $code, $successful, $type, $identifier, $channel, $reason, $detail, $return_branch, $other_provider, $other_repository, $return_form['provider'] ?? '', $return_form['repository'] ?? '', $return_form['credential_id'] ?? '', $return_form['deployment_policy'] ?? '' ),
 				'' !== $other_provider || '' !== $other_repository => array( $code, $successful, $type, $identifier, $channel, $reason, $detail, $return_branch, $other_provider, $other_repository ),
 				'' !== $return_branch => array( $code, $successful, $type, $identifier, $channel, $reason, $detail, $return_branch ),
 				'' !== $detail => array( $code, $successful, $type, $identifier, $channel, $reason, $detail ),

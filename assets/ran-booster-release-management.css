@@ -456,7 +456,7 @@
 .ran-booster-admin .ran-booster-release-picker-field .description {
 	margin-block: var(--ran-booster-space-4) 0;
 	color: var(--ran-booster-text-subtle);
-	font-size: var(--ran-booster-font-size-sm);
+	font-size: var(--ran-booster-font-size-md);
 }
 
 .ran-booster-admin .ran-booster-release-check-failure__actions {
@@ -632,7 +632,7 @@
 }
 
 .ran-booster-transition-card__meta {
-	font-size: var(--ran-booster-font-size-sm);
+	font-size: var(--ran-booster-font-size-md);
 	line-height: var(--ran-booster-line-height-base);
 	color: var(--ran-booster-text-muted);
 	overflow-wrap: anywhere;
@@ -711,7 +711,7 @@
 }
 
 .ran-booster-transition-card__choice-meta {
-	font-size: var(--ran-booster-font-size-sm);
+	font-size: var(--ran-booster-font-size-md);
 	line-height: var(--ran-booster-line-height-tight);
 	color: var(--ran-booster-text-muted);
 }

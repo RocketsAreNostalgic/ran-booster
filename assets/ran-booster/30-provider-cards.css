@@ -957,7 +957,7 @@
 	margin: var(--ran-booster-space-4) 0 0;
 	padding-inline-start: 0;
 	list-style: none;
-	font-size: var(--ran-booster-font-size-sm);
+	font-size: var(--ran-booster-font-size-md);
 	line-height: 1.45;
 }
 

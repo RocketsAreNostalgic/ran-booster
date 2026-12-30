@@ -215,6 +215,79 @@ final class SettingsGeneralViewTest extends TestCase {
 		}
 	}
 
+	public function test_activity_log_and_git_zip_download_limits_copy_popover_and_accessibility_wiring(): void {
+		$field = static fn ( bool|int $value ): array => array(
+			'value'  => $value,
+			'source' => 'default',
+			'locked' => false,
+			'error'  => null,
+		);
+		$xpath = SettingsPageTest::general_view_xpath(
+			array(
+				'general_settings' => array(
+					'history_rows'       => $field( 2000 ),
+					'history_days'       => $field( 30 ),
+					'max_download_bytes' => $field( 52428800 ),
+				),
+				'general_tokens'   => array( 'numeric' => 'tok' ),
+			)
+		);
+		$html  = (string) $xpath->document->saveHTML();
+
+		self::assertSame(
+			'Activity log and Git ZIP file download limits',
+			trim( (string) $xpath->evaluate( 'string(//*[@id="ran-booster-limits-heading"]//*[contains(@class,"ran-booster-disclosure-card__title")])' ) )
+		);
+		self::assertSame(
+			'Activity log retention · Git ZIP file download limits',
+			trim( (string) $xpath->evaluate( 'string(//*[@id="ran-booster-limits-heading"]//*[contains(@class,"ran-booster-disclosure-card__description")])' ) )
+		);
+		self::assertSame( 'Activity log retention', trim( (string) $xpath->evaluate( 'string(//div[@id="ran-booster-general-numeric"]//fieldset[1]/legend)' ) ) );
+		self::assertSame( 'Git ZIP file download limits', trim( (string) $xpath->evaluate( 'string(//div[@id="ran-booster-general-numeric"]//fieldset[2]/legend)' ) ) );
+		self::assertSame( 'Maximum Git ZIP file download (MiB)', trim( (string) $xpath->evaluate( 'string(//label[@for="ran-booster-max-download-mib"])' ) ) );
+		self::assertSame( 'Maximum Git ZIP file download (MiB)', (string) $xpath->evaluate( 'string(//input[@id="ran-booster-max-download-mib"]/@data-field-label)' ) );
+		self::assertSame( 'ran-booster-history-help', (string) $xpath->evaluate( 'string(//input[@id="ran-booster-history-rows"]/@aria-describedby)' ) );
+		self::assertSame( 'ran-booster-history-help', (string) $xpath->evaluate( 'string(//input[@id="ran-booster-history-days"]/@aria-describedby)' ) );
+		self::assertSame( 'ran-booster-max-download-mib-help', (string) $xpath->evaluate( 'string(//input[@id="ran-booster-max-download-mib"]/@aria-describedby)' ) );
+		foreach ( array( 'ran-booster-history-help', 'ran-booster-max-download-mib-help' ) as $described_id ) {
+			self::assertSame( 1.0, $xpath->evaluate( 'count(//*[@id="' . $described_id . '"])' ), $described_id );
+		}
+		self::assertSame(
+			'Applies to Booster’s Activity log only — not plugin or theme backups, checkpoints, or retained ZIP archives. Lowering these values does not immediately delete protected records. Pruned records cannot be recovered.',
+			trim( (string) $xpath->evaluate( 'string(//*[@id="ran-booster-history-help"])' ) )
+		);
+		self::assertSame(
+			'Limits the maximum compressed Git ZIP archive size downloaded for package installs and updates.',
+			trim( (string) $xpath->evaluate( 'string(//*[@id="ran-booster-max-download-mib-help"])' ) )
+		);
+		self::assertSame( 1.0, $xpath->evaluate( 'count(//div[@id="ran-booster-general-numeric"]//details[@data-ran-booster-popover and not(@id)])' ) );
+		self::assertSame( 'About Git ZIP expanded-content limits', trim( (string) $xpath->evaluate( 'string(//div[@id="ran-booster-general-numeric"]//details[@data-ran-booster-popover]/summary)' ) ) );
+		self::assertSame(
+			'Both Published releases and Branch packages enforce a shared expanded-content ceiling of 200 MiB (209,715,200 bytes; 4× this compressed download limit).',
+			trim( (string) $xpath->evaluate( 'string(//div[@id="ran-booster-general-numeric"]//details[@data-ran-booster-popover]//*[@data-ran-booster-popover-content])' ) )
+		);
+		self::assertStringNotContainsString( 'About branch package limits', $html );
+		self::assertStringNotContainsString( 'separate expanded-content ceiling', $html );
+
+		// Overflow boundary mirrors 32-bit host fallback copy without rendering a popover.
+		$overflow_xpath = SettingsPageTest::general_view_xpath(
+			array(
+				'general_settings' => array(
+					'history_rows'       => $field( 2000 ),
+					'history_days'       => $field( 30 ),
+					'max_download_bytes' => $field( intdiv( PHP_INT_MAX, 4 ) + 1 ),
+				),
+				'general_tokens'   => array( 'numeric' => 'tok' ),
+				'general_scope'    => 'numeric',
+			)
+		);
+		self::assertSame( 0.0, $overflow_xpath->evaluate( 'count(//details[@data-ran-booster-popover])' ) );
+		self::assertSame(
+			'The derived 4× expanded-content ceiling for Published releases and Branch packages cannot be calculated on this host.',
+			trim( (string) $overflow_xpath->evaluate( 'string(//div[@id="ran-booster-general-numeric"]//fieldset[2]/p[@class="description"])' ) )
+		);
+	}
+
 	/** @return array<string, array{array{value:bool,source:string,locked:bool,error:?string}, array{effective_mode:string,reason:string}, bool, bool, string, string, string}> */
 	public static function booster_core_updates_view_cases(): array {
 		$field  = static fn ( bool $value, string $source, bool $locked, ?string $error = null ): array => array(

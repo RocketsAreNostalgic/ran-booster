@@ -51,6 +51,34 @@ final class ListedExtensionCompatibilityTest extends TestCase {
 		self::assertSame( array(), $evaluation['errors'], implode( "\n", $evaluation['errors'] ) );
 	}
 
+	public function test_live_listed_extensions_keep_changelog_synced_with_pinned_release_version(): void {
+		$declarations = Booster::extension_declarations( false );
+		self::assertNotSame( array(), $declarations );
+
+		foreach ( $declarations as $extension ) {
+			$id              = (string) ( $extension['id'] ?? '' );
+			$release_version = (string) ( $extension['release_version'] ?? '' );
+			$canonical_uri   = (string) ( $extension['canonical_update_uri'] ?? '' );
+			$changelog       = $extension['changelog'] ?? null;
+
+			self::assertIsArray( $changelog, "Listed extension {$id} must define changelog entries." );
+			self::assertNotSame( array(), $changelog, "Listed extension {$id} must define a leading changelog entry for {$release_version}." );
+			self::assertIsArray( $changelog[0] ?? null, "Listed extension {$id} leading changelog entry must be an array." );
+			self::assertSame(
+				$release_version,
+				$changelog[0]['version'] ?? null,
+				"Listed extension {$id} leading changelog version must match pinned release_version {$release_version}."
+			);
+			self::assertIsString( $changelog[0]['date'] ?? null, "Listed extension {$id} changelog date must be a string." );
+			self::assertMatchesRegularExpression( '/^\d{4}-\d{2}-\d{2}$/', $changelog[0]['date'], "Listed extension {$id} changelog date must use YYYY-MM-DD." );
+			self::assertSame(
+				rtrim( $canonical_uri, '/' ) . '/blob/main/CHANGELOG.md',
+				$extension['changelog_url'] ?? null,
+				"Listed extension {$id} changelog_url must point to its repository CHANGELOG.md."
+			);
+		}
+	}
+
 	public function test_beta_prerelease_allows_tracked_allowlisted_mismatch(): void {
 		$evaluation = self::evaluate_sample( '1.0.0-beta.55', 4, array( self::sample_allowlist_entry( 4 ) ) );
 

@@ -40,6 +40,13 @@ Before a release proposal is merged:
 7. preserve the committed runtime dependency/packaging policy and the existing WordPress/database/install evidence; and
 8. do not manually create, publish, replace, or clobber a release asset.
 
+## Extension catalogue pin updates
+
+Whenever a catalogued extension's pinned `release_version` or `asset_sha256` is bumped in `RAN/Booster.php` (`Booster::extension_declarations()`, and any future decoupled catalogue manifest under `#2113`):
+
+1. update that extension's leading `changelog` entry (`version`, `date`, and concise developer-focused `changes` derived from the extension's Release Please `CHANGELOG.md`) and verify `changelog_url` still resolves to the repository's `CHANGELOG.md`; and
+2. run `composer check` so the catalogue contract tests verify the leading `changelog` entry matches the pinned `release_version`, provides non-empty translated changes, and keeps pre-`init` reads untranslated.
+
 ## Merge method for Booster release proposals
 
 After the exact candidate checks and independent review are complete, obtain the owner's explicit authorization for that specific pull request. Merge Booster's bot-owned `chore(main): release ...` proposals with **Create a merge commit**. **Do not squash or rebase-merge these release proposals.** Ordinary iterative or agent-developed pull requests still prefer squash under `AGENTS.md`.

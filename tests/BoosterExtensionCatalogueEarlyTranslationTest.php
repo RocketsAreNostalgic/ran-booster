@@ -36,6 +36,12 @@ final class BoosterExtensionCatalogueEarlyTranslationTest extends TestCase {
 			self::assertSame( '', $extension['availability'] );
 			self::assertSame( array(), $extension['requirements'] );
 			self::assertSame( array(), $extension['features'] );
+			self::assertIsArray( $extension['changelog'] );
+			self::assertNotSame( array(), $extension['changelog'] );
+			foreach ( $extension['changelog'] as $entry ) {
+				self::assertIsArray( $entry );
+				self::assertSame( array(), $entry['changes'] );
+			}
 			self::assertIsString( $extension['plugin'] );
 			self::assertNotSame( '', $extension['plugin'] );
 		}
@@ -59,6 +65,17 @@ final class BoosterExtensionCatalogueEarlyTranslationTest extends TestCase {
 			self::assertStringStartsWith( '[translated] ', $extension['description'] );
 			self::assertStringStartsWith( '[translated] ', $extension['availability'] );
 			self::assertNotSame( array(), $extension['requirements'] );
+			self::assertIsArray( $extension['changelog'] );
+			self::assertNotSame( array(), $extension['changelog'] );
+			foreach ( $extension['changelog'] as $entry ) {
+				self::assertIsArray( $entry );
+				self::assertIsArray( $entry['changes'] );
+				self::assertNotSame( array(), $entry['changes'] );
+				foreach ( $entry['changes'] as $change ) {
+					self::assertIsString( $change );
+					self::assertStringStartsWith( '[translated] ', $change );
+				}
+			}
 		}
 		foreach ( $this->cards( true ) as $card ) {
 			self::assertStringStartsWith( '[translated] ', $card['compatibility_label'] );

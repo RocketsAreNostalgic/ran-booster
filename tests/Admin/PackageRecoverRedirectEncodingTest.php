@@ -131,11 +131,10 @@ final class PackageRecoverRedirectEncodingTest extends TestCase {
 			$dashboard,
 			'recover-' . $type,
 			array(
-				'identifier'              => $identifier,
-				'adoption_token'          => self::ADOPTION_TOKEN,
-				'digest'                  => 'row',
-				'installed_digest'        => 'files',
-				'confirm_package_removal' => '1',
+				'identifier'       => $identifier,
+				'adoption_token'   => self::ADOPTION_TOKEN,
+				'digest'           => 'row',
+				'installed_digest' => 'files',
 			),
 			true
 		);
@@ -185,11 +184,10 @@ final class PackageRecoverRedirectEncodingTest extends TestCase {
 				$this->routing_dashboard(),
 				'recover-' . $type,
 				array(
-					'recovery_mode'           => 'unregistered',
-					'identifier'              => $identifier,
-					'adoption_token'          => self::ADOPTION_TOKEN,
-					'digest'                  => 'row',
-					'confirm_package_removal' => '1',
+					'recovery_mode'  => 'unregistered',
+					'identifier'     => $identifier,
+					'adoption_token' => self::ADOPTION_TOKEN,
+					'digest'         => 'row',
 				),
 				true
 			);

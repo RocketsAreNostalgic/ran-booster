@@ -318,9 +318,6 @@ final class PackageAdminController {
 		$this->assert_htmx_nonce( $recovery_nonce_action );
 		try {
 			check_admin_referer( $recovery_nonce_action );
-			if ( '1' !== ( $request['confirm_package_removal'] ?? null ) ) {
-				throw new InvalidArgumentException( 'Confirm that Booster should stop managing this exact package.' );
-			}
 			$removals = $this->removals ?? throw new LogicException( 'Recovery is unavailable.' );
 			if ( $unregistered ) {
 				$folder_absent = $removals->recover_unregistered( $type, $fields['identifier'], $fields['adoption_token'], $fields['digest'] );

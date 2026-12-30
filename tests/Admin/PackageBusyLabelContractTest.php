@@ -58,7 +58,7 @@ final class PackageBusyLabelContractTest extends TestCase {
 		yield 'edit htmx form' => array( 'edit', '//button[@data-ran-booster-package-settings-save]', 'Saving…', 1, false, '[not(ancestor::*[@id="ran-booster-danger-zone"])]' );
 		yield 'create plain post form' => array( 'create', '//button[@data-ran-booster-install-submit="primary"]', 'Installing…', 1, true, '' );
 		yield 'index bulk htmx form' => array( 'index', '//button[@data-ran-booster-bulk-apply]', 'Applying…', 1, false, '' );
-		yield 'recovery plain post form' => array( 'recovery', '//button[starts-with(normalize-space(), "Stop managing ")]', 'Stopping…', 1, true, '' );
+		yield 'recovery plain post form' => array( 'recovery', '//button[normalize-space()="Stop managing"]', 'Stopping…', 1, true, '' );
 		yield 'danger zone unlink and delete forms' => array( 'danger-zone', '//form[@data-ran-booster-unlink-form]//button[@data-ran-booster-package-removal-submit]', 'Stopping…', 2, true, '' );
 		yield 'danger zone working copy single form' => array( 'danger-zone-working-copy', '//form[@data-ran-booster-unlink-form]//button[@data-ran-booster-package-removal-submit]', 'Stopping…', 1, true, '' );
 	}

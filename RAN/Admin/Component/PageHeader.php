@@ -22,7 +22,7 @@ final class PageHeader {
 	/**
 	 * Build escaped HTML for a balanced `<header class="ran-booster-identity-header">`.
 	 *
-	 * Pre-escaped HTML slots (`$badges_html`, `$description_html`, `$meta_items`, `$actions_html`)
+	 * Pre-escaped HTML slots (`$title_html`, `$badges_html`, `$description_html`, `$meta_items`, `$actions_html`)
 	 * must be escaped by the caller before passing them here.
 	 *
 	 * @param list<string>                    $meta_items
@@ -43,16 +43,19 @@ final class PageHeader {
 		array $heading_classes = array(),
 		array $heading_attributes = array(),
 		bool $use_brand_color = false,
-		string $icon_fallback = AdminIcon::FALLBACK_PROVIDER
+		string $icon_fallback = AdminIcon::FALLBACK_PROVIDER,
+		string $title_html = ''
 	): string {
-		$header_classes  = self::merge_classes( 'ran-booster-identity-header', $classes );
-		$title_classes   = self::merge_classes( 'ran-booster-page-heading__title', $heading_classes );
-		$trimmed_id      = trim( $heading_id );
-		$heading_attrs   = ( '' !== $trimmed_id ? ' id="' . esc_attr( $trimmed_id ) . '"' : '' )
+		$header_classes     = self::merge_classes( 'ran-booster-identity-header', $classes );
+		$title_classes      = self::merge_classes( 'ran-booster-page-heading__title', $heading_classes );
+		$trimmed_id         = trim( $heading_id );
+		$heading_attrs      = ( '' !== $trimmed_id ? ' id="' . esc_attr( $trimmed_id ) . '"' : '' )
 			. ' class="' . esc_attr( implode( ' ', $title_classes ) ) . '"';
-		$trimmed_badges  = trim( $badges_html );
-		$trimmed_actions = trim( $actions_html );
-		$items           = array_values( array_filter( array_map( 'trim', $meta_items ), static fn ( string $item ): bool => '' !== $item ) );
+		$trimmed_title_html = trim( $title_html );
+		$heading_html       = '' !== $trimmed_title_html ? $trimmed_title_html : esc_html( $title );
+		$trimmed_badges     = trim( $badges_html );
+		$trimmed_actions    = trim( $actions_html );
+		$items              = array_values( array_filter( array_map( 'trim', $meta_items ), static fn ( string $item ): bool => '' !== $item ) );
 
 		foreach ( $heading_attributes as $name => $value ) {
 			$lower = strtolower( $name );
@@ -79,7 +82,7 @@ final class PageHeader {
 
 		return '<header class="' . esc_attr( implode( ' ', $header_classes ) ) . '">'
 			. AdminIcon::identity_mark( $subject, '', $use_brand_color, $icon_fallback )
-			. '<div class="ran-booster-identity-header__title-row"><h2' . $heading_attrs . '>' . esc_html( $title ) . '</h2>' . $trimmed_badges . '</div>'
+			. '<div class="ran-booster-identity-header__title-row"><h2' . $heading_attrs . '>' . $heading_html . '</h2>' . $trimmed_badges . '</div>'
 			. $meta_html
 			. ( '' !== $trimmed_actions ? '<div class="ran-booster-identity-header__actions">' . $trimmed_actions . '</div>' : '' )
 			. '</header>';
@@ -106,9 +109,10 @@ final class PageHeader {
 		array $heading_classes = array(),
 		array $heading_attributes = array(),
 		bool $use_brand_color = false,
-		string $icon_fallback = AdminIcon::FALLBACK_PROVIDER
+		string $icon_fallback = AdminIcon::FALLBACK_PROVIDER,
+		string $title_html = ''
 	): void {
-		echo self::markup( $subject, $title, $heading_id, $description, $description_html, $meta_items, $actions_html, $badges_html, $classes, $heading_classes, $heading_attributes, $use_brand_color, $icon_fallback ); // phpcs:ignore WordPress.Security.EscapeOutput.OutputNotEscaped -- markup() escapes owned attributes/text and callers supply pre-escaped HTML slots.
+		echo self::markup( $subject, $title, $heading_id, $description, $description_html, $meta_items, $actions_html, $badges_html, $classes, $heading_classes, $heading_attributes, $use_brand_color, $icon_fallback, $title_html ); // phpcs:ignore WordPress.Security.EscapeOutput.OutputNotEscaped -- markup() escapes owned attributes/text and callers supply pre-escaped HTML slots.
 	}
 
 	/**

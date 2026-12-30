@@ -1032,10 +1032,7 @@
 					visibility.hidden = input.value === '';
 					const expiryInput =
 						input.form?.elements['ran_booster[expires_on]'];
-					const isReplaceMode =
-						input.form?.elements['ran_booster[require_secret]']
-							?.value === '1';
-					if (expiryInput && !isReplaceMode) {
+					if (expiryInput) {
 						if (
 							input.dataset.saved === 'true' &&
 							input.value !== '' &&
@@ -1352,32 +1349,22 @@
 			}
 		});
 		const secret = form.elements['ran_booster[secret]'];
-		const requireSecret =
-			form.elements['ran_booster[require_secret]']?.value === '1';
 		const isEdit = Boolean(form.elements['ran_booster[id]']?.value);
-		const hostChanged =
-			isEdit && !requireSecret && hostDeterminingFieldsChanged(form);
+		const hostChanged = isEdit && hostDeterminingFieldsChanged(form);
 		if (
 			secret &&
-			(secret.required || requireSecret || hostChanged) &&
+			(secret.required || hostChanged) &&
 			secret.value.trim() === ''
 		) {
-			let secretMessage = __(
-				'Enter the credential secret.',
-				'ran-booster'
+			addError(
+				secret,
+				hostChanged
+					? __(
+							'Enter the credential secret again when changing a host setting.',
+							'ran-booster'
+						)
+					: __('Enter the credential secret.', 'ran-booster')
 			);
-			if (requireSecret) {
-				secretMessage = __(
-					'Enter a new credential secret to replace the saved one.',
-					'ran-booster'
-				);
-			} else if (hostChanged) {
-				secretMessage = __(
-					'Enter the credential secret again when changing a host setting.',
-					'ran-booster'
-				);
-			}
-			addError(secret, secretMessage);
 		}
 		return errors;
 	}
@@ -1678,15 +1665,9 @@
 						return;
 					}
 					const id = button.getAttribute('data-id') || '';
-					const requireSecret =
-						id !== '' &&
-						button.getAttribute('data-require-secret') === '1';
 					const destination = button.href;
 					const identityChanged = () =>
-						form.elements['ran_booster[id]'].value !== id ||
-						(form.elements['ran_booster[require_secret]']?.value ===
-							'1') !==
-							requireSecret;
+						form.elements['ran_booster[id]'].value !== id;
 					const switchIdentity = (
 						deferred = false,
 						confirmed = false
@@ -1716,10 +1697,9 @@
 						}
 						const replacing =
 							id !== '' &&
-							(requireSecret ||
-								new URL(window.location.href).searchParams.get(
-									'replace_credential'
-								) === id);
+							new URL(window.location.href).searchParams.get(
+								'replace_credential'
+							) === id;
 						if (
 							openEditorDialog(
 								button,
@@ -1824,7 +1804,6 @@
 				try {
 					const cleaned = new URL(window.location.href);
 					cleaned.searchParams.delete('replace_credential');
-					cleaned.searchParams.delete('require_secret');
 					cleaned.searchParams.delete('return_page');
 					cleaned.searchParams.delete('return_repository');
 					if (cleaned.hash === '#ran-booster-credential-editor') {
@@ -2639,10 +2618,6 @@
 			button.getAttribute('data-id') || '';
 		syncModalNonce(form, button, hiddenDefaults);
 		labelInput.value = button.getAttribute('data-label') || '';
-		const requireSecret =
-			isEdit &&
-			modalKind === 'access' &&
-			button.getAttribute('data-require-secret') === '1';
 		const credentialType =
 			modalKind === 'access'
 				? sprintf(
@@ -2651,32 +2626,20 @@
 						providerLabel
 					)
 				: __('webhook secret', 'ran-booster');
-		let modalTitle = sprintf(
-			/* translators: %s: credential type. */
-			__('Add %s', 'ran-booster'),
-			credentialType
-		);
-		if (isEdit) {
-			modalTitle = requireSecret
-				? sprintf(
-						/* translators: %s is the credential label. */
-						__('Replace %s', 'ran-booster'),
-						credentialType
-					)
-				: sprintf(
-						/* translators: %s is the item being edited. */
-						__('Edit %s', 'ran-booster'),
-						credentialType
-					);
-		}
+		const modalTitle = isEdit
+			? sprintf(
+					/* translators: %s is the item being edited. */
+					__('Edit %s', 'ran-booster'),
+					credentialType
+				)
+			: sprintf(
+					/* translators: %s: credential type. */
+					__('Add %s', 'ran-booster'),
+					credentialType
+				);
 		modal.querySelector('.ran-booster-dialog__title').textContent =
 			modalTitle;
-		modal.querySelector('.ran-booster-secret-input').required =
-			!isEdit || requireSecret;
-		const requireSecretInput = form.elements['ran_booster[require_secret]'];
-		if (requireSecretInput) {
-			requireSecretInput.value = requireSecret ? '1' : '';
-		}
+		modal.querySelector('.ran-booster-secret-input').required = !isEdit;
 		const returnPageInput = form.elements['ran_booster[return_page]'];
 		if (returnPageInput) {
 			returnPageInput.value = '';
@@ -2685,13 +2648,9 @@
 		if (modalKind === 'access') {
 			const secretHelp = modal.querySelector('[data-access-secret-help]');
 			if (secretHelp) {
-				let helpMessage = secretHelp.dataset.addMessage;
-				if (requireSecret) {
-					helpMessage = secretHelp.dataset.replaceMessage;
-				} else if (isEdit) {
-					helpMessage = secretHelp.dataset.editMessage;
-				}
-				secretHelp.textContent = helpMessage;
+				secretHelp.textContent = isEdit
+					? secretHelp.dataset.editMessage
+					: secretHelp.dataset.addMessage;
 			}
 			modal.querySelector('.ran-booster-secret-input').dataset.saved =
 				isEdit ? 'true' : 'false';
@@ -2704,28 +2663,22 @@
 			kindSelect.dataset.originalKind = isEdit ? kindSelect.value : '';
 			if (selfDestructInput) {
 				selfDestructInput.checked =
-					!requireSecret &&
 					button.getAttribute('data-self-destruct') === '1';
 			}
 			if (expiryInput) {
-				const providerExpiry = requireSecret
-					? ''
-					: button.getAttribute('data-provider-expires-on') || '';
+				const providerExpiry =
+					button.getAttribute('data-provider-expires-on') || '';
 				expiryInput.dataset.providerMax = providerExpiry;
 				expiryInput.max = providerExpiry;
-				let nextExpiry = '';
-				if (!requireSecret) {
-					nextExpiry =
-						selfDestructInput && selfDestructInput.checked
-							? button.getAttribute('data-destroy-on') ||
-								button.getAttribute('data-expires-on') ||
-								providerExpiry ||
-								''
-							: button.getAttribute('data-expires-on') ||
-								providerExpiry ||
-								'';
-				}
-				expiryInput.value = nextExpiry;
+				expiryInput.value =
+					selfDestructInput && selfDestructInput.checked
+						? button.getAttribute('data-destroy-on') ||
+							button.getAttribute('data-expires-on') ||
+							providerExpiry ||
+							''
+						: button.getAttribute('data-expires-on') ||
+							providerExpiry ||
+							'';
 				expiryInput.dataset.originalValue = expiryInput.value;
 				expiryInput.dataset.replacementStarted = 'false';
 			}

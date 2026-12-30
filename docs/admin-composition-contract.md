@@ -398,14 +398,19 @@ retired; only minimal shared form-interior layout rules remain in
 Initial focus is Label for credential and webhook-secret Add/Edit (or Secret
 when opening a credential whose ID exactly matches the current
 `replace_credential` URL value), and Cancel for Delete repository credential.
-Navigating to `view=credentials&replace_credential=<id>` renders
-`#ran-booster-credential-editor` unhidden as the no-JS fallback; with JavaScript
-and the dialog runtime available, `initCredentialEditor()` automatically hides
-the inline fallback, opens `ranBoosterOpenDialog` with initial focus on Secret
+Credentials table rows expose a single Edit action (no separate Replace token
+action or `require_secret` modal mode). Navigating to
+`view=credentials&replace_credential=<id>` renders `#ran-booster-credential-editor`
+unhidden in Edit mode with `autofocus` on Secret as the no-JS fallback (unless
+a failed POST draft focuses an earlier invalid field); with JavaScript and the
+dialog runtime available, `initCredentialEditor()` automatically hides the
+inline fallback, opens `ranBoosterOpenDialog` with initial focus on Secret
 (retrying once on `window` `load` if the deferred overlay module has not yet
 published `Dialog`), and strips `replace_credential` from the URL via
-`history.replaceState`. Without JavaScript or the dialog runtime, the inline
-editor stays visible and usable.
+`history.replaceState` while preserving `return_page`, `return_repository`,
+`return_connect`, and `return_relink` hidden inputs for return-and-retry.
+Without JavaScript or the dialog runtime, the inline editor stays visible and
+usable.
 Deletable unused repository credentials open through
 `ranBoosterOpenDialog.confirm` (`AlertDialog`, `intent: 'irreversible'`,
 `[Cancel] [Delete]`, no close ×, `window.confirm` fallback); in-use repository

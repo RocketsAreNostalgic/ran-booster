@@ -1090,11 +1090,9 @@ class Dashboard {
 		$replace_id = self::requested_provider_repository_id( 'replace_credential' );
 		// phpcs:ignore WordPress.Security.NonceVerification.Recommended -- Read-only form state; mutations verify their own nonces.
 		$form = array(
-			'id'             => $replace_id,
+			'id'   => $replace_id,
 			// phpcs:ignore WordPress.Security.NonceVerification.Recommended -- Read-only form disclosure flag.
-			'open'           => '1' === ( $_GET['add_credential'] ?? null ),
-			// phpcs:ignore WordPress.Security.NonceVerification.Recommended -- Read-only form mode flag.
-			'require_secret' => '' !== $replace_id && '1' === ( $_GET['require_secret'] ?? null ),
+			'open' => '1' === ( $_GET['add_credential'] ?? null ),
 			// phpcs:ignore WordPress.Security.NonceVerification.Recommended -- Read-only return context validated by PackageConnectionEligibility.
 		) + self::normalize_install_return_fields( $_GET );
 		// phpcs:ignore WordPress.Security.NonceVerification.Missing -- Read-only presentation draft after a rejected POST save.
@@ -1108,11 +1106,10 @@ class Dashboard {
 			return $form;
 		}
 		$form = array(
-			'open'           => true,
-			'draft'          => true,
-			'configuration'  => array(),
-			'self_destruct'  => '1' === ( $request['self_destruct'] ?? null ),
-			'require_secret' => '1' === ( $request['require_secret'] ?? null ),
+			'open'          => true,
+			'draft'         => true,
+			'configuration' => array(),
+			'self_destruct' => '1' === ( $request['self_destruct'] ?? null ),
 		) + self::normalize_install_return_fields( $request );
 		foreach ( array( 'id', 'label', 'kind', 'expires_on' ) as $key ) {
 			$form[ $key ] = is_string( $request[ $key ] ?? null ) ? sanitize_text_field( wp_unslash( $request[ $key ] ) ) : '';

@@ -29,7 +29,6 @@ final class CredentialEditorFallbackTest extends TestCase {
 	private const EMPTY_REQUEST = array(
 		'id'                => '',
 		'open'              => false,
-		'require_secret'    => false,
 		'return_page'       => '',
 		'return_repository' => '',
 		'return_connect'    => '',
@@ -77,7 +76,7 @@ final class CredentialEditorFallbackTest extends TestCase {
 		$dashboard                 = $this->dashboard( 'ran_booster_credentials_error' );
 
 		$request = $this->request( $dashboard );
-		self::assertSame( array( 'open', 'draft', 'configuration', 'self_destruct', 'require_secret', 'return_page', 'return_repository', 'return_connect', 'return_relink', 'id', 'label', 'kind', 'expires_on' ), array_keys( $request ) );
+		self::assertSame( array( 'open', 'draft', 'configuration', 'self_destruct', 'return_page', 'return_repository', 'return_connect', 'return_relink', 'id', 'label', 'kind', 'expires_on' ), array_keys( $request ) );
 		self::assertSame( array( 'account' => 'Draft account' ), $request['configuration'] );
 
 		$html = $this->render( $this->project( $request ) );
@@ -224,38 +223,37 @@ final class CredentialEditorFallbackTest extends TestCase {
 		self::assertSame( '', $invalid['return_relink'] );
 	}
 
-	public function test_replace_credential_query_requires_secret_allowlists_return_page_and_gates_on_authority(): void {
+	public function test_replace_credential_query_opens_edit_focuses_secret_allowlists_return_page_and_gates_on_authority(): void {
 		$dashboard = $this->dashboard();
 		$_GET      = array(
 			'replace_credential' => 'saved',
-			'require_secret'     => '1',
 			'return_page'        => 'ran-booster-plugins-create',
 			'return_repository'  => 'acme/private-plugin',
 		);
 
 		$request = $this->request( $dashboard );
-		self::assertSame( array( 'saved', false, true, 'ran-booster-plugins-create', 'acme/private-plugin' ), array( $request['id'], $request['open'], $request['require_secret'], $request['return_page'], $request['return_repository'] ) );
+		self::assertSame( array( 'saved', false, 'ran-booster-plugins-create', 'acme/private-plugin' ), array( $request['id'], $request['open'], $request['return_page'], $request['return_repository'] ) );
 
 		$form = $this->project( $request );
 		self::assertTrue( $form['open'] );
-		self::assertTrue( $form['require_secret'] );
-		self::assertSame( '', $form['expires_on'] );
-		self::assertFalse( $form['self_destruct'] );
-		$xpath = self::dom_xpath( $this->render( $form ) );
-		self::assertSame( 1.0, $xpath->evaluate( 'count(//input[@name="ran_booster[secret]"][@required])' ) );
-		self::assertSame( '1', $xpath->evaluate( 'string(//input[@name="ran_booster[require_secret]"]/@value)' ) );
+		self::assertArrayNotHasKey( 'require_secret', $form );
+		$html  = $this->render( $form );
+		$xpath = self::dom_xpath( $html );
+		self::assertSame( 'Edit repository credential', trim( (string) $xpath->evaluate( 'string(//*[@id="ran-booster-access-modal-title"])' ) ) );
+		self::assertSame( 0.0, $xpath->evaluate( 'count(//input[@name="ran_booster[secret]"][@required])' ) );
+		self::assertSame( 1.0, $xpath->evaluate( 'count(//input[@name="ran_booster[secret]"][@autofocus])' ) );
+		self::assertSame( 0.0, $xpath->evaluate( 'count(//input[@name="ran_booster[require_secret]"])' ) );
 
 		$retry_form = $this->project(
 			array(
-				'id'             => 'saved',
-				'open'           => true,
-				'draft'          => true,
-				'require_secret' => true,
-				'expires_on'     => '2028-06-30',
-				'self_destruct'  => true,
+				'id'            => 'saved',
+				'open'          => true,
+				'draft'         => true,
+				'expires_on'    => '2028-06-30',
+				'self_destruct' => true,
 			)
 		);
-		self::assertSame( array( true, '2028-06-30', true ), array( $retry_form['require_secret'], $retry_form['expires_on'], $retry_form['self_destruct'] ) );
+		self::assertSame( array( '2028-06-30', true ), array( $retry_form['expires_on'], $retry_form['self_destruct'] ) );
 
 		$_GET['return_page'] = 'ran-booster-untrusted';
 		self::assertSame( '', $this->request( $dashboard )['return_page'] );

@@ -67,7 +67,6 @@ if ( $has_credential_error && $credential_error_editable && '' !== $credential_e
 			: $raw_credentials_url;
 		$replace_args     = array(
 			'replace_credential' => rawurlencode( $credential_error_id ),
-			'require_secret'     => '1',
 		);
 		if ( isset( $package_view ) && $package_view instanceof \RAN\Admin\PackagePagePresenter ) {
 			$replace_args['return_page'] = rawurlencode( $package_view->get_create_page_slug() );

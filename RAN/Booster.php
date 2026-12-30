@@ -7,7 +7,10 @@
 
 namespace RAN; // phpcs:ignore WordPress.NamingConventions.PrefixAllGlobals.NonPrefixedNamespaceFound -- Core owns the established three-character RAN namespace; WPCS requires four characters.
 
+use RAN\Admin\AdminTab;
+use RAN\Admin\AdminTabRegistry;
 use RAN\Admin\ExtensionsController;
+use RAN\Admin\GitHubVisibility;
 use RAN\Deployment\DeploymentPolicy;
 use RAN\Deployment\DeploymentWorker;
 use RAN\Deployment\WordPressWorkerWakeup;
@@ -482,7 +485,11 @@ class Booster {
 		);
 	}
 
-	/** @return void */
+	/**
+	 * Register Booster's WordPress Admin menu, active visible provider submenus, and tab-backed submenu highlighting.
+	 *
+	 * @return void
+	 */
 	public function admin_menu() {
 		add_menu_page( $this->get_name(), $this->get_name(), 'manage_options', 'ran-booster', '', $this->get_menu_icon() );
 		add_submenu_page( 'ran-booster', $this->get_name(), __( 'Overview', 'ran-booster' ), 'manage_options', 'ran-booster', $this->service_callback( 'RAN\Dashboard', 'get_index' ) );
@@ -506,22 +513,62 @@ class Booster {
 			);
 		}
 		add_submenu_page( 'ran-booster', __( 'Managed Themes', 'ran-booster' ), __( 'Themes', 'ran-booster' ), 'manage_options', 'ran-booster-themes', $this->service_callback( 'RAN\Dashboard', 'get_themes' ) );
+		$tab_submenus = array(
+			'troubleshooting' => 'admin.php?page=ran-booster&tab=troubleshooting',
+		);
+		foreach ( $this->visible_provider_tabs() as $tab ) {
+			$tab_key                  = $tab->get_key();
+			$tab_label                = $tab->get_label();
+			$menu_slug                = 'admin.php?page=ran-booster&tab=' . rawurlencode( $tab_key );
+			$tab_submenus[ $tab_key ] = $menu_slug;
+			add_submenu_page( 'ran-booster', $tab_label, esc_html( $tab_label ), 'manage_options', $menu_slug );
+		}
 		add_submenu_page( 'ran-booster', __( 'Transporter', 'ran-booster' ), __( 'Transporter', 'ran-booster' ), 'manage_options', 'ran-booster-transporter', $this->service_callback( 'RAN\Dashboard', 'get_transporter' ) );
 		add_submenu_page( 'ran-booster', __( 'Extensions', 'ran-booster' ), __( 'Extensions', 'ran-booster' ), 'manage_options', 'ran-booster-extensions', fn () => $this->extensions_controller()->render_page() );
 		add_submenu_page( 'ran-booster', __( 'Settings', 'ran-booster' ), __( 'Settings', 'ran-booster' ), 'manage_options', 'ran-booster-settings', $this->service_callback( 'RAN\Dashboard', 'get_settings' ) );
-		add_submenu_page( 'ran-booster', __( 'Troubleshooting', 'ran-booster' ), __( 'Troubleshooting', 'ran-booster' ), 'manage_options', 'admin.php?page=ran-booster&tab=troubleshooting' );
+		add_submenu_page( 'ran-booster', __( 'Troubleshooting', 'ran-booster' ), __( 'Troubleshooting', 'ran-booster' ), 'manage_options', $tab_submenus['troubleshooting'] );
 		add_filter(
 			'submenu_file',
-			static function ( $submenu_file ) {
+			static function ( $submenu_file ) use ( $tab_submenus ) {
 				// phpcs:ignore WordPress.Security.NonceVerification.Recommended -- Read-only menu selection does not authorize an action.
 				$page = $_GET['page'] ?? null;
 				// phpcs:ignore WordPress.Security.NonceVerification.Recommended -- Match the existing allowlisted tab normalization for menu selection only.
 				$tab = $_GET['tab'] ?? null;
-				if ( 'ran-booster' === $page && is_string( $tab ) && 'troubleshooting' === strtolower( trim( wp_unslash( $tab ) ) ) ) {
-					return 'admin.php?page=ran-booster&tab=troubleshooting';
+				if ( 'ran-booster' !== $page || ! is_string( $tab ) ) {
+					return $submenu_file;
 				}
-				return $submenu_file;
+				return $tab_submenus[ strtolower( trim( wp_unslash( $tab ) ) ) ] ?? $submenu_file;
 			}
+		);
+	}
+
+	/**
+	 * Resolve active, visible provider tabs using the same registry and GitHub visibility policy as Dashboard::tab_navigation().
+	 *
+	 * @return list<AdminTab>
+	 */
+	private function visible_provider_tabs(): array {
+		if ( function_exists( 'current_user_can' ) && ! current_user_can( 'manage_options' ) ) {
+			return array();
+		}
+
+		$admin_tabs = $this->optional_service( AdminTabRegistry::class );
+		if ( ! $admin_tabs instanceof AdminTabRegistry ) {
+			return array();
+		}
+
+		$visibility = $this->optional_service( GitHubVisibility::class );
+		try {
+			$hidden_key = $visibility instanceof GitHubVisibility ? $visibility->hidden_navigation_key() : null;
+		} catch ( \Throwable ) {
+			$hidden_key = null;
+		}
+
+		return array_values(
+			array_filter(
+				$admin_tabs->all(),
+				static fn ( AdminTab $tab ): bool => $tab->is_provider() && $hidden_key !== $tab->get_key()
+			)
 		);
 	}
 

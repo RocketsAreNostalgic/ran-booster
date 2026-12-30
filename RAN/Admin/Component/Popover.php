@@ -22,12 +22,18 @@ final class Popover {
 	/**
 	 * Returns the hint markup.
 	 *
+	 * Renders a decorative bare "i" SVG inside the circular trigger so the
+	 * button border itself forms the ring; assets/ran-booster-popover.js clones
+	 * that SVG into the enhanced trigger button.
+	 *
 	 * @param string $label        Plain-text accessible name of the toggle and the popup title.
 	 * @param string $content_html Escaped HTML of the hint body, usually one or more paragraphs.
 	 */
 	public static function markup( string $label, string $content_html ): string {
 		return '<details class="ran-booster-popover" data-ran-booster-popover data-ran-booster-popover-close-label="' . esc_attr( __( 'Close', 'ran-booster' ) ) . '">'
-			. '<summary class="ran-booster-popover__toggle">' . NoticeIcon::status_markup( 'info', 'ran-booster-popover__icon', 20 ) . '<span class="screen-reader-text">' . esc_html( $label ) . '</span></summary>'
+			. '<summary class="ran-booster-popover__toggle">'
+			. '<svg class="ran-booster-popover__icon" xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false"><path d="M12 16.5V10.75M12 8.25V7.25"/></svg>'
+			. '<span class="screen-reader-text">' . esc_html( $label ) . '</span></summary>'
 			. '<div class="ran-booster-popover__content" data-ran-booster-popover-content>' . $content_html . '</div>'
 			. '</details>';
 	}

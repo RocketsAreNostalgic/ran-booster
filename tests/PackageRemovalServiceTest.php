@@ -139,6 +139,53 @@ final class PackageRemovalServiceTest extends TestCase {
 		self::assertSame( array( 'acquire', 'release:fixture-lock' ), $fixture->lock_events );
 	}
 
+	public function test_pre_existing_managed_listed_extension_can_unlink_and_recover_but_cannot_delete_while_core_stays_blocked(): void {
+		$extension = 'ran-booster-bitbucket/ran-booster-bitbucket.php';
+
+		// Non-destructive unlink removes the stale management row without touching extension files.
+		$unlink_fixture = $this->fixture( plugin_file: $extension );
+		$unlink_result  = $unlink_fixture->execute( 'unlink-plugin' );
+		self::assertSame( 'unlinked', $unlink_result->status );
+		self::assertTrue( $unlink_fixture->unlinked['plugin'] );
+		self::assertTrue( $unlink_fixture->installed['plugin'] );
+
+		// Registered recovery confirmation and execution succeed for a pre-existing managed extension.
+		$recovery_fixture = $this->fixture( plugin_file: $extension );
+		$confirmation     = $recovery_fixture->service->recovery_confirmation( 'plugin', $extension );
+		$recovery_fixture->service->recover( 'plugin', $extension, $confirmation['adoption_token'], $confirmation['digest'], $confirmation['installed_digest'] );
+		self::assertTrue( $recovery_fixture->unlinked['plugin'] );
+		self::assertTrue( $recovery_fixture->installed['plugin'] );
+
+		// Unregistered recovery also succeeds for a pre-existing managed extension record.
+		$unregistered_fixture                      = $this->fixture( plugin_file: $extension );
+		$unregistered_fixture->installed['plugin'] = false;
+		$unregistered_confirmation                 = $unregistered_fixture->service->unregistered_recovery_confirmation( 'plugin', $extension );
+		$unregistered_fixture->service->recover_unregistered( 'plugin', $extension, $unregistered_confirmation['adoption_token'], $unregistered_confirmation['digest'] );
+		self::assertTrue( $unregistered_fixture->unlinked['plugin'] );
+
+		// Destructive unlink-and-delete remains strictly blocked for listed extensions.
+		$delete_fixture = $this->fixture( plugin_file: $extension );
+		self::assert_throws(
+			RuntimeException::class,
+			static fn () => $delete_fixture->execute( 'unlink-delete-plugin' ),
+			'Destructive deletion of a listed extension must remain blocked.',
+			'Booster cannot manage its own plugin files.'
+		);
+		self::assertFalse( $delete_fixture->unlinked['plugin'] );
+		self::assertTrue( $delete_fixture->installed['plugin'] );
+
+		// Booster Core itself remains blocked across recovery confirmation, unlink, and unlink-and-delete.
+		$core_fixture = $this->fixture( plugin_file: PackageMutationGuard::BOOSTER_PLUGIN_FILE );
+		foreach ( array(
+			'recovery_confirmation'              => static fn () => $core_fixture->service->recovery_confirmation( 'plugin', PackageMutationGuard::BOOSTER_PLUGIN_FILE ),
+			'unregistered_recovery_confirmation' => static fn () => $core_fixture->service->unregistered_recovery_confirmation( 'plugin', PackageMutationGuard::BOOSTER_PLUGIN_FILE ),
+			'unlink-plugin'                      => static fn () => $core_fixture->execute( 'unlink-plugin' ),
+			'unlink-delete-plugin'               => static fn () => $core_fixture->execute( 'unlink-delete-plugin' ),
+		) as $label => $call ) {
+			self::assert_throws( RuntimeException::class, $call, 'Booster Core must remain blocked for ' . $label, 'Booster cannot manage its own plugin files.' );
+		}
+	}
+
 	public function test_recovery_review_refuses_missing_running_or_unreadable_work_state_before_offering_confirmation(): void {
 		foreach ( array( 'plugin', 'theme' ) as $type ) {
 			foreach ( array( 'missing', 'running', 'unreadable' ) as $state ) {
@@ -1133,7 +1180,9 @@ final class RemovalFixture implements PackageRemovalGateway {
 	}
 
 	public function installed_targets( string $type ): array {
-		return array( 'plugin' === $type ? $this->plugin_identifier : $this->theme_identifier => 'Example' );
+		return $this->installed[ $type ]
+			? array( 'plugin' === $type ? $this->plugin_identifier : $this->theme_identifier => 'Example' )
+			: array();
 	}
 
 	public function installed_fingerprint( string $type, string $identifier ): string {

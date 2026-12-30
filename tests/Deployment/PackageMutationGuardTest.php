@@ -60,20 +60,32 @@ final class PackageMutationGuardTest extends TestCase {
 	}
 
 	public function test_only_the_exact_booster_plugin_file_is_rejected(): void {
-		foreach ( array(
-			'ran-booster/ran-booster.php',
-			'ran-booster\\ran-booster.php',
-			'ran-booster-bitbucket/ran-booster-bitbucket.php',
-			'ran-booster-bitbucket\\ran-booster-bitbucket.php',
-			'ran-booster-wp-pusher-migrator/ran-booster-wp-pusher-migrator.php',
-		) as $identifier ) {
-			$exception = self::assert_throws(
-				RuntimeException::class,
-				static fn () => PackageMutationGuard::assert_admin_action_allowed( 'update-plugin', array( 'file' => $identifier ) ),
-				'Expected Booster to reject Core and listed extension plugin files: ' . $identifier
-			);
-			self::assertStringContainsString( 'own plugin files', $exception->getMessage() );
+		foreach ( array( 'edit-plugin', 'update-plugin', 'unlink-delete-plugin' ) as $action ) {
+			foreach ( array(
+				'ran-booster/ran-booster.php',
+				'ran-booster\\ran-booster.php',
+				'ran-booster-bitbucket/ran-booster-bitbucket.php',
+				'ran-booster-bitbucket\\ran-booster-bitbucket.php',
+				'ran-booster-wp-pusher-migrator/ran-booster-wp-pusher-migrator.php',
+			) as $identifier ) {
+				$exception = self::assert_throws(
+					RuntimeException::class,
+					static fn () => PackageMutationGuard::assert_admin_action_allowed( $action, array( 'file' => $identifier ) ),
+					'Expected Booster to reject Core and listed extension plugin files for ' . $action . ': ' . $identifier
+				);
+				self::assertStringContainsString( 'own plugin files', $exception->getMessage() );
+			}
 		}
+
+		// Non-destructive unlink-plugin allows removing pre-existing managed extension records while keeping Core blocked.
+		PackageMutationGuard::assert_admin_action_allowed( 'unlink-plugin', array( 'file' => 'ran-booster-bitbucket/ran-booster-bitbucket.php' ) );
+		PackageMutationGuard::assert_admin_action_allowed( 'unlink-plugin', array( 'file' => 'ran-booster-wp-pusher-migrator/ran-booster-wp-pusher-migrator.php' ) );
+		PackageMutationGuard::assert_core_plugin_file_allowed( 'ran-booster-bitbucket/ran-booster-bitbucket.php' );
+		self::assert_throws(
+			RuntimeException::class,
+			static fn () => PackageMutationGuard::assert_admin_action_allowed( 'unlink-plugin', array( 'file' => 'ran-booster/ran-booster.php' ) ),
+			'Expected unlink-plugin to keep rejecting Booster Core.'
+		);
 
 		self::assertTrue( PackageMutationGuard::is_booster_extension_plugin_file( 'ran-booster-bitbucket/ran-booster-bitbucket.php' ) );
 		self::assertTrue( PackageMutationGuard::is_booster_extension_plugin_file( 'ran-booster-bitbucket\\ran-booster-bitbucket.php' ) );
@@ -81,6 +93,10 @@ final class PackageMutationGuardTest extends TestCase {
 		self::assertFalse( PackageMutationGuard::is_booster_extension_plugin_file( 'ran-booster/ran-booster.php' ) );
 		self::assertFalse( PackageMutationGuard::is_booster_extension_plugin_file( 'ran-booster-pro/ran-booster-pro.php' ) );
 		self::assertFalse( PackageMutationGuard::is_booster_extension_plugin_file( null ) );
+		self::assertTrue( PackageMutationGuard::is_protected_plugin_file( 'ran-booster/ran-booster.php' ) );
+		self::assertTrue( PackageMutationGuard::is_protected_plugin_file( 'ran-booster-bitbucket/ran-booster-bitbucket.php' ) );
+		self::assertTrue( PackageMutationGuard::is_protected_plugin_identifier( 'RAN-Booster-Bitbucket/other.php' ) );
+		self::assertFalse( PackageMutationGuard::is_protected_plugin_identifier( 'ran-booster-pro/ran-booster-pro.php' ) );
 	}
 
 	public function test_active_wp_pusher_blocks_package_mutations(): void {

@@ -188,18 +188,8 @@ final readonly class BlueprintReviewer {
 	}
 
 	private static function targets_booster( BlueprintPackage $package ): bool {
-		if ( PackageMutationGuard::is_booster_plugin_file( $package->identifier )
-			|| PackageMutationGuard::is_booster_extension_plugin_file( $package->identifier ) ) {
-			return true;
-		}
-		if ( 'plugin' !== $package->type || ! str_contains( $package->identifier, '/' ) ) {
-			return false;
-		}
-		try {
-			return PackageMutationGuard::is_booster_folder( 'plugin', PackageDirectory::installed_slug( 'plugin', $package->identifier ) );
-		} catch ( \InvalidArgumentException ) {
-			return false;
-		}
+		return PackageMutationGuard::is_protected_plugin_file( $package->identifier )
+			|| ( 'plugin' === $package->type && PackageMutationGuard::is_protected_plugin_identifier( $package->identifier ) );
 	}
 
 	private static function installs_under_its_folder( BlueprintPackage $package ): bool {

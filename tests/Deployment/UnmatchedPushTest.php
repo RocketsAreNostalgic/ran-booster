@@ -76,6 +76,11 @@ final class UnmatchedPushTest extends TestCase {
 		);
 		self::assertSame( array( 0, 'branch_mismatch' ), $this->match( $candidates, $event ) );
 		self::assertSame( array( 0, 'no_candidate' ), $this->match( array(), $event ) );
+
+		// Pre-existing managed listed Booster extensions are skipped on webhook push matching just like Core.
+		foreach ( array( 'ran-booster-bitbucket/ran-booster-bitbucket.php', 'RAN-Booster-Bitbucket/other.php', 'ran-booster-wp-pusher-migrator/ran-booster-wp-pusher-migrator.php' ) as $extension_file ) {
+			self::assertSame( array( 0, 'no_candidate' ), $this->match( array( $this->package( $extension_file ) ), $event ), $extension_file );
+		}
 	}
 
 	public function test_renamed_repository_reports_rename_guidance_while_unchanged_locator_matches_and_mismatched_id_is_rejected(): void {

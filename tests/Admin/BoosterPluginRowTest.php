@@ -13,8 +13,10 @@ use PHPUnit\Framework\Attributes\PreserveGlobalState;
 use PHPUnit\Framework\Attributes\RunInSeparateProcess;
 use PHPUnit\Framework\TestCase;
 use RAN\{Booster, Plugin};
+use RAN\Admin\{AdminTabRegistry, ProviderTabLinks};
 use RAN\Internal\CoreContainer;
-use RAN\RepositoryProvider\{ProviderCode, ProviderMetadata, ProviderRegistry};
+use RAN\RepositoryProvider\{ProviderCode, ProviderMetadata, ProviderRegistry, RepositoryProvider};
+use RAN\RepositoryProvider\Admin\ProviderAdminMetadata;
 use RAN\Storage\{Database, DatabaseCompatibilityFailure, PluginRepository};
 
 /** Verifies Plugins screen hook registration, lazy reads, capability gating, Connect rules, and filename encoding. */
@@ -25,6 +27,7 @@ final class BoosterPluginRowTest extends TestCase {
 
 	// phpcs:ignore RANOwnedMethods.NamingConventions.ValidMethodName.NotSnakeCase -- PHPUnit requires this exact lifecycle override name.
 	protected function setUp(): void {
+		require_once dirname( __DIR__ ) . '/Support/WordPressTestStubs.php';
 		require_once __DIR__ . '/BoosterPluginRowWordPressFunctions.php';
 		require_once __DIR__ . '/BoosterPluginRowRuntimeFunctions.php';
 		$this->reset_row_state();
@@ -280,6 +283,21 @@ final class BoosterPluginRowTest extends TestCase {
 		$GLOBALS['ran_booster_plugin_row_capabilities']['manage_network_options'] = false;
 		self::assertSame( $deact, $this->row( $bitbucket, 'false', $deact, 'network_admin_plugin_action_links' ) );
 		self::assertSame( $deact, $this->row( $migrator, 'false', $deact, 'network_admin_plugin_action_links' ) );
+
+		// Active provider extension whose provider tab failed registration (e.g. API skew) omits Settings cleanly while keeping Connect blocked.
+		$this->reset_row_state();
+		$GLOBALS['ran_booster_plugin_row_active_plugins'] = array( $bitbucket, $migrator );
+		$this->booster( 'ready', false )->prepare_plugin_action_links();
+		self::assertSame( $deact, $this->row( $bitbucket, 'false', $deact ), 'Unregistered provider tab must omit Settings link.' );
+		self::assertSame(
+			array(
+				'settings'   => '<a href="https://example.test/wp-admin/admin.php?page=ran-booster-transporter" aria-label="Settings for RAN Booster Migrator for WP Pusher">Settings</a>',
+				'deactivate' => $deact['deactivate'],
+			),
+			$this->row( $migrator, 'false', $deact ),
+			'Migrator Settings link remains available when Bitbucket provider tab is absent.'
+		);
+		self::assertSame( array(), $GLOBALS['ran_booster_plugin_row_reads'], 'Provider tab verification must perform zero storage reads.' );
 	}
 
 	private function assert_decoded_link( string $file, string $update_uri, string $base_url, string $param, string $encoded, string $label ): void {
@@ -400,9 +418,10 @@ final class BoosterPluginRowTest extends TestCase {
 				}
 			}
 		);
-		$providers = array( 'gh' => new ProviderMetadata( ProviderCode::parse( 'gh' ), 'GitHub', 'https://github.com/', 'Owner' ) );
+		$admin_metadata = new ProviderAdminMetadata( array(), array() );
+		$providers      = array( 'gh' => new ProviderMetadata( ProviderCode::parse( 'gh' ), 'GitHub', 'https://github.com/', 'Owner', $admin_metadata ) );
 		if ( $bitbucket ) {
-			$providers['bb'] = new ProviderMetadata( ProviderCode::parse( 'bb' ), 'Bitbucket', 'https://bitbucket.org/', 'Workspace' );
+			$providers['bb'] = new ProviderMetadata( ProviderCode::parse( 'bb' ), 'Bitbucket', 'https://bitbucket.org/', 'Workspace', $admin_metadata );
 		}
 		$container->bind(
 			ProviderRegistry::class,
@@ -417,6 +436,18 @@ final class BoosterPluginRowTest extends TestCase {
 					return $this->providers;
 				}
 			}
+		);
+
+		$tab_providers = array();
+		foreach ( $providers as $metadata ) {
+			$provider = $this->createStub( RepositoryProvider::class );
+			$provider->method( 'get_metadata' )->willReturn( $metadata );
+			$tab_providers[] = $provider;
+		}
+		$tab_registry = new AdminTabRegistry( new ProviderRegistry( $tab_providers ) );
+		$container->bind(
+			ProviderTabLinks::class,
+			new ProviderTabLinks( static fn (): AdminTabRegistry => $tab_registry )
 		);
 
 		return new Booster( $container );

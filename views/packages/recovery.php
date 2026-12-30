@@ -28,25 +28,14 @@ $troubleshooting_url  = add_query_arg(
 	),
 	$package_view->get_admin_url()
 );
+$recovery_heading     = match ( true ) {
+	'healthy' === $recovery_state => sprintf( /* translators: %s is an installed plugin or theme name. */ __( 'Management settings are available for %s', 'ran-booster' ), $recovery_name ),
+	'' !== $recovery_name         => sprintf( /* translators: %s is an installed plugin or theme name. */ __( 'Booster can’t open settings for %s', 'ran-booster' ), $recovery_name ),
+	default                       => __( 'Package management settings unavailable', 'ran-booster' ),
+};
 ?>
-<div class="ran-booster-package-recovery" data-ran-booster-package-failure-state="<?php echo esc_attr( $recovery_state ); ?>" data-ran-booster-package-identifier="<?php echo esc_attr( $recovery_identifier ); ?>">
-	<header class="ran-booster-package-settings__heading ran-booster-identity-header">
-		<?php \RAN\Admin\Component\AdminIcon::print_identity_mark( $recovery_type_icon ); ?>
-		<div class="ran-booster-identity-header__title-row">
-			<h2 class="ran-booster-page-heading__title">
-			<?php
-			if ( 'healthy' === $recovery_state ) {
-				echo esc_html( sprintf( /* translators: %s is an installed plugin or theme name. */ __( 'Management settings are available for %s', 'ran-booster' ), $recovery_name ) );
-			} elseif ( '' !== $recovery_name ) {
-				echo esc_html( sprintf( /* translators: %s is an installed plugin or theme name. */ __( 'Booster can’t open settings for %s', 'ran-booster' ), $recovery_name ) );
-			} else {
-				esc_html_e( 'Package management settings unavailable', 'ran-booster' );
-			}
-			?>
-			</h2>
-		</div>
-		<p class="ran-booster-page-heading__description ran-booster-identity-header__meta"><?php echo esc_html( $recovery_reason ); ?></p>
-	</header>
+<section class="ran-booster-page-shell ran-booster-package-recovery" data-ran-booster-package-failure-state="<?php echo esc_attr( $recovery_state ); ?>" data-ran-booster-package-identifier="<?php echo esc_attr( $recovery_identifier ); ?>" aria-labelledby="ran-booster-package-recovery-heading">
+	<?php \RAN\Admin\Component\PageHeader::print( $recovery_type_icon, $recovery_heading, 'ran-booster-package-recovery-heading', $recovery_reason ); ?>
 	<?php require dirname( __DIR__ ) . '/notices.php'; ?>
 	<section class="ran-booster-settings-section ran-booster-card" data-ran-booster-card="package-recovery"><div class="ran-wp-ui-card ran-wp-ui-box-sizing ran-booster-card__surface"><div class="ran-booster-card__content">
 		<div class="ran-booster-settings-section__body">
@@ -108,4 +97,4 @@ $troubleshooting_url  = add_query_arg(
 		<?php } ?>
 		</div>
 	</div></div></section>
-</div>
+</section>

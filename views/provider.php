@@ -192,61 +192,78 @@ $render_add_profile_action = static function ( string $modal, bool $is_primary, 
 	<a href="<?php echo esc_url( $is_webhook ? $add_webhook_url : $add_credential_url ); ?>" class="<?php echo esc_attr( $class . ' ran-booster-open-credential-modal' ); ?>" data-modal="<?php echo esc_attr( $modal ); ?>" data-nonce="<?php echo esc_attr( $nonce ); ?>"><?php echo esc_html( $label ); ?></a>
 	<?php
 };
+$active_confirm_action = null;
+if ( $credential_authority_held && $is_repository_detail && is_object( $webhook_management ) && method_exists( $webhook_management, 'confirm_remove_action' ) ) {
+	$confirm_repository_label = is_array( $selected_repository_row ) && is_string( $selected_repository_row['repository'] ?? null )
+		? $selected_repository_row['repository']
+		: '';
+	$active_confirm_action    = $webhook_management->confirm_remove_action( $provider['code'], $requested_repository_id, $confirm_repository_label, $provider_return_url );
+} elseif ( $credential_authority_held && isset( $provider_confirm_action ) && is_array( $provider_confirm_action ) ) {
+	$active_confirm_action = $provider_confirm_action;
+}
+$provider_heading_attributes = is_array( $active_confirm_action )
+	? array()
+	: array(
+		'data-ran-booster-provider-profile-focus' => true,
+		'tabindex'                                => '-1',
+	);
 ?>
 
 <div id="ran-booster-provider-profile-region" data-ran-booster-admin-mutation-region="provider-profiles">
-<?php
-if ( $credential_authority_held && isset( $webhook_rotation_notice ) ) {
-	ob_start();
-	foreach ( $webhook_rotation_notice['sections'] as $rotation_section ) {
-		echo '<p>' . esc_html( $rotation_section['message'] ) . '</p>';
-		if ( array() !== $rotation_section['repositories'] ) {
-			$render_push_repositories( $rotation_section['repositories'] );
+<section class="ran-booster-page-shell ran-booster-provider<?php echo $is_repository_detail ? ' ran-booster-repository-page' : ( 'overview' === $provider_view ? ' ran-booster-provider--overview' : '' ); ?>" aria-labelledby="ran-booster-provider-heading">
+	<?php
+	if ( 'overview' !== $provider_view ) {
+		$is_credentials_view              = 'credentials' === $provider_view;
+		$provider_management_actions_html = '';
+		if ( $is_credentials_view && $has_credential_settings && $credential_authority_held ) {
+			ob_start();
+			$render_add_profile_action( 'access', true );
+			$provider_management_actions_html = (string) ob_get_clean();
+		} elseif ( 'signing-secrets' === $provider_view && $webhook_can_add && $credential_authority_held ) {
+			ob_start();
+			$render_add_profile_action( 'webhook', true, $webhook_at_capacity );
+			$provider_management_actions_html = (string) ob_get_clean();
 		}
+		$provider_management_description_html = esc_html( $is_credentials_view ? $credential_management_description : $secret_management_description );
+		if ( 'signing-secrets' === $provider_view && $webhook_can_add && $webhook_at_capacity && $credential_authority_held ) {
+			$provider_management_description_html .= ' <span id="ran-booster-webhook-capacity-note">' . esc_html( $webhook_capacity_note ) . '</span>';
+		}
+		\RAN\Admin\Component\PageHeader::print(
+			$is_credentials_view ? 'key' : 'broadcast',
+			$is_credentials_view ? __( 'Credentials', 'ran-booster' ) : __( 'Webhook secrets', 'ran-booster' ),
+			'ran-booster-provider-heading',
+			description_html: $provider_management_description_html,
+			actions_html: $provider_management_actions_html,
+			heading_attributes: $provider_heading_attributes
+		);
+	} elseif ( $is_repository_detail && is_array( $selected_repository_row ) ) {
+		echo \RAN\Admin\Component\RepositoryDetailRenderer::header_markup( $selected_repository_row, (string) $provider['label'], $provider_extension, $provider_heading_attributes ); // phpcs:ignore WordPress.Security.EscapeOutput.OutputNotEscaped -- RepositoryDetailRenderer::header_markup() delegates to PageHeader::markup() and escapes every value.
+	} elseif ( $is_repository_detail ) {
+		\RAN\Admin\Component\PageHeader::print( 'repo', __( 'Repository unavailable', 'ran-booster' ), 'ran-booster-provider-heading', __( 'Managed repository details and Push-to-Deploy status.', 'ran-booster' ), heading_attributes: $provider_heading_attributes );
+	} else {
+		\RAN\Admin\Component\PageHeader::print( $provider_extension, (string) $provider['label'], 'ran-booster-provider-heading', __( 'Repository access, integrations and connected packages.', 'ran-booster' ), heading_attributes: $provider_heading_attributes, use_brand_color: true );
 	}
-	\RAN\Admin\Component\AdminNotice::print( 'warning', (string) ob_get_clean(), array( 'attributes' => array( 'data-ran-booster-webhook-rotation-notice' => true ) ) );
-}
-if ( 'overview' !== $provider_view ) {
 	?>
-	<header class="ran-booster-action-row ran-booster-provider-management__header ran-booster-identity-header">
-		<?php \RAN\Admin\Component\AdminIcon::print_identity_mark( 'credentials' === $provider_view ? 'key' : 'broadcast' ); ?>
-		<div class="ran-booster-identity-header__title-row">
-			<h2 id="ran-booster-provider-heading" class="ran-booster-page-heading__title" data-ran-booster-provider-profile-focus tabindex="-1"><?php echo esc_html( 'credentials' === $provider_view ? __( 'Credentials', 'ran-booster' ) : __( 'Webhook secrets', 'ran-booster' ) ); ?></h2>
-			<?php
-			if ( 'credentials' === $provider_view && $has_credential_settings && $credential_authority_held ) {
-				$render_add_profile_action( 'access', true );
-			} elseif ( 'signing-secrets' === $provider_view && $webhook_can_add && $credential_authority_held ) {
-				$render_add_profile_action( 'webhook', true, $webhook_at_capacity );
+
+	<?php
+	if ( $credential_authority_held && isset( $webhook_rotation_notice ) ) {
+		ob_start();
+		foreach ( $webhook_rotation_notice['sections'] as $rotation_section ) {
+			echo '<p>' . esc_html( $rotation_section['message'] ) . '</p>';
+			if ( array() !== $rotation_section['repositories'] ) {
+				$render_push_repositories( $rotation_section['repositories'] );
 			}
-			?>
-		</div>
-		<p class="ran-booster-page-heading__description ran-booster-identity-header__meta">
-			<?php
-			echo esc_html(
-				'credentials' === $provider_view
-					? $credential_management_description
-					: $secret_management_description
-			);
-			if ( 'signing-secrets' === $provider_view && $webhook_can_add && $webhook_at_capacity && $credential_authority_held ) {
-				echo ' <span id="ran-booster-webhook-capacity-note">' . esc_html( $webhook_capacity_note ) . '</span>';
-			}
-			?>
-		</p>
-	</header>
-<?php } ?>
-<section class="ran-booster-page-shell ran-booster-provider<?php echo $is_repository_detail ? ' ran-booster-repository-page' : ( 'overview' === $provider_view ? ' ran-booster-provider--overview' : '' ); ?><?php echo $provider_is_card ? ' ran-booster-card' : ''; ?>"<?php echo $provider_is_card ? ' data-ran-booster-card="provider"' : ''; ?> aria-labelledby="ran-booster-provider-heading">
-<?php if ( $provider_is_card ) { ?>
-	<div class="ran-wp-ui-card ran-wp-ui-box-sizing ran-booster-card__surface"><div class="ran-booster-card__content">
-<?php } ?>
-	<?php if ( 'overview' === $provider_view && ! $is_repository_detail ) { ?>
-		<header class="ran-booster-page-shell__header ran-booster-provider__header ran-booster-identity-header">
-			<?php \RAN\Admin\Component\AdminIcon::print_identity_mark( $provider_extension, '', true ); ?>
-			<div class="ran-booster-identity-header__title-row">
-				<h2 id="ran-booster-provider-heading" class="ran-booster-page-heading__title" data-ran-booster-provider-profile-focus tabindex="-1"><?php echo esc_html( $provider['label'] ); ?></h2>
-			</div>
-			<p class="ran-booster-page-heading__description ran-booster-identity-header__meta"><?php esc_html_e( 'Repository access, integrations and connected packages.', 'ran-booster' ); ?></p>
-		</header>
-	<?php } ?>
+		}
+		\RAN\Admin\Component\AdminNotice::print(
+			'warning',
+			(string) ob_get_clean(),
+			array(
+				'classes'    => array( 'ran-booster-provider__notice' ),
+				'attributes' => array( 'data-ran-booster-webhook-rotation-notice' => true ),
+			)
+		);
+	}
+	?>
 
 	<?php if ( isset( $github_supplier ) && is_array( $github_supplier ) && ! $is_repository_detail ) { ?>
 		<section class="ran-booster-provider__management" aria-label="<?php esc_attr_e( 'GitHub provider source', 'ran-booster' ); ?>">
@@ -344,15 +361,11 @@ if ( 'overview' !== $provider_view ) {
 			)
 		);
 	}
-	$active_confirm_action = null;
-	if ( $credential_authority_held && $is_repository_detail && is_object( $webhook_management ) && method_exists( $webhook_management, 'confirm_remove_action' ) ) {
-		$confirm_repository_label = is_array( $selected_repository_row ) && is_string( $selected_repository_row['repository'] ?? null )
-			? $selected_repository_row['repository']
-			: '';
-		$active_confirm_action    = $webhook_management->confirm_remove_action( $provider['code'], $requested_repository_id, $confirm_repository_label, $provider_return_url );
-	} elseif ( $credential_authority_held && isset( $provider_confirm_action ) && is_array( $provider_confirm_action ) ) {
-		$active_confirm_action = $provider_confirm_action;
-	}
+	?>
+	<?php if ( $provider_is_card ) { ?>
+		<div class="ran-booster-card" data-ran-booster-card="provider"><div class="ran-wp-ui-card ran-wp-ui-box-sizing ran-booster-card__surface"><div class="ran-booster-card__content">
+	<?php } ?>
+	<?php
 	if ( is_array( $active_confirm_action ) ) {
 		$confirm_action = $active_confirm_action;
 		require __DIR__ . '/provider/confirm-action.php';
@@ -366,9 +379,9 @@ if ( 'overview' !== $provider_view ) {
 		require __DIR__ . '/provider/signing-secrets.php';
 	}
 	?>
-<?php if ( $provider_is_card ) { ?>
-	</div></div>
-<?php } ?>
+	<?php if ( $provider_is_card ) { ?>
+		</div></div></div>
+	<?php } ?>
 </section>
 
 <?php

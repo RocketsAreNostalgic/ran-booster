@@ -156,7 +156,7 @@ final class RepositoryDetailWebhookGuidanceTest extends TestCase {
 		ob_start();
 		require dirname( __DIR__, 2 ) . '/views/provider/repository-detail.php';
 		$unavail = (string) ob_get_clean();
-		self::assertStringContainsString( 'Repository unavailable', $unavail );
+		self::assertStringNotContainsString( '<header', $unavail );
 		self::assertStringContainsString( 'That managed repository is no longer available.', $unavail );
 	}
 

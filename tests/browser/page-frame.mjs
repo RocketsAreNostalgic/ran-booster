@@ -15,6 +15,12 @@ export async function measurePageFrame(tab) {
 		}
 		const identityHeader = title.closest('.ran-booster-identity-header');
 		const headerFrame = identityHeader ?? title;
+		const mark = identityHeader?.querySelector(
+			':scope > .ran-booster-identity-mark'
+		);
+		const section = identityHeader?.closest(
+			'section.ran-booster-page-shell[aria-labelledby]'
+		);
 		const description = wrap.querySelector(
 			'.ran-booster-page-heading__description'
 		);
@@ -56,6 +62,10 @@ export async function measurePageFrame(tab) {
 			headerLeft: left(headerFrame),
 			titleLeft: left(title),
 			hasIdentityHeader: Boolean(identityHeader),
+			hasScopedSection:
+				!identityHeader ||
+				section?.getAttribute('aria-labelledby') === title.id,
+			markSize: mark ? Math.round(rect(mark).width) : null,
 			viewportWidth: window.innerWidth,
 			descriptionLeft: left(description),
 			firstFrameLeft: left(first),
@@ -91,6 +101,13 @@ export async function assertPageFrame(tab) {
 	const problems = [];
 	if (frame.shellToTitle !== 24) {
 		problems.push(`Shell to title is ${frame.shellToTitle}px, not 24px.`);
+	}
+	if (!frame.hasScopedSection) {
+		problems.push('Identity header lacks a labelled page-shell section.');
+	}
+	const expectedMark = frame.viewportWidth <= 600 ? 40 : 48;
+	if (frame.markSize !== null && frame.markSize !== expectedMark) {
+		problems.push(`Mark is ${frame.markSize}px, not ${expectedMark}px.`);
 	}
 	const expectedDescriptionLeft =
 		frame.hasIdentityHeader && frame.viewportWidth <= 600

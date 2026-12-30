@@ -21,6 +21,35 @@ use RAN\Logging\BoosterLogger;
 final class RepositoryDetailRenderer {
 
 	/**
+	 * Build `PageHeader` HTML for a selected managed repository.
+	 *
+	 * Keeps header metadata concise (provider identity + connected package count) without
+	 * duplicating the sidebar's Push-to-Deploy status badge.
+	 *
+	 * @param array<string, mixed>            $row
+	 * @param array<string, string|bool|null> $heading_attributes
+	 */
+	public static function header_markup(
+		array $row,
+		string $provider_label,
+		?ExtensionMetadata $provider_extension = null,
+		array $heading_attributes = array()
+	): string {
+		$repository    = is_string( $row['repository'] ?? null ) ? $row['repository'] : '';
+		$package_total = count( self::extract_packages( $row ) ) + max( 0, (int) ( $row['package_summaries_omitted'] ?? 0 ) );
+		$meta_items    = array();
+		if ( '' !== $provider_label ) {
+			$meta_items[] = '<span class="ran-booster-inline-label ran-booster-inline-label--tight">'
+				. AdminIcon::provider_markup( $provider_extension, '', 14, true )
+				. '<span>' . esc_html( $provider_label ) . '</span></span>';
+		}
+		/* translators: %d: number of packages connected to this repository. */
+		$meta_items[] = '<span>' . esc_html( sprintf( _n( '%d connected package', '%d connected packages', $package_total, 'ran-booster' ), $package_total ) ) . '</span>';
+
+		return PageHeader::markup( 'repo', $repository, 'ran-booster-provider-heading', meta_items: $meta_items, heading_attributes: $heading_attributes );
+	}
+
+	/**
 	 * @param array<string, mixed>           $row
 	 * @param callable():(bool|string)|null  $render_webhook_panel
 	 * @param string                         $receiver_message Escaped HTML naming why the site cannot receive deliveries, each reason with its one link; shown when no webhook panel renders.
@@ -35,14 +64,10 @@ final class RepositoryDetailRenderer {
 		?callable $render_webhook_panel = null,
 		array $summary_context = array()
 	): void {
-		$repository          = is_string( $row['repository'] ?? null ) ? $row['repository'] : '';
-		$source_key          = is_string( $row['source_key'] ?? null ) ? $row['source_key'] : '';
-		$has_branch_consumer = in_array( $source_key, array( 'branch', 'mixed' ), true ) || true === ( $row['has_branch_consumer'] ?? false );
-		$packages            = $this->packages( $row );
-		$omitted             = max( 0, (int) ( $row['package_summaries_omitted'] ?? 0 ) );
-		$package_total       = count( $packages ) + $omitted;
-		/* translators: %d: number of packages connected to this repository. */
-		$packages_heading      = sprintf( __( 'Packages (%d)', 'ran-booster' ), $package_total );
+		$source_key            = is_string( $row['source_key'] ?? null ) ? $row['source_key'] : '';
+		$has_branch_consumer   = in_array( $source_key, array( 'branch', 'mixed' ), true ) || true === ( $row['has_branch_consumer'] ?? false );
+		$packages              = self::extract_packages( $row );
+		$omitted               = max( 0, (int) ( $row['package_summaries_omitted'] ?? 0 ) );
 		$verified_at           = $this->verified_at( $row );
 		$coverage              = is_string( $row['local_secret_coverage'] ?? null ) ? $row['local_secret_coverage'] : 'unknown';
 		$automatic_branch      = $this->has_automatic_branch( $row, $packages );
@@ -60,28 +85,6 @@ final class RepositoryDetailRenderer {
 		$dedupe_webhooks_url   = $rendered_webhooks_url ?? ( '' !== trim( $manual_setup_html ) && $receiver_ready && $has_branch_consumer ? $manual_webhooks_url : null );
 		?>
 		<div class="ran-booster-repository-detail">
-			<header class="ran-booster-package-settings__heading ran-booster-identity-header">
-				<?php AdminIcon::print_identity_mark( 'repo' ); ?>
-				<div class="ran-booster-identity-header__title-row">
-					<h2 id="ran-booster-provider-heading" class="ran-booster-page-heading__title" data-ran-booster-provider-profile-focus tabindex="-1"><?php echo esc_html( $repository ); ?></h2>
-				</div>
-				<div class="ran-booster-identity-header__meta">
-					<?php if ( '' !== $provider_label ) { ?>
-						<span class="ran-booster-inline-label ran-booster-inline-label--tight">
-							<?php AdminIcon::print_provider( $provider_extension, '', 14, true ); ?>
-							<span><?php echo esc_html( $provider_label ); ?></span>
-						</span>
-						<span class="ran-booster-identity-header__sep" aria-hidden="true">&middot;</span>
-					<?php } ?>
-					<span><?php echo esc_html( $packages_heading ); ?></span>
-					<span class="ran-booster-identity-header__sep" aria-hidden="true">&middot;</span>
-					<span class="ran-booster-inline-label ran-booster-inline-label--tight">
-						<?php AdminIcon::print( 'broadcast', 'ran-booster-icon--muted', 14 ); ?>
-						<?php StatusBadge::print_intent( $push_state['label'], $push_state['intent'] ); ?>
-					</span>
-				</div>
-			</header>
-
 			<div class="ran-booster-package-settings ran-booster-repository-detail__layout">
 				<div class="ran-booster-package-settings__main ran-booster-repository-detail__main">
 					<?php if ( 'mixed' === $source_key ) { ?>
@@ -576,7 +579,7 @@ final class RepositoryDetailRenderer {
 	 * @param array<string, mixed> $row
 	 * @return list<array<string, mixed>>
 	 */
-	private function packages( array $row ): array {
+	private static function extract_packages( array $row ): array {
 		return array_values( array_filter( is_array( $row['package_summaries'] ?? null ) ? $row['package_summaries'] : array(), static fn ( mixed $package ): bool => is_array( $package ) ) );
 	}
 

@@ -165,7 +165,9 @@ final class AdminAssetSurfacesContractTest extends AdminAssetContractTestCase {
 		self::assertStringContainsString( '.ran-booster-admin .ran-booster-status-summary__heading {', $css );
 		self::assertStringNotContainsString( 'ran-booster-status-dot', $css );
 		self::assertStringContainsString( '.ran-booster-admin .ran-booster-page-shell {', $primitives );
-		self::assertStringContainsString( '.ran-booster-admin .ran-booster-page-shell__header {', $primitives );
+		self::assertStringContainsString( '.ran-booster-admin .ran-booster-identity-header {', $primitives );
+		self::assertStringContainsString( '.ran-booster-admin .ran-booster-identity-header__actions {', $primitives );
+		self::assertStringNotContainsString( '.ran-booster-admin .ran-booster-page-shell__header {', $primitives );
 		self::assertStringContainsString( '.ran-booster-admin .ran-booster-disclosure > summary:focus-visible', $css );
 		self::assertStringContainsString( '.ran-booster-admin .ran-booster-public-lookup-profile__layout {', $css );
 		self::assertStringContainsString( 'grid-template-columns: minmax(0, 1fr) minmax(280px, 0.8fr);', $css );
@@ -188,7 +190,7 @@ final class AdminAssetSurfacesContractTest extends AdminAssetContractTestCase {
 		// Repository row actions keep the shared Button height; no 44px override.
 		self::assertDoesNotMatchRegularExpression( '/repository-record__action-group :is\(a, button\) \{[^}]*min-block-size/', $css );
 		self::assertStringContainsString( '.ran-booster-repository-record__actions {', $css );
-		self::assertStringContainsString( '.ran-booster-admin .ran-booster-provider-management__header {', $css );
+		self::assertStringNotContainsString( '.ran-booster-admin .ran-booster-provider-management__header {', $css );
 		self::assertStringContainsString( '.ran-booster-admin .ran-booster-webhook-endpoint > div:first-child {', $css );
 		self::assertStringContainsString( '.ran-booster-admin .ran-booster-summary-grid {', $primitives );
 		self::assertStringContainsString( 'grid-template-columns: minmax(0, 1fr);', $css );

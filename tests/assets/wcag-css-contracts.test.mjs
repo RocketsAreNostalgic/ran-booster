@@ -393,7 +393,7 @@ test('icon brand color outranks muted, subtle icon tone is retired, button icon 
 	assert.match(
 		primitives,
 		/\.ran-booster-identity-mark--tinted\s*\{[^}]*background:\s*var\(--ran-booster-identity-mark-bg,[^;]+;[^}]*color:\s*var\(--ran-booster-identity-mark-color,/,
-		'Tinted 40x40 identity marks must route stock and ink colors through CSS custom properties.'
+		'Tinted identity marks must route stock and ink colors through CSS custom properties.'
 	);
 	assert.match(
 		primitives,
@@ -599,4 +599,25 @@ test('invalid-field error border and static ValidityIndicator spacing cover Tran
 			`ValidityIndicator spacing rule must cover ${required}`
 		);
 	}
+});
+
+test('PageHeader CSS enforces responsive 48px-to-40px tiles, flush provider notices, and retired header cleanup', () => {
+	matchPairs([
+		[
+			primitives,
+			/\.ran-booster-identity-mark\s*\{[^}]*inline-size:\s*48px;[^}]*block-size:\s*48px;/,
+		],
+		[
+			primitives,
+			/@media screen and \(max-width:\s*600px\)[\s\S]*\.ran-booster-identity-mark\s*\{[^}]*inline-size:\s*40px;[^}]*block-size:\s*40px;/,
+		],
+		[
+			provider,
+			/\.ran-booster-provider__notice\s*\{[^}]*margin-inline:\s*0;/,
+		],
+	]);
+	assert.doesNotMatch(
+		`${provider}\n${packages}\n${settings}`,
+		/\.ran-booster-(?:provider-management__header|package-heading-row|package-settings__heading)\b/
+	);
 });

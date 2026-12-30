@@ -33,15 +33,6 @@ if ( ! defined( 'WPINC' ) ) {
 }
 
 if ( ! is_array( $selected_repository_row ) ) {
-	?>
-	<header class="ran-booster-page-shell__header ran-booster-provider__header ran-booster-identity-header">
-		<?php \RAN\Admin\Component\AdminIcon::print_identity_mark( 'repo' ); ?>
-		<div class="ran-booster-identity-header__title-row">
-			<h2 id="ran-booster-provider-heading" class="ran-booster-page-heading__title" data-ran-booster-provider-profile-focus tabindex="-1"><?php esc_html_e( 'Repository unavailable', 'ran-booster' ); ?></h2>
-		</div>
-		<p class="ran-booster-page-heading__description ran-booster-identity-header__meta"><?php esc_html_e( 'Managed repository details and Push-to-Deploy status.', 'ran-booster' ); ?></p>
-	</header>
-	<?php
 	$missing_repository_list_url = null;
 	if ( current_user_can( 'manage_options' ) ) {
 		if ( is_string( $repository_list_url ?? null ) && '' !== trim( $repository_list_url ) ) {
@@ -61,7 +52,8 @@ if ( ! is_array( $selected_repository_row ) ) {
 				false
 			),
 			array( 'a' => array( 'href' => true ) )
-		) . '</p>'
+		) . '</p>',
+		array( 'classes' => array( 'ran-booster-provider__notice' ) )
 	);
 	return;
 }

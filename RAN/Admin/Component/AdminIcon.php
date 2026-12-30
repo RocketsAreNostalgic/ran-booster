@@ -286,7 +286,7 @@ final class AdminIcon {
 	}
 
 	/**
-	 * Returns the framed 40x40 entity identity mark.
+	 * Returns the framed entity identity mark (48x48 desktop, 40x40 on narrow viewports).
 	 *
 	 * Pass a Core glyph key for fixed entities (repo, blocks, site-frame, transporter) or
 	 * ExtensionMetadata|null for extension-backed entities (defaulting to git-host, or pass
@@ -327,7 +327,7 @@ final class AdminIcon {
 	}
 
 	/**
-	 * Prints the framed 40x40 entity identity mark.
+	 * Prints the framed entity identity mark (48x48 desktop, 40x40 on narrow viewports).
 	 */
 	public static function print_identity_mark(
 		string|ExtensionMetadata|null $subject,

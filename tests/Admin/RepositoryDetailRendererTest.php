@@ -219,8 +219,29 @@ final class RepositoryDetailRendererTest extends TestCase {
 	}
 
 	public function test_escapes_owned_values_preserves_preescaped_panel_and_deduplicates_or_confirms_provider_actions(): void {
-		$unsafe = '<script>alert("x")</script>';
-		$html   = $this->render_detail(
+		$unsafe      = '<script>alert("x")</script>';
+		$header_html = RepositoryDetailRenderer::header_markup(
+			array(
+				'repository'                => $unsafe,
+				'package_summaries'         => array( $this->pkg( 'plugin', 'acme/a.php', 'Alpha', 'branch', 'automatic', 'Active', 'stable' ) ),
+				'package_summaries_omitted' => 1,
+			),
+			$unsafe,
+			null,
+			array(
+				'data-ran-booster-provider-profile-focus' => true,
+				'tabindex'                                => '-1',
+			)
+		);
+		self::assertStringNotContainsString( $unsafe, $header_html );
+		self::assertStringContainsString( 'id="ran-booster-provider-heading"', $header_html );
+		self::assertStringContainsString( 'data-ran-booster-provider-profile-focus tabindex="-1">' . esc_html( $unsafe ) . '</h2>', $header_html );
+		self::assertStringContainsString( '<span>' . esc_html( $unsafe ) . '</span>', $header_html );
+		self::assertStringContainsString( '<span class="ran-booster-identity-header__sep" aria-hidden="true">&bull;</span><span>2 connected packages</span>', $header_html );
+		self::assertStringNotContainsString( 'data-ran-booster-badge-intent', $header_html );
+		self::assertStringNotContainsString( '&middot;', $header_html );
+
+		$html = $this->render_detail(
 			array(
 				'repository' => $unsafe,
 				'source_key' => 'branch',
@@ -233,6 +254,7 @@ final class RepositoryDetailRendererTest extends TestCase {
 				return true;
 			}
 		);
+		self::assertStringNotContainsString( '<header class="ran-booster-identity-header', $html );
 		self::assertStringNotContainsString( $unsafe, $html );
 		self::assertStringContainsString( esc_html( $unsafe ), $html );
 		self::assertStringContainsString( '<form method="post"><input name="_wpnonce" value="n">', $html );

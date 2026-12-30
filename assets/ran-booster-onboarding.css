@@ -16,19 +16,6 @@
 	container-type: inline-size;
 }
 
-.ran-booster-admin .ran-booster-onboarding__header {
-	display: flex;
-	align-items: flex-start;
-	flex-wrap: wrap;
-	justify-content: space-between;
-	gap: var(--ran-booster-space-16);
-}
-
-.ran-booster-admin .ran-booster-onboarding__header > div {
-	min-inline-size: 0;
-	flex: 1;
-}
-
 /* Match the public neutral/outline Overview submitter before enhancement without removing :active focus outlines. */
 .ran-booster-admin
 	[data-ran-booster-ui-button="overview-presentation"]
@@ -97,12 +84,6 @@
 
 .ran-booster-admin .ran-booster-onboarding__header .button {
 	white-space: normal;
-}
-
-@container (max-width: 699px) {
-	.ran-booster-admin .ran-booster-onboarding__header {
-		flex-direction: column;
-	}
 }
 
 .ran-booster-admin
@@ -182,12 +163,6 @@
 	display: flex;
 	flex-wrap: wrap;
 	gap: var(--ran-booster-space-8);
-}
-
-.ran-booster-admin
-	.ran-booster-onboarding__header
-	.ran-booster-onboarding__actions {
-	margin-block-start: var(--ran-booster-space-16);
 }
 
 .ran-booster-admin .ran-booster-portability__chooser,

@@ -95,39 +95,42 @@ $package_show_empty_state = count( $packages ) < 1 && $package_list_total < 1 &&
 $unavailable_packages     = isset( $unavailable_packages ) && is_array( $unavailable_packages ) ? $unavailable_packages : array();
 $can_manage_unavailable   = current_user_can( 'update_' . $package_view->get_type() . 's' );
 
-?><header class="ran-booster-package-heading-row ran-booster-identity-header">
-	<?php \RAN\Admin\Component\AdminIcon::print_identity_mark( $is_plugin_list ? 'blocks' : 'site-frame' ); ?>
-	<div class="ran-booster-identity-header__title-row">
-		<h2 class="ran-booster-package-heading ran-booster-page-heading__title"><?php echo esc_html( sprintf( /* translators: %s: Managed package type plural label, such as Plugins or Themes. */ __( 'Managed %s', 'ran-booster' ), $package_view->get_plural_label() ) ); ?></h2>
-		<?php if ( $package_list_total > 0 ) { ?>
-			<a class="<?php echo esc_attr( \RAN\Admin\Component\ButtonClasses::primary( false, true ) ); ?>" href="<?php echo esc_url( $install_another_url ); ?>"><?php echo esc_html( sprintf( /* translators: %s is plugin or theme. */ __( 'Install another %s', 'ran-booster' ), $package_view->get_type() ) ); ?></a>
-		<?php } ?>
-	</div>
-	<p class="ran-booster-page-heading__description ran-booster-identity-header__meta">
-		<?php esc_html_e( 'Review package health, deploy saved branches and hand published releases to WordPress.', 'ran-booster' ); ?>
-	</p>
-</header>
+$package_actions_html = $package_list_total > 0
+	? '<a class="' . esc_attr( \RAN\Admin\Component\ButtonClasses::primary( false, true ) ) . '" href="' . esc_url( $install_another_url ) . '">' . esc_html( sprintf( /* translators: %s is plugin or theme. */ __( 'Install another %s', 'ran-booster' ), $package_view->get_type() ) ) . '</a>'
+	: '';
 
+ob_start();
+require dirname( __DIR__ ) . '/notices.php';
+if ( ! empty( $package_list_unavailable ) ) {
+	?>
+	<p class="description"><?php esc_html_e( 'Booster could not safely identify the affected management record. Review Troubleshooting before making management changes.', 'ran-booster' ); ?>
+		<a href="
+		<?php
+		echo esc_url(
+			add_query_arg(
+				array(
+					'page' => 'ran-booster',
+					'tab'  => 'troubleshooting',
+				),
+				$package_admin_url
+			)
+		);
+		?>
+					"><?php esc_html_e( 'Open Troubleshooting', 'ran-booster' ); ?></a>
+	</p>
+	<?php
+}
+$package_intro_html = trim( (string) ob_get_clean() );
+
+?>
+<section class="ran-booster-page-shell ran-booster-packages" aria-labelledby="ran-booster-packages-heading">
+	<?php \RAN\Admin\Component\PageHeader::print( $is_plugin_list ? 'blocks' : 'site-frame', sprintf( /* translators: %s: Managed package type plural label, such as Plugins or Themes. */ __( 'Managed %s', 'ran-booster' ), $package_view->get_plural_label() ), 'ran-booster-packages-heading', __( 'Review package health, deploy saved branches and hand published releases to WordPress.', 'ran-booster' ), actions_html: $package_actions_html, heading_classes: array( 'ran-booster-package-heading' ) ); ?>
+
+<?php if ( '' !== $package_intro_html ) { ?>
 <div class="ran-booster-package-intro">
-	<?php require dirname( __DIR__ ) . '/notices.php'; ?>
-	<?php if ( ! empty( $package_list_unavailable ) ) { ?>
-		<p class="description"><?php esc_html_e( 'Booster could not safely identify the affected management record. Review Troubleshooting before making management changes.', 'ran-booster' ); ?>
-			<a href="
-			<?php
-			echo esc_url(
-				add_query_arg(
-					array(
-						'page' => 'ran-booster',
-						'tab'  => 'troubleshooting',
-					),
-					$package_admin_url
-				)
-			);
-			?>
-						"><?php esc_html_e( 'Open Troubleshooting', 'ran-booster' ); ?></a>
-		</p>
-	<?php } ?>
+	<?php echo $package_intro_html; // phpcs:ignore WordPress.Security.EscapeOutput.OutputNotEscaped -- Output buffered from views/notices.php and escaped link markup above. ?>
 </div>
+<?php } ?>
 
 <?php if ( array() !== $unavailable_packages ) { ?>
 	<?php ob_start(); ?>
@@ -625,3 +628,4 @@ $can_manage_unavailable   = current_user_can( 'update_' . $package_view->get_typ
 </div>
 <?php } ?>
 </div></div></div>
+</section>

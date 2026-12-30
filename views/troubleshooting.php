@@ -123,13 +123,7 @@ $repository_placeholder = array() === $locator_examples
 
 ?>
 <section id="ran-booster-troubleshooting-diagnostics-region" class="ran-booster-page-shell ran-booster-troubleshooting" aria-labelledby="ran-booster-troubleshooting-heading">
-	<header class="ran-booster-page-shell__header ran-booster-troubleshooting__header ran-booster-identity-header">
-		<?php \RAN\Admin\Component\AdminIcon::print_identity_mark( 'tools' ); ?>
-		<div class="ran-booster-identity-header__title-row">
-			<h2 id="ran-booster-troubleshooting-heading" class="ran-booster-page-heading__title"><?php esc_html_e( 'Troubleshooting', 'ran-booster' ); ?></h2>
-		</div>
-		<p class="ran-booster-page-heading__description ran-booster-identity-header__meta"><?php esc_html_e( 'Run protected checks, temporarily capture Booster events, or review recent update activity.', 'ran-booster' ); ?></p>
-	</header>
+	<?php \RAN\Admin\Component\PageHeader::print( 'tools', __( 'Troubleshooting', 'ran-booster' ), 'ran-booster-troubleshooting-heading', __( 'Run protected checks, temporarily capture Booster events, or review recent update activity.', 'ran-booster' ) ); ?>
 
 	<div class="ran-booster-page-shell__body">
 		<?php

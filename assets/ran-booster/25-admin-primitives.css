@@ -1306,6 +1306,34 @@
 	min-block-size: var(--ran-booster-space-24);
 }
 
+/*
+ * Hold the static FeedbackFlash container out of flow and paint on JS-enabled
+ * loads until ran-booster-feedback.js finishes initial consumption and marks
+ * body.ran-booster-feedback-ready. A zero-duration discrete keyframe reveal
+ * (no motion, so it remains active under prefers-reduced-motion: reduce) acts
+ * as a script-load failsafe while leaving body.no-js and [hidden] untouched.
+ */
+@keyframes ran-booster-feedback-reveal {
+	to {
+		position: static;
+		overflow: visible;
+		inline-size: auto;
+		block-size: auto;
+		visibility: visible;
+		pointer-events: auto;
+	}
+}
+
+body.js:not(.ran-booster-feedback-ready) .ran-booster-feedback:not([hidden]) {
+	position: absolute;
+	overflow: hidden;
+	inline-size: 0;
+	block-size: 0;
+	visibility: hidden;
+	pointer-events: none;
+	animation: ran-booster-feedback-reveal 0s step-end 2s forwards;
+}
+
 .ran-booster-feedback__item {
 	margin-block: var(--wpds-dimension-gap-sm);
 	padding: var(--wpds-dimension-padding-md);

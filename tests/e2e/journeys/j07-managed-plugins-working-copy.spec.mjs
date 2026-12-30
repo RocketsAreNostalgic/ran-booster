@@ -43,6 +43,7 @@ import {
 	waitForPaintSettle,
 } from '../helpers/harness-state.mjs';
 import {
+	assertCrossHostArchiveRedirect,
 	assertOwnedFixtureFilePath,
 	assertSanitizedStubJournal,
 	buildStubRepository,
@@ -565,9 +566,7 @@ test.describe('J07: Managed Plugins Index & Working-Copy Guard', () => {
 			expect(normalAfterDelete.dirExists).toBe(false);
 
 			const logs = assertZeroBlockedOutbound(runtime);
-			expect(
-				logs.stub.some((entry) => entry.endpoint === 'zipball')
-			).toBe(true);
+			assertCrossHostArchiveRedirect(logs, 'zipball', NORMAL_REPO);
 			assertSanitizedStubJournal(logs);
 
 			await assertNoPhpErrors(page, {

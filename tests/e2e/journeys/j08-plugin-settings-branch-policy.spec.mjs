@@ -39,6 +39,7 @@ import {
 	waitForPaintSettle,
 } from '../helpers/harness-state.mjs';
 import {
+	assertCrossHostArchiveRedirect,
 	assertOwnedFixtureFilePath,
 	assertSanitizedStubJournal,
 	buildStubRepository,
@@ -615,7 +616,7 @@ test.describe('J08: Plugin Settings — Branch, Subfolder, Policy & Dirty Guard'
 			expect(stubEndpoints.has('commit_branch')).toBe(true);
 			expect(stubEndpoints.has('commit_sha')).toBe(true);
 			expect(stubEndpoints.has('contents_dir')).toBe(true);
-			expect(stubEndpoints.has('zipball')).toBe(true);
+			assertCrossHostArchiveRedirect(logs, 'zipball', PLUGIN_REPO);
 			assertSanitizedStubJournal(logs);
 
 			await assertNoPhpErrors(page, {
@@ -735,9 +736,7 @@ test.describe('J08: Plugin Settings — Branch, Subfolder, Policy & Dirty Guard'
 			expect(
 				logs.stub.some((entry) => entry.endpoint === 'contents_dir')
 			).toBe(true);
-			expect(
-				logs.stub.some((entry) => entry.endpoint === 'zipball')
-			).toBe(true);
+			assertCrossHostArchiveRedirect(logs, 'zipball', PLUGIN_REPO);
 
 			await assertNoPhpErrors(page, {
 				logOffset: phpLogOffset,

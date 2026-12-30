@@ -522,12 +522,80 @@ export async function navigateFromThemesToInstallTheme(page) {
 export function assertSanitizedStubJournal(logs) {
 	expect(logs.stub.length).toBeGreaterThan(0);
 	for (const entry of logs.stub) {
+		expect(typeof entry.host).toBe('string');
 		expect(typeof entry.endpoint).toBe('string');
 		expect(typeof entry.fixture).toBe('string');
 		expect(typeof entry.has_auth_header).toBe('boolean');
 		expect(entry).not.toHaveProperty('path');
 		expect(entry).not.toHaveProperty('authorization');
 		expect(entry).not.toHaveProperty('secret');
+	}
+}
+
+const ARCHIVE_REDIRECT_HOSTS = {
+	release_asset: 'release-assets.githubusercontent.com',
+	zipball: 'codeload.github.com',
+};
+
+/**
+ * Assert that archive downloads traversed a realistic cross-host `302` redirect
+ * (`api.github.com` -> separate download host) rather than a direct `200`,
+ * sent credentials on Hop 1 only when expected, and never forwarded any
+ * credential header to the redirected download host.
+ *
+ * @param {{ stub: Object[], intercept: Object[] }} logs                              Parsed E2E stub & intercept journals.
+ * @param {'release_asset'|'zipball'}               kind                              Archive route family to verify.
+ * @param {string|null}                             [fixture=null]                    Optional manifest fixture (`owner/repo`) filter.
+ * @param {Object}                                  [options]                         Optional auth assertion override.
+ * @param {boolean|null}                            [options.expectInitialAuth=false] Required `has_auth_header` value on Hop 1 (`null` skips).
+ */
+export function assertCrossHostArchiveRedirect(
+	logs,
+	kind,
+	fixture = null,
+	{ expectInitialAuth = false } = {}
+) {
+	const downloadHost = ARCHIVE_REDIRECT_HOSTS[kind];
+	if (!downloadHost) {
+		throw new TypeError(`Unsupported archive redirect kind: ${kind}`);
+	}
+	const hop2Endpoint = `${kind}_download`;
+	const match = (ep) =>
+		logs.stub.filter(
+			(e) =>
+				e.endpoint === ep && (fixture === null || e.fixture === fixture)
+		);
+	const hop1 = match(kind);
+	const hop2 = match(hop2Endpoint);
+	expect(hop1.length, `Expected Hop-1 ${kind} 302.`).toBeGreaterThan(0);
+	expect(hop2.length, `Expected Hop-2 ${hop2Endpoint}.`).toBeGreaterThan(0);
+	expect(
+		logs.stub.filter((e) => e.endpoint === `${hop2Endpoint}_auth_leaked`)
+	).toEqual([]);
+	expect(
+		logs.stub.filter((e) => e.endpoint === `${hop2Endpoint}_wrong_host`)
+	).toEqual([]);
+	for (const e of hop1) {
+		expect(e.status).toBe(302);
+		expect(e.host).toBe('api.github.com');
+		if (expectInitialAuth !== null) {
+			expect(e.has_auth_header).toBe(expectInitialAuth);
+		}
+	}
+	for (const e of hop2) {
+		expect(e.status).toBe(200);
+		expect(e.host).toBe(downloadHost);
+		expect(e.has_auth_header).toBe(false);
+	}
+	const intercepted = logs.intercept.filter(
+		(e) => e.kind === 'intercepted' && e.host === downloadHost
+	);
+	expect(
+		intercepted.length,
+		`Expected intercepted ${downloadHost}.`
+	).toBeGreaterThan(0);
+	for (const e of intercepted) {
+		expect(e.has_auth_header).toBe(false);
 	}
 }
 

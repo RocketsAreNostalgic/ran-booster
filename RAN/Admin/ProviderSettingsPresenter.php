@@ -333,13 +333,11 @@ final readonly class ProviderSettingsPresenter {
 			);
 		}
 		foreach ( \RAN\Booster::extension_declarations( false ) as $extension ) {
-			$code              = $extension['provider_code'] ?? null;
-			$file              = $extension['plugin'] ?? null;
-			$implementation    = $extension['provider_implementation'] ?? null;
-			$provider          = is_string( $code ) ? ( $this->providers->all()[ $code ] ?? null ) : null;
-			$supplier          = is_string( $code ) ? $this->providers->provider_supplier( $code ) : null;
-			$supplier_mismatch = null !== $supplier && is_string( $file ) && dirname( $file ) !== $supplier && defined( 'WP_PLUGIN_DIR' ) && ( is_dir( WP_PLUGIN_DIR . '/' . $supplier ) || ( defined( 'WPMU_PLUGIN_DIR' ) && is_dir( WPMU_PLUGIN_DIR . '/' . $supplier ) ) );
-			if ( is_string( $code ) && isset( $facts[ $code ] ) && null !== $provider && is_string( $file ) && is_string( $implementation ) && $provider::class === $implementation && ! $supplier_mismatch && defined( 'WP_PLUGIN_DIR' ) && is_file( WP_PLUGIN_DIR . '/' . $file ) && function_exists( 'is_plugin_active' ) && is_plugin_active( $file ) && is_string( $extension['name'] ?? null ) ) {
+			$code           = $extension['provider_code'] ?? null;
+			$file           = $extension['plugin'] ?? null;
+			$implementation = $extension['provider_implementation'] ?? null;
+			$provider       = is_string( $code ) ? ( $this->providers->all()[ $code ] ?? null ) : null;
+			if ( is_string( $code ) && isset( $facts[ $code ] ) && null !== $provider && is_string( $file ) && is_string( $implementation ) && $provider::class === $implementation && $this->providers->is_verified_wp_plugin_supplier( $code, dirname( $file ) ) && defined( 'WP_PLUGIN_DIR' ) && is_file( WP_PLUGIN_DIR . '/' . $file ) && function_exists( 'is_plugin_active' ) && is_plugin_active( $file ) && is_string( $extension['name'] ?? null ) ) {
 				$facts[ $code ]['source_kind'] = 'extension';
 				$facts[ $code ]['source_name'] = $extension['name'];
 			}

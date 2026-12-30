@@ -29,13 +29,14 @@ final class OverviewProviderFactsTest extends TestCase {
 	#[RunInSeparateProcess]
 	#[PreserveGlobalState( false )]
 	public function test_extension_origin_requires_matching_active_registered_implementation(): void {
-		require_once dirname( __DIR__ ) . '/Troubleshooting/OfficialBitbucketProviderFixture.php';
-		$root = $this->make_temp_dir( 'ran-overview-provider-' );
+		$root        = $this->make_temp_dir( 'ran-overview-provider-' );
+		$plugin_file = $root . '/ran-booster-bitbucket/ran-booster-bitbucket.php';
 		self::make_dir( $root . '/ran-booster-bitbucket' );
-		// phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_file_put_contents -- Isolated catalogue file fixture.
-		file_put_contents( $root . '/ran-booster-bitbucket/ran-booster-bitbucket.php', '<?php' );
+		// phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_file_put_contents,WordPress.WP.AlternativeFunctions.file_get_contents_file_get_contents -- Copy isolated catalogue fixture into emulated WP_PLUGIN_DIR so positive path attribution verifies it.
+		file_put_contents( $plugin_file, (string) file_get_contents( dirname( __DIR__ ) . '/Troubleshooting/OfficialBitbucketProviderFixture.php' ) );
 		// phpcs:ignore WordPress.NamingConventions.PrefixAllGlobals.NonPrefixedConstantFound -- Emulate the WordPress-owned path in a separate process.
 		define( 'WP_PLUGIN_DIR', $root );
+		require_once $plugin_file;
 
 		try {
 			$secrets   = $this->createMock( SecretsFile::class );

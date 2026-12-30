@@ -53,6 +53,8 @@ final class ProviderRegistry {
 	private array $github_claims = array();
 	/** @var array<string, list<string>> */
 	private array $provider_claimants = array();
+	/** @var array<string, string> */
+	private array $verified_wp_plugin_suppliers = array();
 	/** @var array<string, true> */
 	private array $conflicted_providers = array();
 	/** @var array<string, list<array{plugin: ?string, factory: \Closure}>> */
@@ -136,7 +138,8 @@ final class ProviderRegistry {
 		$this->begin_registration();
 
 		try {
-			$resolved_claimant = $claimant ?? self::claimant( \Closure::fromCallable( $factory ) );
+			$closure           = \Closure::fromCallable( $factory );
+			$resolved_claimant = $claimant ?? self::claimant( $closure );
 			if ( ! $this->can_register_code( $code, $resolved_claimant ) ) {
 				return;
 			}
@@ -203,7 +206,7 @@ final class ProviderRegistry {
 				throw InvalidProviderPolicy::mismatched_factory_provider();
 			}
 
-			$this->register_provider( $provider, $metadata, $resolved_claimant );
+			$this->register_provider( $provider, $metadata, $resolved_claimant, self::claimant( $closure, self::wp_plugin_dir_roots() ) );
 		} finally {
 			$this->registration_in_progress = false;
 		}
@@ -214,13 +217,18 @@ final class ProviderRegistry {
 
 		try {
 			$this->assert_not_sealed();
-			$this->register_provider( $provider, $this->read_metadata( $provider ), self::claimant_from_object( $provider ) );
+			$this->register_provider(
+				$provider,
+				$this->read_metadata( $provider ),
+				self::claimant_from_object( $provider ),
+				self::claimant_from_object( $provider, self::wp_plugin_dir_roots() )
+			);
 		} finally {
 			$this->registration_in_progress = false;
 		}
 	}
 
-	private function register_provider( RepositoryProvider $provider, ProviderMetadata $metadata, ?string $claimant = null ): void {
+	private function register_provider( RepositoryProvider $provider, ProviderMetadata $metadata, ?string $claimant = null, ?string $wp_plugin_claimant = null ): void {
 		$code = $metadata->code;
 		if ( ! $this->can_register_code( $code, $claimant ?? self::claimant_from_object( $provider ) ) ) {
 			return;
@@ -289,6 +297,10 @@ final class ProviderRegistry {
 			$initial_claimant = $claimant ?? self::claimant_from_object( $provider );
 			if ( null !== $initial_claimant ) {
 				$this->provider_claimants[ $code->value ] = array( $initial_claimant );
+			}
+			$provider_wp_plugin = self::claimant_from_object( $provider, self::wp_plugin_dir_roots() );
+			if ( null !== $wp_plugin_claimant && $wp_plugin_claimant === $provider_wp_plugin ) {
+				$this->verified_wp_plugin_suppliers[ $code->value ] = $provider_wp_plugin;
 			}
 		}
 	}
@@ -369,29 +381,35 @@ final class ProviderRegistry {
 		);
 	}
 
-	/** The directory name of the plugin that defines the factory, or null outside the plugin directories. */
-	private static function claimant( \Closure $factory ): ?string {
+	/**
+	 * The directory name of the plugin that defines the factory, or null outside the allowed plugin directories.
+	 *
+	 * @param list<string>|null $roots Explicit plugin root directories, or null to inspect WP_PLUGIN_DIR, WPMU_PLUGIN_DIR, and plugin_basename().
+	 */
+	private static function claimant( \Closure $factory, ?array $roots = null ): ?string {
 		$reflection = new \ReflectionFunction( $factory );
-		$plugin     = self::plugin_from_file( $reflection->getFileName() );
+		$plugin     = self::plugin_from_file( $reflection->getFileName(), $roots );
 		if ( null !== $plugin ) {
 			return $plugin;
 		}
 		$bound = $reflection->getClosureThis();
 		if ( is_object( $bound ) ) {
-			$plugin = self::claimant_from_object( $bound );
+			$plugin = self::claimant_from_object( $bound, $roots );
 			if ( null !== $plugin ) {
 				return $plugin;
 			}
 		}
 		$scope = $reflection->getClosureScopeClass();
-		return null === $scope ? null : self::plugin_from_file( $scope->getFileName() );
+		return null === $scope ? null : self::plugin_from_file( $scope->getFileName(), $roots );
 	}
 
-	private static function claimant_from_object( object $subject ): ?string {
-		return self::plugin_from_file( ( new \ReflectionObject( $subject ) )->getFileName() );
+	/** @param list<string>|null $roots */
+	private static function claimant_from_object( object $subject, ?array $roots = null ): ?string {
+		return self::plugin_from_file( ( new \ReflectionObject( $subject ) )->getFileName(), $roots );
 	}
 
-	private static function plugin_from_file( string|false $file ): ?string {
+	/** @param list<string>|null $roots */
+	private static function plugin_from_file( string|false $file, ?array $roots = null ): ?string {
 		if ( ! is_string( $file ) || '' === $file ) {
 			return null;
 		}
@@ -399,18 +417,18 @@ final class ProviderRegistry {
 		$real_file  = realpath( $file );
 		$real_file  = is_string( $real_file ) ? self::normalize_path( $real_file ) : $normalized;
 
-		$wp_match = self::match_wp_plugin_paths( $normalized, $real_file );
+		$wp_match = self::match_wp_plugin_paths( $normalized, $real_file, $roots );
 		if ( null !== $wp_match['plugin'] ) {
 			return $wp_match['plugin'];
 		}
-		if ( ! $wp_match['prefix_bleed'] && function_exists( 'plugin_basename' ) ) {
+		if ( null === $roots && ! $wp_match['prefix_bleed'] && function_exists( 'plugin_basename' ) ) {
 			// Outside the plugin directories, plugin_basename() only normalises and trims the path.
 			$relative = plugin_basename( $file );
 			if ( trim( $normalized, '/' ) !== $relative ) {
 				return self::validated_plugin_directory( strstr( $relative, '/', true ) );
 			}
 		}
-		foreach ( self::plugin_roots() as $root ) {
+		foreach ( $roots ?? self::plugin_roots() as $root ) {
 			$plugin = self::plugin_from_root( $real_file, $root );
 			if ( null !== $plugin ) {
 				return $plugin;
@@ -422,9 +440,10 @@ final class ProviderRegistry {
 	/**
 	 * Match WordPress's $wp_plugin_paths map with a strict directory boundary so sibling directories cannot bleed across.
 	 *
+	 * @param list<string>|null $roots
 	 * @return array{plugin: ?string, prefix_bleed: bool}
 	 */
-	private static function match_wp_plugin_paths( string $normalized, string $real_file ): array {
+	private static function match_wp_plugin_paths( string $normalized, string $real_file, ?array $roots = null ): array {
 		$paths = $GLOBALS['wp_plugin_paths'] ?? null;
 		if ( ! is_array( $paths ) || array() === $paths ) {
 			return array(
@@ -455,7 +474,7 @@ final class ProviderRegistry {
 			foreach ( array( $real_file, $normalized ) as $candidate ) {
 				if ( $candidate === $target || str_starts_with( $candidate, $target . '/' ) ) {
 					$mapped = $entry['dir'] . substr( $candidate, strlen( $target ) );
-					$plugin = self::plugin_from_mapped_path( $mapped );
+					$plugin = self::plugin_from_mapped_path( $mapped, $roots );
 					if ( null !== $plugin ) {
 						return array(
 							'plugin'       => $plugin,
@@ -473,8 +492,9 @@ final class ProviderRegistry {
 		);
 	}
 
-	private static function plugin_from_mapped_path( string $mapped ): ?string {
-		foreach ( self::plugin_roots() as $root ) {
+	/** @param list<string>|null $roots */
+	private static function plugin_from_mapped_path( string $mapped, ?array $roots = null ): ?string {
+		foreach ( $roots ?? self::plugin_roots() as $root ) {
 			$normalized_root = rtrim( self::normalize_path( $root ), '/' );
 			if ( '' !== $normalized_root && str_starts_with( $mapped, $normalized_root . '/' ) ) {
 				$relative = substr( $mapped, strlen( $normalized_root ) + 1 );
@@ -489,7 +509,7 @@ final class ProviderRegistry {
 				}
 			}
 		}
-		if ( function_exists( 'plugin_basename' ) ) {
+		if ( null === $roots && function_exists( 'plugin_basename' ) ) {
 			$relative = plugin_basename( $mapped );
 			if ( trim( $mapped, '/' ) !== $relative ) {
 				return self::validated_plugin_directory( strstr( $relative, '/', true ) );
@@ -533,6 +553,11 @@ final class ProviderRegistry {
 			}
 		}
 		return null;
+	}
+
+	/** @return list<string> */
+	private static function wp_plugin_dir_roots(): array {
+		return defined( 'WP_PLUGIN_DIR' ) && '' !== WP_PLUGIN_DIR ? array( WP_PLUGIN_DIR ) : array();
 	}
 
 	/** @return list<string> */
@@ -600,6 +625,13 @@ final class ProviderRegistry {
 		$claimants = array_values( array_unique( $this->provider_claimants[ $code ] ?? array() ) );
 
 		return 1 === count( $claimants ) ? $claimants[0] : null;
+	}
+
+	/** @internal Whether both the registration claimant and concrete provider class live under WP_PLUGIN_DIR/<directory>. */
+	public function is_verified_wp_plugin_supplier( string $code, string $plugin_directory ): bool {
+		return isset( $this->providers[ $code ] )
+			&& ! isset( $this->conflicted_providers[ $code ] )
+			&& ( $this->verified_wp_plugin_suppliers[ $code ] ?? null ) === $plugin_directory;
 	}
 
 	/** @return list<string> Directory names of the plugins that claimed `gh`; an unidentified claim is omitted. */
@@ -839,13 +871,13 @@ final class ProviderRegistry {
 		if ( null !== $claimant ) {
 			$this->provider_claimants[ $key ][] = $claimant;
 		}
-		unset( $this->providers[ $key ], $this->provider_metadata[ $key ] );
+		unset( $this->providers[ $key ], $this->provider_metadata[ $key ], $this->verified_wp_plugin_suppliers[ $key ] );
 		$this->secret_policies->remove( $code );
 	}
 
 	private function finalize_provider_conflicts(): void {
 		foreach ( array_keys( $this->conflicted_providers ) as $code ) {
-			unset( $this->providers[ $code ], $this->provider_metadata[ $code ] );
+			unset( $this->providers[ $code ], $this->provider_metadata[ $code ], $this->verified_wp_plugin_suppliers[ $code ] );
 			$this->secret_policies->remove( ProviderCode::parse( $code ) );
 			BoosterLogger::log(
 				'Repository provider claim refused.',

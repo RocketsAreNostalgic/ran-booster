@@ -9,6 +9,7 @@ declare(strict_types=1);
 
 namespace RAN\Tests\Admin;
 
+use PHPUnit\Framework\Attributes\DataProvider;
 use PHPUnit\Framework\Attributes\PreserveGlobalState;
 use PHPUnit\Framework\Attributes\RunInSeparateProcess;
 use RAN\Admin\{DevelopmentSafetyNoticeController, GitHubSupplierNotice, PortabilityController, ProviderSettingsPresenter};
@@ -16,7 +17,7 @@ use RAN\Deployment\{DeploymentAttemptRepository, DeploymentCoordinator, WordPres
 use RAN\PackageOperationService;
 use RAN\PackageRemoval\{PackageRemovalGateway, PackageRemovalService};
 use RAN\Portability\{BlueprintArchive, BlueprintCredential, BlueprintPackage, BlueprintRepositoryVerifier, BlueprintReviewer, ManagedPackageBlueprintExporter, PackageBlueprint, PortabilityApplicationService};
-use RAN\RepositoryProvider\{ProviderCode, ProviderMetadata, ProviderRegistry};
+use RAN\RepositoryProvider\{AuthenticatedWebhookDeliveryEvidenceReader, ProviderCode, ProviderCredentialStore, ProviderMetadata, ProviderRegistrationContext, ProviderRegistry, RepositoryProvider};
 use RAN\Secrets\SecretsFile;
 use RAN\Storage\{CredentialUsageReader, PluginRepository, ThemeRepository};
 use RAN\Tests\Admin\Support\GitHubSupplierState;
@@ -64,41 +65,79 @@ final class ProviderTrustNoticeTest extends TroubleshootingViewTestCase {
 		}
 	}
 
+	/** @return array<string, array{string, bool}> */
+	public static function catalog_attribution_cases(): array {
+		return array(
+			'verified WP_PLUGIN_DIR extension' => array( 'wp_plugin', true ),
+			'WPMU_PLUGIN_DIR spoof'            => array( 'wpmu_plugin', false ),
+			'unattributed out-of-tree file'    => array( 'out_of_tree', false ),
+		);
+	}
+
+	#[DataProvider( 'catalog_attribution_cases' )]
 	#[RunInSeparateProcess]
 	#[PreserveGlobalState( false )]
-	public function test_verified_first_party_catalog_extension_is_exempt_while_spoofed_suppliers_keep_trust_warning(): void {
-		require_once dirname( __DIR__ ) . '/Troubleshooting/OfficialBitbucketProviderFixture.php';
-		$root = $this->make_temp_dir( 'ran-trust-notice-provider-' );
+	public function test_verified_first_party_catalog_extension_requires_positive_wp_plugin_dir_attribution( string $origin, bool $expect_exempt ): void {
+		$root        = $this->make_temp_dir( 'ran-trust-notice-provider-' );
+		$mu_root     = $this->make_temp_dir( 'ran-trust-notice-mu-' );
+		$plugin_file = $root . '/ran-booster-bitbucket/ran-booster-bitbucket.php';
 		self::make_dir( $root . '/ran-booster-bitbucket' );
-		// phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_file_put_contents -- Isolated catalogue file fixture.
-		file_put_contents( $root . '/ran-booster-bitbucket/ran-booster-bitbucket.php', '<?php' );
-		// phpcs:ignore WordPress.NamingConventions.PrefixAllGlobals.NonPrefixedConstantFound -- Emulate the WordPress-owned path in a separate process.
+		// phpcs:ignore WordPress.WP.AlternativeFunctions.file_get_contents_file_get_contents -- Isolated catalogue fixture source.
+		$fixture_source = (string) file_get_contents( dirname( __DIR__ ) . '/Troubleshooting/OfficialBitbucketProviderFixture.php' );
+		// phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_file_put_contents -- Emulated active catalog plugin file.
+		file_put_contents( $plugin_file, 'wp_plugin' === $origin ? $fixture_source : '<?php' );
+		// phpcs:ignore WordPress.NamingConventions.PrefixAllGlobals.NonPrefixedConstantFound -- Emulate WordPress plugin roots in a separate process.
 		define( 'WP_PLUGIN_DIR', $root );
+		// phpcs:ignore WordPress.NamingConventions.PrefixAllGlobals.NonPrefixedConstantFound -- Emulate WordPress MU-plugin root in a separate process.
+		define( 'WPMU_PLUGIN_DIR', $mu_root );
+
+		if ( 'wp_plugin' === $origin ) {
+			require_once $plugin_file;
+		} elseif ( 'wpmu_plugin' === $origin ) {
+			$mu_file = $mu_root . '/ran-booster-bitbucket/ran-booster-bitbucket.php';
+			self::make_dir( $mu_root . '/ran-booster-bitbucket' );
+			// phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_file_put_contents -- Emulated MU-plugin spoof sharing catalog slug.
+			file_put_contents( $mu_file, $fixture_source );
+			require_once $mu_file;
+		} else {
+			require_once dirname( __DIR__ ) . '/Troubleshooting/OfficialBitbucketProviderFixture.php';
+		}
+
 		try {
 			$GLOBALS['ran_booster_bulk_active_plugins'] = array( 'ran-booster-bitbucket/ran-booster-bitbucket.php' );
-			$official_registry                          = new ProviderRegistry( array( new \RAN\Booster\Bitbucket\BitbucketProvider() ) );
-			$official_presenter                         = new ProviderSettingsPresenter( $official_registry, $this->createStub( SecretsFile::class ), new CredentialUsageReader() );
+			$registry                                   = new ProviderRegistry( array( new \RAN\Booster\Bitbucket\BitbucketProvider() ) );
+			$presenter                                  = new ProviderSettingsPresenter( $registry, $this->createStub( SecretsFile::class ), new CredentialUsageReader() );
 
-			self::assertSame( 'extension', $official_presenter->overview_provider_facts()['bb']['source_kind'] );
-			self::assertNull( $official_presenter->provider_trust_notice( 'bb' ) );
-			self::assertNull( $official_presenter->provider_trust_notice_state( 'bb' ) );
-			self::assertFalse( $official_presenter->should_show_provider_trust_banner( 'bb' ) );
-			self::assertSame( array(), $official_presenter->provider_trust_notice_states() );
+			if ( $expect_exempt ) {
+				self::assertSame( 'extension', $presenter->overview_provider_facts()['bb']['source_kind'] );
+				self::assertNull( $presenter->provider_trust_notice( 'bb' ) );
+				self::assertNull( $presenter->provider_trust_notice_state( 'bb' ) );
+				self::assertFalse( $presenter->should_show_provider_trust_banner( 'bb' ) );
+				self::assertSame( array(), $presenter->provider_trust_notice_states() );
 
-			// Spoofing a catalog code with a different implementation class stays source_kind=null and shows the trust warning.
-			$spoof_class_presenter = new ProviderSettingsPresenter( new ProviderRegistry( array( new ExternalFixtureProvider( 'bb' ) ) ), $this->createStub( SecretsFile::class ), new CredentialUsageReader() );
-			self::assertNull( $spoof_class_presenter->overview_provider_facts()['bb']['source_kind'] );
-			self::assertSame( 'A separate plugin provides Fixture provider and can read its saved credentials. Only use Git provider plugins you trust.', $spoof_class_presenter->provider_trust_notice( 'bb' ) );
-			self::assertIsString( $spoof_class_presenter->provider_trust_notice_state( 'bb' ) );
+				// Mismatched class or out-of-tree factory registering the catalog code stays source_kind=null and retains the trust warning.
+				$spoof_presenter = new ProviderSettingsPresenter( new ProviderRegistry( array( new ExternalFixtureProvider( 'bb' ) ) ), $this->createStub( SecretsFile::class ), new CredentialUsageReader() );
+				self::assertNull( $spoof_presenter->overview_provider_facts()['bb']['source_kind'] );
+				self::assertIsString( $spoof_presenter->provider_trust_notice( 'bb' ) );
+				self::assertIsString( $spoof_presenter->provider_trust_notice_state( 'bb' ) );
 
-			// Spoofing with a different claiming plugin directory also stays source_kind=null and shows the trust warning.
-			self::make_dir( $root . '/spoof-bitbucket' );
-			$spoof_slug_registry = new ProviderRegistry( array( new \RAN\Booster\Bitbucket\BitbucketProvider() ) );
-			( new \ReflectionProperty( ProviderRegistry::class, 'provider_claimants' ) )->setValue( $spoof_slug_registry, array( 'bb' => array( 'spoof-bitbucket' ) ) );
-			$spoof_slug_presenter = new ProviderSettingsPresenter( $spoof_slug_registry, $this->createStub( SecretsFile::class ), new CredentialUsageReader() );
-			self::assertNull( $spoof_slug_presenter->overview_provider_facts()['bb']['source_kind'] );
-			self::assertSame( 'A separate plugin provides Official Bitbucket and can read its saved credentials. Only use Git provider plugins you trust.', $spoof_slug_presenter->provider_trust_notice( 'bb' ) );
-			self::assertIsString( $spoof_slug_presenter->provider_trust_notice_state( 'bb' ) );
+				$split_registry = new ProviderRegistry( array(), null, fn (): ProviderCredentialStore => $this->createStub( ProviderCredentialStore::class ), fn (): AuthenticatedWebhookDeliveryEvidenceReader => $this->createStub( AuthenticatedWebhookDeliveryEvidenceReader::class ) );
+				$split_registry->register_with_credential_store(
+					'bb',
+					static function ( ProviderCredentialStore $c, AuthenticatedWebhookDeliveryEvidenceReader $d, ProviderRegistrationContext $x ): RepositoryProvider {
+						unset( $c, $d, $x );
+						return new \RAN\Booster\Bitbucket\BitbucketProvider();
+					}
+				);
+				$split_presenter = new ProviderSettingsPresenter( $split_registry, $this->createStub( SecretsFile::class ), new CredentialUsageReader() );
+				self::assertNull( $split_presenter->overview_provider_facts()['bb']['source_kind'] );
+				self::assertIsString( $split_presenter->provider_trust_notice( 'bb' ) );
+			} else {
+				self::assertNull( $presenter->overview_provider_facts()['bb']['source_kind'], $origin );
+				self::assertSame( 'A separate plugin provides Official Bitbucket and can read its saved credentials. Only use Git provider plugins you trust.', $presenter->provider_trust_notice( 'bb' ), $origin );
+				self::assertIsString( $presenter->provider_trust_notice_state( 'bb' ), $origin );
+				self::assertTrue( $presenter->should_show_provider_trust_banner( 'bb' ), $origin );
+			}
 		} finally {
 			unset( $GLOBALS['ran_booster_bulk_active_plugins'] );
 		}

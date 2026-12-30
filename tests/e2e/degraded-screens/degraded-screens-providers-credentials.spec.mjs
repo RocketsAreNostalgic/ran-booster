@@ -173,18 +173,75 @@ const SCENARIOS = [
 		title: 'Category 1: Extensions catalogue mixed row states (Incompatible vs. Not installed)',
 		id: 'cat1-extensions-mixed-states',
 		section: 'Extensions',
-		setup: (ctx) => ctx.seedInertExtension('bitbucket', '0.0.1'),
-		async verify(ctx) {
-			await ctx.text('[data-extension="ran-booster-bitbucket"]', [
-				'Incompatible',
-				'requires a different version of Booster',
-			]);
+		setup(ctx) {
+			ctx.seedInertExtension('bitbucket', '0.0.1');
+			return {
+				bitbucketCompatible: ctx.isExtensionCompatible(
+					'ran-booster-bitbucket'
+				),
+			};
+		},
+		async verify(ctx, { bitbucketCompatible }) {
+			const bitbucket = ctx.loc(
+				'[data-extension="ran-booster-bitbucket"]'
+			);
+			if (bitbucketCompatible) {
+				await ctx.see(
+					bitbucket
+						.locator(
+							'.ran-booster-extension-card__metadata [data-ran-booster-badge-intent="none"]'
+						)
+						.filter({ hasText: /^Installed, inactive$/ })
+				);
+				await ctx.enabled(
+					ctx.btn(
+						'Activate RAN Booster for Bitbucket Cloud',
+						bitbucket
+					)
+				);
+				await ctx.text(
+					bitbucket,
+					/Your installed version 0\.0\.1 is older; update it in Plugins/i
+				);
+			} else {
+				const incompatibleBadge = bitbucket
+					.locator(
+						'.ran-booster-extension-card__metadata [data-ran-booster-badge-intent="high"]'
+					)
+					.filter({ hasText: /^Incompatible$/ });
+				await expect(incompatibleBadge).toHaveCount(1);
+				await ctx.see(incompatibleBadge);
+				const incompatibleButton = await ctx.disabled(
+					ctx.btn('Incompatible', bitbucket)
+				);
+				await expect(incompatibleButton).not.toHaveAttribute(
+					'aria-describedby'
+				);
+				await ctx.absent(
+					bitbucket.getByText(
+						/requires a different version of Booster/i
+					)
+				);
+			}
 			await ctx.text(
 				'[data-extension="ran-booster-wp-pusher-migrator"]',
 				'Not installed'
 			);
 		},
-		async afterCapture(ctx) {
+		async afterCapture(ctx, { bitbucketCompatible }) {
+			await ctx
+				.loc('[data-extension="ran-booster-bitbucket"]')
+				.getByRole('link', {
+					name: 'More details about RAN Booster for Bitbucket Cloud',
+				})
+				.last()
+				.click();
+			await ctx.see(
+				ctx.page.getByRole('dialog'),
+				bitbucketCompatible
+					? /Your installed version 0\.0\.1 is older; update it in Plugins/i
+					: /requires a different version of Booster/i
+			);
 			await ctx.gotoAdmin(
 				'admin.php?page=ran-booster-extensions&ran_booster_extension_result=incompatible&ran_booster_extension_id=ran-booster-bitbucket'
 			);

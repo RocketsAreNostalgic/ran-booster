@@ -870,6 +870,30 @@ class ScenarioContext {
 	setConstants(map) {
 		setDegradedConstants(this.getBridge(), map);
 	}
+	isExtensionCompatible(extensionId) {
+		const raw = wpEval(
+			`$target = (string) getenv( 'E2E_EXTENSION_ID' );
+			foreach ( RAN\\Booster::extension_declarations( false ) as $declaration ) {
+				if ( ( $declaration['id'] ?? '' ) !== $target ) {
+					continue;
+				}
+				$required   = is_array( $declaration['required_apis'] ?? null ) ? $declaration['required_apis'] : array();
+				$compatible = array() !== $required;
+				foreach ( $required as $marker => $version ) {
+					if ( ! defined( $marker ) || constant( $marker ) !== $version ) {
+						$compatible = false;
+						break;
+					}
+				}
+				echo wp_json_encode( $compatible );
+				return;
+			}
+			throw new RuntimeException( 'Unknown extension id: ' . $target );`,
+			{ E2E_EXTENSION_ID: extensionId },
+			{ runtime: this.runtime }
+		);
+		return JSON.parse(raw);
+	}
 	snapshotOptions(names, label = 'restore-options') {
 		const snap = snapshotOptions(names, { runtime: this.runtime });
 		this.defer(label, () =>

@@ -489,11 +489,22 @@ test.describe('J17: Step 4 DOM/feedback contracts (#1607, #1283, #1289, #1293, #
 		await credDialog
 			.locator('input[name="ran_booster[label]"]')
 			.fill(CREDENTIAL_LABEL);
+		await credDialog
+			.getByLabel('Credential type')
+			.selectOption({ label: 'Classic PAT' });
 		await fillSecretInput(
 			credDialog.locator('input[name="ran_booster[secret]"]'),
 			SYNTHETIC_TOKEN
 		);
-		await saveCredBtn.click();
+		const [credErrorResponse] = await Promise.all([
+			page.waitForResponse(
+				(res) =>
+					res.request().method() === 'POST' &&
+					res.url().includes('page=ran-booster')
+			),
+			saveCredBtn.click(),
+		]);
+		expect(credErrorResponse.status()).toBe(422);
 		const modalError = credDialog.locator(
 			'#ran-booster-access-profile-error'
 		);

@@ -608,16 +608,13 @@ final class BoosterServiceProvider {
 				$container->make( ProspectiveReleaseCandidateReader::class )->read( ... ),
 				links: $container->make( \RAN\Admin\ProviderTabLinks::class ),
 				last_check: $container->make( ManagedReleaseTargetRegistrar::class )->last_check( ... ),
+				last_update_outcome: static function ( string $type, string $identifier ) use ( $container, $activity ): ?array {
+					$package = self::find_managed_package( $container, $type, $identifier );
+					$token   = null !== $package && PackageSource::RELEASE_ASSET === $package->get_source() ? AdoptionIdentity::of( $package ) : null;
+					return null === $token ? null : $activity->latest_release_update_outcome( $type, $identifier, $token );
+				},
 				package_credential_context: static function ( string $type, string $identifier ) use ( $container ): ?array {
-					try {
-						$package = 'plugin' === $type
-							? $container->make( PluginRepository::class )->booster_plugin_from_file( $identifier )
-							: ( 'theme' === $type
-								? $container->make( ThemeRepository::class )->booster_theme_from_stylesheet( $identifier )
-								: null );
-					} catch ( \RAN\Storage\PluginNotFound | \RAN\Storage\ThemeNotFound ) {
-						return null;
-					}
+					$package = self::find_managed_package( $container, $type, $identifier );
 					if ( null === $package ) {
 						return null;
 					}
@@ -662,16 +659,25 @@ final class BoosterServiceProvider {
 				'provenance'       => 'provider',
 			);
 		}
-		try {
-			$package = 'plugin' === $request->target_type
-				? $container->make( PluginRepository::class )->booster_plugin_from_file( $request->target_identity )
-				: $container->make( ThemeRepository::class )->booster_theme_from_stylesheet( $request->target_identity );
-		} catch ( \RAN\Storage\PluginNotFound | \RAN\Storage\ThemeNotFound ) {
-			return null;
-		}
-		if ( null === \RAN\AdoptionIdentity::of( $package ) || (string) $package->get_provider_code() !== (string) $code || $package->get_provider_repository_id() !== $request->repository?->provider_repository_id ) {
+		$package = self::find_managed_package( $container, $request->target_type, $request->target_identity );
+		if ( null === $package || null === AdoptionIdentity::of( $package ) || (string) $package->get_provider_code() !== (string) $code || $package->get_provider_repository_id() !== $request->repository?->provider_repository_id ) {
 			return null;
 		}
 		return $container->make( RepositoryBranchCheckEvidenceStore::class )->activity_context( $request->target_type, $package, 'branch.check' );
+	}
+
+	private static function find_managed_package( CoreContainer $container, string $type, ?string $identifier ): ?Package {
+		if ( null === $identifier ) {
+			return null;
+		}
+		try {
+			return match ( $type ) {
+				'plugin' => $container->make( PluginRepository::class )->booster_plugin_from_file( $identifier ),
+				'theme'  => $container->make( ThemeRepository::class )->booster_theme_from_stylesheet( $identifier ),
+				default  => null,
+			};
+		} catch ( \RAN\Storage\PluginNotFound | \RAN\Storage\ThemeNotFound ) {
+			return null;
+		}
 	}
 }

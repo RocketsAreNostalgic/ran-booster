@@ -155,7 +155,11 @@ no updater copy.
 The active updater target reports the latest native outcome from this request
 as `last_native_outcome`, with `null` when absent. Core continues to project
 its existing status fields. The updater no longer uses target binding option
-rows for native outcomes or locking.
+rows for native outcomes or locking. Core persists native release update
+outcomes in Activity: recoverable PHP fatals that interrupt an in-progress
+update are recorded at PHP `shutdown` as unconfirmed, whereas hard process
+kills (such as OOM or `SIGKILL`) terminate before `shutdown` runs and write no
+outcome row.
 
 Branch working-copy refusal remains `policy_blocked`, with generic
 Updates/file-modification advice. Native release refusal uses

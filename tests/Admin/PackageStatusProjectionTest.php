@@ -9,6 +9,7 @@ declare(strict_types=1);
 
 namespace RAN\Tests\Admin;
 
+use PHPUnit\Framework\Attributes\DataProvider;
 use RAN\Admin\{BulkPackageAction, BulkPackageActionFailure, BulkPackageActionService, PackagePagePresenter, PackageStatusProjection, ProviderRepositoryRowsNormalizer};
 use RAN\Deployment\{DeploymentCoordinator, DeploymentPolicy, RepositoryBranchCheckEvidenceStore};
 use RAN\{AdoptionIdentity, Package, PackageSource, Plugin, Theme};
@@ -171,6 +172,56 @@ final class PackageStatusProjectionTest extends PackageStatusProjectionTestCase 
 				$GLOBALS['ran_booster_storage_test_options'] = $prev_opts;
 			}
 		}
+	}
+
+	/**
+	 * @param array<string, mixed>|null $release_update
+	 * @param array{label:string,tone:string}|null $expected_badge
+	 */
+	#[DataProvider( 'provide_release_list_row_outcomes' )]
+	public function test_release_list_row_projects_decisive_update_outcomes_and_excludes_refusals(
+		?array $release_update,
+		bool $settings_linked,
+		bool $working_copy,
+		bool $paused,
+		?array $expected_badge,
+		string $expected_line_fragment,
+		bool $expect_activity_link
+	): void {
+		$provider = $this->provider_row( true, true, true, array( $this->cred_profile( 'cred-ok', 'Valid' ) ) );
+		$release  = $this->make_package( 'plugin', 'rel/rel.php', 'Rel', source: PackageSource::RELEASE_ASSET, source_revision: 2 );
+		$summary  = null === $release_update ? array() : array( 'release_update' => $release_update );
+		$ext_row  = array(
+			'channel' => 'stable',
+			'status'  => 'You have version 1.0.0. An update to 2.4.0 is available.',
+			'badges'  => array(
+				array(
+					'label' => 'Update available',
+					'tone'  => 'pending',
+				),
+			),
+		);
+		$row      = PackageStatusProjection::list_row( $release, PackagePagePresenter::plugin(), $provider, array(), $summary, $ext_row, array(), $paused, false, $working_copy, null, null, array(), $settings_linked );
+
+		self::assertSame( $expected_badge, $row['prominent_status'] );
+		self::assertStringContainsString( $expected_line_fragment, (string) $row['status_line'] );
+		self::assertStringNotContainsString( 'intact', (string) $row['status_line'] );
+		if ( $expect_activity_link ) {
+			self::assertTrue( $row['status_line_html'] );
+			self::assertStringContainsString( '<a href="', (string) $row['status_line'] );
+		} else {
+			self::assertStringNotContainsString( '<a ', (string) $row['status_line'] );
+		}
+	}
+
+	/** @return iterable<string, array{?array<string, mixed>, bool, bool, bool, ?array{label:string,tone:string}, string, bool}> */
+	public static function provide_release_list_row_outcomes(): iterable {
+		yield 'failed with version' => array( array( 'state' => 'failed', 'record' => array( 'facts' => '{"offered_version":"2.4.0"}' ) ), true, false, false, array( 'label' => 'Update failed', 'tone' => 'error' ), 'Update to 2.4.0 failed. Open <a ', true ); // phpcs:ignore WordPress.Arrays.ArrayDeclarationSpacing.AssociativeArrayFound -- Compact provider row.
+		yield 'failed without version' => array( array( 'state' => 'failed', 'record' => array( 'facts' => null ) ), true, false, false, array( 'label' => 'Update failed', 'tone' => 'error' ), 'The latest release update failed. Open <a ', true ); // phpcs:ignore WordPress.Arrays.ArrayDeclarationSpacing.AssociativeArrayFound -- Compact provider row.
+		yield 'needs_review with version' => array( array( 'state' => 'needs_review', 'record' => array( 'facts' => '{"offered_version":"2.4.0"}' ) ), true, false, false, array( 'label' => 'Needs review', 'tone' => 'error' ), 'Update to 2.4.0 may not have finished. Check the installed version. Open <a ', true ); // phpcs:ignore WordPress.Arrays.ArrayDeclarationSpacing.AssociativeArrayFound -- Compact provider row.
+		yield 'needs_review without version' => array( array( 'state' => 'needs_review', 'record' => array( 'facts' => null ) ), true, false, false, array( 'label' => 'Needs review', 'tone' => 'error' ), 'The latest release update may not have finished. Check the installed version. Open <a ', true ); // phpcs:ignore WordPress.Arrays.ArrayDeclarationSpacing.AssociativeArrayFound -- Compact provider row.
+		yield 'failed keeps priority over working copy and paused without link for non-admin' => array( array( 'state' => 'failed', 'record' => array( 'facts' => '{"offered_version":"2.4.0"}' ) ), false, true, true, array( 'label' => 'Update failed', 'tone' => 'error' ), 'Update to 2.4.0 failed. Open activity for details.', false ); // phpcs:ignore WordPress.Arrays.ArrayDeclarationSpacing.AssociativeArrayFound -- Compact provider row.
+		yield 'refused never projects as Update failed' => array( array( 'state' => 'refused', 'record' => array( 'facts' => '{"offered_version":"2.4.0"}' ) ), true, false, false, array( 'label' => 'Update available', 'tone' => 'pending' ), 'You have version 1.0.0.', false ); // phpcs:ignore WordPress.Arrays.ArrayDeclarationSpacing.AssociativeArrayFound -- Compact provider row.
 	}
 
 	private function bulk_action( string $operation, Package $package ): BulkPackageAction {

@@ -254,7 +254,7 @@ final class DashboardTroubleshootingAndDeploymentHistoryTest extends DashboardIn
 		self::assertNull( $fallback['latest'] );
 		self::assertSame( '2026-07-20 10:00:00', $fallback['earlier']['sort_at'] ?? null );
 		self::assertSame( '2026-07-20 10:00:00', $fallback['earlier_observation']['sort_at'] ?? null );
-		self::assertCount( 4, $fallback_sql );
+		self::assertCount( 5, $fallback_sql );
 		self::assertStringContainsString( 'context_key', $fallback_sql[0] );
 		self::assertStringContainsString( "effect <> 'none'", $fallback_sql[2] );
 		self::assertStringNotContainsString( 'context', $fallback_sql[2] );
@@ -263,7 +263,7 @@ final class DashboardTroubleshootingAndDeploymentHistoryTest extends DashboardIn
 		// 2. Enabled release package never reads across settings revisions.
 		[ $manual, $manual_sql ] = $this->release_check_activity( array( array(), array(), array() ), DeploymentPolicy::MANUAL );
 		self::assertArrayNotHasKey( 'earlier_observation', $manual );
-		self::assertCount( 3, $manual_sql );
+		self::assertCount( 4, $manual_sql );
 		self::assertStringNotContainsString( 'context', $manual_sql[2] );
 		self::assertStringNotContainsString( "effect <> 'none'", $manual_sql[2] );
 
@@ -278,7 +278,7 @@ final class DashboardTroubleshootingAndDeploymentHistoryTest extends DashboardIn
 		self::assertSame( '2026-07-21 10:00:00', $exact['latest']['sort_at'] ?? null );
 		self::assertArrayNotHasKey( 'earlier', $exact );
 		self::assertArrayNotHasKey( 'earlier_observation', $exact );
-		self::assertCount( 2, $exact_sql );
+		self::assertCount( 3, $exact_sql );
 
 		// 4. Failed fallback read reports unavailable rather than empty history.
 		[ $failed ] = $this->release_check_activity( array( array(), array(), array(), false ) );

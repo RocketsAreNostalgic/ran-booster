@@ -66,6 +66,8 @@ final class ReleaseManagementControls {
 
 	/** @var \Closure(string, array<string, mixed>, string): ProspectiveReleaseResult */
 	private readonly \Closure $read_candidates;
+	/** @var (\Closure(string, string): ?array{available:bool,state:'needs_review'|'failed'|'refused'|null,record:?array<string,int|string|null>})|null */
+	private readonly ?\Closure $last_update_outcome;
 	private readonly ReleaseTrackingOperations $tracking;
 	private readonly ManagedReleaseBrowserOperations $managed_browser;
 	private readonly ReleaseManagementDisplay $display;
@@ -102,6 +104,7 @@ final class ReleaseManagementControls {
 	 * @param (callable(string):bool)|null                                                                                      $return_branch_lister_available
 	 * @param (callable(string,string,int):array{success:bool,status:int,data:array<string,mixed>})|null                        $return_branch_list
 	 * @param (callable(string,string):?array{provider:string,credential_id:?string})|null                                      $package_credential_context
+	 * @param (callable(string,string):?array{available:bool,state:'needs_review'|'failed'|'refused'|null,record:?array<string,int|string|null>})|null $last_update_outcome Passive persisted release update outcome reader.
 	 */
 	public function __construct(
 		private readonly NativeReleaseTrackingFacade $releases,
@@ -113,15 +116,17 @@ final class ReleaseManagementControls {
 		?callable $last_check = null,
 		?callable $return_branch_lister_available = null,
 		?callable $return_branch_list = null,
-		?callable $package_credential_context = null
+		?callable $package_credential_context = null,
+		?callable $last_update_outcome = null
 	) {
-		$this->read_candidates    = \Closure::fromCallable( $read_candidates );
-		$this->display            = new ReleaseManagementDisplay();
-		$this->tracking           = new ReleaseTrackingOperations( $releases, $last_check );
-		$this->managed_browser    = new ManagedReleaseBrowserOperations( $releases );
-		$this->source_guard       = $source_guard ?? new RepositorySourceGuard();
-		$this->updates_forced_off = null === $updates_forced_off ? static fn (): bool => PackageMutationGuard::file_mods_disabled() : \Closure::fromCallable( $updates_forced_off );
-		$this->switch_workflow    = new ReleaseSwitchWorkflowController(
+		$this->read_candidates     = \Closure::fromCallable( $read_candidates );
+		$this->last_update_outcome = null === $last_update_outcome ? null : \Closure::fromCallable( $last_update_outcome );
+		$this->display             = new ReleaseManagementDisplay();
+		$this->tracking            = new ReleaseTrackingOperations( $releases, $last_check );
+		$this->managed_browser     = new ManagedReleaseBrowserOperations( $releases );
+		$this->source_guard        = $source_guard ?? new RepositorySourceGuard();
+		$this->updates_forced_off  = null === $updates_forced_off ? static fn (): bool => PackageMutationGuard::file_mods_disabled() : \Closure::fromCallable( $updates_forced_off );
+		$this->switch_workflow     = new ReleaseSwitchWorkflowController(
 			$releases,
 			$this->tracking,
 			$this->managed_browser,
@@ -632,13 +637,16 @@ final class ReleaseManagementControls {
 			? ProviderTabLinks::link( $this->links, ReleaseSwitchWorkflowController::admin_page_url( 'admin.php' ), $provider_code, '&view=credentials' )
 			: null;
 
-		$last_check         = $release_pane && null !== $status ? $this->tracking->last_check( $type, $status->identifier() ) : null;
-		$package_identifier = null !== $projection ? $projection->identifier() : '';
-		$package_revision   = null !== $status
+		$last_check          = $release_pane && null !== $status ? $this->tracking->last_check( $type, $status->identifier() ) : null;
+		$last_update_outcome = $release_pane && null !== $projection && null !== $this->last_update_outcome
+			? ReleaseSwitchWorkflowController::request_boundary( fn () => ( $this->last_update_outcome )( $type, $projection->identifier() ), null )
+			: null;
+		$package_identifier  = null !== $projection ? $projection->identifier() : '';
+		$package_revision    = null !== $status
 			? $status->source_revision()
 			: ( null !== $projection ? $projection->source_revision() : 0 );
-		$repository_state   = $this->request_repository_state( $type, $package_identifier, $package_revision );
-		$kept_switch_check  = $package_is_branch && '' !== $package_identifier
+		$repository_state    = $this->request_repository_state( $type, $package_identifier, $package_revision );
+		$kept_switch_check   = $package_is_branch && '' !== $package_identifier
 			? $this->releases->read_switch_readiness_check( $type, $package_identifier )
 			: null;
 		// phpcs:ignore WordPress.Security.NonceVerification.Recommended -- Read-only disclosure open hint after a no-JS switch check or validation redirect.
@@ -679,7 +687,7 @@ final class ReleaseManagementControls {
 			&& null !== $projection
 			&& PackageMutationGuard::is_working_copy_identifier( $type, $projection->identifier() );
 		$working_copy_notice_id = $working_copy_blocked ? 'ran-booster-working-copy-reason' : '';
-		ReleaseSwitchWorkflowController::request_boundary( fn () => $this->display->render_advanced_source_section( $mode, $type, $selected_source, $projection, $status, $page_url, $result['channel'] ?? '', $nonces, $prospective, $operation_notice_html, $repository_conflict, $updates_forced_off, $switch_confirmation, $browse_message, $browse_candidates, $last_check, $return_provider_available, $return_confirmation, $manage_credentials_url, null, $return_notice_html, $return_lookup, $return_branch_input, $repository_state, $kept_switch_check, $switch_releases_open, $return_branch_list_available, $return_branch_list, $working_copy_blocked, $working_copy_notice_id ), null );
+		ReleaseSwitchWorkflowController::request_boundary( fn () => $this->display->render_advanced_source_section( $mode, $type, $selected_source, $projection, $status, $page_url, $result['channel'] ?? '', $nonces, $prospective, $operation_notice_html, $repository_conflict, $updates_forced_off, $switch_confirmation, $browse_message, $browse_candidates, $last_check, $return_provider_available, $return_confirmation, $manage_credentials_url, null, $return_notice_html, $return_lookup, $return_branch_input, $repository_state, $kept_switch_check, $switch_releases_open, $return_branch_list_available, $return_branch_list, $working_copy_blocked, $working_copy_notice_id, $last_update_outcome ), null );
 		if ( $release_pane ) {
 			?>
 			</div>

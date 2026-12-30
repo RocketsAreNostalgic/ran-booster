@@ -8512,6 +8512,7 @@ function initializeCreateReleaseWorkflow() {
 			: null;
 	if (channelInput && !channelInput.checked) {
 		channelInput.checked = true;
+		syncPreviewToggleBadge(channelInput, true);
 		if (typeof CustomEvent === 'function') {
 			channelInput.dispatchEvent?.(
 				new CustomEvent('ran-booster:ui-switch-update', {

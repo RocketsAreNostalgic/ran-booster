@@ -6,8 +6,11 @@
 	// page, hidden, as the no-JavaScript fallback. Its content node moves, never
 	// cloned, into the popup while it is open and back on teardown, so the text
 	// is shown once. The library owns opening on click, tap, Enter and Space,
-	// Escape and outside-click dismissal, focus return to the trigger, the
-	// dialog role and its title, RTL and the layer above the admin chrome.
+	// outside-click dismissal, focus return to the trigger, the dialog role and
+	// its title, RTL and the layer above the admin chrome. When opened from an
+	// active Dialog portal (.ran-booster-ui-dialog-portal), the overlay slot is
+	// un-inerted while open and Escape is handled first so dismissing the hint
+	// leaves the Dialog open.
 
 	const selector = 'details[data-ran-booster-popover]';
 	const parts = ['Root', 'Trigger', 'Popup', 'Title', 'Close'];
@@ -19,6 +22,8 @@
 		const ui = window.ranBoosterUI;
 		const popover = ui?.Popover;
 		const element = window.wp?.element;
+		const useState = element?.useState || window.React?.useState;
+		const useEffect = element?.useEffect || window.React?.useEffect;
 
 		if (
 			ui?.version !== '0.26.0' ||
@@ -26,12 +31,14 @@
 			!parts.every((part) => popover[part]) ||
 			typeof element?.createElement !== 'function' ||
 			typeof element.createRoot !== 'function' ||
-			typeof element.flushSync !== 'function'
+			typeof element.flushSync !== 'function' ||
+			typeof useState !== 'function' ||
+			typeof useEffect !== 'function'
 		) {
 			return null;
 		}
 
-		return { popover, element };
+		return { popover, element, useState, useEffect };
 	}
 
 	function stopWaiting(details) {
@@ -126,7 +133,7 @@
 		}
 		const hadFocus = summary === details.ownerDocument.activeElement;
 
-		const { popover } = available;
+		const { popover, useState, useEffect } = available;
 		const { createElement, createRoot, flushSync } = available.element;
 		const host = details.ownerDocument.createElement('span');
 		host.className = 'ran-booster-popover__host';
@@ -147,63 +154,126 @@
 
 		const triggerIconSource = summary.querySelector?.('svg');
 		const closeIconSource = findAdminIcon(details.ownerDocument, 'close');
+		const inDialog = () =>
+			Boolean(host.closest?.('.ran-booster-ui-dialog-portal'));
+		let uninertedCompatSlot = null;
+
+		function restoreCompatSlotInert() {
+			if (!uninertedCompatSlot) {
+				return;
+			}
+			const compatSlot = uninertedCompatSlot;
+			uninertedCompatSlot = null;
+			if (compatSlot.isConnected && inDialog()) {
+				compatSlot.setAttribute('inert', '');
+			}
+		}
+
+		function ManagedPopover() {
+			const [open, setOpen] = useState(false);
+
+			function handleOpenChange(nextOpen) {
+				if (nextOpen && inDialog()) {
+					const compatSlot = details.ownerDocument.querySelector?.(
+						'[data-wp-compat-overlay-slot][inert]'
+					);
+					if (compatSlot) {
+						compatSlot.removeAttribute('inert');
+						uninertedCompatSlot = compatSlot;
+					}
+				} else if (!nextOpen) {
+					restoreCompatSlotInert();
+				}
+				setOpen(nextOpen);
+			}
+
+			useEffect(() => {
+				if (!open || !inDialog()) {
+					return undefined;
+				}
+				const doc = details.ownerDocument;
+				const form = host.closest?.('form');
+				const close = () => handleOpenChange(false);
+				const handleEscape = (event) => {
+					if (
+						event.key !== 'Escape' ||
+						event.isComposing ||
+						event.defaultPrevented
+					) {
+						return;
+					}
+					event.preventDefault();
+					event.stopImmediatePropagation();
+					close();
+					host.querySelector('.ran-booster-popover__trigger')?.focus({
+						preventScroll: true,
+					});
+				};
+				doc.addEventListener('keydown', handleEscape, true);
+				form?.addEventListener('reset', close);
+				return () => {
+					doc.removeEventListener('keydown', handleEscape, true);
+					form?.removeEventListener?.('reset', close);
+					restoreCompatSlotInert();
+				};
+			}, [open]);
+
+			return createElement(
+				popover.Root,
+				{ open, onOpenChange: handleOpenChange },
+				createElement(
+					popover.Trigger,
+					{
+						type: 'button',
+						className: 'ran-booster-popover__trigger',
+					},
+					createElement('span', {
+						className: 'ran-booster-popover__icon-slot',
+						'aria-hidden': 'true',
+						ref: mountIcon(triggerIconSource),
+					}),
+					createElement(
+						'span',
+						{ className: 'screen-reader-text' },
+						label
+					)
+				),
+				createElement(
+					popover.Popup,
+					{ className: 'ran-booster-popover__popup' },
+					createElement(
+						'div',
+						{ className: 'ran-booster-popover__header' },
+						createElement(
+							popover.Title,
+							{ className: 'ran-booster-popover__title' },
+							label
+						),
+						createElement(
+							popover.Close,
+							{
+								type: 'button',
+								className: 'ran-booster-popover__close',
+								'aria-label': closeLabel,
+							},
+							createElement('span', {
+								className: 'ran-booster-popover__close-icon',
+								'aria-hidden': 'true',
+								ref: mountIcon(closeIconSource),
+							})
+						)
+					),
+					createElement('div', {
+						className: 'ran-booster-popover__body',
+						ref: slot,
+					})
+				)
+			);
+		}
 
 		try {
 			flushSync(() => {
-				root.render(
-					createElement(
-						popover.Root,
-						null,
-						createElement(
-							popover.Trigger,
-							{
-								type: 'button',
-								className: 'ran-booster-popover__trigger',
-							},
-							createElement('span', {
-								className: 'ran-booster-popover__icon-slot',
-								'aria-hidden': 'true',
-								ref: mountIcon(triggerIconSource),
-							}),
-							createElement(
-								'span',
-								{ className: 'screen-reader-text' },
-								label
-							)
-						),
-						createElement(
-							popover.Popup,
-							{ className: 'ran-booster-popover__popup' },
-							createElement(
-								'div',
-								{ className: 'ran-booster-popover__header' },
-								createElement(
-									popover.Title,
-									{ className: 'ran-booster-popover__title' },
-									label
-								),
-								createElement(
-									popover.Close,
-									{
-										type: 'button',
-										className: 'ran-booster-popover__close',
-										'aria-label': closeLabel,
-									},
-									createElement('span', {
-										className:
-											'ran-booster-popover__close-icon',
-										'aria-hidden': 'true',
-										ref: mountIcon(closeIconSource),
-									})
-								)
-							),
-							createElement('div', {
-								className: 'ran-booster-popover__body',
-								ref: slot,
-							})
-						)
-					)
-				);
+				root.render(createElement(ManagedPopover));
 			});
 		} catch {
 			try {

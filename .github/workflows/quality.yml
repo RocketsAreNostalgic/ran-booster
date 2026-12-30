@@ -959,20 +959,21 @@ jobs:
                 export WP_CLI_BIN="$(command -v wp)"
                 bash tests/WordPress/github-supersede-installed-smoke.sh
 
-          - name: Prove immutable Bitbucket remains operational while GitHub is superseded
+          - name: Prove immutable Bitbucket installs, updates, and coexists while GitHub is superseded
             if: ${{ matrix.suite == 'critical-core' }}
             env:
                 RAN_BOOSTER_BITBUCKET_TEST_DISPOSABLE: '1'
                 RAN_BOOSTER_WORDPRESS_PATH: ${{ github.workspace }}/build/wordpress
-                RAN_BOOSTER_BITBUCKET_ARCHIVE: ${{ github.workspace }}/build/ran-booster-bitbucket-0.1.0-beta.21.zip
+                RAN_BOOSTER_BITBUCKET_ARCHIVE: ${{ github.workspace }}/build/ran-booster-bitbucket-0.1.0-beta.24.zip
             run: |
                 curl --fail --location --silent --show-error \
                     --connect-timeout 15 --max-time 120 \
                     --retry 3 --retry-delay 2 --retry-all-errors \
-                    'https://github.com/RocketsAreNostalgic/ran-booster-bitbucket/releases/download/v0.1.0-beta.21/ran-booster-bitbucket-0.1.0-beta.21.zip' \
+                    'https://github.com/RocketsAreNostalgic/ran-booster-bitbucket/releases/download/v0.1.0-beta.24/ran-booster-bitbucket-0.1.0-beta.24.zip' \
                     --output "$RAN_BOOSTER_BITBUCKET_ARCHIVE"
-                export PHP_BIN="$(command -v php)"
-                export WP_CLI_BIN="$(command -v wp)"
+                PHP_BIN="$(command -v php)"
+                WP_CLI_BIN="$(command -v wp)"
+                export PHP_BIN WP_CLI_BIN
                 bash tests/WordPress/bitbucket-coexistence-installed-smoke.sh
 
           - name: Prove native updater-lock election

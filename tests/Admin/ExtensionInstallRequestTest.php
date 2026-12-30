@@ -185,8 +185,8 @@ final class ExtensionInstallRequestTest extends TestCase {
 	}
 
 	private function define_api_versions( bool $compatible ): void {
-		define( 'RAN_BOOSTER_PROVIDER_API_VERSION', $compatible ? 15 : 10 );
-		define( 'RAN_BOOSTER_ADDON_API_VERSION', 17 );
+		define( 'RAN_BOOSTER_PROVIDER_API_VERSION', $compatible ? 17 : 10 );
+		define( 'RAN_BOOSTER_ADDON_API_VERSION', 18 );
 	}
 
 	private function reset_request_state(): void {
@@ -207,7 +207,7 @@ final class ExtensionInstallRequestTest extends TestCase {
 
 	private function prepare_activation_request(): void {
 		$this->reset_request_state();
-		$GLOBALS['ran_booster_extension_request_plugins'][ self::BITBUCKET_PLUGIN ] = array( 'Version' => '0.1.0-beta.21' );
+		$GLOBALS['ran_booster_extension_request_plugins'][ self::BITBUCKET_PLUGIN ] = array( 'Version' => '0.1.0-beta.24' );
 		$GLOBALS['ran_booster_extension_request_capabilities']['activate_plugin']   = true;
 		$_POST = array(
 			'extension_id' => self::BITBUCKET_ID,

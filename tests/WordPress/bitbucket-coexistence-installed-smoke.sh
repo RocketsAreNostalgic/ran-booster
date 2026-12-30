@@ -1,6 +1,7 @@
 #!/usr/bin/env bash
-# The immutable released Bitbucket add-on keeps working in fresh requests while
-# GitHub is bundled, superseded by a plugin, or unavailable after a failed claim.
+# The immutable released Bitbucket add-on installs, updates, and keeps working in
+# fresh requests while GitHub is bundled, superseded by a plugin, or unavailable
+# after a failed claim.
 # Requires github-supersede-installed-smoke.sh first: it leaves both claimant
 # plugins installed and inactive.
 set -euo pipefail
@@ -8,7 +9,7 @@ unset UNZIP UNZIPOPT
 fail() { printf 'bitbucket-coexistence-installed: %s\n' "$*" >&2; exit 2; }
 [[ "${RAN_BOOSTER_BITBUCKET_TEST_DISPOSABLE:-}" == 1 ]] || fail 'Explicit disposable-site consent is required.'
 wordpress=${RAN_BOOSTER_WORDPRESS_PATH:?Set the exact disposable site path.}
-archive=${RAN_BOOSTER_BITBUCKET_ARCHIVE:?Set the immutable beta21 ZIP path.}
+archive=${RAN_BOOSTER_BITBUCKET_ARCHIVE:?Set the immutable beta24 ZIP path.}
 php_bin=${PHP_BIN:?Set PHP.}
 wp_cli=${WP_CLI_BIN:?Set WP-CLI.}
 root="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd -P)"
@@ -27,7 +28,7 @@ done
 [[ ! -e "$target" && ! -L "$target" ]] || fail 'Refusing an existing Bitbucket target.'
 [[ -f "$archive" && ! -L "$archive" ]] || fail 'Immutable archive must be a regular local file.'
 archive_hash=$(sha256_file "$archive")
-[[ "$archive_hash" == 5f79fa367afb7a5389f81964c95a1cc8f5d2f9a7d7f314c34d399c9952acdaca ]] || fail 'Immutable Bitbucket beta21 ZIP digest mismatch.'
+[[ "$archive_hash" == dcf0621e7299d1a05738a01a28fe62830bae877cc0d61b1def9443640ea71626 ]] || fail 'Immutable Bitbucket beta24 ZIP digest mismatch.'
 unzip -tqq "$archive"
 diff -qr --exclude=vendor "$root/tests/fixtures/ran-booster-github-provider-extension" "$extension"
 diff -qr "$root/tests/fixtures/ran-booster-github-supersede-failing" "$claimant"
@@ -36,8 +37,11 @@ baseline_active="$(wp option get active_plugins --format=json)"
 # The preceding supersede proof must leave both claimants inactive.
 jq -e 'all(.[]; (startswith("ran-booster-github-provider-extension/") or startswith("ran-booster-github-supersede-failing/")) | not)' <<< "$baseline_active" >/dev/null || fail 'GitHub claimants must start inactive.'
 temporary="$(mktemp -d "${RUNNER_TEMP:-${TMPDIR:-/tmp}}/ran-bitbucket-coexistence.XXXXXXXX")"
+archive_root="$temporary/fixtures"
+mkdir "$archive_root"
 owned_target=0
 claim_changed=0
+lifecycle_started=0
 restore_bundled() {
  local plugin
  for plugin in ran-booster-github-provider-extension ran-booster-github-supersede-failing; do
@@ -66,6 +70,12 @@ cleanup() {
  local status=$?
  trap - EXIT INT TERM
  set +e
+ if (( lifecycle_started )); then
+  RAN_BOOSTER_BITBUCKET_EXPECT_GH=bundled \
+   RAN_BOOSTER_BITBUCKET_PHASE=cleanup \
+   RAN_BOOSTER_BITBUCKET_ARCHIVE_ROOT="$archive_root" \
+   wp eval-file --use-include "$proof" >/dev/null || status=1
+ fi
  if (( claim_changed )); then restore_bundled || status=1; fi
  if (( owned_target )); then
   wp plugin deactivate ran-booster-bitbucket >/dev/null || status=1
@@ -92,17 +102,25 @@ cp -R "$temporary/ran-booster-bitbucket/." "$target/"
 diff -qr "$temporary/ran-booster-bitbucket" "$target"
 wp plugin activate ran-booster-bitbucket >/dev/null
 check_bitbucket() {
- RAN_BOOSTER_BITBUCKET_EXPECT_GH="$1" wp eval-file "$proof"
+ RAN_BOOSTER_BITBUCKET_EXPECT_GH="$1" \
+  RAN_BOOSTER_BITBUCKET_PHASE="${2:-lookup}" \
+  RAN_BOOSTER_BITBUCKET_ARCHIVE_ROOT="$archive_root" \
+  wp eval-file --use-include "$proof"
 }
-check_bitbucket bundled
+check_bitbucket bundled lookup
+lifecycle_started=1
+check_bitbucket bundled install
+check_bitbucket bundled update
+check_bitbucket bundled cleanup
+lifecycle_started=0
 claim_changed=1
 wp plugin activate ran-booster-github-provider-extension >/dev/null
-check_bitbucket ran-booster-github-provider-extension
+check_bitbucket ran-booster-github-provider-extension lookup
 wp plugin deactivate ran-booster-github-provider-extension >/dev/null
 wp plugin activate ran-booster-github-supersede-failing >/dev/null
-check_bitbucket supersede_failed
+check_bitbucket supersede_failed lookup
 restore_bundled
 claim_changed=0
-check_bitbucket bundled
-printf 'Immutable Bitbucket lookup passed in fresh requests while GitHub was bundled, superseded and unavailable.\n'
+check_bitbucket bundled lookup
+printf 'Immutable Bitbucket release install, update, and lookup passed in fresh requests while GitHub was bundled, superseded and unavailable.\n'
 # Cleanup restores the original active list and removes only byte-identical owned files.

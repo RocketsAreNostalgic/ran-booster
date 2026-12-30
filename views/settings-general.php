@@ -46,7 +46,7 @@ $numeric_error_messages   = array(
 $numeric_fields           = array(
 	'history_rows'       => array( 'ran-booster-history-rows', 'ran-booster-history-rows-error', 'ran-booster-history-help', __( 'Maximum records', 'ran-booster' ) ),
 	'history_days'       => array( 'ran-booster-history-days', 'ran-booster-history-days-error', 'ran-booster-history-help', __( 'Retention days', 'ran-booster' ) ),
-	'max_download_bytes' => array( 'ran-booster-max-download-mib', 'ran-booster-max-download-mib-error', 'ran-booster-max-download-mib-help', __( 'Maximum repository ZIP download (MiB)', 'ran-booster' ) ),
+	'max_download_bytes' => array( 'ran-booster-max-download-mib', 'ran-booster-max-download-mib-error', 'ran-booster-max-download-mib-help', __( 'Maximum Git ZIP file download (MiB)', 'ran-booster' ) ),
 );
 $field_error              = static function ( string $key ) use ( $general_errors, $field, $numeric_error_messages ): ?string {
 	$value = $general_errors[ $key ] ?? $field( $key )['error'];
@@ -98,8 +98,8 @@ $group_titles        = array(
 	'branch_sources'               => __( 'Branch sources', 'ran-booster' ),
 	'mutable_release_auto_updates' => __( 'Mutable release auto-updates', 'ran-booster' ),
 	'deployment_failure_emails'    => __( 'Notifications', 'ran-booster' ),
-	'history'                      => __( 'History', 'ran-booster' ),
-	'download'                     => __( 'Download limits', 'ran-booster' ),
+	'history'                      => __( 'Activity log retention', 'ran-booster' ),
+	'download'                     => __( 'Git ZIP file download limits', 'ran-booster' ),
 );
 $source_labels       = array(
 	'default' => __( 'Booster default', 'ran-booster' ),
@@ -186,10 +186,10 @@ $download_mib_value     = $download_code_invalid
 	: ( is_string( $general_attempted['max_download_bytes'] ?? null )
 		? $general_attempted['max_download_bytes']
 		: $mib_value( $download_bytes ) );
-$branch_ceiling         = $download_code_invalid
+$expanded_ceiling       = $download_code_invalid
 	? null
 	: ( $download_bytes <= intdiv( PHP_INT_MAX, 4 ) ? $download_bytes * 4 : null );
-$branch_ceiling_mib     = null === $branch_ceiling ? null : $mib_value( $branch_ceiling );
+$expanded_ceiling_mib   = null === $expanded_ceiling ? null : $mib_value( $expanded_ceiling );
 $status_mode            = is_string( $core_update_status['effective_mode'] ?? null ) ? $core_update_status['effective_mode'] : 'disabled';
 $status_reason          = is_string( $core_update_status['reason'] ?? null ) ? $core_update_status['reason'] : '';
 $discovery_eligible     = ! in_array( $status_reason, array( 'source_checkout', 'release_marker_missing_or_invalid' ), true );
@@ -305,13 +305,13 @@ $open_scope = static function ( string $scope ) use ( $general_admin_url, $gener
 				$current_detail = $download_code_invalid
 					? sprintf(
 						/* translators: 1: saved maximum records, 2: saved retention days. */
-						__( 'Maximum records: %1$s; Retention days: %2$s; Download limit: unavailable (invalid constant).', 'ran-booster' ),
+						__( 'Maximum records: %1$s; Retention days: %2$s; Git ZIP download limit: unavailable (invalid constant).', 'ran-booster' ),
 						(string) $field( 'history_rows' )['value'],
 						(string) $field( 'history_days' )['value']
 					)
 					: sprintf(
-						/* translators: 1: saved maximum records, 2: saved retention days, 3: saved download limit in MiB. */
-						__( 'Maximum records: %1$s; Retention days: %2$s; Download limit: %3$s MiB.', 'ran-booster' ),
+						/* translators: 1: saved maximum records, 2: saved retention days, 3: saved Git ZIP download limit in MiB. */
+						__( 'Maximum records: %1$s; Retention days: %2$s; Git ZIP download limit: %3$s MiB.', 'ran-booster' ),
 						(string) $field( 'history_rows' )['value'],
 						(string) $field( 'history_days' )['value'],
 						$mib_value( $download_bytes )
@@ -649,15 +649,15 @@ if ( 'all' === $general_scope ) {
 				<legend><span class="ran-booster-inline-label"><?php \RAN\Admin\Component\AdminIcon::print( $group_icons['history'], 'ran-booster-icon--muted', 16 ); ?><span><?php echo esc_html( $group_titles['history'] ); ?></span></span></legend>
 				<div class="ran-booster-settings__history-fields">
 					<div class="ran-booster-settings-field">
-				<p><label for="ran-booster-history-rows"><?php esc_html_e( 'Maximum records', 'ran-booster' ); ?></label><br><input id="ran-booster-history-rows" type="number" min="200" max="100000" step="1" name="ran_booster[preferences][history_rows]" value="<?php echo esc_attr( $value( 'history_rows' ) ); ?>" data-error-target="ran-booster-history-rows-error" data-error-message="<?php echo esc_attr( $numeric_error_messages['history_rows'] ); ?>" data-field-label="<?php echo esc_attr( $numeric_fields['history_rows'][3] ); ?>" aria-describedby="<?php echo esc_attr( null === $field_error( 'history_rows' ) ? 'ran-booster-history-help' : 'ran-booster-history-rows-error ran-booster-history-help' ); ?>"<?php disabled( $field( 'history_rows' )['locked'] ); ?><?php echo null === $field_error( 'history_rows' ) ? '' : ' aria-invalid="true"'; ?><?php echo 'history_rows' === $first_invalid_numeric ? ' autofocus' : ''; ?>></p>
+				<p><label for="ran-booster-history-rows"><?php echo esc_html( $numeric_fields['history_rows'][3] ); ?></label><br><input id="ran-booster-history-rows" type="number" min="200" max="100000" step="1" name="ran_booster[preferences][history_rows]" value="<?php echo esc_attr( $value( 'history_rows' ) ); ?>" data-error-target="ran-booster-history-rows-error" data-error-message="<?php echo esc_attr( $numeric_error_messages['history_rows'] ); ?>" data-field-label="<?php echo esc_attr( $numeric_fields['history_rows'][3] ); ?>" aria-describedby="<?php echo esc_attr( null === $field_error( 'history_rows' ) ? 'ran-booster-history-help' : 'ran-booster-history-rows-error ran-booster-history-help' ); ?>"<?php disabled( $field( 'history_rows' )['locked'] ); ?><?php echo null === $field_error( 'history_rows' ) ? '' : ' aria-invalid="true"'; ?><?php echo 'history_rows' === $first_invalid_numeric ? ' autofocus' : ''; ?>></p>
 						<?php $render_numeric_indicator( 'history_rows' ); ?>
 					</div>
 					<div class="ran-booster-settings-field">
-				<p><label for="ran-booster-history-days"><?php esc_html_e( 'Retention days', 'ran-booster' ); ?></label><br><input id="ran-booster-history-days" type="number" min="1" max="365" step="1" name="ran_booster[preferences][history_days]" value="<?php echo esc_attr( $value( 'history_days' ) ); ?>" data-error-target="ran-booster-history-days-error" data-error-message="<?php echo esc_attr( $numeric_error_messages['history_days'] ); ?>" data-field-label="<?php echo esc_attr( $numeric_fields['history_days'][3] ); ?>" aria-describedby="<?php echo esc_attr( null === $field_error( 'history_days' ) ? 'ran-booster-history-help' : 'ran-booster-history-days-error ran-booster-history-help' ); ?>"<?php disabled( $field( 'history_days' )['locked'] ); ?><?php echo null === $field_error( 'history_days' ) ? '' : ' aria-invalid="true"'; ?><?php echo 'history_days' === $first_invalid_numeric ? ' autofocus' : ''; ?>></p>
+				<p><label for="ran-booster-history-days"><?php echo esc_html( $numeric_fields['history_days'][3] ); ?></label><br><input id="ran-booster-history-days" type="number" min="1" max="365" step="1" name="ran_booster[preferences][history_days]" value="<?php echo esc_attr( $value( 'history_days' ) ); ?>" data-error-target="ran-booster-history-days-error" data-error-message="<?php echo esc_attr( $numeric_error_messages['history_days'] ); ?>" data-field-label="<?php echo esc_attr( $numeric_fields['history_days'][3] ); ?>" aria-describedby="<?php echo esc_attr( null === $field_error( 'history_days' ) ? 'ran-booster-history-help' : 'ran-booster-history-days-error ran-booster-history-help' ); ?>"<?php disabled( $field( 'history_days' )['locked'] ); ?><?php echo null === $field_error( 'history_days' ) ? '' : ' aria-invalid="true"'; ?><?php echo 'history_days' === $first_invalid_numeric ? ' autofocus' : ''; ?>></p>
 						<?php $render_numeric_indicator( 'history_days' ); ?>
 					</div>
 				</div>
-				<p id="ran-booster-history-help" class="description"><?php esc_html_e( 'Lowering these values does not immediately delete protected records. Pruned records cannot be recovered.', 'ran-booster' ); ?></p>
+				<p id="ran-booster-history-help" class="description"><?php esc_html_e( 'Applies to Booster’s Activity log only — not plugin or theme backups, checkpoints, or retained ZIP archives. Lowering these values does not immediately delete protected records. Pruned records cannot be recovered.', 'ran-booster' ); ?></p>
 				<?php
 				$render_configuration(
 					array(
@@ -669,20 +669,20 @@ if ( 'all' === $general_scope ) {
 			</fieldset>
 			<fieldset class="ran-booster-settings__group ran-booster-settings-field">
 				<legend><span class="ran-booster-inline-label"><?php \RAN\Admin\Component\AdminIcon::print( $group_icons['download'], 'ran-booster-icon--muted', 16 ); ?><span><?php echo esc_html( $group_titles['download'] ); ?></span></span></legend>
-					<p><label for="ran-booster-max-download-mib"><?php esc_html_e( 'Maximum repository ZIP download (MiB)', 'ran-booster' ); ?></label><br><input id="ran-booster-max-download-mib" type="number" min="1" max="511.99999904632568359375" step="any" inputmode="decimal" name="ran_booster[preferences][max_download_mib]" value="<?php echo esc_attr( $download_mib_value ); ?>" data-error-target="ran-booster-max-download-mib-error" data-error-message="<?php echo esc_attr( $numeric_error_messages['max_download_bytes'] ); ?>" data-field-label="<?php echo esc_attr( $numeric_fields['max_download_bytes'][3] ); ?>" aria-describedby="<?php echo esc_attr( null === $field_error( 'max_download_bytes' ) ? 'ran-booster-max-download-mib-help' : 'ran-booster-max-download-mib-error ran-booster-max-download-mib-help' ); ?>"<?php disabled( $field( 'max_download_bytes' )['locked'] ); ?><?php echo null === $field_error( 'max_download_bytes' ) ? '' : ' aria-invalid="true"'; ?><?php echo 'max_download_bytes' === $first_invalid_numeric ? ' autofocus' : ''; ?>></p>
+					<p><label for="ran-booster-max-download-mib"><?php echo esc_html( $numeric_fields['max_download_bytes'][3] ); ?></label><br><input id="ran-booster-max-download-mib" type="number" min="1" max="511.99999904632568359375" step="any" inputmode="decimal" name="ran_booster[preferences][max_download_mib]" value="<?php echo esc_attr( $download_mib_value ); ?>" data-error-target="ran-booster-max-download-mib-error" data-error-message="<?php echo esc_attr( $numeric_error_messages['max_download_bytes'] ); ?>" data-field-label="<?php echo esc_attr( $numeric_fields['max_download_bytes'][3] ); ?>" aria-describedby="<?php echo esc_attr( null === $field_error( 'max_download_bytes' ) ? 'ran-booster-max-download-mib-help' : 'ran-booster-max-download-mib-error ran-booster-max-download-mib-help' ); ?>"<?php disabled( $field( 'max_download_bytes' )['locked'] ); ?><?php echo null === $field_error( 'max_download_bytes' ) ? '' : ' aria-invalid="true"'; ?><?php echo 'max_download_bytes' === $first_invalid_numeric ? ' autofocus' : ''; ?>></p>
 					<?php $render_numeric_indicator( 'max_download_bytes' ); ?>
 					<div class="ran-booster-popover-anchor">
-						<p id="ran-booster-max-download-mib-help" class="description"><?php esc_html_e( 'Limits the compressed repository ZIP.', 'ran-booster' ); ?></p>
+						<p id="ran-booster-max-download-mib-help" class="description"><?php esc_html_e( 'Limits the maximum compressed Git ZIP archive size downloaded for package installs and updates.', 'ran-booster' ); ?></p>
 						<?php
-						if ( null !== $branch_ceiling ) {
-							/* translators: 1: derived branch expansion ceiling in MiB, 2: exact ceiling in bytes. */
-							$branch_ceiling_text = sprintf( __( 'Branch packages have a separate expanded-content ceiling of %1$s MiB (%2$s bytes; 4× the download limit).', 'ran-booster' ), $branch_ceiling_mib, number_format_i18n( $branch_ceiling ) );
-							\RAN\Admin\Component\Popover::print( __( 'About branch package limits', 'ran-booster' ), '<p>' . esc_html( $branch_ceiling_text ) . '</p>' );
+						if ( null !== $expanded_ceiling ) {
+							/* translators: 1: derived expanded-content ceiling in MiB, 2: exact ceiling in bytes. */
+							$expanded_ceiling_text = sprintf( __( 'Both Published releases and Branch packages enforce a shared expanded-content ceiling of %1$s MiB (%2$s bytes; 4× this compressed download limit).', 'ran-booster' ), $expanded_ceiling_mib, number_format_i18n( $expanded_ceiling ) );
+							\RAN\Admin\Component\Popover::print( __( 'About Git ZIP expanded-content limits', 'ran-booster' ), '<p>' . esc_html( $expanded_ceiling_text ) . '</p>' );
 						}
 						?>
 					</div>
-					<?php if ( ! $download_code_invalid && null === $branch_ceiling ) { ?>
-					<p class="description"><?php esc_html_e( 'The derived branch expansion ceiling cannot be calculated on this host.', 'ran-booster' ); ?></p>
+					<?php if ( ! $download_code_invalid && null === $expanded_ceiling ) { ?>
+					<p class="description"><?php esc_html_e( 'The derived 4× expanded-content ceiling for Published releases and Branch packages cannot be calculated on this host.', 'ran-booster' ); ?></p>
 					<?php } ?>
 				<?php $render_configuration( array( 'max_download_bytes' => 'RAN_BOOSTER_MAX_DOWNLOAD_BYTES' ) ); ?>
 			</fieldset><div class="ran-booster-settings__save-actions ran-booster-settings__card-footer" data-ran-booster-card-footer><button id="ran-booster-save-numeric-bottom" type="submit" class="<?php echo esc_attr( \RAN\Admin\Component\ButtonClasses::primary() ); ?>"<?php disabled( array() === $numeric_baseline ); ?>><?php esc_html_e( 'Save changes', 'ran-booster' ); ?></button><span class="screen-reader-text" data-ran-booster-unsaved><?php esc_html_e( 'No pending numeric changes.', 'ran-booster' ); ?></span></div>
@@ -692,7 +692,7 @@ if ( 'all' === $general_scope ) {
 if ( 'all' === $general_scope ) {
 	\RAN\Admin\Component\AdminDisclosure::print_card(
 		'settings-card',
-		'<span class="ran-booster-inline-label">' . \RAN\Admin\Component\AdminIcon::markup( 'history', 'ran-booster-icon--muted', 16 ) . '<span>' . esc_html__( 'History and download limits', 'ran-booster' ) . '</span></span>',
+		'<span class="ran-booster-inline-label">' . \RAN\Admin\Component\AdminIcon::markup( 'history', 'ran-booster-icon--muted', 16 ) . '<span>' . esc_html__( 'Activity log and Git ZIP file download limits', 'ran-booster' ) . '</span></span>',
 		(string) ob_get_clean(),
 		array(
 			'description_html' => esc_html( implode( ' · ', array( $group_titles['history'], $group_titles['download'] ) ) ),

@@ -362,6 +362,28 @@ final class DocumentationViewTest extends TestCase {
 		}
 	}
 
+	public function test_large_repository_archives_documents_unified_expanded_ceiling_and_activity_log_boundary(): void {
+		$html = $this->render_view( $this->provider_documentation() );
+
+		self::assert_contains_all(
+			$html,
+			array(
+				'This site currently allows Git ZIP archives up to 50 MiB compressed and 200 MiB expanded.',
+				'Booster derives a shared 4× expanded-content ceiling from this limit and applies it uniformly across both Branch packages and Published releases',
+				'It does not set installed size or Activity log retention.',
+				'published release inspection, installation and managed updates.',
+			)
+		);
+		self::assert_omits_all(
+			$html,
+			array(
+				'GitHub release inspection',
+				'the release updater has separate expansion safeguards.',
+				'installed size or History retention.',
+			)
+		);
+	}
+
 	/** @param list<array<string, mixed>> $added */
 	private function push_sections( string $hook, array $added, bool $replace = false ): void {
 		$GLOBALS['ran_booster_documentation_test_filters'][ $hook ][] = static fn ( array $sections ): array => $replace ? $added : array_merge( $sections, $added );

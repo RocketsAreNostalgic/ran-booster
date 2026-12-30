@@ -699,7 +699,7 @@ if ( is_string( $ran_booster_secrets_dir ) &amp;&amp; '' !== trim( $ran_booster_
 						<?php
 						$archive_limit_message = sprintf(
 							/* translators: 1: compressed ZIP limit in MiB, 2: expanded ZIP limit in MiB. */
-							__( 'This site currently allows repository ZIPs up to %1$d MiB compressed and %2$d MiB expanded.', 'ran-booster' ),
+							__( 'This site currently allows Git ZIP archives up to %1$d MiB compressed and %2$d MiB expanded.', 'ran-booster' ),
 							$compressed_limit_mi_b,
 							$expanded_limit_mi_b
 						);
@@ -711,7 +711,7 @@ if ( is_string( $ran_booster_secrets_dir ) &amp;&amp; '' !== trim( $ran_booster_
 				<?php } ?>
 				<p><?php esc_html_e( 'Adjust the compressed limit in Booster Settings. A target-local constant overrides and locks that preference:', 'ran-booster' ); ?></p>
 				<pre tabindex="0" role="region" aria-label="<?php esc_attr_e( 'Code example: download limit constant', 'ran-booster' ); ?>"><code>define( 'RAN_BOOSTER_MAX_DOWNLOAD_BYTES', 150 * 1024 * 1024 );</code></pre>
-				<p><?php esc_html_e( 'The value may range from 1 MiB through 536,870,911 bytes (just under 512 MiB). Booster derives a separate expanded-content limit four times as large and still applies entry-count, path, identity and free-space checks. It does not set installed size or History retention. It affects branch-source manual installs and updates, webhook updates, and package installation from a Transporter Blueprint. GitHub release inspection, installation and managed updates also use the compressed limit; the release updater has separate expansion safeguards. Extension downloads and Blueprint file imports have independent bounds.', 'ran-booster' ); ?></p>
+				<p><?php esc_html_e( 'The value may range from 1 MiB through 536,870,911 bytes (just under 512 MiB). Booster derives a shared 4× expanded-content ceiling from this limit and applies it uniformly across both Branch packages and Published releases, alongside entry-count, path, identity and free-space checks. It does not set installed size or Activity log retention. It governs branch-source manual installs and updates, webhook updates, package installation from a Transporter Blueprint, and published release inspection, installation and managed updates. Extension downloads and Blueprint file imports have independent bounds.', 'ran-booster' ); ?></p>
 
 				<h4 id="ran-booster-package-requirements" tabindex="-1"><?php esc_html_e( 'Plugin and theme requirements', 'ran-booster' ); ?></h4>
 				<ul>

@@ -118,20 +118,22 @@ mean equal settings do not guarantee identical retained membership.
 
 ## Repository download limits
 
-GitHub and Bitbucket return an archive of the whole repository. A configured
-package subdirectory is inspected after download and does not reduce the
-download size. Booster resolves one site-wide compressed-artifact policy when
-an attempt is admitted and stores that resolved integer in the immutable
-`DeploymentRequest`. The normalized branch updater receives that value and
-applies its archive validation; its expanded ceiling is four times the
-compressed ceiling.
+Git providers return an archive of the whole repository for branch deployments.
+A configured package subdirectory is inspected after download and does not
+reduce the download size. Booster resolves one site-wide compressed-artifact
+policy when an attempt is admitted and stores that resolved integer in the
+immutable `DeploymentRequest`. Both the normalized branch updater and the
+published release updater receive this compressed limit and enforce the same
+shared `4×` expanded-content ceiling via
+`RAN\UpdaterSupport\V1\ArchiveSafety::maximum_expanded_bytes()`.
 
 - 50 MiB compressed by default.
-- 200 MiB expanded by default.
+- 200 MiB expanded by default (`4×` the compressed limit).
 - An optional `RAN_BOOSTER_MAX_DOWNLOAD_BYTES` integer in `wp-config.php` may set
   the compressed limit from 1 MiB through 536,870,911 bytes (just under 512 MiB),
   a ceiling that is portable across supported 32- and 64-bit PHP builds.
-- The expanded limit is always four times the compressed limit.
+- Both Branch packages and Published releases derive the same `4×`
+  expanded-content ceiling from this compressed limit.
 
 For example:
 
@@ -145,10 +147,13 @@ additional host-side capacity checks after the normalized updater has validated
 the archive. Entry-count, path-depth, package-identity and containment
 validation belong to the normalized branch updater. An invalid site override
 fails closed when a new attempt is admitted. Provider branch-source manual
-installs, updates and webhook updates use this admitted path. GitHub release inspection, prospective installation and managed updates receive
-the compressed limit through the release updater. Its expanded archive safeguards
-and release custody are separate; Core also checks prospective release custody
-against the current compressed limit. Neither adoption path downloads an archive.
+installs, updates and webhook updates use this admitted path. Published release
+inspection, prospective installation and managed updates receive the same
+compressed limit through the release updater and enforce the same shared `4×`
+expanded-content ceiling via `ArchiveSafety::maximum_expanded_bytes()` alongside
+release-specific custody and identity checks; Core also checks prospective
+release custody against the current compressed limit. Neither adoption path
+downloads an archive.
 
 ## Manual and web hook entry points
 

@@ -1,7 +1,8 @@
 /**
  * Unified Snackbar feedback host for confirmed Core results and inline failure/warning pointers.
  * Owns `window.ranBoosterFeedback`, consumes `.ran-booster-feedback` and `[data-feedback-key]`
- * notices outside open dialogs, and strips one-shot PRG query arguments on timed results.
+ * notices outside open dialogs, releases the `body.ran-booster-feedback-ready` first-paint hold,
+ * and strips one-shot PRG query arguments on timed results.
  */
 (function () {
 	'use strict';
@@ -21,6 +22,7 @@
 	const timed = (intent) => intent === 'success' || intent === 'info';
 	const TAKEN = 'data-ran-booster-feedback-taken';
 	const SPOKEN = 'data-ran-booster-feedback-spoken';
+	const READY_CLASS = 'ran-booster-feedback-ready';
 
 	let state = null;
 	let sequence = 0;
@@ -585,7 +587,13 @@
 	}
 
 	function consumeLoaded() {
-		if (consume() > 0) {
+		let taken = 0;
+		try {
+			taken = consume();
+		} finally {
+			document.body?.classList?.add?.(READY_CLASS);
+		}
+		if (taken > 0) {
 			// A provider interaction that reloaded the page: put focus back on the
 			// section heading that a located swap used to move it to.
 			const operation = new URL(window.location.href).searchParams.get(
@@ -606,7 +614,15 @@
 		value: Object.freeze({ show, consume, cleanResultUrl }),
 	});
 
-	window.wp.domReady(consumeLoaded);
+	if (typeof window.wp?.domReady === 'function') {
+		window.wp.domReady(consumeLoaded);
+	} else if (document.readyState === 'loading') {
+		document.addEventListener('DOMContentLoaded', consumeLoaded, {
+			once: true,
+		});
+	} else {
+		consumeLoaded();
+	}
 	document.addEventListener('htmx:afterSwap', consume);
 	// Never replay a confirmation from a restored page.
 	window.addEventListener('pagehide', dispose);

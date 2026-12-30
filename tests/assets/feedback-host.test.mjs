@@ -15,9 +15,13 @@ function resolve(href) {
 	}
 }
 
-function boot() {
+function boot(options = {}) {
 	const containers = [];
+	const bodyClasses = new Set();
+	const docListeners = new Map();
+	const spoken = [];
 	let notices = [];
+	let readyCallback = null;
 	const node = () => ({
 		className: '',
 		style: {},
@@ -26,17 +30,74 @@ function boot() {
 		addEventListener() {},
 		querySelector: () => (notices.length > 0 ? {} : null),
 	});
+	const body = {
+		...node(),
+		classList: {
+			add: (name) => bodyClasses.add(name),
+			contains: (name) => bodyClasses.has(name),
+		},
+	};
 	const document = {
-		body: node(),
-		querySelectorAll: (sel) =>
-			sel === '[data-ran-booster-feedback]'
+		readyState: options.readyState ?? 'complete',
+		body,
+		querySelectorAll: (sel) => {
+			if (options.onQuerySelectorAll) {
+				options.onQuerySelectorAll(sel);
+			}
+			return sel === '[data-ran-booster-feedback]'
 				? containers.filter((c) => !c.removed)
-				: [],
+				: [];
+		},
 		getElementById: () => node(),
 		querySelector: () => null,
 		createElement: () => node(),
-		addEventListener() {},
+		addEventListener(type, fn) {
+			if (!docListeners.has(type)) {
+				docListeners.set(type, []);
+			}
+			docListeners.get(type).push(fn);
+		},
 	};
+	const wp =
+		options.wp === null
+			? undefined
+			: {
+					...(options.domReady === false
+						? {}
+						: {
+								domReady: (cb) => {
+									readyCallback = cb;
+									if (options.deferDomReady) {
+										return;
+									}
+									cb();
+								},
+							}),
+					a11y: {
+						speak: (text, politeness) =>
+							spoken.push({ text, politeness }),
+					},
+					element: {
+						createElement: (component, props) => ({
+							component,
+							props,
+						}),
+						flushSync: (cb) => cb(),
+						createRoot: () => ({
+							render(tree) {
+								notices = tree.props.notices;
+								options.onRender?.(notices);
+							},
+							unmount() {
+								notices = [];
+							},
+						}),
+					},
+					components:
+						options.snackbarList === false
+							? {}
+							: { SnackbarList() {} },
+				};
 	const window = {
 		location: {
 			href: 'https://example.test/wp-admin/admin.php?page=ran-booster',
@@ -49,22 +110,7 @@ function boot() {
 		addEventListener() {},
 		setTimeout: () => 1,
 		clearTimeout() {},
-		wp: {
-			domReady: (cb) => cb(),
-			element: {
-				createElement: (component, props) => ({ component, props }),
-				flushSync: (cb) => cb(),
-				createRoot: () => ({
-					render(tree) {
-						notices = tree.props.notices;
-					},
-					unmount() {
-						notices = [];
-					},
-				}),
-			},
-			components: { SnackbarList() {} },
-		},
+		wp,
 	};
 	Function(
 		'window',
@@ -76,6 +122,15 @@ function boot() {
 
 	return {
 		window,
+		document,
+		bodyClasses,
+		spoken,
+		runDomReady() {
+			readyCallback?.();
+		},
+		dispatchDocument(type, event = {}) {
+			(docListeners.get(type) ?? []).forEach((fn) => fn(event));
+		},
 		get feedback() {
 			return window.ranBoosterFeedback;
 		},
@@ -83,13 +138,15 @@ function boot() {
 			return notices;
 		},
 		staticItem(spec) {
+			const attrs = new Set();
 			const text = { textContent: spec.text };
 			const link = spec.link
 				? { textContent: spec.link.text, ...resolve(spec.link.href) }
 				: null;
 			let active = {
 				childNodes: link ? [text, link] : [text],
-				hasAttribute: () => false,
+				hasAttribute: (name) => attrs.has(name),
+				setAttribute: (name) => attrs.add(name),
 				getAttribute: (name) =>
 					({
 						'data-feedback-key': spec.key,
@@ -202,4 +259,113 @@ test('no stylesheet rule hides a feedback result and package/apply flows never c
 		portabilityJs.slice(previewIndex),
 		/ranBoosterFeedback/
 	);
+});
+
+test('consumeLoaded removes consumed static feedback before releasing body.ran-booster-feedback-ready', () => {
+	let readyDuringRender = null;
+	const env = boot({
+		deferDomReady: true,
+		onRender() {
+			readyDuringRender = env.bodyClasses.has(
+				'ran-booster-feedback-ready'
+			);
+		},
+	});
+	const container = env.staticItem({
+		key: 'extension_activated',
+		intent: 'success',
+		text: 'Extension activated.',
+	});
+	assert.equal(env.bodyClasses.has('ran-booster-feedback-ready'), false);
+
+	env.runDomReady();
+
+	assert.equal(readyDuringRender, false);
+	assert.equal(container.removed, true);
+	assert.equal(env.notices.length, 1);
+	assert.equal(env.notices[0].content, 'Extension activated.');
+	assert.equal(env.bodyClasses.has('ran-booster-feedback-ready'), true);
+	assert.deepEqual(env.spoken, []);
+});
+
+test('consumeLoaded still releases body.ran-booster-feedback-ready when host is unavailable, slots are full, wp.domReady is absent, or consume throws', () => {
+	// 1. SnackbarList unavailable: static item stays, spoken once, and ready class reveals it.
+	const noHost = boot({ deferDomReady: true, snackbarList: false });
+	const unmountedContainer = noHost.staticItem({
+		key: 'general_saved',
+		intent: 'success',
+		text: 'Settings saved.',
+	});
+	noHost.runDomReady();
+	assert.equal(unmountedContainer.removed, false);
+	assert.equal(noHost.notices.length, 0);
+	assert.equal(noHost.bodyClasses.has('ran-booster-feedback-ready'), true);
+	assert.deepEqual(noHost.spoken, [
+		{ text: 'Settings saved.', politeness: 'polite' },
+	]);
+
+	// 2. Snackbar slots full of 3 persistent error pointers: static success item stays and reveals.
+	const full = boot({ deferDomReady: true });
+	for (let i = 1; i <= 3; i += 1) {
+		assert.equal(
+			full.feedback.show(`Error ${i}`, {
+				intent: 'error',
+				target: { isConnected: true },
+			}),
+			true
+		);
+	}
+	const overflowContainer = full.staticItem({
+		key: 'general_saved',
+		intent: 'success',
+		text: 'Settings saved.',
+	});
+	full.runDomReady();
+	assert.equal(overflowContainer.removed, false);
+	assert.equal(full.notices.length, 3);
+	assert.equal(full.bodyClasses.has('ran-booster-feedback-ready'), true);
+
+	// 3. Missing wp.domReady falls back to DOMContentLoaded when loading, or runs immediately when already loaded.
+	const loadingFallback = boot({ wp: null, readyState: 'loading' });
+	assert.equal(
+		loadingFallback.bodyClasses.has('ran-booster-feedback-ready'),
+		false
+	);
+	loadingFallback.dispatchDocument('DOMContentLoaded');
+	assert.equal(
+		loadingFallback.bodyClasses.has('ran-booster-feedback-ready'),
+		true
+	);
+	const loadedFallback = boot({ wp: null, readyState: 'complete' });
+	assert.equal(
+		loadedFallback.bodyClasses.has('ran-booster-feedback-ready'),
+		true
+	);
+
+	// 4. Unexpected consume() error still releases the ready class via finally.
+	const throwing = boot({
+		deferDomReady: true,
+		onQuerySelectorAll() {
+			throw new Error('boom');
+		},
+	});
+	assert.throws(() => throwing.runDomReady(), /boom/);
+	assert.equal(throwing.bodyClasses.has('ran-booster-feedback-ready'), true);
+});
+
+test('HTMX afterSwap consumes swapped feedback synchronously after ready without duplicate speech', () => {
+	const env = boot();
+	assert.equal(env.bodyClasses.has('ran-booster-feedback-ready'), true);
+
+	const swapped = env.staticItem({
+		key: 'release_check_update',
+		intent: 'success',
+		text: 'Release check complete.',
+	});
+	env.dispatchDocument('htmx:afterSwap');
+
+	assert.equal(swapped.removed, true);
+	assert.equal(env.notices.length, 1);
+	assert.equal(env.notices[0].content, 'Release check complete.');
+	assert.deepEqual(env.spoken, []);
 });

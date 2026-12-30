@@ -275,3 +275,51 @@ test('reduced motion, forced colours, focus rings, 24px targets, and icon layout
 		/color:\s*inherit/,
 	]);
 });
+
+test('static FeedbackFlash holds first paint under body.js with a zero-motion failsafe and leaves no-js and [hidden] intact', () => {
+	const primitives = read('ran-booster/25-admin-primitives.css').replace(
+		/\/\*[\s\S]*?\*\//g,
+		''
+	);
+	const holdRule = primitives.match(
+		/body\.js:not\(\.ran-booster-feedback-ready\)\s+\.ran-booster-feedback:not\(\[hidden\]\)\s*\{([^}]*)\}/
+	);
+	assert.ok(
+		holdRule,
+		'First-paint hold rule for .ran-booster-feedback must exist under body.js.'
+	);
+	matchAll(holdRule[1], [
+		/position:\s*absolute/,
+		/overflow:\s*hidden/,
+		/inline-size:\s*0/,
+		/block-size:\s*0/,
+		/visibility:\s*hidden/,
+		/pointer-events:\s*none/,
+		/animation:\s*ran-booster-feedback-reveal\s+0s\s+step-end\s+\d+(?:\.\d+)?s\s+forwards/,
+	]);
+	omitAll(holdRule[1], [
+		/display:\s*none/,
+		/(^|[\s;])(left|right|width|height)\s*:/,
+	]);
+
+	const keyframes = primitives.match(
+		/@keyframes\s+ran-booster-feedback-reveal\s*\{\s*to\s*\{([^}]*)\}\s*\}/
+	);
+	assert.ok(keyframes, 'Discrete script-load failsafe keyframes must exist.');
+	matchAll(keyframes[1], [
+		/position:\s*static/,
+		/overflow:\s*visible/,
+		/inline-size:\s*auto/,
+		/block-size:\s*auto/,
+		/visibility:\s*visible/,
+		/pointer-events:\s*auto/,
+	]);
+	omitAll(keyframes[1], [/(^|[\s;])(left|right|width|height)\s*:/]);
+
+	// No-JS renders immediately and reduced-motion never disables the failsafe reveal.
+	assert.doesNotMatch(primitives, /body\.no-js[^{]*\.ran-booster-feedback/);
+	assert.doesNotMatch(
+		primitives,
+		/prefers-reduced-motion[\s\S]*ran-booster-feedback/
+	);
+});

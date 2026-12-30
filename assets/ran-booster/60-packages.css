@@ -712,7 +712,7 @@
 .ran-booster-admin .ran-booster-unavailable-packages__identifier,
 .ran-booster-admin .ran-booster-unavailable-packages__details {
 	color: var(--ran-booster-text-muted);
-	font-size: var(--ran-booster-font-size-md);
+	font-size: var(--ran-booster-font-size-sm);
 }
 
 .ran-booster-admin

@@ -63,7 +63,7 @@
 .ran-booster-admin .ran-booster-package-source__guidance {
 	margin-block: 0 var(--ran-booster-space-14);
 	color: var(--ran-booster-text-subtle);
-	font-size: var(--ran-booster-font-size-md);
+	font-size: var(--ran-booster-font-size-sm);
 }
 
 .ran-booster-admin .ran-booster-package-source__guidance[hidden] {
@@ -148,7 +148,7 @@
 .ran-booster-admin .ran-booster-update-source__summary-detail {
 	margin: var(--ran-booster-space-6) 0 0;
 	color: var(--ran-booster-text-muted);
-	font-size: var(--ran-booster-font-size-md);
+	font-size: var(--ran-booster-font-size-sm);
 }
 
 .ran-booster-admin .ran-booster-update-source__summary-ref {
@@ -403,7 +403,7 @@
 .ran-booster-source-choice__meta {
 	margin-block-start: var(--ran-booster-space-6);
 	color: var(--ran-booster-text-subtle);
-	font-size: var(--ran-booster-font-size-md);
+	font-size: var(--ran-booster-font-size-sm);
 	font-weight: 400;
 	line-height: var(--ran-booster-line-height-heading);
 }
@@ -489,7 +489,7 @@
 .ran-booster-admin .ran-booster-settings-field .description {
 	margin-block: var(--ran-booster-space-5) 0;
 	color: var(--ran-booster-text-subtle);
-	font-size: var(--ran-booster-font-size-md);
+	font-size: var(--ran-booster-font-size-sm);
 }
 
 .ran-booster-admin
@@ -505,6 +505,7 @@
 	.ran-booster-settings-field
 	.description {
 	margin-inline-start: var(--ran-booster-space-24);
+	font-size: var(--ran-booster-font-size-md);
 }
 
 /* Drop checkbox-alignment indent when the inline replace checkbox is hidden during enhanced older-build retry. */
@@ -756,7 +757,7 @@
 .ran-booster-admin .ran-booster-package-summary__meta {
 	margin: var(--ran-booster-space-4) 0 0;
 	color: var(--ran-booster-text-subtle);
-	font-size: var(--ran-booster-font-size-md);
+	font-size: var(--ran-booster-font-size-sm);
 	overflow-wrap: anywhere;
 }
 
@@ -1388,7 +1389,7 @@
 	:is(.ran-booster-onboarding__storage, .ran-booster-settings__card--storage)
 	.description {
 	color: var(--ran-booster-text-subtle);
-	font-size: var(--ran-booster-font-size-md);
+	font-size: var(--ran-booster-font-size-sm);
 }
 
 .ran-booster-admin .ran-booster-onboarding__storage-facts-note {

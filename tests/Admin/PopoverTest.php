@@ -63,7 +63,7 @@ final class PopoverTest extends TestCase {
 		$views_dir = dirname( __DIR__, 2 ) . '/views/';
 
 		$cases = array(
-			'debug-capture.php' => array(
+			'debug-capture.php'                  => array(
 				'render'      => static function () use ( $views_dir ): string {
 					$debug_capture = array( 'state' => 'inactive' );
 					ob_start();
@@ -75,7 +75,7 @@ final class PopoverTest extends TestCase {
 				'expected'    => 'Translated log popover for WP_DEBUG and WP_DEBUG_LOG.',
 				'visible'     => 'Turn off debugging when done. Review the log privately before sharing it.',
 			),
-			'portability.php'   => array(
+			'portability.php'                    => array(
 				'render'      => static function () use ( $views_dir ): string {
 					ob_start();
 					require $views_dir . 'portability.php';
@@ -86,10 +86,26 @@ final class PopoverTest extends TestCase {
 				'expected'    => 'Translated Blueprint popover copy.',
 				'visible'     => 'Booster doesn’t store this password; without it the Blueprint cannot be opened.',
 			),
+			'troubleshooting-support-report.php' => array(
+				'render'      => static function () use ( $views_dir ): string {
+					$troubleshooting      = array( 'report_generated' => false );
+					$troubleshooting_base = 'https://example.test/wp-admin/admin.php?page=ran-booster&tab=troubleshooting';
+					ob_start();
+					require $views_dir . 'troubleshooting-support-report.php';
+					return (string) ob_get_clean();
+				},
+				'msgid'       => 'Suitably authorized administrators also receive fresh basic diagnostics, which may contact admitted providers without selecting credentials or repositories. Diagnostic runs from the last hour are included automatically.',
+				'translation' => 'Translated diagnostic report popover copy.',
+				'expected'    => 'Translated diagnostic report popover copy.',
+				'visible'     => 'Generate a local, sanitized report. Never transmitted or logged.',
+			),
 		);
 
 		foreach ( $cases as $view => $case ) {
-			[ $popovers, $outside ] = $this->partition_popover_text( $case['render']() );
+			$html                   = $case['render']();
+			$xpath                  = self::dom_xpath( $html );
+			[ $popovers, $outside ] = $this->partition_popover_text( $html );
+			self::assertSame( 0.0, $xpath->evaluate( 'count(//p//details[@data-ran-booster-popover] | //h3//details[@data-ran-booster-popover] | //span//details[@data-ran-booster-popover])' ), $view . ' keeps <details> out of phrasing containers' );
 			self::assertStringContainsString( $case['visible'], $outside, $view . ' keeps safety copy outside popover' );
 			self::assertStringNotContainsString( $case['visible'], implode( "\n", $popovers ), $view . ' does not hide safety copy in popover' );
 

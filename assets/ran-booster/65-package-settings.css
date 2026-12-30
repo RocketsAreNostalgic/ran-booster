@@ -70,18 +70,25 @@
 	display: none;
 }
 
+/* Keep source-card popover triggers at full contrast while dimming disabled card copy and controls. */
 .ran-booster-admin
-	.ran-booster-package-source-shell:disabled
-	.ran-booster-source-choices {
+	.ran-booster-package-source-shell:is(:disabled, .is-disabled)
+	.ran-booster-source-choice
+	:is(
+		.ran-booster-source-choice__radio,
+		.ran-booster-source-choice__header,
+		small,
+		.ran-booster-source-choice__meta
+	) {
 	opacity: 0.62;
 }
 
 .ran-booster-admin
-	.ran-booster-package-source-shell:disabled
+	.ran-booster-package-source-shell:is(:disabled, .is-disabled)
 	.ran-booster-source-choice,
 .ran-booster-admin
-	.ran-booster-package-source-shell:disabled
-	.ran-booster-source-choice:is(:hover, :focus) {
+	.ran-booster-package-source-shell:is(:disabled, .is-disabled)
+	.ran-booster-source-choice:is(:hover, :focus, :focus-within) {
 	background: var(--ran-booster-surface-subtle);
 	color: var(--ran-booster-text-subtle);
 	cursor: not-allowed;
@@ -386,7 +393,7 @@
 }
 
 .ran-booster-admin
-	.ran-booster-package-source-shell:disabled
+	.ran-booster-package-source-shell:is(:disabled, .is-disabled)
 	.ran-booster-source-choice
 	small,
 .ran-booster-source-choice.is-disabled small {
@@ -399,6 +406,23 @@
 	font-size: var(--ran-booster-font-size-sm);
 	font-weight: 400;
 	line-height: var(--ran-booster-line-height-heading);
+}
+
+.ran-booster-source-choice .ran-booster-popover-anchor {
+	margin-block-start: var(--ran-booster-space-6);
+}
+
+.ran-booster-source-choice
+	.ran-booster-popover-anchor
+	> .ran-booster-source-choice__meta {
+	margin-block-start: 0;
+}
+
+/* Keep source-card popover triggers clickable above the stretched card trigger ::after overlay. */
+.ran-booster-source-choice
+	:is(.ran-booster-popover, .ran-booster-popover__host) {
+	position: relative;
+	z-index: 1;
 }
 
 .ran-booster-source-choice code {
@@ -532,6 +556,13 @@
 }
 
 .ran-booster-admin .ran-booster-release-track-control > .description {
+	max-inline-size: 720px;
+	margin-block: var(--ran-booster-space-8) 0;
+}
+
+.ran-booster-admin
+	fieldset.ran-booster-release-track-control
+	+ .ran-booster-popover-anchor {
 	max-inline-size: 720px;
 	margin-block: var(--ran-booster-space-8) 0;
 }

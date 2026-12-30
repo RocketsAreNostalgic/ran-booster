@@ -25,9 +25,10 @@ if ( ! is_array( $package_source_choices ) || array() === $package_source_choice
 }
 
 $source_repository_found = isset( $repository_found ) ? true === $repository_found : ! empty( $package_repository_ready );
+$source_choices_disabled = 'create' === $source_choice_mode && ( ! $source_repository_found || ( isset( $package_mutation_available ) && ! $package_mutation_available ) );
 $ordered_source_choices  = $package_source_choices;
 $source_branch_name      = isset( $branch_value ) && is_string( $branch_value ) ? trim( $branch_value ) : '';
-$branch_committed_note   = __( 'Installs the files as committed. Booster runs no build steps, so built assets must be committed, or you will need to trigger this process manually.', 'ran-booster' );
+$branch_committed_note   = __( 'Installs files as committed (no build steps).', 'ran-booster' );
 
 ?>
 <legend class="screen-reader-text"><?php esc_html_e( 'Update source', 'ran-booster' ); ?></legend>
@@ -77,16 +78,23 @@ $branch_committed_note   = __( 'Installs the files as committed. Booster runs no
 			<?php if ( 'create' === $source_choice_mode ) { ?>
 				<div class="<?php echo esc_attr( $classes ); ?>" data-ran-booster-source-card="<?php echo esc_attr( $source_key ); ?>">
 					<span class="ran-booster-source-choice__radio" aria-hidden="true"></span>
-					<span class="ran-booster-source-choice__content">
+					<div class="ran-booster-source-choice__content">
 						<span class="ran-booster-source-choice__header">
-							<button id="<?php echo esc_attr( $tab_id ); ?>" aria-pressed="<?php echo $is_selected ? 'true' : 'false'; ?>" aria-labelledby="<?php echo esc_attr( $tab_id . '-heading' ); ?>" aria-describedby="<?php echo esc_attr( $described_by ); ?>"<?php echo $is_choice_disabled ? ' aria-disabled="true"' : ''; ?> type="button" class="ran-booster-source-choice__trigger<?php echo $is_selected ? ' is-selected' : ''; ?><?php echo $is_choice_disabled ? ' is-disabled' : ''; ?>" data-ran-booster-source-choice="<?php echo esc_attr( $source_key ); ?>" data-ran-booster-source-hydratable="<?php echo $source_choice['client_hydratable'] ? '1' : '0'; ?>">
+							<button id="<?php echo esc_attr( $tab_id ); ?>" aria-pressed="<?php echo $is_selected ? 'true' : 'false'; ?>" aria-labelledby="<?php echo esc_attr( $tab_id . '-heading' ); ?>" aria-describedby="<?php echo esc_attr( $described_by ); ?>"<?php echo $is_choice_disabled ? ' aria-disabled="true"' : ''; ?><?php disabled( $source_choices_disabled ); ?> type="button" class="ran-booster-source-choice__trigger<?php echo $is_selected ? ' is-selected' : ''; ?><?php echo $is_choice_disabled ? ' is-disabled' : ''; ?>" data-ran-booster-source-choice="<?php echo esc_attr( $source_key ); ?>" data-ran-booster-source-hydratable="<?php echo $source_choice['client_hydratable'] ? '1' : '0'; ?>">
 								<span class="ran-booster-inline-label"><?php \RAN\Admin\Component\AdminIcon::print( $source_choice_icon, 'ran-booster-icon--muted', 16 ); ?><strong id="<?php echo esc_attr( $tab_id . '-heading' ); ?>" data-ran-booster-source-heading><?php echo esc_html( $source_heading ); ?></strong></span>
 							</button>
 							<span class="ran-booster-source-choice__badge" data-ran-booster-source-badge<?php echo $show_selected_pill ? '' : ' hidden'; ?>><?php echo $show_selected_pill ? \RAN\Admin\Component\StatusBadge::for_intent( __( 'Selected', 'ran-booster' ), 'informational' ) : ''; // phpcs:ignore WordPress.Security.EscapeOutput.OutputNotEscaped -- StatusBadge escapes every value. ?></span>
 						</span>
 						<small id="<?php echo esc_attr( $description_id ); ?>" data-ran-booster-source-description><?php echo $source_description_html; // phpcs:ignore WordPress.Security.EscapeOutput.OutputNotEscaped -- Escaped above with wp_kses() or esc_html(). ?></small>
-						<span id="<?php echo esc_attr( $meta_id ); ?>" class="ran-booster-source-choice__meta" data-ran-booster-source-meta<?php echo $has_branch_meta ? '' : ' hidden'; ?>><?php echo $has_branch_meta ? esc_html( $branch_committed_note ) : ''; ?></span>
-					</span>
+						<?php if ( $has_branch_meta ) { ?>
+							<div class="ran-booster-popover-anchor">
+								<span id="<?php echo esc_attr( $meta_id ); ?>" class="ran-booster-source-choice__meta" data-ran-booster-source-meta><?php echo esc_html( $branch_committed_note ); ?></span>
+								<?php \RAN\Admin\Component\Popover::print( __( 'About branch installs', 'ran-booster' ), '<p>' . esc_html__( 'Booster downloads committed branch files without running build steps, so built assets must be committed or installed via Releases.', 'ran-booster' ) . '</p>' ); ?>
+							</div>
+						<?php } else { ?>
+							<span id="<?php echo esc_attr( $meta_id ); ?>" class="ran-booster-source-choice__meta" data-ran-booster-source-meta hidden></span>
+						<?php } ?>
+					</div>
 				</div>
 			<?php } else { ?>
 				<li>

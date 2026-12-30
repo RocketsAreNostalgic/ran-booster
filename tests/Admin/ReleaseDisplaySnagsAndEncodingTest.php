@@ -171,10 +171,32 @@ final class ReleaseDisplaySnagsAndEncodingTest extends TestCase {
 			),
 		);
 		foreach ( $cases as $label => list( $html, $id, $expects_autosave ) ) {
-			$text = self::xpath_text( self::dom_xpath( $html ), '//p[@id="' . $id . '"]' );
+			$xpath = self::dom_xpath( $html );
+			$text  = self::xpath_text( $xpath, '//p[@id="' . $id . '"]' );
 			self::assertNotSame( '', $text, $label );
 			self::assertSame( $expects_autosave, str_contains( $text, 'Saves when changed.' ), $label );
+			self::assert_xpath_count( 0, $xpath, '//details[@data-ran-booster-popover]//*[@id="' . $id . '"] | //p//details[@data-ran-booster-popover]' );
+			self::assert_xpath_count( $expects_autosave ? 1 : 0, $xpath, '//fieldset[contains(@class,"ran-booster-release-track-control")]/following-sibling::div[contains(@class,"ran-booster-popover-anchor")]/details[@data-ran-booster-popover and not(@id)]' );
+			if ( $expects_autosave ) {
+				self::assertSame( 'About preview releases', self::xpath_text( $xpath, '//details[@data-ran-booster-popover]/summary' ) );
+				self::assertStringContainsString( 'alpha, beta and release-candidate builds', self::xpath_text( $xpath, '//*[@data-ran-booster-popover-content]' ) );
+			}
 		}
+
+		$disabled_managed = ReleaseManagementTestHelpers::capture_output(
+			static fn () => $display->render_settings(
+				new PackageProjection( 'release_asset', 'plugin' ),
+				ReleaseManagementFixture::status( 'release_asset', 'plugin', channel: 'stable' ),
+				'https://example.test/wp-admin/admin.php?page=ran-booster-plugins',
+				'stable',
+				array()
+			)
+		);
+		$disabled_xpath   = self::dom_xpath( $disabled_managed );
+		self::assert_xpath_count( 1, $disabled_xpath, '//fieldset[@disabled and contains(@class,"ran-booster-release-track-control")]//input[@id="ran-booster-release-channel" and @aria-describedby="ran-booster-release-track-description"]' );
+		self::assert_xpath_count( 0, $disabled_xpath, '//fieldset[@disabled]//details[@data-ran-booster-popover]' );
+		self::assert_xpath_count( 1, $disabled_xpath, '//fieldset[@disabled]/following-sibling::div[contains(@class,"ran-booster-popover-anchor")]/p[@id="ran-booster-release-track-description"]' );
+		self::assert_xpath_count( 1, $disabled_xpath, '//fieldset[@disabled]/following-sibling::div[contains(@class,"ran-booster-popover-anchor")]/details[@data-ran-booster-popover and not(@id)]' );
 	}
 
 	/** @return iterable<string, array{string, string, string, string}> */

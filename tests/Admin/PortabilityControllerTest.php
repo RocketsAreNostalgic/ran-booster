@@ -32,7 +32,7 @@ use RAN\Storage\{CredentialUsageReader, Database, PackageMutationResult, Package
 use RAN\Tests\Activity\ActivityConnection;
 use RAN\Tests\Portability\TemporaryCredentialProvider;
 use RAN\Tests\RepositoryProvider\Support\ExternalFixtureProvider;
-use RAN\Tests\Support\{AssertsExceptions, AssertsMarkupStrings, AssertsNoPhpWarnings, CapturesBoosterLog, CredentialUsageDatabase, FakeProtocol13ReleaseBridge, InMemoryCredentialExpiryObservationStore, InMemoryPublicRepositoryLookupProfileStore, InMemoryWpdb, RepositorySourceGuardDatabase, StubRepositoryProvider, TempDirectoryTrait};
+use RAN\Tests\Support\{AssertsExceptions, AssertsMarkupStrings, AssertsNoPhpWarnings, CapturesBoosterLog, CredentialUsageDatabase, DomXPathTrait, FakeProtocol13ReleaseBridge, InMemoryCredentialExpiryObservationStore, InMemoryPublicRepositoryLookupProfileStore, InMemoryWpdb, RepositorySourceGuardDatabase, StubRepositoryProvider, TempDirectoryTrait};
 use RAN\WordPress\{ManagedReleaseConfiguration, WordPressUpdaterLock};
 use RAN\WPBranchUpdater\V1\WordPress\WordPressCorePackageExecutor;
 use ReflectionClass;
@@ -53,6 +53,7 @@ final class PortabilityControllerTest extends TestCase {
 	use AssertsMarkupStrings;
 	use AssertsNoPhpWarnings;
 	use CapturesBoosterLog;
+	use DomXPathTrait;
 	use TempDirectoryTrait;
 
 	private const PASSWORD              = 'correct-horse-battery-staple';
@@ -288,8 +289,17 @@ final class PortabilityControllerTest extends TestCase {
 		);
 		$controller    = $this->preview_controller( new PortabilityReadinessSpySecretsFile( true ), provider: $provider, prospective: $facade );
 		$html          = $this->preview_blueprint_html( $controller, $blueprint );
-		self::assertStringContainsString( 'Reviewed release 1.2.3 (v1.2.3&lt;script&gt;). Booster installs the Git provider’s first candidate, which may not be the newest.', $html );
+		self::assertStringContainsString( 'Reviewed release 1.2.3 (v1.2.3&lt;script&gt;) — installs inactive, Updates Disabled.', $html );
 		self::assertStringNotContainsString( '<script>', $html );
+		$xpath = self::dom_xpath( $html );
+		self::assert_xpath_count( 2, $xpath, '//td[contains(@class,"ran-booster-portability__review-state")]/div[contains(@class,"ran-booster-popover-anchor")]/details[@data-ran-booster-popover and not(@id)]' );
+		self::assert_xpath_count( 0, $xpath, '//p//details[@data-ran-booster-popover]' );
+		$labels = array(
+			self::xpath_text( $xpath, '//tr[@data-portability-row="0"]//details[@data-ran-booster-popover]/summary' ),
+			self::xpath_text( $xpath, '//tr[@data-portability-row="1"]//details[@data-ran-booster-popover]/summary' ),
+		);
+		self::assertSame( array( 'About Blueprint release installs for Release', 'About Blueprint release installs for Release theme' ), $labels );
+		self::assertStringContainsString( 'first matching release candidate', self::xpath_text( $xpath, '//tr[@data-portability-row="0"]//*[@data-ran-booster-popover-content]' ) );
 		$release_post = array(
 			'release_review'       => self::extract_attr( $html, '/data-portability-release-review="([^"]+)"/' ),
 			'release_review_nonce' => self::extract_attr( $html, '/data-portability-release-review-nonce="([^"]+)"/' ),

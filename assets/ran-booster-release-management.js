@@ -6839,7 +6839,11 @@ function initializeCreateReleaseWorkflow() {
 				state === 'unsupported' ||
 				state === 'subdirectory'
 		);
-		releaseChoice.disabled = false;
+		releaseChoice.disabled =
+			state === 'waiting' ||
+			form.getAttribute?.(
+				'data-ran-booster-package-mutation-available'
+			) === '0';
 		if (disabled) {
 			releaseChoice.setAttribute('aria-disabled', 'true');
 		} else {

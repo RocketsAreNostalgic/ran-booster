@@ -1719,9 +1719,9 @@ class Booster {
 
 		$provider_dialog        = 'ran-booster' === $page_slug && $this->is_provider_admin_tab( $requested_tab );
 		$troubleshooting_screen = 'ran-booster' === $page_slug && 'troubleshooting' === $requested_tab;
-		// Settings, Troubleshooting and Transporter background hints use the shared Popover (#783).
-		$popover_screen = $is_transporter_page || 'ran-booster-settings' === $page_slug || $troubleshooting_screen;
-		$this->load_ui_assets( $provider_dialog || $popover_screen || $is_package_page || 'ran-booster-extensions' === $page_slug );
+		// Settings, Troubleshooting, Transporter, Provider and Package background hints use the shared Popover.
+		$popover_screen = $is_transporter_page || 'ran-booster-settings' === $page_slug || $troubleshooting_screen || $provider_dialog || $is_package_page;
+		$this->load_ui_assets( $popover_screen || 'ran-booster-extensions' === $page_slug );
 		if ( $provider_dialog || $troubleshooting_screen ) {
 			wp_enqueue_script( 'ran-booster-dialog' );
 		}

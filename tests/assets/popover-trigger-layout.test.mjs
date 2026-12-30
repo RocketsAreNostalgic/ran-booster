@@ -343,3 +343,48 @@ test('popup close button stays round and borderless and forced-colors active pre
 	);
 	assert.match(forcedFocus, /\boutline-color:\s*Highlight;/);
 });
+
+test('source-choice card elevates popover triggers above stretched card overlay and release-track anchor keeps spacing', () => {
+	const packageSettingsRules = parseTopLevelCssRules(
+		stripCssComments(readAsset('ran-booster/65-package-settings.css'))
+	);
+
+	const sourceLayer = findCssRule(
+		packageSettingsRules,
+		'.ran-booster-source-choice :is(.ran-booster-popover, .ran-booster-popover__host)'
+	);
+	assert.match(sourceLayer, /\bposition:\s*relative;/);
+	assert.match(sourceLayer, /\bz-index:\s*1;/);
+
+	const sourceMetaReset = findCssRule(
+		packageSettingsRules,
+		'.ran-booster-source-choice .ran-booster-popover-anchor > .ran-booster-source-choice__meta'
+	);
+	assert.match(sourceMetaReset, /\bmargin-block-start:\s*0;/);
+
+	const trackAnchor = findCssRule(
+		packageSettingsRules,
+		'.ran-booster-admin fieldset.ran-booster-release-track-control + .ran-booster-popover-anchor'
+	);
+	assert.match(trackAnchor, /\bmax-inline-size:\s*720px;/);
+	assert.match(
+		trackAnchor,
+		/\bmargin-block:\s*var\(--ran-booster-space-8\)\s+0;/
+	);
+
+	// Disabled source-choice cards dim chrome/copy individually so the operable Popover trigger retains full contrast.
+	const disabledCardChrome = findCssRule(
+		packageSettingsRules,
+		'.ran-booster-admin .ran-booster-package-source-shell:is(:disabled, .is-disabled) .ran-booster-source-choice :is( .ran-booster-source-choice__radio, .ran-booster-source-choice__header, small, .ran-booster-source-choice__meta )'
+	);
+	assert.match(disabledCardChrome, /\bopacity:\s*0\.62;/);
+	assert.equal(
+		packageSettingsRules.some(
+			(rule) =>
+				rule.selector.includes('.ran-booster-source-choices') &&
+				/\bopacity:/.test(rule.body)
+		),
+		false,
+		'Disabled source-choices container must not apply subtree opacity that dims the operable Popover trigger'
+	);
+});

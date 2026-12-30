@@ -242,7 +242,10 @@ $selected_profile              = $has_webhook_profile_error ? '' : ( is_string( 
 						<a class="<?php echo esc_attr( \RAN\Admin\Component\ButtonClasses::secondary( false, true ) ); ?>" href="<?php echo esc_url( $model['credentials_url'] ); ?>"><?php esc_html_e( 'Manage credentials', 'ran-booster' ); ?></a>
 					</div>
 					<p id="repository-webhook-management-saved-credential-error" class="ran-wp-ui-reset-p ran-wp-ui-validity-indicator is-invalid" data-ran-booster-field-error="management_credential"<?php echo $has_credential_error ? '' : ' hidden'; ?>><?php echo \RAN\Admin\Component\NoticeIcon::validity_error_markup(); // phpcs:ignore WordPress.Security.EscapeOutput.OutputNotEscaped -- Static SVG markup from @wordpress/icons error path. ?><span><?php echo esc_html( $credential_error ); ?></span></p>
-					<span class="description" id="repository-webhook-management-saved-credential-hint"><?php esc_html_e( 'Choose the saved credential used to manage this repository webhook. A current selection does not prove Git provider authority until the operation checks it.', 'ran-booster' ); ?></span>
+					<div class="ran-booster-popover-anchor">
+						<p class="description" id="repository-webhook-management-saved-credential-hint"><?php esc_html_e( 'Choose the saved credential used to manage this repository webhook.', 'ran-booster' ); ?></p>
+						<?php \RAN\Admin\Component\Popover::print( __( 'About credential verification', 'ran-booster' ), '<p>' . esc_html__( 'Selecting a saved credential does not contact the Git provider or prove webhook authority until Set up, Validate, or Remove runs.', 'ran-booster' ) . '</p>' ); ?>
+					</div>
 				</div>
 
 				<div class="ran-booster-repository-webhook-management__field ran-booster-repository-webhook-management__field--wide ran-booster-settings-field">

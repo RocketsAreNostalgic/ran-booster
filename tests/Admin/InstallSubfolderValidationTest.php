@@ -49,6 +49,7 @@ use RAN\Storage\ThemeNotFound;
 use RAN\Storage\ThemeRepository;
 use RAN\Tests\Support\AssertsMarkupStrings;
 use RAN\Tests\Support\BuildsStubDashboard;
+use RAN\Tests\Support\DomXPathTrait;
 use RAN\Theme;
 use RAN\WPBranchUpdater\V1\Archive\ArchiveValidator;
 use RAN\WPBranchUpdater\V1\Runtime\BranchFailure;
@@ -59,6 +60,7 @@ use ZipArchive;
 final class InstallSubfolderValidationTest extends TestCase {
 	use AssertsMarkupStrings;
 	use BuildsStubDashboard;
+	use DomXPathTrait;
 
 	/** @var list<string> */
 	private array $temp_files = array();
@@ -495,7 +497,7 @@ final class InstallSubfolderValidationTest extends TestCase {
 				'<p class="ran-booster-package-source__guidance" data-ran-booster-source-repository-guidance>Choose a source once the repository is found.</p>',
 				'Install from published releases.',
 				'Follows the repository&#039;s default branch.',
-				'Installs the files as committed. Booster runs no build steps, so built assets must be committed, or you will need to trigger this process manually.',
+				'Installs files as committed (no build steps).',
 				'data-ran-booster-source-badge hidden',
 				'data-ran-booster-ui-disclosure="package-branch-advanced"',
 				'Advanced: branch and subdirectory',
@@ -520,6 +522,16 @@ final class InstallSubfolderValidationTest extends TestCase {
 		self::assertIsInt( $branch_pos );
 		self::assertIsInt( $releases_pos );
 		self::assertLessThan( $releases_pos, $branch_pos );
+
+		$xpath = self::dom_xpath( $html );
+		self::assert_xpath_count( 1, $xpath, '//fieldset[@data-ran-booster-source-controls and contains(@class,"is-disabled") and not(@disabled)]' );
+		self::assert_xpath_count( 1, $xpath, '//fieldset[@data-ran-booster-source-panes and @disabled]' );
+		self::assert_xpath_count( 2, $xpath, '//button[contains(@class,"ran-booster-source-choice__trigger") and @disabled]' );
+		self::assert_xpath_count( 1, $xpath, '//div[@data-ran-booster-source-card="branch"]/div[@class="ran-booster-source-choice__content"]/div[contains(@class,"ran-booster-popover-anchor")]/span[@id="ran-booster-source-tab-branch-meta"]' );
+		self::assert_xpath_count( 1, $xpath, '//div[@data-ran-booster-source-card="branch"]/div[@class="ran-booster-source-choice__content"]/div[contains(@class,"ran-booster-popover-anchor")]/details[@data-ran-booster-popover and not(@id)]' );
+		self::assert_xpath_count( 0, $xpath, '//fieldset[@disabled]//details[@data-ran-booster-popover] | //details[@data-ran-booster-popover]//*[@id="ran-booster-source-tab-branch-meta"] | //span//details[@data-ran-booster-popover] | //p//details[@data-ran-booster-popover]' );
+		self::assertSame( 'About branch installs', self::xpath_text( $xpath, '//div[@data-ran-booster-source-card="branch"]//details[@data-ran-booster-popover]/summary' ) );
+		self::assertStringContainsString( 'without running build steps', self::xpath_text( $xpath, '//div[@data-ran-booster-source-card="branch"]//*[@data-ran-booster-popover-content]' ) );
 	}
 
 	private static function presenter( string $type ): PackagePagePresenter {

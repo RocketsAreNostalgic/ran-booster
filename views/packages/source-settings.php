@@ -15,6 +15,7 @@ $package_source_mode      = isset( $package_source_mode ) && 'create' === $packa
 $is_package_edit          = 'edit' === $package_source_mode;
 $branch_settings_inactive = $is_package_edit && $release_managed;
 $source_repository_found  = isset( $repository_found ) ? true === $repository_found : ! empty( $package_repository_ready );
+$source_controls_disabled = ! $is_package_edit && ( ! $package_mutation_available || ! $source_repository_found );
 
 ob_start();
 foreach ( $package_advanced_sections as $package_advanced_section ) {
@@ -26,10 +27,13 @@ $package_advanced_sections_markup = (string) ob_get_clean();
 
 ob_start();
 ?>
-<fieldset class="ran-booster-package-source-shell" data-ran-booster-source-controls <?php disabled( ! $is_package_edit && ( ! $package_mutation_available || ! $source_repository_found ) ); ?>>
+<fieldset class="ran-booster-package-source-shell<?php echo $source_controls_disabled ? ' is-disabled' : ''; ?>" data-ran-booster-source-controls>
 	<?php
 	if ( ! $is_package_edit ) {
 		require __DIR__ . '/source-choices.php';
+		?>
+	<fieldset class="ran-booster-package-source-panes" data-ran-booster-source-panes<?php disabled( $source_controls_disabled ); ?>>
+		<?php
 	}
 	$package_field_form = $is_package_edit ? 'ran-booster-package-edit-form' : '';
 	\RAN\Admin\Component\AdminNotice::print_text(
@@ -148,6 +152,9 @@ ob_start();
 		<?php if ( ! $is_package_edit ) { ?>
 			<?php echo $package_advanced_sections_markup; // phpcs:ignore WordPress.Security.EscapeOutput.OutputNotEscaped -- Trusted bounded add-on renderer. ?>
 		<?php } ?>
+	<?php } ?>
+	<?php if ( ! $is_package_edit ) { ?>
+	</fieldset>
 	<?php } ?>
 </fieldset>
 <?php

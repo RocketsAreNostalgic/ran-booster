@@ -153,6 +153,7 @@ final class FeedbackFlashTest extends TestCase {
 
 	/** @return iterable<string, array{string, string, bool, string}> */
 	public static function action_flash_code_cases(): iterable {
+		yield 'release channel current' => array( 'release_channel_current', 'This package is already using the selected release track. No settings were changed.', false, 'info' );
 		yield 'release switch check ready' => array( 'release_switch_check_ready', 'Release readiness check complete. Ready to switch to releases.', false, 'success' );
 		yield 'core updates' => array( 'core_updates_checked', 'The Core updates check completed.', false, 'success' );
 		yield 'storage configured' => array( 'storage_configured', 'Secure credential storage was configured.', false, 'success' );

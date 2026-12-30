@@ -47,6 +47,8 @@ final class ReleaseTrackingFacadeDouble extends NativeReleaseTrackingFacade {
 
 	public ?ReleaseTrackingResult $enable_result = null;
 
+	public ?ReleaseTrackingResult $change_channel_result = null;
+
 	public ?ReleaseTrackingResult $refresh_result = null;
 
 	/** @var list<array{id:int,status:string,reason:string,checked_at:int}> Stored release checks, newest last, as the registrar reads Activity. */
@@ -202,7 +204,7 @@ final class ReleaseTrackingFacadeDouble extends NativeReleaseTrackingFacade {
 	public function change_channel( string $type, string $identifier, int $expected_source_revision, string $channel ): ReleaseTrackingResult {
 		$this->calls[] = array( 'change_channel', $type, $identifier, $expected_source_revision, $channel );
 
-		return ReleaseTrackingResult::succeeded( 'release_channel_changed', 'Release track changed.' );
+		return $this->change_channel_result ?? ReleaseTrackingResult::succeeded( 'release_channel_changed', 'Release track changed.' );
 	}
 
 	public function refresh_after_save( string $type, string $identifier, int $expected_source_revision ): ReleaseTrackingResult {

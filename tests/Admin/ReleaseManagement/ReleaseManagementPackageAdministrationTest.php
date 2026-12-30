@@ -927,6 +927,29 @@ final class ReleaseManagementPackageAdministrationTest extends TestCase {
 		self::assertSame( array(), $GLOBALS['ran_booster_feedback_test']['meta'] );
 	}
 
+	public function test_unchanged_release_track_flashes_info_feedback_without_signed_result_query_args(): void {
+		$GLOBALS['ran_booster_feedback_test'] = array( 'meta' => array() );
+		list( $tracking, $controls )          = self::tracking_pair( ReleaseManagementFixture::status( 'release_asset', channel: 'stable' ) );
+		$tracking->change_channel_result      = ReleaseTrackingResult::succeeded( 'release_channel_current', 'Stable is already the active release track. No settings were changed.' );
+
+		$redirect = $controls->process_admin_post_request( 'change_channel', array( 'release_channel' => 'stable' ) + $this->request( 'change_channel' ) );
+		self::assertStringNotContainsString( 'ran_booster_release_', $redirect );
+		self::assertStringContainsString( '#ran-booster-advanced-source-settings', $redirect );
+		self::assertSame( array( 'release_channel_current' ), $GLOBALS['ran_booster_feedback_test']['meta'][1][ FeedbackFlash::USER_META_KEY ]['codes'] );
+
+		$flash_html = ReleaseManagementTestHelpers::capture_output( static fn () => FeedbackFlash::render() );
+		self::assert_contains_all(
+			$flash_html,
+			array(
+				'data-feedback-key="release_channel_current"',
+				'data-intent="info"',
+				'role="status"',
+				'This package is already using the selected release track. No settings were changed.',
+			)
+		);
+		self::assertStringNotContainsString( 'data-intent="success"', $flash_html );
+	}
+
 	public function test_signed_redirect_rejects_tampered_detail_and_reason_and_enforces_dto_and_query_bounds(): void {
 		$signed_detail = $this->enable_failure_query( 'package_asset_missing', 'v0.4.0' );
 		$reason_only   = $this->enable_failure_query( 'package_asset_missing' );

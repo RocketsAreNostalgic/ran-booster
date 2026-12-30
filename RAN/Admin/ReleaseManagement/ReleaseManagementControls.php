@@ -1309,8 +1309,14 @@ final class ReleaseManagementControls {
 			&& null !== ReleaseSwitchWorkflowController::request_boundary( fn (): ?ReleaseTrackingStatus => $this->tracking->fresh_status( $outcome['type'], $outcome['identifier'] ), null );
 		if ( $flash ) {
 			FeedbackFlash::enqueue( 'release_current' === $outcome['code'] ? 'release_check_current' : 'release_check_update' );
-		} elseif ( $outcome['successful'] && in_array( $operation, array( 'change_channel', 'return_to_branch' ), true ) && null !== FeedbackFlash::release_operation_success( $outcome['code'] ) ) {
-			// A confirmed settings operation travels as a closed-code flash too; the new state is its own record.
+		} elseif (
+			$outcome['successful']
+			&& (
+				( 'change_channel' === $operation && 'release_channel_current' === $outcome['code'] )
+				|| ( in_array( $operation, array( 'change_channel', 'return_to_branch' ), true ) && null !== FeedbackFlash::release_operation_success( $outcome['code'] ) )
+			)
+		) {
+			// A confirmed settings operation (including an unchanged release track save) travels as a closed-code flash too; the current state is its own record.
 			FeedbackFlash::enqueue( $outcome['code'] );
 		} else {
 			// A result that is not a success is its inline notice, which the host reads and which stays the record.

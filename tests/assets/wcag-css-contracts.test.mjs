@@ -698,5 +698,6 @@ test('SwitchRow, ReadinessList, table focus-visible, and colocated confirm-actio
 		`${provider}\n${settings}`,
 		/\.ran-booster-confirm-action__/
 	);
+	assert.doesNotMatch(onboarding, /\.ran-booster-data-table-wrap/);
 	assert.doesNotMatch(cardsJs, /fallback\?\.tagName !== 'LABEL'/);
 });

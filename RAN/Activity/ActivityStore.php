@@ -456,28 +456,23 @@ final class ActivityStore {
 	/**
 	 * Records an unconfirmed outcome while keeping the row incomplete, announcing it once as needs_attention.
 	 * A missing id is a no-op: begin() has already logged why it wrote no row.
+	 *
+	 * @param array<string, scalar|null> $facts Core-normalized observation fields, never arbitrary provider payloads.
 	 */
-	public function needs_attention( ?int $id, string $code, string $message = '' ): bool {
+	public function needs_attention( ?int $id, string $code, string $message = '', array $facts = array() ): bool {
 		if ( null === $id ) {
 			return false;
 		}
 		try {
 			$this->validate_text( $code, $message );
+			$encoded = $this->encode_facts( $facts );
 		} catch ( InvalidArgumentException | \ValueError ) {
 			return $this->unrecorded( 'progress', 'refused', $id );
 		}
 		$now      = gmdate( 'Y-m-d H:i:s' );
-		$finished = $this->query(
-			$this->prepare(
-				"UPDATE {$this->table} SET stage = %s, message = %s, completed_at = %s WHERE id = %d AND status = 'incomplete' AND completed_at IS NULL",
-				$code,
-				$message,
-				$now,
-				$id
-			)
-		);
+		$finished = $this->query( $this->prepare( "UPDATE {$this->table} SET stage = %s, message = %s, facts = %s, completed_at = %s WHERE id = %d AND status = 'incomplete' AND completed_at IS NULL", $code, $message, $encoded, $now, $id ) );
 		$result   = 0 === $finished
-			? $this->query( $this->prepare( "UPDATE {$this->table} SET stage = %s, message = %s WHERE id = %d AND status = 'incomplete'", $code, $message, $id ) )
+			? $this->query( $this->prepare( "UPDATE {$this->table} SET stage = %s, message = %s, facts = %s WHERE id = %d AND status = 'incomplete'", $code, $message, $encoded, $id ) )
 			: $finished;
 		if ( 1 === $finished ) {
 			$this->announce(
@@ -488,6 +483,7 @@ final class ActivityStore {
 						array(
 							'status'       => 'incomplete',
 							'stage'        => $code,
+							'facts'        => $encoded,
 							'completed_at' => $now,
 						),
 					),
@@ -1476,6 +1472,63 @@ final class ActivityStore {
 		return array(
 			'available' => true,
 			'outcomes'  => $outcomes,
+		);
+	}
+
+	/**
+	 * Passive release-update outcome reader scoped by current adoption.
+	 *
+	 * An active decisive failed or needs_review outcome outranks any later refusal so package
+	 * screens match Overview; otherwise returns the latest post-adoption refusal after any clearing
+	 * success, or null when clear.
+	 *
+	 * @return array{available:bool,state:'needs_review'|'failed'|'refused'|null,record:?Record}
+	 */
+	public function latest_release_update_outcome( string $subject_type, string $subject_identity, string $adoption_token ): array {
+		$unavailable = array(
+			'available' => false,
+			'state'     => null,
+			'record'    => null,
+		);
+		if ( ! in_array( $subject_type, array( 'plugin', 'theme' ), true ) ) {
+			return $unavailable;
+		}
+		$decisive = $this->decisive_update_outcomes(
+			array(
+				array(
+					'subject_type'     => $subject_type,
+					'subject_identity' => $subject_identity,
+					'adoption_token'   => $adoption_token,
+				),
+			)
+		);
+		$outcome  = $decisive['outcomes'][0] ?? null;
+		if ( ! $decisive['available'] || null === $outcome ) {
+			return $unavailable;
+		}
+		if ( 'clear' !== $outcome['state'] ) {
+			return array(
+				'available' => true,
+				'state'     => $outcome['state'],
+				'record'    => $outcome['record'],
+			);
+		}
+		$cleared = $outcome['record'];
+		$cutoff  = is_array( $cleared ) && is_string( $cleared['completed_at'] ?? null ) && is_numeric( $cleared['id'] ?? null )
+			? $this->prepare( ' AND (completed_at > %s OR (completed_at = %s AND id > %d))', $cleared['completed_at'], $cleared['completed_at'], (int) $cleared['id'] )
+			: '';
+		$where   = null === $cutoff ? null : $this->prepare( "context_key = %s AND subject_type = %s AND subject_identity = %s AND adoption_token = %s AND purpose IS NULL AND deployment_attempt_id IS NULL AND provenance = 'core' AND operation = 'package.update' AND status = 'rejected' AND completed_at IS NOT NULL", hash( 'sha256', $subject_type . "\0" . $subject_identity . "\0" . $adoption_token . "\0" ), $subject_type, $subject_identity, $adoption_token );
+		$rows    = null === $where ? null : $this->rows( "SELECT * FROM {$this->table} WHERE {$where}{$cutoff} ORDER BY completed_at DESC, id DESC LIMIT 1" );
+		if ( null === $rows ) {
+			return $unavailable;
+		}
+		$row = $rows[0] ?? null;
+		$row = null !== $row && $row['subject_type'] === $subject_type && $row['subject_identity'] === $subject_identity && $row['adoption_token'] === $adoption_token ? $row : null;
+
+		return array(
+			'available' => true,
+			'state'     => null !== $row ? 'refused' : null,
+			'record'    => $row,
 		);
 	}
 

@@ -114,4 +114,79 @@ final class DeploymentSettlementPruneTest extends TestCase {
 		self::assertSame( 'clear', $cleared_branch['outcomes'][0]['state'] );
 		self::assertSame( '27', (string) ( $cleared_branch['outcomes'][0]['record']['id'] ?? '' ) );
 	}
+
+	public function test_needs_attention_persists_allowlisted_facts_and_latest_release_update_outcome_honors_precedence(): void {
+		if ( ! extension_loaded( 'pdo_sqlite' ) ) {
+			self::markTestSkipped( 'SQLite is required for the SQL outcome proof.' );
+		}
+		$GLOBALS['ran_booster_activity_options'] = array( ActivityStore::VERSION_OPTION => ActivityStore::SCHEMA_VERSION );
+		$database                                = new PDO( 'sqlite::memory:' );
+		$database->setAttribute( PDO::ATTR_ERRMODE, PDO::ERRMODE_EXCEPTION );
+		$database->exec( 'CREATE TABLE activity (id INTEGER PRIMARY KEY AUTOINCREMENT, correlation TEXT, sort_at TEXT, started_at TEXT, completed_at TEXT, provider TEXT, subject_type TEXT, subject_identity TEXT, adoption_token TEXT, context TEXT, context_key TEXT, operation TEXT, purpose TEXT, provenance TEXT, actor INTEGER, status TEXT, stage TEXT DEFAULT "", reason TEXT DEFAULT "", message TEXT, remediation TEXT, facts TEXT, effect TEXT DEFAULT "none", deployment_attempt_id INTEGER, deployment_state TEXT, deployment_resolved_at TEXT)' );
+		$connection = InMemoryWpdb::from_pdo( $database );
+		$store      = new ActivityStore( $connection, 'activity' );
+		$token      = 'gh:repo-rel:66666666-6666-4666-8666-666666666666';
+		$other      = 'gh:repo-rel:77777777-7777-4777-8777-777777777777';
+		$key        = hash( 'sha256', "plugin\0rel/rel.php\0{$token}\0" );
+		$insert     = $database->prepare( 'INSERT INTO activity (id, correlation, sort_at, started_at, completed_at, provider, subject_type, subject_identity, adoption_token, context, context_key, operation, purpose, provenance, actor, status, stage, reason, message, remediation, facts, effect, deployment_attempt_id, deployment_state, deployment_resolved_at) VALUES (?, ?, ?, ?, ?, "gh", "plugin", "rel/rel.php", ?, "", ?, "package.update", NULL, "core", 1, ?, ?, ?, "", "", ?, "none", NULL, NULL, NULL)' );
+		self::assertNotFalse( $insert );
+		$add = static fn ( int $id, ?string $at, string $status, string $reason, string $stage = '', string $facts = '{}', ?string $tok = null ) => $insert->execute( array( $id, sprintf( '%032x', $id ), $at ?? '2026-12-05 10:07:00', $at ?? '2026-12-05 10:07:00', $at, $tok ?? $token, null === $tok ? $key : hash( 'sha256', "plugin\0rel/rel.php\0{$tok}\0" ), $status, $stage, $reason, $facts ) );
+
+		// 1. Fresh adoption and prior-adoption isolation.
+		$add( 1, '2026-12-05 09:00:00', 'failed', 'upgrader_failed', '', '{"offered_version":"1.9.0"}', $other );
+		self::assertSame( array( true, null, null ), array_values( $store->latest_release_update_outcome( 'plugin', 'rel/rel.php', $token ) ) );
+
+		// 2. Post-adoption refusal alone shows as refused while decisive_update_outcomes stays clear.
+		$add( 2, '2026-12-05 10:00:00', 'rejected', 'install_rejected', '', '{"diagnostic_code":"target_is_working_copy","offered_version":"2.0.0"}' );
+		$refused = $store->latest_release_update_outcome( 'plugin', 'rel/rel.php', $token );
+		self::assertSame( array( true, 'refused', '2' ), array( $refused['available'], $refused['state'], (string) ( $refused['record']['id'] ?? '' ) ) );
+		self::assertSame(
+			'clear',
+			$store->decisive_update_outcomes(
+				array(
+					array(
+						'subject_type'     => 'plugin',
+						'subject_identity' => 'rel/rel.php',
+						'adoption_token'   => $token,
+					),
+				)
+			)['outcomes'][0]['state']
+		);
+
+		// 3. Active decisive failed outcome outranks a later refusal (Point 3b).
+		$add( 3, '2026-12-05 10:05:00', 'failed', 'upgrader_failed', '', '{"offered_version":"2.0.0"}' );
+		$add( 4, '2026-12-05 10:06:00', 'rejected', 'install_rejected', '', '{"diagnostic_code":"policy_blocked","offered_version":"2.0.0"}' );
+		$failed = $store->latest_release_update_outcome( 'plugin', 'rel/rel.php', $token );
+		self::assertSame( array( 'failed', '3' ), array( $failed['state'], (string) ( $failed['record']['id'] ?? '' ) ) );
+
+		// 4. Active needs_review via needs_attention($facts) persists facts and outranks a later refusal; invalid facts fail closed.
+		$add( 5, null, 'incomplete', '' );
+		self::assertFalse( $store->needs_attention( 5, 'release_update.unconfirmed', 'Uncertain.', array( 'offered_version' => 'ghp_secretcanary12345678901234567890' ) ) );
+		self::assertTrue(
+			$store->needs_attention(
+				5,
+				'release_update.unconfirmed',
+				'Update to 2.1.0 may not have finished. Check the installed version.',
+				array(
+					'offered_version' => '2.1.0',
+					'diagnostic_code' => 'unverified_install_result',
+				)
+			)
+		);
+		$add( 50, '2099-01-01 00:00:00', 'rejected', 'install_rejected', '', '{"diagnostic_code":"maintenance_active","offered_version":"2.1.0"}' );
+		$review = $store->latest_release_update_outcome( 'plugin', 'rel/rel.php', $token );
+		self::assertSame( array( 'needs_review', '5', '{"diagnostic_code":"unverified_install_result","offered_version":"2.1.0"}' ), array( $review['state'], (string) ( $review['record']['id'] ?? '' ), $review['record']['facts'] ?? null ) );
+
+		// 5. Clearing success clears prior failure, needs_review, and refusals; a later refusal (even same-second) shows again.
+		$add( 60, '2099-01-02 00:00:00', 'succeeded', 'release_updated', '', '{"offered_version":"2.1.0"}' );
+		self::assertSame( array( true, null, null ), array_values( $store->latest_release_update_outcome( 'plugin', 'rel/rel.php', $token ) ) );
+		$add( 61, '2099-01-02 00:00:00', 'rejected', 'install_rejected', '', '{"diagnostic_code":"binding_fence_lost","offered_version":"2.2.0"}' );
+		$after = $store->latest_release_update_outcome( 'plugin', 'rel/rel.php', $token );
+		self::assertSame( array( 'refused', '61' ), array( $after['state'], (string) ( $after['record']['id'] ?? '' ) ) );
+
+		// 6. Invalid subject type and unavailable storage fail closed.
+		self::assertFalse( $store->latest_release_update_outcome( 'site', 'site', $token )['available'] );
+		$GLOBALS['ran_booster_activity_options'] = array();
+		self::assertFalse( $store->latest_release_update_outcome( 'plugin', 'rel/rel.php', $token )['available'] );
+	}
 }

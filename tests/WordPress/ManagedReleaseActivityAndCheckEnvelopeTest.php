@@ -9,6 +9,7 @@ declare(strict_types=1);
 
 namespace RAN\Tests\WordPress;
 
+use PHPUnit\Framework\Attributes\DataProvider;
 use PHPUnit\Framework\Attributes\PreserveGlobalState;
 use PHPUnit\Framework\Attributes\RunInSeparateProcess;
 use RAN\Activity\ActivityStore;
@@ -699,6 +700,117 @@ final class ManagedReleaseActivityAndCheckEnvelopeTest extends ManagedReleaseRun
 		$last = $registrar->last_check( 'plugin', self::NATIVE_PLUGIN );
 		self::assertIsArray( $last );
 		self::assertSame( array( 'package_archive_root_invalid' ), $last['rejections'] ?? null );
+	}
+
+	/** @return iterable<string, array{string, string, ?string, string, string, string}> */
+	public static function native_update_capture_and_refusal_provider(): iterable {
+		yield 'single manual updater failure' => array( 'single', 'ran_wp_release_updater_download_digest_mismatch', null, 'failed', 'upgrader_failed', '{"diagnostic_code":"download_digest_mismatch","offered_version":"2.4.0"}' );
+		yield 'ajax single-target bulk WP failure' => array( 'ajax', 'copy_failed', null, 'failed', 'upgrader_failed', '{"offered_version":"2.4.0","source_code":"copy_failed"}' );
+		yield 'multi-target bulk refusal' => array( 'bulk_multi', '', null, 'rejected', 'unsupported_context', '{"offered_version":"2.4.0"}' );
+		yield 'scheduled auto-update failure' => array( 'auto', 'ran_wp_release_updater_acquisition_failed', null, 'failed', 'upgrader_failed', '{"diagnostic_code":"acquisition_failed","offered_version":"2.4.0"}' );
+		yield 'native refusal target_is_working_copy' => array( 'single', 'ran_wp_release_updater_target_is_working_copy', null, 'rejected', 'install_rejected', '{"diagnostic_code":"target_is_working_copy","offered_version":"2.4.0"}' );
+		yield 'native refusal policy_blocked' => array( 'ajax', 'ran_wp_release_updater_policy_blocked', null, 'rejected', 'install_rejected', '{"diagnostic_code":"policy_blocked","offered_version":"2.4.0"}' );
+		yield 'native refusal binding_fence_lost' => array( 'auto', 'ran_wp_release_updater_binding_fence_lost', null, 'rejected', 'install_rejected', '{"diagnostic_code":"binding_fence_lost","offered_version":"2.4.0"}' );
+		yield 'native refusal maintenance_active' => array( 'single', 'ran_wp_release_updater_maintenance_active', null, 'rejected', 'install_rejected', '{"diagnostic_code":"maintenance_active","offered_version":"2.4.0"}' );
+		yield 'post-source-selection working copy refusal' => array( 'provider_uncertain', 'target_is_working_copy', null, 'rejected', 'install_rejected', '{"diagnostic_code":"target_is_working_copy","offered_version":"2.4.0"}' );
+		yield 'post-source-selection real uncertain' => array( 'provider_uncertain', 'unverified_install_result', null, 'incomplete', 'release_update.unconfirmed', '{"diagnostic_code":"unverified_install_result","offered_version":"2.4.0"}' );
+		yield 'install_release failed working copy refusal' => array( 'exact', 'target_is_working_copy', 'failed', 'rejected', 'install_rejected', '{"diagnostic_code":"target_is_working_copy","offered_version":"2.4.0"}' );
+		yield 'install_release failed policy_blocked refusal' => array( 'exact', 'policy_blocked', 'failed', 'rejected', 'install_rejected', '{"diagnostic_code":"policy_blocked","offered_version":"2.4.0"}' );
+		yield 'install_release failed binding_fence_lost refusal' => array( 'exact', 'binding_fence_lost', 'failed', 'rejected', 'install_rejected', '{"diagnostic_code":"binding_fence_lost","offered_version":"2.4.0"}' );
+		yield 'install_release refused maintenance_active' => array( 'exact', 'maintenance_active', 'refused', 'rejected', 'install_rejected', '{"diagnostic_code":"maintenance_active","offered_version":"2.4.0"}' );
+		yield 'install_release real failure facts' => array( 'exact', 'acquisition_failed', 'failed', 'failed', 'install_failed', '{"diagnostic_code":"acquisition_failed","offered_version":"2.4.0"}' );
+	}
+
+	#[DataProvider( 'native_update_capture_and_refusal_provider' )]
+	#[RunInSeparateProcess]
+	#[PreserveGlobalState( false )]
+	public function test_native_update_capture_paths_classify_refusals_and_store_facts( string $path, string $code, ?string $report_status, string $expected_status, string $expected_code, string $expected_facts ): void {
+		$package                                = $this->package( 'plugin', self::NATIVE_PLUGIN, 'example', 'auto' === $path ? DeploymentPolicy::AUTOMATIC : DeploymentPolicy::MANUAL );
+		$facade                                 = new RuntimeUpdaterFacade( diagnostics: array( 'offered_version' => '2.4.0' ) );
+		$connection                             = new InMemoryActivityConnection();
+		[ $registrar ]                          = $this->native_plugin_registrar( $package, activity: $this->activity_store( $connection ), facade: $facade );
+		$GLOBALS['ran_booster_runtime_actions'] = array();
+		try {
+			if ( 'exact' === $path ) {
+				$GLOBALS['ran_booster_read_only_check'] = array(
+					'calls'  => array(),
+					'answer' => array(
+						'status'               => $report_status,
+						'code'                 => $code,
+						'finalization_pending' => false,
+					),
+				);
+				ManagedReleaseTargetRegistrar::install_release( 'plugin', self::NATIVE_PLUGIN, '101', 'v2.4.0', false, '2.4.0' );
+			} elseif ( 'bulk_multi' === $path ) {
+				self::assertInstanceOf( \WP_Error::class, $registrar->authorize_native_download( false, 'https://example.test/release.zip', self::bulk_upgrader( 2, 1 ), array( 'plugin' => self::NATIVE_PLUGIN ) ) );
+			} elseif ( 'provider_uncertain' === $path ) {
+				$upgrader = (object) array(
+					'bulk'   => false,
+					'skin'   => (object) array( 'result' => null ),
+					'result' => null,
+				);
+				self::assertFalse( $registrar->authorize_native_download( false, 'https://example.test/release.zip', $upgrader, self::NATIVE_EXTRA ) );
+				self::assertFalse( $registrar->fence_native_mutation( false, self::NATIVE_EXTRA ) );
+				$owner = $registrar->begin_provider_native_mutation( 'plugin', self::NATIVE_PLUGIN );
+				$facade->replace_diagnostics(
+					array(
+						'offered_version' => '2.4.0',
+						'state'           => 'failed',
+						'code'            => $code,
+					)
+				);
+				$registrar->complete_provider_native_mutation( $owner, 'plugin', self::NATIVE_PLUGIN, 'uncertain' );
+			} else {
+				if ( 'auto' === $path ) {
+					$GLOBALS['ran_booster_runtime_action'] = 'wp_maybe_auto_update';
+				}
+				$error    = new \WP_Error( $code, 'redacted' );
+				$skin     = 'auto' === $path ? new \Automatic_Upgrader_Skin() : (object) array( 'result' => $error );
+				$upgrader = 'ajax' === $path
+					? self::bulk_upgrader(
+						1,
+						1,
+						array(
+							'skin'   => $skin,
+							'result' => $error,
+						)
+					)
+					: (object) array(
+						'bulk'   => false,
+						'skin'   => $skin,
+						'result' => $error,
+					);
+				$extra    = 'ajax' === $path ? array( 'plugin' => self::NATIVE_PLUGIN ) : self::NATIVE_EXTRA;
+				self::assertFalse( $registrar->authorize_native_download( false, 'https://example.test/release.zip', $upgrader, $extra ) );
+				$complete = 'ajax' === $path
+					? array(
+						'action'  => 'update',
+						'type'    => 'plugin',
+						'bulk'    => true,
+						'plugins' => array( self::NATIVE_PLUGIN ),
+					)
+					: $extra;
+				$registrar->complete_native_mutation( $upgrader, $complete );
+			}
+			self::assertCount( 1, $connection->rows );
+			$row = $connection->rows[0];
+			self::assertSame( array( 'package.update', $expected_status, $expected_code, $expected_facts ), array( $row['operation'], $row['status'], 'incomplete' === $expected_status ? $row['stage'] : $row['reason'], $row['facts'] ) );
+		} finally {
+			unset( $GLOBALS['ran_booster_runtime_action'], $GLOBALS['ran_booster_read_only_check'] );
+		}
+	}
+
+	public function test_block_working_copy_auto_update_stays_silent_out_of_activity(): void {
+		$package                      = $this->package( 'plugin', self::NATIVE_PLUGIN, 'example', DeploymentPolicy::AUTOMATIC );
+		[ $registrar, , $connection ] = $this->recording_world( DeploymentPolicy::AUTOMATIC, $package );
+		$git_dir                      = rtrim( WP_PLUGIN_DIR, '/\\' ) . '/example/.git';
+		self::make_dir( $git_dir );
+		try {
+			self::assertFalse( $registrar->block_working_copy_plugin_auto_update( true, (object) array( 'plugin' => self::NATIVE_PLUGIN ) ) );
+			self::assertSame( array(), $connection->rows );
+		} finally {
+			@rmdir( $git_dir ); // phpcs:ignore WordPress.PHP.NoSilencedErrors.Discouraged, WordPress.WP.AlternativeFunctions.file_system_operations_rmdir -- Clean temporary working-copy marker.
+		}
 	}
 
 	/** @return array{status: string, reason: string} */

@@ -9,6 +9,7 @@ declare(strict_types=1);
 
 namespace RAN\Tests\Admin;
 
+use PHPUnit\Framework\Attributes\DataProvider;
 use PHPUnit\Framework\Attributes\TestWith;
 use PHPUnit\Framework\TestCase;
 use RAN\Admin\DeploymentOutcomeMessage;
@@ -587,6 +588,32 @@ final class DeploymentOutcomeMessageTest extends TestCase {
 				}
 			}
 		);
+	}
+
+	/** @return iterable<string, array{string, string, mixed, string}> */
+	public static function release_update_activity_copy_provider(): iterable {
+		yield 'failed upgrader versioned' => array( 'failed', 'upgrader_failed', '{"offered_version":"2.1.0"}', 'Update to 2.1.0 failed.' );
+		yield 'failed upgrader versionless' => array( 'failed', 'upgrader_failed', null, 'The latest release update failed.' );
+		yield 'failed install versioned' => array( 'failed', 'install_failed', '{"offered_version":"2.1.0-beta.1"}', 'Update to 2.1.0-beta.1 failed.' );
+		yield 'failed install hostile version falls back' => array( 'failed', 'install_failed', '{"offered_version":"<script>2.1</script>"}', 'The latest release update failed.' );
+		yield 'refused install_rejected versioned' => array( 'rejected', 'install_rejected', '{"offered_version":"2.1.0"}', 'Update to 2.1.0 was refused.' );
+		yield 'refused install_rejected versionless' => array( 'rejected', 'install_rejected', '{}', 'The latest release update was refused.' );
+		yield 'refused working copy versioned' => array( 'rejected', 'target_is_working_copy', '{"offered_version":"2.1.0"}', 'Update to 2.1.0 was refused.' );
+		yield 'refused policy_blocked versionless' => array( 'rejected', 'policy_blocked', null, 'The latest release update was refused.' );
+		yield 'refused binding_fence_lost versioned' => array( 'rejected', 'binding_fence_lost', '{"offered_version":"2.1.0"}', 'Update to 2.1.0 was refused.' );
+		yield 'refused maintenance_active versioned' => array( 'rejected', 'maintenance_active', '{"offered_version":"2.1.0"}', 'Update to 2.1.0 was refused.' );
+		yield 'unconfirmed incomplete versioned' => array( 'incomplete', 'release_update.unconfirmed', '{"offered_version":"2.1.0"}', 'Update to 2.1.0 may not have finished. Check the installed version.' );
+		yield 'unconfirmed incomplete versionless' => array( 'incomplete', 'release_update.unconfirmed', null, 'The latest release update may not have finished. Check the installed version.' );
+		yield 'unconfirmed needs_review versioned' => array( 'needs_review', 'release_update.unconfirmed', array( 'offered_version' => '2.1.0' ), 'Update to 2.1.0 may not have finished. Check the installed version.' );
+		yield 'unconfirmed needs_attention hostile json' => array( 'needs_attention', 'release_update.unconfirmed', '{invalid', 'The latest release update may not have finished. Check the installed version.' );
+	}
+
+	#[DataProvider( 'release_update_activity_copy_provider' )]
+	public function test_release_update_activity_copy_uses_truthful_versioned_and_fallback_wording( string $status, string $reason, mixed $facts, string $expected ): void {
+		$plain = DeploymentOutcomeMessage::for_activity( $status, $reason, '', $facts );
+		self::assertSame( $expected, $plain );
+		self::assertSame( esc_html( $expected ), DeploymentOutcomeMessage::for_activity_html( $status, $reason, '', 'gh', 'plugin', 'example/example.php', $facts ) );
+		self::assertStringNotContainsString( 'intact', strtolower( $plain ) );
 	}
 
 	/** @param list<string> $omitted */

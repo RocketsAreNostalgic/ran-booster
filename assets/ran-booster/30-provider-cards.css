@@ -43,26 +43,6 @@
 	margin-inline: 0;
 }
 
-.ran-booster-admin .ran-booster-webhook-url:where(:not([hidden])) {
-	display: grid;
-	grid-template-columns: minmax(0, 1fr) auto;
-	min-inline-size: 0;
-	gap: var(--ran-booster-space-6);
-}
-
-.ran-booster-admin .ran-booster-webhook-url input {
-	min-inline-size: 0;
-	inline-size: 100%;
-	max-inline-size: 100%;
-	overflow: hidden;
-	text-overflow: ellipsis;
-	white-space: nowrap;
-}
-
-.ran-booster-admin .ran-booster-webhook-url [data-copy-value-status] {
-	grid-column: 1 / -1;
-}
-
 .ran-booster-admin .ran-booster-public-lookup-profile {
 	margin-block-start: var(--ran-booster-space-20);
 	padding-block-start: var(--ran-booster-space-20);
@@ -1150,8 +1130,7 @@
 	.ran-booster-admin
 		.ran-booster-provider-management-table__details-cell
 		details[data-ran-booster-ui-disclosure-fallback]
-		> summary:focus-visible,
-	.ran-booster-admin .ran-booster-data-table-wrap:focus-visible {
+		> summary:focus-visible {
 		outline: 2px solid Highlight;
 		outline-offset: -2px;
 	}
@@ -1366,8 +1345,7 @@
 
 .ran-booster-admin
 	.ran-booster-credential-editor
-	.ran-booster-credential-modal__actions,
-.ran-booster-admin .ran-booster-confirm-action__actions {
+	.ran-booster-credential-modal__actions {
 	display: flex;
 	flex-wrap: wrap;
 	align-items: center;

@@ -323,7 +323,7 @@ $package_intro_html = trim( (string) ob_get_clean() );
 		<a class="<?php echo esc_attr( \RAN\Admin\Component\ButtonClasses::primary( false, true ) ); ?>" href="<?php echo esc_url( $install_another_url ); ?>"><?php echo esc_html( sprintf( /* translators: %s is plugin or theme. */ __( 'Add your first %s', 'ran-booster' ), $package_view->get_type() ) ); ?></a>
 	</div>
 <?php } else { ?>
-<div class="ran-booster-data-table-wrap ran-booster-package-table-wrap">
+<div class="ran-booster-data-table-wrap ran-booster-package-table-wrap" role="region" tabindex="0" aria-label="<?php echo esc_attr( sprintf( /* translators: %s: Managed package type plural label, such as Plugins or Themes. */ __( 'Managed %s', 'ran-booster' ), $package_view->get_plural_label() ) ); ?>">
 <table class="wp-list-table widefat plugins ran-booster-package-table" data-package-type="<?php echo esc_attr( $package_view->get_type() ); ?>">
 	<caption class="screen-reader-text"><?php echo esc_html( sprintf( /* translators: %s: Managed package type plural label, such as Plugins or Themes. */ __( 'Managed %s', 'ran-booster' ), $package_view->get_plural_label() ) ); ?></caption>
 	<thead>

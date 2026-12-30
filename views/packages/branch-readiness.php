@@ -91,26 +91,24 @@ $receiver_label  = match ( true ) {
 	null !== $receiver_reason => (string) \RAN\Admin\WebhookManagement\Display\WebhookDisplayModel::site_reason_message( $receiver_reason, true ),
 	default                   => esc_html__( 'Webhook setup is unavailable until Booster can confirm this managed repository.', 'ran-booster' ),
 };
+$branch_webhook_rows = array(
+	array(
+		'state'        => $secret_ready ? 'is-ok' : 'is-warning',
+		'label'        => __( 'Webhook secret', 'ran-booster' ),
+		'message_html' => wp_kses_post( $secret_label ),
+	),
+	array(
+		'state'        => $receiver_ready ? 'is-ok' : 'is-warning',
+		'label'        => __( 'Webhook receiver', 'ran-booster' ),
+		'message_html' => wp_kses_post( $receiver_label ),
+	),
+);
 if ( true === ( $branch_readiness_webhook_rows_only ?? false ) ) {
 	if ( ! ( true === ( $provider_webhook_available ?? false ) ) && null === $repository_readiness && null === $site_readiness ) {
 		return;
 	}
-	?>
-	<li class="ran-booster-readiness-item <?php echo $secret_ready ? 'is-ok' : 'is-warning'; ?>">
-		<?php \RAN\Admin\Component\NoticeIcon::print_status( $secret_ready ? 'success' : 'warning' ); ?>
-		<strong><?php esc_html_e( 'Webhook secret', 'ran-booster' ); ?></strong>
-		<span>
-			<?php echo wp_kses_post( $secret_label ); ?>
-		</span>
-	</li>
-	<li class="ran-booster-readiness-item <?php echo $receiver_ready ? 'is-ok' : 'is-warning'; ?>">
-		<?php \RAN\Admin\Component\NoticeIcon::print_status( $receiver_ready ? 'success' : 'warning' ); ?>
-		<strong><?php esc_html_e( 'Webhook receiver', 'ran-booster' ); ?></strong>
-		<span>
-			<?php echo wp_kses_post( $receiver_label ); ?>
-		</span>
-	</li>
-	<?php
+	$branch_webhook_rows_html = \RAN\Admin\Component\ReadinessList::items_markup( $branch_webhook_rows );
+	echo $branch_webhook_rows_html; // phpcs:ignore WordPress.Security.EscapeOutput.OutputNotEscaped -- ReadinessList::items_markup() escapes owned attributes/text and callers escape message_html.
 	return;
 }
 if ( ! isset( $direct_filesystem_warning ) || ! is_array( $direct_filesystem_warning ) ) {
@@ -323,62 +321,46 @@ $webhook_action_label = __( 'Manage webhooks', 'ran-booster' );
 
 ?>
 <section id="ran-booster-branch-readiness" class="ran-booster-package-source-readiness" aria-labelledby="ran-booster-branch-readiness-heading">
-	<?php ob_start(); ?>
-			<ul class="ran-booster-readiness-list">
-				<li class="ran-booster-readiness-item <?php echo esc_attr( $repository_state_class ); ?>">
-					<?php \RAN\Admin\Component\NoticeIcon::print_state( $repository_state_class ); ?>
-					<strong><?php esc_html_e( 'Saved repository', 'ran-booster' ); ?></strong>
-					<span id="ran-booster-branch-saved-repository-status">
-						<?php echo wp_kses_post( $saved_repository_message ); ?>
-						<?php if ( null !== $evidence_date_line ) { ?>
-							<br/><span><?php echo esc_html( $evidence_date_line ); ?></span>
-						<?php } ?>
-					</span>
-				</li>
-				<li class="ran-booster-readiness-item <?php echo esc_attr( $subdirectory_state_class ); ?>">
-					<?php \RAN\Admin\Component\NoticeIcon::print_state( $subdirectory_state_class ); ?>
-					<strong><?php esc_html_e( 'Repository subdirectory', 'ran-booster' ); ?></strong>
-					<span><?php echo wp_kses_post( $saved_subdirectory_message ); ?></span>
-				</li>
-				<?php if ( $retained_readiness ) { ?>
-				<li class="ran-booster-readiness-item <?php echo $secret_ready ? 'is-ok' : 'is-warning'; ?>">
-					<?php \RAN\Admin\Component\NoticeIcon::print_status( $secret_ready ? 'success' : 'warning' ); ?>
-					<strong><?php esc_html_e( 'Webhook secret', 'ran-booster' ); ?></strong>
-					<span>
-						<?php echo wp_kses_post( $secret_label ); ?>
-					</span>
-				</li>
-				<li class="ran-booster-readiness-item <?php echo $receiver_ready ? 'is-ok' : 'is-warning'; ?>">
-					<?php \RAN\Admin\Component\NoticeIcon::print_status( $receiver_ready ? 'success' : 'warning' ); ?>
-					<strong><?php esc_html_e( 'Webhook receiver', 'ran-booster' ); ?></strong>
-					<span>
-						<?php echo wp_kses_post( $receiver_label ); ?>
-					</span>
-				</li>
-				<?php } ?>
-				<li class="ran-booster-readiness-item <?php echo esc_attr( $webhook_state_class ); ?>">
-					<?php \RAN\Admin\Component\NoticeIcon::print_state( $webhook_state_class ); ?>
-					<strong><?php esc_html_e( 'Webhook health', 'ran-booster' ); ?></strong>
-					<span>
-						<?php echo wp_kses_post( $webhook_message ); ?>
-					</span>
-				</li>
-			</ul>
-			<?php if ( null !== $direct_filesystem_warning ) { ?>
-				<ul class="ran-booster-readiness-list ran-booster-readiness-warnings" aria-label="<?php esc_attr_e( 'Branch readiness warnings', 'ran-booster' ); ?>">
-					<li class="ran-booster-readiness-item <?php echo esc_attr( $direct_filesystem_warning['state'] ); ?>" data-ran-booster-readiness-warning="<?php echo esc_attr( $direct_filesystem_warning['key'] ); ?>">
-						<?php \RAN\Admin\Component\NoticeIcon::print_state( $direct_filesystem_warning['state'] ); ?>
-						<strong><?php echo esc_html( $direct_filesystem_warning['label'] ); ?></strong>
-						<?php
-						echo '<span>' . esc_html( $direct_filesystem_warning['message'] );
-						if ( null !== $direct_filesystem_warning['fix_url'] && null !== $direct_filesystem_warning['fix_label'] && '' !== $direct_filesystem_warning['fix_url'] && '' !== $direct_filesystem_warning['fix_label'] ) {
-							echo ' <a href="' . esc_url( $direct_filesystem_warning['fix_url'] ) . '">' . esc_html( $direct_filesystem_warning['fix_label'] ) . '</a>';
-						}
-						echo '</span>';
-						?>
-					</li>
-				</ul>
-			<?php } ?>
+	<?php
+	ob_start();
+	$saved_repository_html = wp_kses_post( $saved_repository_message )
+		. ( null !== $evidence_date_line ? '<br/><span>' . esc_html( $evidence_date_line ) . '</span>' : '' );
+	$branch_readiness_rows = array(
+		array(
+			'state'        => $repository_state_class,
+			'label'        => __( 'Saved repository', 'ran-booster' ),
+			'message_html' => $saved_repository_html,
+			'value_id'     => 'ran-booster-branch-saved-repository-status',
+		),
+		array(
+			'state'        => $subdirectory_state_class,
+			'label'        => __( 'Repository subdirectory', 'ran-booster' ),
+			'message_html' => wp_kses_post( $saved_subdirectory_message ),
+		),
+	);
+	if ( $retained_readiness ) {
+		array_push( $branch_readiness_rows, ...$branch_webhook_rows );
+	}
+	$branch_readiness_rows[] = array(
+		'state'        => $webhook_state_class,
+		'label'        => __( 'Webhook health', 'ran-booster' ),
+		'message_html' => wp_kses_post( $webhook_message ),
+	);
+	\RAN\Admin\Component\ReadinessList::print(
+		$branch_readiness_rows,
+		array( 'aria_label' => __( 'Branch readiness checks', 'ran-booster' ) )
+	);
+	if ( null !== $direct_filesystem_warning ) {
+		\RAN\Admin\Component\ReadinessList::print(
+			array( $direct_filesystem_warning ),
+			array(
+				'classes'    => array( 'ran-booster-readiness-warnings' ),
+				'aria_label' => __( 'Branch readiness warnings', 'ran-booster' ),
+				'key_attr'   => 'data-ran-booster-readiness-warning',
+			)
+		);
+	}
+	?>
 			<div class="ran-booster-readiness-actions">
 				<?php
 				$is_standalone_branch_check = empty( $is_save_landing )

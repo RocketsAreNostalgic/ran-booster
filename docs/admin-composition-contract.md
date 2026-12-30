@@ -843,8 +843,10 @@ Troubleshooting Activity is a native table, not ARIA roles on a list. It
 follows the Managed Plugins pattern of a summary row followed by a full-width
 details row, with one `tbody` per record so the load-older append moves a
 whole record. The table has a screen-reader `caption`, `th scope="col"`
-headers and `data-label` cells that stack at 782px and below. Nothing in it
-can scroll, so its wrapper is not a focusable region. The Activity heading sits
+headers and `data-label` cells that stack at 782px and below. Like every other
+`.ran-booster-data-table-wrap` (`overflow-x: auto`), its wrapper declares
+`role="region" tabindex="0"` with a descriptive `aria-label` so keyboard users
+can scroll horizontally whenever content overflows. The Activity heading sits
 8px (`--ran-booster-card-heading-gap`) above its description.
 
 The provider Credentials and Webhook secrets tables, drawn for every provider
@@ -864,9 +866,12 @@ striped row never paints over its rounded corners. It is `clip` and not
 `hidden` because the frame contract test forbids `hidden` on the frame (the
 commit that added the test records no further reason), and `clip` does not
 make the frame a scroll container. Because the frame clips at its edge, the
-focus ring of any focusable child at the edge must stay inside it: the
-focusable table region on the Transporter Package list takes
-`outline-offset: -2px`, and a new focusable child needs the same inset ring.
+focus ring of any focusable child at the edge must stay inside it:
+`assets/ran-booster/40-tables-and-pills.css` owns a shared
+`.ran-booster-admin .ran-booster-data-table-wrap:focus-visible` rule
+(`outline: 2px solid var(--ran-booster-focus-color); outline-offset: -2px;`,
+plus `forced-colors` `Highlight`) for all seven focusable table wrappers, and a
+new focusable child needs the same inset ring.
 Cells carry `data-label` and stack through the shared data-table rules at 782px
 and below, with the result cell a full-width block under the stacked fields;
 only the actions cell stays out of the label grid, with its Buttons in an inner `.ran-booster-actions` row so the
@@ -1565,6 +1570,10 @@ headers line up in mixed compositions and no page compensates for another.
 
 - **Disclosure primitive (`RAN\Admin\Component\AdminDisclosure`, `RAN/Admin/Component/AdminDisclosure.php`):**
   Interactive `@wordpress/ui` `CollapsibleCard` disclosures, structured disclosure cards (`.ran-booster-disclosure-card`), non-collapsible static header cards (`AdminDisclosure::static_card()`), and permanently disabled working-copy switch triggers (`AdminDisclosure::disabled_trigger()`, rendering `<h3|h4><button disabled>`) share one-way static entrypoints without caller-mode flags. Every interactive disclosure emits explicit `data-ran-booster-ui-disclosure-density="compact|prominent"`, attaches caller styling classes to the outer host so styles survive `details.replaceWith(mount)`, and when a heading level is declared emits `<span data-ran-booster-ui-disclosure-heading="h3|h4" role="heading" aria-level="3|4">` (with optional `id` directly on that span, never `.ran-booster-section__title`). On mount, `assets/ran-booster-cards.js` hoists `heading.id` onto the real `CollapsibleCard.Header` heading while stripping `id` from the moved inner `<span>` (and restoring it on unmount or error recovery), preventing dangling `aria-labelledby` targets and `duplicate-id-aria` violations in both JS and no-JS modes. Dynamically unlockable `repository_changed_blocked` switch disclosures keep `[data-ran-booster-ui-disclosure]` + `data-ran-booster-disclosure-disabled="true"` (with CSS blocking no-JS pointer toggle and panel reveal) so live JS unlocking preserves the panel DOM. Documentation exclusive accordions, borderless `.ran-booster-usage-disclosure` inline `<details>`, `.hide-if-js` dialog fallbacks, and `Popover` remain separate.
+- **Switch-row primitive (`RAN\Admin\Component\SwitchRow`, `RAN/Admin/Component/SwitchRow.php`):**
+  General Settings (`general-preference`) and package Release track (`release-channel`) toggles share `SwitchRow::markup()` / `SwitchRow::print()`, scoped strictly to `<label class="ran-booster-settings__switch-label">` plus `<div class="ran-booster-settings__switch-row">` (`[data-ran-booster-ui-switch]` with a single `<span>` fallback wrapper and paired `StatusBadge`). Callers retain `<fieldset>`, `<legend>`, hidden `0` inputs, help text, and submit buttons, and can pass distinct `checked` vs. `badge_checked`, `form_id`, and `input_attributes`. Because every switch uses a single `<label for>` and a `<span>` fallback, `assets/ran-booster-cards.js` enforces `SPAN`-only fallbacks, and `assets/ran-booster/65-package-settings.css` scales all `[data-ran-booster-ui-switch]` tracks to `24px` (`--wpds-dimension-size-2xs`) at `<= 782px` for uniform WCAG 2.2 AA SC 2.5.8 sizing.
+- **Package readiness list primitive (`RAN\Admin\Component\ReadinessList`, `RAN/Admin/Component/ReadinessList.php`):**
+  All seven 3-column package readiness checklists (`views/packages/branch-readiness.php` and `RAN/Admin/ReleaseManagement/ReleaseManagementDisplay.php`) share `ReadinessList::markup()` / `print()` / `items_markup()`, rendering `<span class="ran-booster-readiness-item__message">` (replacing positional `> span:last-child` styling), supporting plain `{state, label, message, fix_url, fix_label}` and pre-escaped `message_html` / `value_id` rows, and naming each list consistently with `aria-label`. Provider Push-to-Deploy's 4-column variant (`views/provider/overview.php`) stays separate on shared CSS.
 - A section trigger is as tall as a section header (60px against 60.5px for the
   title block) without a fixed height, so a chevron, a status badge or a wrapped
   label grows the header instead of being clipped. Its open-state divider is a

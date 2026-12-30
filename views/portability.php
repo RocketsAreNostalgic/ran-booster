@@ -512,7 +512,7 @@ $portability_ajax_url = wp_make_link_relative( admin_url( 'admin-ajax.php' ) );
 				<table class="ran-booster-data-table ran-booster-portability__table ran-booster-portability__export-table">
 					<caption class="screen-reader-text"><?php esc_html_e( 'Managed packages available for export', 'ran-booster' ); ?></caption>
 					<thead><tr>
-						<td class="check-column"></td>
+						<th scope="col" class="check-column"><span class="screen-reader-text"><?php esc_html_e( 'Selection', 'ran-booster' ); ?></span></th>
 						<th scope="col"><?php esc_html_e( 'Package', 'ran-booster' ); ?></th>
 						<th scope="col"><?php esc_html_e( 'Type', 'ran-booster' ); ?></th>
 					</tr></thead>

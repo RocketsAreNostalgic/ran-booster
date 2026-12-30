@@ -309,39 +309,26 @@ final class ReleaseManagementDisplay {
 					?>
 				<?php } ?>
 			<section class="ran-booster-release-management" aria-labelledby="ran-booster-release-management-heading">
-			<?php ob_start(); ?>
-				<ul class="ran-booster-readiness-list">
-					<?php foreach ( $readiness['gates'] as $gate ) { ?>
-						<li class="ran-booster-readiness-item <?php echo esc_attr( $gate['state'] ); ?>" data-ran-booster-readiness-gate="<?php echo esc_attr( $gate['key'] ); ?>">
-							<?php \RAN\Admin\Component\NoticeIcon::print_state( $gate['state'] ); ?>
-							<strong><?php echo esc_html( $gate['label'] ); ?></strong>
-							<?php
-							echo '<span>' . esc_html( $gate['message'] );
-							if ( null !== $gate['fix_url'] && null !== $gate['fix_label'] && '' !== $gate['fix_url'] && '' !== $gate['fix_label'] ) {
-								echo ' <a href="' . esc_url( $gate['fix_url'] ) . '">' . esc_html( $gate['fix_label'] ) . '</a>';
-							}
-							echo '</span>';
-							?>
-						</li>
-					<?php } ?>
-				</ul>
-				<?php if ( array() !== $readiness['warnings'] ) { ?>
-					<ul class="ran-booster-readiness-list ran-booster-readiness-warnings" aria-label="<?php esc_attr_e( 'Release readiness warnings', 'ran-booster' ); ?>">
-						<?php foreach ( $readiness['warnings'] as $warning ) { ?>
-							<li class="ran-booster-readiness-item <?php echo esc_attr( $warning['state'] ); ?>" data-ran-booster-readiness-warning="<?php echo esc_attr( $warning['key'] ); ?>">
-								<?php \RAN\Admin\Component\NoticeIcon::print_state( $warning['state'] ); ?>
-								<strong><?php echo esc_html( $warning['label'] ); ?></strong>
-								<?php
-								echo '<span>' . esc_html( $warning['message'] );
-								if ( null !== $warning['fix_url'] && null !== $warning['fix_label'] && '' !== $warning['fix_url'] && '' !== $warning['fix_label'] ) {
-									echo ' <a href="' . esc_url( $warning['fix_url'] ) . '">' . esc_html( $warning['fix_label'] ) . '</a>';
-								}
-								echo '</span>';
-								?>
-							</li>
-						<?php } ?>
-					</ul>
-				<?php } ?>
+			<?php
+			ob_start();
+			\RAN\Admin\Component\ReadinessList::print(
+				$readiness['gates'],
+				array(
+					'aria_label' => __( 'Release readiness checks', 'ran-booster' ),
+					'key_attr'   => 'data-ran-booster-readiness-gate',
+				)
+			);
+			if ( array() !== $readiness['warnings'] ) {
+				\RAN\Admin\Component\ReadinessList::print(
+					$readiness['warnings'],
+					array(
+						'classes'    => array( 'ran-booster-readiness-warnings' ),
+						'aria_label' => __( 'Release readiness warnings', 'ran-booster' ),
+						'key_attr'   => 'data-ran-booster-readiness-warning',
+					)
+				);
+			}
+			?>
 				<?php ob_start(); ?>
 					<?php if ( $status_available && '' === $failure_code && ! $browser_enabled && ! $repository_blocked && ! $repository_changed_blocked && ! $working_copy_blocked ) { ?>
 						<div class="notice notice-warning inline ran-wp-ui-notice ran-wp-ui-box-sizing is-warning" data-ran-booster-ui-notice data-ran-booster-ui-notice-intent="warning"><div class="ran-wp-ui-text is-body-md ran-wp-ui-notice__description" data-ran-booster-ui-notice-content><p><?php esc_html_e( 'Published release browsing is unavailable until the current package status and controls are available.', 'ran-booster' ); ?></p></div><?php \RAN\Admin\Component\NoticeIcon::print_intent( 'warning' ); ?></div>
@@ -678,21 +665,16 @@ final class ReleaseManagementDisplay {
 				<?php if ( '' !== $check_notice ) { ?>
 					<div class="notice notice-warning inline ran-wp-ui-notice ran-wp-ui-box-sizing is-warning" data-ran-booster-switch-check-notice data-ran-booster-ui-notice data-ran-booster-ui-notice-intent="warning"><div class="ran-wp-ui-text is-body-md ran-wp-ui-notice__description" data-ran-booster-ui-notice-content><p data-ran-booster-switch-check-notice-message><?php echo esc_html( $check_notice ); ?></p></div><?php \RAN\Admin\Component\NoticeIcon::print_intent( 'warning' ); ?></div>
 				<?php } ?>
-				<ul class="ran-booster-readiness-list" data-ran-booster-switch-readiness-list>
-					<?php foreach ( $gates as $gate ) { ?>
-						<li class="ran-booster-readiness-item <?php echo esc_attr( $gate['state'] ); ?>" data-ran-booster-readiness-gate="<?php echo esc_attr( $gate['key'] ); ?>">
-							<?php \RAN\Admin\Component\NoticeIcon::print_state( $gate['state'] ); ?>
-							<strong><?php echo esc_html( $gate['label'] ); ?></strong>
-							<?php
-							echo '<span>' . esc_html( $gate['message'] );
-							if ( null !== $gate['fix_url'] && null !== $gate['fix_label'] && '' !== $gate['fix_url'] && '' !== $gate['fix_label'] ) {
-								echo ' <a href="' . esc_url( $gate['fix_url'] ) . '">' . esc_html( $gate['fix_label'] ) . '</a>';
-							}
-							echo '</span>';
-							?>
-						</li>
-					<?php } ?>
-				</ul>
+				<?php
+				\RAN\Admin\Component\ReadinessList::print(
+					$gates,
+					array(
+						'aria_label' => __( 'Release readiness checks', 'ran-booster' ),
+						'attributes' => array( 'data-ran-booster-switch-readiness-list' => true ),
+						'key_attr'   => 'data-ran-booster-readiness-gate',
+					)
+				);
+				?>
 				<?php if ( $status_available && ! $eligibility->eligible() && $this->diagnostics->requires_update_uri_remediation( $eligibility ) ) { ?>
 					<?php $this->diagnostics->render_update_uri_remediation( $package->type(), $expected_update_uri ); ?>
 				<?php } ?>
@@ -2773,46 +2755,15 @@ final class ReleaseManagementDisplay {
 			<div data-ran-booster-return-step-fragment>
 				<div class="ran-booster-return-readiness">
 					<h4 class="ran-booster-return-readiness__heading" tabindex="-1"><?php esc_html_e( 'Branch readiness', 'ran-booster' ); ?></h4>
-					<ul class="ran-booster-readiness-list" data-ran-booster-return-readiness-list>
-						<li class="ran-booster-readiness-item is-ok">
-							<?php \RAN\Admin\Component\NoticeIcon::print_status( 'success' ); ?>
-							<strong><?php esc_html_e( 'Branch', 'ran-booster' ); ?></strong>
-							<span>
-								<?php
-								echo wp_kses_post(
-									sprintf(
-										/* translators: 1: target branch name, 2: short commit hash. */
-										__( 'Branch <code>%1$s</code> found @ <code>%2$s</code>.', 'ran-booster' ),
-										esc_html( $branch ),
-										esc_html( $short_commit )
-									)
-								);
-								?>
-							</span>
-						</li>
-						<li class="ran-booster-readiness-item is-ok">
-							<?php \RAN\Admin\Component\NoticeIcon::print_status( 'success' ); ?>
-							<strong><?php esc_html_e( 'Package build', 'ran-booster' ); ?></strong>
-							<span>
-								<?php
-								echo wp_kses_post(
-									'' !== $subdirectory
-										? sprintf(
-											/* translators: 1: branch package version, 2: configured subdirectory. */
-											__( 'Version <code>%1$s</code> found in subdirectory <code>%2$s</code>.', 'ran-booster' ),
-											esc_html( $branch_ver ),
-											esc_html( $subdirectory )
-										)
-										: sprintf(
-											/* translators: %s: branch package version. */
-											__( 'Version <code>%s</code> found at repository root.', 'ran-booster' ),
-											esc_html( $branch_ver )
-										)
-								);
-								?>
-							</span>
-						</li>
-					</ul>
+					<?php
+					\RAN\Admin\Component\ReadinessList::print(
+						$this->return_readiness_items( $branch, $short_commit, $branch_ver, $subdirectory ),
+						array(
+							'aria_label' => __( 'Branch readiness checks', 'ran-booster' ),
+							'attributes' => array( 'data-ran-booster-return-readiness-list' => true ),
+						)
+					);
+					?>
 				</div>
 				<div class="ran-booster-switch-panel__footer">
 					<button type="button" class="<?php echo esc_attr( $primary_class ); ?>" data-ran-booster-return-review data-ran-booster-use-branch-ready="true"><?php esc_html_e( 'Use branch', 'ran-booster' ); ?></button>
@@ -2875,47 +2826,15 @@ final class ReleaseManagementDisplay {
 		<div class="ran-booster-switch-confirmation" data-ran-booster-return-confirmation role="region" aria-labelledby="ran-booster-return-confirmation-heading">
 			<div class="ran-booster-return-readiness">
 				<h4 class="ran-booster-return-readiness__heading"><?php esc_html_e( 'Branch readiness', 'ran-booster' ); ?></h4>
-				<ul class="ran-booster-readiness-list">
-					<li class="ran-booster-readiness-item is-ok">
-						<?php \RAN\Admin\Component\NoticeIcon::print_status( 'success' ); ?>
-						<strong><?php esc_html_e( 'Branch', 'ran-booster' ); ?></strong>
-						<span>
-							<?php
-							echo wp_kses_post(
-								sprintf(
-									/* translators: 1: target branch name, 2: short commit hash. */
-									__( 'Branch <code>%1$s</code> found @ <code>%2$s</code>.', 'ran-booster' ),
-									esc_html( $branch ),
-									esc_html( $short_commit )
-								)
-							);
-							?>
-						</span>
-					</li>
-					<li class="ran-booster-readiness-item is-ok">
-						<?php \RAN\Admin\Component\NoticeIcon::print_status( 'success' ); ?>
-						<strong><?php esc_html_e( 'Package build', 'ran-booster' ); ?></strong>
-						<span>
-							<?php
-							echo wp_kses_post(
-								'' !== $subdirectory
-									? sprintf(
-										/* translators: 1: branch package version, 2: configured subdirectory. */
-										__( 'Version <code>%1$s</code> found in subdirectory <code>%2$s</code>.', 'ran-booster' ),
-										esc_html( $branch_ver ),
-										esc_html( $subdirectory )
-									)
-									: sprintf(
-										/* translators: %s: branch package version. */
-										__( 'Version <code>%s</code> found at repository root.', 'ran-booster' ),
-										esc_html( $branch_ver )
-									)
-							);
-							?>
-						</span>
-					</li>
-					<!-- ran-booster:return-branch-webhook-readiness -->
-				</ul>
+				<?php
+				\RAN\Admin\Component\ReadinessList::print(
+					$this->return_readiness_items( $branch, $short_commit, $branch_ver, $subdirectory ),
+					array(
+						'aria_label'    => __( 'Branch readiness checks', 'ran-booster' ),
+						'trailing_html' => '<!-- ran-booster:return-branch-webhook-readiness -->',
+					)
+				);
+				?>
 			</div>
 			<div class="ran-booster-switch-confirmation__summary">
 				<div class="ran-booster-switch-confirmation__overview">
@@ -3233,27 +3152,56 @@ final class ReleaseManagementDisplay {
 		echo '</form>';
 	}
 
+	/** @return list<array{state: string, label: string, message_html: string}> */
+	private function return_readiness_items( string $branch, string $short_commit, string $branch_ver, string $subdirectory ): array {
+		/* translators: 1: target branch name, 2: short commit hash. */
+		$branch_html = wp_kses_post( sprintf( __( 'Branch <code>%1$s</code> found @ <code>%2$s</code>.', 'ran-booster' ), esc_html( $branch ), esc_html( $short_commit ) ) );
+		$build_html  = wp_kses_post(
+			'' !== $subdirectory
+				/* translators: 1: branch package version, 2: configured subdirectory. */
+				? sprintf( __( 'Version <code>%1$s</code> found in subdirectory <code>%2$s</code>.', 'ran-booster' ), esc_html( $branch_ver ), esc_html( $subdirectory ) )
+				/* translators: %s: branch package version. */
+				: sprintf( __( 'Version <code>%s</code> found at repository root.', 'ran-booster' ), esc_html( $branch_ver ) )
+		);
+		return array(
+			array(
+				'state'        => 'is-ok',
+				'label'        => __( 'Branch', 'ran-booster' ),
+				'message_html' => $branch_html,
+			),
+			array(
+				'state'        => 'is-ok',
+				'label'        => __( 'Package build', 'ran-booster' ),
+				'message_html' => $build_html,
+			),
+		);
+	}
+
 	private function render_release_track( ?string $selected_channel, string $mode = 'branch', bool $disabled = false, string $description_id = 'ran-booster-release-track-description', ?string $custom_description = null, string $form_id = '', string $input_id = 'ran-booster-release-channel' ): void {
 		$managed     = 'managed' === $mode;
 		$preview     = 'prerelease' === $selected_channel;
-		$label_id    = $input_id . '-label';
 		$description = $custom_description ?? __( 'Adds alpha, beta and release-candidate builds to the releases below and to update offers. Saves when changed. Nothing installs until you choose a release.', 'ran-booster' );
 		?>
 		<fieldset class="ran-booster-release-track-control<?php echo $disabled ? ' is-disabled' : ''; ?>"<?php disabled( $disabled ); ?><?php echo 'branch' === $mode ? ' data-ran-booster-release-channel-control' : ''; ?>>
 			<legend class="screen-reader-text"><?php esc_html_e( 'Release track', 'ran-booster' ); ?></legend>
-			<label id="<?php echo esc_attr( $label_id ); ?>" class="ran-booster-settings__switch-label" for="<?php echo esc_attr( $input_id ); ?>"><?php esc_html_e( 'Include preview releases', 'ran-booster' ); ?></label>
-			<div class="ran-booster-settings__switch-row"><span data-ran-booster-ui-switch="release-channel"><label class="ran-booster-settings__switch" data-ran-booster-ui-switch-fallback for="<?php echo esc_attr( $input_id ); ?>"><input id="<?php echo esc_attr( $input_id ); ?>" type="checkbox" role="switch" aria-labelledby="<?php echo esc_attr( $label_id ); ?>" aria-describedby="<?php echo esc_attr( $description_id ); ?>" name="release_channel" value="prerelease"<?php checked( $preview ); ?><?php disabled( $disabled ); ?><?php echo '' !== $form_id ? ' form="' . esc_attr( $form_id ) . '"' : ''; ?><?php echo 'branch' === $mode ? ' data-ran-booster-release-channel' : ' data-ran-booster-managed-release-channel'; ?>><span class="ran-booster-settings__switch-control" aria-hidden="true"></span></label><span data-ran-booster-ui-switch-mount></span></span>
 			<?php
-			\RAN\Admin\Component\StatusBadge::print_intent(
-				$preview ? __( 'On', 'ran-booster' ) : __( 'Off', 'ran-booster' ),
-				$preview ? 'stable' : 'none',
+			\RAN\Admin\Component\SwitchRow::print(
+				'release-channel',
+				$input_id,
+				'release_channel',
+				__( 'Include preview releases', 'ran-booster' ),
 				array(
-					'data-ran-booster-toggle-status' => '',
-					'role'                           => 'status',
+					'value'            => 'prerelease',
+					'checked'          => $preview,
+					'disabled'         => $disabled,
+					'describedby'      => $description_id,
+					'form_id'          => $form_id,
+					'input_attributes' => array(
+						'branch' === $mode ? 'data-ran-booster-release-channel' : 'data-ran-booster-managed-release-channel' => true,
+					),
 				)
 			);
 			?>
-			</div>
 			<p id="<?php echo esc_attr( $description_id ); ?>" class="description"><?php echo esc_html( $description ); ?></p>
 			<?php if ( $managed ) { ?>
 				<?php if ( ! $disabled ) { ?>

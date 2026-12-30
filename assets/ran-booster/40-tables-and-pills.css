@@ -11,6 +11,12 @@
 	background: var(--ran-booster-surface);
 }
 
+/* Focusable scrollable table regions draw an inset ring so clipped collection frames never truncate it. */
+.ran-booster-admin .ran-booster-data-table-wrap:focus-visible {
+	outline: 2px solid var(--ran-booster-focus-color);
+	outline-offset: -2px;
+}
+
 /*
  * One frame holds a collection: a toolbar with its search, filters and count,
  * the table or list, then its footer. The frame draws the only outer border.
@@ -22,13 +28,6 @@
 	border-radius: var(--ran-booster-radius-inset);
 	background: var(--ran-booster-surface);
 	overflow: clip;
-}
-
-/* The frame clips at its edge, so a focusable table region draws its ring inside it. */
-.ran-booster-admin
-	.ran-booster-collection
-	> .ran-booster-data-table-wrap:focus {
-	outline-offset: -2px;
 }
 
 .ran-booster-admin
@@ -399,8 +398,13 @@
 	display: none;
 }
 
-/* Forced-colors strips background and box-shadow; replace release-row inset accent with a real border. */
+/* Forced-colors strips background and box-shadow; replace release-row inset accent with a real border and keep focus rings visible. */
 @media (forced-colors: active) {
+	.ran-booster-admin .ran-booster-data-table-wrap:focus-visible {
+		outline: 2px solid Highlight;
+		outline-offset: -2px;
+	}
+
 	.ran-booster-admin .ran-booster-repository-record--release {
 		border-inline-start: 4px solid Highlight;
 		box-shadow: none;

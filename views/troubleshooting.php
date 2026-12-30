@@ -396,7 +396,7 @@ $repository_placeholder = array() === $locator_examples
 			<?php } ?>
 
 			<div class="ran-booster-collection">
-			<div class="ran-booster-data-table-wrap">
+			<div class="ran-booster-data-table-wrap" role="region" tabindex="0" aria-label="<?php esc_attr_e( 'Booster diagnostic results', 'ran-booster' ); ?>">
 				<table class="ran-booster-data-table ran-booster-data-table--rows ran-booster-troubleshooting__table">
 					<caption class="screen-reader-text"><?php esc_html_e( 'Booster diagnostic results', 'ran-booster' ); ?></caption>
 					<thead><tr>

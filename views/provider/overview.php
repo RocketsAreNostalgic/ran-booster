@@ -416,14 +416,14 @@ if ( ! $repository_integration_available ) {
 				<p class="ran-booster-section__description"><?php esc_html_e( 'Generate a webhook for Push-to-Deploy manually using these values. Use a unique generated secret for each repository.', 'ran-booster' ); ?></p>
 				<dl class="ran-booster-webhook-endpoint ran-booster-summary-grid">
 					<div>
-						<dt id="ran-booster-webhook-url-label"><?php esc_html_e( 'Payload URL', 'ran-booster' ); ?></dt>
-						<dd><span class="ran-booster-webhook-url" data-copy-value-tools><input type="text" class="regular-text code" value="<?php echo esc_attr( $webhook_endpoint ); ?>" readonly aria-labelledby="ran-booster-webhook-url-label" data-copy-value>
+						<dt><?php esc_html_e( 'Payload URL', 'ran-booster' ); ?></dt>
+						<dd>
 							<?php
-							$copy_label    = __( 'Copy payload URL', 'ran-booster' );
-							$copy_disabled = '' === $webhook_endpoint;
-							require __DIR__ . '/../copy-button.php';
+							$copy_value = $webhook_endpoint;
+							$copy_label = __( 'Copy payload URL', 'ran-booster' );
+							require __DIR__ . '/../copy-displayed-value.php';
 							?>
-							<span class="ran-booster-portability__password-status" data-copy-value-status data-copied-message="<?php esc_attr_e( 'Payload URL copied to the clipboard.', 'ran-booster' ); ?>" data-copy-failed-message="<?php esc_attr_e( 'Clipboard access failed. The payload URL is selected; use your browser copy command.', 'ran-booster' ); ?>" role="status" aria-live="polite" aria-atomic="true"></span></span></dd>
+						</dd>
 					</div>
 					<div><dt><?php esc_html_e( 'Content type', 'ran-booster' ); ?></dt><dd><code>application/json</code></dd></div>
 					<?php if ( null !== $webhook_setup ) { ?>

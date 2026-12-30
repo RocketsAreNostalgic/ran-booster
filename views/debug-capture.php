@@ -119,7 +119,6 @@ if ( 'active' === $capture_state && '' !== $capture_until ) {
 					?>
 				</div>
 				<div data-copy-value-tools>
-					<label class="screen-reader-text" for="ran-booster-debug-capture-content"><?php esc_html_e( 'Captured Booster events', 'ran-booster' ); ?></label>
 					<div class="ran-booster-troubleshooting__report-field">
 						<textarea id="ran-booster-debug-capture-content" class="large-text code" rows="10" data-copy-value readonly aria-labelledby="ran-booster-debug-capture-events-heading" placeholder="<?php esc_attr_e( 'No Booster events have been captured yet.', 'ran-booster' ); ?>"><?php echo esc_textarea( in_array( $capture_state, array( 'active', 'retained' ), true ) ? $content : '' ); ?></textarea>
 						<?php

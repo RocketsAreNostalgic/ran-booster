@@ -225,7 +225,7 @@ $origin_labels = array(
 	<?php } elseif ( array() === $items ) { ?>
 		<p class="ran-booster-collection__empty"><?php esc_html_e( 'No activity has been recorded yet.', 'ran-booster' ); ?></p>
 	<?php } else { ?>
-		<div class="ran-booster-data-table-wrap ran-booster-attempt-table">
+		<div class="ran-booster-data-table-wrap ran-booster-attempt-table" role="region" tabindex="0" aria-label="<?php esc_attr_e( 'Recorded checks and deployments', 'ran-booster' ); ?>">
 			<table class="ran-booster-data-table ran-booster-attempt-list" data-ran-booster-activity-list>
 				<caption class="screen-reader-text"><?php esc_html_e( 'Recorded checks and deployments', 'ran-booster' ); ?></caption>
 				<thead>

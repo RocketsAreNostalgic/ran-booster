@@ -534,7 +534,9 @@ final class BoosterServiceProvider {
 				$container->make( PortabilityApplicationService::class ),
 				activity: $container->make( \RAN\Activity\ActivityStore::class ),
 				plugins: $container->make( PluginRepository::class ),
-				themes: $container->make( ThemeRepository::class )
+				themes: $container->make( ThemeRepository::class ),
+				providers: $container->make( ProviderRegistry::class ),
+				secrets: $container->make( SecretsFile::class )
 			),
 			shared: true
 		);

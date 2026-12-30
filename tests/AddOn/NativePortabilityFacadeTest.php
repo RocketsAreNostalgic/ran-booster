@@ -28,15 +28,21 @@ use RAN\Plugin;
 use RAN\Portability\BlueprintRepositoryVerifier;
 use RAN\Portability\BlueprintReviewer;
 use RAN\Portability\PortabilityApplicationService;
+use RAN\RepositoryProvider\ProviderCode;
+use RAN\RepositoryProvider\ProviderMetadata;
 use RAN\RepositoryProvider\ProviderRegistry;
 use RAN\RepositoryProvider\ProviderSecretPolicyCatalog;
+use RAN\RepositoryProvider\RepositoryProvider;
 use RAN\Secrets\SecretsFile;
 use RAN\Storage\PackageStorageFailure;
 use RAN\Storage\PluginRepository;
 use RAN\Storage\ThemeRepository;
 use RAN\Tests\Activity\InMemoryActivityConnection;
 use RAN\Tests\Portability\TemporaryCredentialProvider;
+use RAN\Tests\Secrets\InMemorySiteKeyStore;
 use RAN\Tests\Support\CapturesBoosterLog;
+use RAN\Tests\Support\StubRepositoryProvider;
+use RAN\Tests\Support\TempDirectoryTrait;
 use RAN\WordPress\WordPressUpdaterLock;
 
 require_once __DIR__ . '/../Runtime/RuntimeSupportWordPressFunctions.php';
@@ -47,8 +53,11 @@ require_once __DIR__ . '/WeakTypePortabilityCaller.php';
 
 final class NativePortabilityFacadeTest extends TestCase {
 	use CapturesBoosterLog;
+	use TempDirectoryTrait;
 
 	private ?TemporaryCredentialProvider $provider = null;
+	/** @var list<string> */
+	private array $key_store_paths = array();
 
 	#[Before]
 	protected function set_up(): void {
@@ -57,6 +66,10 @@ final class NativePortabilityFacadeTest extends TestCase {
 
 	#[After]
 	protected function tear_down(): void {
+		foreach ( $this->key_store_paths as $path ) {
+			InMemorySiteKeyStore::reset( $path );
+		}
+		$this->key_store_paths = array();
 		unset( $GLOBALS['ran_booster_package_mutation_guard_multisite'], $GLOBALS['ran_booster_test_capabilities'], $GLOBALS['ran_booster_test_capability_checks'], $GLOBALS['ran_booster_activity_options'] );
 	}
 
@@ -312,7 +325,265 @@ final class NativePortabilityFacadeTest extends TestCase {
 		yield 'weak numeric plugin identifier' => array( 'plugin', 123 );
 	}
 
-	/** Pass null for authorization to exercise the default WordPress capability checks. */
+	public function test_available_credentials_returns_strictly_display_safe_choices_with_zero_secret_or_metadata_leakage(): void {
+		$GLOBALS['ran_booster_test_capabilities'] = array(
+			'manage_options'   => true,
+			'activate_plugins' => true,
+		);
+		$secret_dir                               = $this->make_temp_dir( 'ran-booster-portability-creds-' );
+		$secrets_path                             = $secret_dir . '/secrets.json';
+		$this->key_store_paths[]                  = $secrets_path;
+		InMemorySiteKeyStore::reset( $secrets_path );
+
+		$constant_secret = 'ghp_sentinelConstToken1234567890abcdef1234';
+		$alpha_secret    = 'ghp_sentinelAlphaToken1234567890abcdef1234';
+		$beta_secret     = 'ghp_sentinelBetaToken1234567890abcdef12345';
+		$temp_secret     = 'ghp_sentinelTempToken1234567890abcdef12345';
+		$expired_secret  = 'ghp_sentinelExpiredToken234567890abcdef123';
+		$bb_secret       = 'ATBBsentinelBitbucketSecretValue1234567890';
+		$catalog         = new ProviderSecretPolicyCatalog();
+		$secrets         = new SecretsFile(
+			$secrets_path,
+			array( 'RAN_BOOSTER_GH_TOKEN' => $constant_secret ),
+			$catalog,
+			new InMemorySiteKeyStore( $secrets_path )
+		);
+		$gh_provider     = new TemporaryCredentialProvider( $secrets->credentials_for( 'gh' ), 0, 'repository-id' );
+		$bb_provider     = new TemporaryCredentialProvider( $secrets->credentials_for( 'bb' ), 0, 'bb-repo-id', false, 'bb', 'Bitbucket' );
+		// Seed a Bitbucket profile before constructing a registry without Bitbucket (simulating a deactivated provider).
+		new ProviderRegistry( array( $gh_provider, $bb_provider ), $catalog );
+		$secrets->save_credential(
+			'gh',
+			'cred_alpha',
+			array(
+				'label'         => 'Release Bot',
+				'kind'          => 'classic',
+				'configuration' => array( 'owner' => 'sentinel-private-org' ),
+			),
+			$alpha_secret
+		);
+		$secrets->save_credential(
+			'gh',
+			'cred_beta',
+			array(
+				'label'         => 'Temporary Deploy Key',
+				'kind'          => 'classic',
+				'configuration' => array( 'owner' => 'sentinel-second-org' ),
+				'self_destruct' => true,
+				'destroy_on'    => '2099-12-31',
+			),
+			$beta_secret
+		);
+		$secrets->save_credential(
+			'gh',
+			'cred_expired',
+			array(
+				'label'         => 'Expired Key',
+				'kind'          => 'classic',
+				'configuration' => array( 'owner' => 'sentinel-expired-org' ),
+				'self_destruct' => true,
+				'destroy_on'    => '2020-01-01',
+			),
+			$expired_secret
+		);
+		$secrets->save_credential(
+			'bb',
+			'cred_bb_only',
+			array(
+				'label'         => 'Deactivated Bitbucket Token',
+				'kind'          => 'token',
+				'configuration' => array( 'username' => 'sentinel-bb-user' ),
+			),
+			$bb_secret
+		);
+
+		$gh_only_catalog = new ProviderSecretPolicyCatalog();
+		$gh_only_secrets = new SecretsFile(
+			$secrets_path,
+			array( 'RAN_BOOSTER_GH_TOKEN' => $constant_secret ),
+			$gh_only_catalog,
+			new InMemorySiteKeyStore( $secrets_path )
+		);
+		$facade          = $this->facade( secrets: $gh_only_secrets, catalog: $gh_only_catalog );
+
+		$this->start_log_capture();
+		try {
+			$choices     = $gh_only_secrets->with_temporary_credential(
+				'gh',
+				array(
+					'label'         => 'In-Memory Temporary',
+					'kind'          => 'classic',
+					'configuration' => array( 'owner' => 'sentinel-temp-org' ),
+				),
+				$temp_secret,
+				static fn (): array => $facade->available_credentials( 'gh' )
+			);
+			$deactivated = $facade->available_credentials( 'bb' );
+			$lines       = $this->captured_log_lines();
+		} finally {
+			$this->stop_log_capture();
+		}
+
+		self::assertSame(
+			array(
+				array(
+					'id'    => 'constant',
+					'label' => 'Deployment configuration',
+				),
+				array(
+					'id'    => 'cred_alpha',
+					'label' => 'Release Bot',
+				),
+				array(
+					'id'    => 'cred_beta',
+					'label' => 'Temporary Deploy Key',
+				),
+			),
+			$choices
+		);
+		self::assertSame( array(), $deactivated );
+		self::assertSame( array(), $this->provider->credential_ids ?? null );
+		self::assertSame( array(), $lines );
+
+		$serialized = wp_json_encode( $choices );
+		self::assertIsString( $serialized );
+		foreach ( array(
+			$constant_secret,
+			$alpha_secret,
+			$beta_secret,
+			$temp_secret,
+			$expired_secret,
+			$bb_secret,
+			'sentinel-private-org',
+			'sentinel-second-org',
+			'sentinel-bb-user',
+			'cred_expired',
+			'cred_bb_only',
+			'In-Memory Temporary',
+			$secrets_path,
+			'self_destruct',
+			'destroy_on',
+			'material_tag',
+			'"configuration"',
+			'"secret"',
+			'"source"',
+			'"kind"',
+			'"provider"',
+		) as $forbidden ) {
+			self::assertStringNotContainsString( $forbidden, $serialized );
+		}
+	}
+
+	public function test_available_credentials_enforces_capability_runtime_provider_and_storage_boundaries(): void {
+		$secret_dir              = $this->make_temp_dir( 'ran-booster-portability-bounds-' );
+		$secrets_path            = $secret_dir . '/secrets.json';
+		$this->key_store_paths[] = $secrets_path;
+		InMemorySiteKeyStore::reset( $secrets_path );
+
+		$constant_secret = 'ghp_sentinelBoundsToken1234567890abcdef123';
+		$catalog         = new ProviderSecretPolicyCatalog();
+		$key_store       = new InMemorySiteKeyStore( $secrets_path );
+		$secrets         = new SecretsFile(
+			$secrets_path,
+			array( 'RAN_BOOSTER_GH_TOKEN' => $constant_secret ),
+			$catalog,
+			$key_store
+		);
+		$no_cred         = new StubRepositoryProvider( new ProviderMetadata( ProviderCode::parse( 'publiconly' ), 'Public Only', 'https://public.example.test/', 'Owner' ) );
+		$facade          = $this->facade( authorized: null, secrets: $secrets, catalog: $catalog, extra_providers: array( $no_cred ) );
+		$secrets->save_credential(
+			'gh',
+			'cred_saved',
+			array(
+				'label'         => 'Saved Key',
+				'kind'          => 'classic',
+				'configuration' => array(),
+			),
+			'ghp_sentinelSavedToken1234567890abcdef1234'
+		);
+
+		// Missing manage_options or activate_plugins (CredentialAuthority::held()) fails closed.
+		foreach ( array(
+			array(
+				'manage_options'   => false,
+				'activate_plugins' => true,
+			),
+			array(
+				'manage_options'   => true,
+				'activate_plugins' => false,
+			),
+		) as $caps ) {
+			$GLOBALS['ran_booster_test_capabilities'] = $caps;
+			self::assertSame( array(), $facade->available_credentials( 'gh' ) );
+		}
+		$GLOBALS['ran_booster_test_capabilities'] = array(
+			'manage_options'   => true,
+			'activate_plugins' => true,
+		);
+		$denied_catalog                           = new ProviderSecretPolicyCatalog();
+		$denied_secrets                           = new SecretsFile(
+			$secrets_path,
+			array( 'RAN_BOOSTER_GH_TOKEN' => $constant_secret ),
+			$denied_catalog,
+			$key_store
+		);
+		self::assertSame( array(), $this->facade( authorized: false, secrets: $denied_secrets, catalog: $denied_catalog )->available_credentials( 'gh' ) );
+
+		// Multisite runtime fails closed.
+		$GLOBALS['ran_booster_package_mutation_guard_multisite'] = true;
+		self::assertSame( array(), $facade->available_credentials( 'gh' ) );
+		$GLOBALS['ran_booster_package_mutation_guard_multisite'] = false;
+
+		// Unknown, non-credential, reserved, malformed, and weak-type provider codes fail closed.
+		foreach ( array( 'bb', 'gitlab', 'publiconly', 'portability', '', 'GH', '../evil', "gh\n" ) as $invalid_provider ) {
+			self::assertSame( array(), $facade->available_credentials( $invalid_provider ) );
+		}
+		self::assertSame( array(), call_available_credentials_weakly( $facade, 123 ) );
+		self::assertSame( array(), call_available_credentials_weakly( $facade, false ) );
+
+		// Unwired facade (null providers/secrets) fails closed cleanly.
+		$unwired = new NativePortabilityFacade(
+			new PortabilityApplicationService(
+				new BlueprintReviewer( $this->createStub( PluginRepository::class ), $this->createStub( ThemeRepository::class ) ),
+				new BlueprintRepositoryVerifier( new ProviderRegistry( array(), $catalog ), $secrets ),
+				new PackageOperationService(
+					$this->createStub( PluginRepository::class ),
+					$this->createStub( ThemeRepository::class ),
+					$this->createStub( DeploymentCoordinator::class ),
+					new PackageRemovalService( $this->createStub( PluginRepository::class ), $this->createStub( ThemeRepository::class ), $this->createStub( PackageRemovalGateway::class ), null, new WordPressUpdaterLock() ),
+					new WordPressUpdaterLock()
+				),
+				$secrets
+			)
+		);
+		self::assertSame( array(), $unwired->available_credentials( 'gh' ) );
+
+		// Corrupted encrypted sidecar degrades to read-only deployment constant without throwing or logging.
+		TempFixtureFiles::write_file( $secrets_path, 'corrupted-ciphertext' );
+		$this->start_log_capture();
+		try {
+			$degraded = $facade->available_credentials( 'gh' );
+			$lines    = $this->captured_log_lines();
+		} finally {
+			$this->stop_log_capture();
+		}
+		self::assertSame(
+			array(
+				array(
+					'id'    => 'constant',
+					'label' => 'Deployment configuration',
+				),
+			),
+			$degraded
+		);
+		self::assertSame( array(), $lines );
+	}
+
+	/**
+	 * Pass null for authorization to exercise the default WordPress capability checks.
+	 *
+	 * @param list<RepositoryProvider> $extra_providers
+	 */
 	private function facade(
 		bool $installed = true,
 		bool $managed = false,
@@ -321,7 +592,10 @@ final class NativePortabilityFacadeTest extends TestCase {
 		bool $provider_private = false,
 		?ActivityStore $activity = null,
 		string $type = 'plugin',
-		?\Throwable $storage_failure = null
+		?\Throwable $storage_failure = null,
+		?SecretsFile $secrets = null,
+		?ProviderSecretPolicyCatalog $catalog = null,
+		array $extra_providers = array()
 	): NativePortabilityFacade {
 		$plugins = $this->createStub( PluginRepository::class );
 		$themes  = $this->createStub( ThemeRepository::class );
@@ -341,10 +615,10 @@ final class NativePortabilityFacadeTest extends TestCase {
 			$plugins->method( 'booster_plugin_from_file' )->willReturn( $managed_package );
 		}
 
-		$catalog        = new ProviderSecretPolicyCatalog();
-		$secrets        = new SecretsFile( null, array(), $catalog );
+		$catalog      ??= new ProviderSecretPolicyCatalog();
+		$secrets      ??= new SecretsFile( null, array(), $catalog );
 		$this->provider = new TemporaryCredentialProvider( $secrets->credentials_for( 'gh' ), 0, 'repository-id', $provider_private );
-		$registry       = new ProviderRegistry( array( $this->provider ), $catalog );
+		$registry       = new ProviderRegistry( array_merge( array( $this->provider ), $extra_providers ), $catalog );
 		$lock           = new WordPressUpdaterLock();
 		$operations     = new PackageOperationService(
 			$plugins,
@@ -365,7 +639,9 @@ final class NativePortabilityFacadeTest extends TestCase {
 			verify_nonce: static fn ( #[\SensitiveParameter] string $nonce ): bool => 'valid-nonce' === $nonce,
 			activity: $activity,
 			plugins: $plugins,
-			themes: $themes
+			themes: $themes,
+			providers: $registry,
+			secrets: $secrets
 		);
 	}
 

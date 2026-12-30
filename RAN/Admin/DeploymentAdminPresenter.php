@@ -186,6 +186,37 @@ final class DeploymentAdminPresenter {
 			&& ( null === $attempt_id || $facts['deployment_attempt_id'] === $attempt_id ) ? $encoded : null;
 	}
 
+	/**
+	 * Extract bounded Core-provenance Activity facts JSON for a failed or needs_attention branch attempt detail view.
+	 *
+	 * @param array<string, mixed> $record Activity row.
+	 */
+	private function detail_facts( array $record, string $correlation, int $attempt_id ): ?string {
+		if ( 'core' !== ( $record['provenance'] ?? null )
+			|| ! in_array( $record['operation'] ?? null, array( 'install', 'update' ), true )
+			|| ! in_array( $record['subject_type'] ?? null, array( 'plugin', 'theme' ), true )
+			|| ! is_string( $record['correlation'] ?? null )
+			|| ! hash_equals( $record['correlation'], $correlation ) ) {
+			return null;
+		}
+		$encoded = $record['facts'] ?? null;
+		if ( ! is_string( $encoded ) || strlen( $encoded ) > 4096 ) {
+			return null;
+		}
+		$facts = json_decode( $encoded, true );
+		if ( ! is_array( $facts ) || ( $facts['deployment_attempt_id'] ?? null ) !== $attempt_id ) {
+			return null;
+		}
+		$status = $record['status'] ?? null;
+		$state  = $facts['deployment_state'] ?? null;
+		if ( ! ( ( 'failed' === $status && ( null === $state || 'failed' === $state ) )
+			|| ( 'incomplete' === $status && 'needs_attention' === $state ) ) ) {
+			return null;
+		}
+
+		return $encoded;
+	}
+
 	/** @param array<string,mixed> $record Activity row. */
 	private function source_reference( array $record ): ?string {
 		$facts = is_string( $record['facts'] ?? null ) && strlen( $record['facts'] ) <= 4096 ? json_decode( $record['facts'], true ) : null;
@@ -303,6 +334,7 @@ final class DeploymentAdminPresenter {
 					$activity_record          = null !== $page && $page['available'] && 1 === count( $page['records'] ) ? $page['records'][0] : null;
 					$base['outcome_facts']    = null !== $activity_record && in_array( $data['outcome_code'], self::REFINED_OUTCOMES, true ) ? $this->retained_branch_facts( $reference, $attempt_id, record: $activity_record, attempt_data: $data ) : null;
 					$base['cause']            = null !== $activity_record ? ActivityStore::branch_cause( $activity_record, $data['outcome_code'] ) : null;
+					$base['facts']            = null !== $activity_record ? $this->detail_facts( $activity_record, $reference, $attempt_id ) : null;
 					$base['source_reference'] = null !== $activity_record ? $this->source_reference( $activity_record ) : null;
 					$base['source_label']     = $this->provider_label( $data['provider'], $provider_labels );
 					$base['lock_owner']       = $this->attempt_lock_owner( $base['detail']->get_id() );
@@ -314,6 +346,7 @@ final class DeploymentAdminPresenter {
 						$base['detail_record']    = $retained['item'];
 						$base['outcome_facts']    = $retained['outcome_facts'];
 						$base['cause']            = $retained['cause'];
+						$base['facts']            = $retained['facts'];
 						$base['source_reference'] = $retained['source_reference'];
 						$base['source_label']     = $retained['source_label'];
 					}
@@ -339,7 +372,7 @@ final class DeploymentAdminPresenter {
 	 * Build a read-only detail projection from retained Activity when the attempt journal row has been pruned.
 	 *
 	 * @param array<string, string> $provider_labels
-	 * @return array{unavailable: true}|array{item: array<string, int|string|null>, outcome_facts: ?string, cause: array{kind: 'outcome'|'code', code: string}|null, source_reference: ?string, source_label: string}|null
+	 * @return array{unavailable: true}|array{item: array<string, int|string|null>, outcome_facts: ?string, cause: array{kind: 'outcome'|'code', code: string}|null, facts: ?string, source_reference: ?string, source_label: string}|null
 	 */
 	private function retained_activity_detail( int $attempt_id, string $reference, array $provider_labels ): ?array {
 		if ( null === $this->activity_store ) {
@@ -398,6 +431,7 @@ final class DeploymentAdminPresenter {
 			),
 			'outcome_facts'    => in_array( $outcome, self::REFINED_OUTCOMES, true ) ? $this->branch_facts( $record, $reference, $attempt_id ) : null,
 			'cause'            => ActivityStore::branch_cause( $record, $outcome ),
+			'facts'            => $this->detail_facts( $record, $reference, $attempt_id ),
 			'source_reference' => $this->source_reference( $record ),
 			'source_label'     => $this->provider_label( $provider, $provider_labels ),
 		);

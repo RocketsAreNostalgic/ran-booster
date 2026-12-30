@@ -1,7 +1,7 @@
 /**
  * Dismiss, snooze, and acknowledgement persistence for Booster admin notices.
- * Owns credential expiry, background failure, and development safety notice actions,
- * keeping trigger focus via aria-disabled while pending and handing focus to h1 on removal.
+ * Owns credential expiry, background failure, development safety, and provider trust notice actions,
+ * keeping trigger focus via aria-disabled while pending, announcing dismissal politely, and moving focus to the screen heading on removal.
  */
 (function () {
 	'use strict';
@@ -28,22 +28,30 @@
 			config: 'ranBoosterDevelopmentSafetyNotice',
 			mode: 'acknowledge',
 			modes: ['acknowledge'],
-			development: true,
+			rememberState: true,
 		},
 		{
 			selector: '[data-ran-booster-core-development-notice]',
 			config: 'ranBoosterCoreDevelopmentNotice',
 			mode: 'acknowledge',
 			modes: ['acknowledge'],
-			development: true,
+			rememberState: true,
+		},
+		{
+			selector: '[data-ran-booster-notice-preference="provider-trust"]',
+			config: 'ranBoosterProviderTrustNotice',
+			mode: 'dismiss',
+			modes: ['dismiss'],
+			rememberState: true,
 		},
 	];
-	const acknowledgedDevelopmentStates = new Set();
+	const dismissedStates = new Set();
 	function removeNotice(notice) {
 		if (notice.contains(notice.ownerDocument?.activeElement)) {
 			const heading =
 				document.getElementById('ran-booster-onboarding-heading') ||
 				document.getElementById('ran-booster-package-create-heading') ||
+				document.getElementById('ran-booster-provider-heading') ||
 				document.querySelector('#wpbody-content h1');
 			if (heading) {
 				heading.setAttribute('tabindex', '-1');
@@ -61,8 +69,8 @@
 				.querySelectorAll(entry.selector)
 				.forEach(function (notice) {
 					if (
-						entry.development &&
-						acknowledgedDevelopmentStates.has(
+						entry.rememberState &&
+						dismissedStates.has(
 							notice.dataset.ranBoosterNoticeState
 						)
 					) {
@@ -114,7 +122,7 @@
 					'[data-ran-booster-notice-preference-mode], .notice-dismiss'
 				)
 			);
-			const isDevelopment = entry.development === true;
+			const rememberState = entry.rememberState === true;
 			const ariaDisabled = button.getAttribute?.('aria-disabled') ?? null;
 			const disabled = buttons.map(function (item) {
 				return item.disabled;
@@ -132,7 +140,7 @@
 			if (previousError) {
 				previousError.textContent = '';
 			}
-			const developmentState = isDevelopment
+			const trackedState = rememberState
 				? notice.dataset.ranBoosterNoticeState
 				: '';
 			const body = new URLSearchParams({
@@ -173,18 +181,24 @@
 							throw error;
 						}
 						if (
-							developmentState &&
+							trackedState &&
 							notice.dataset.ranBoosterNoticeState !==
-								developmentState
+								trackedState
 						) {
 							return;
 						}
-						if (developmentState) {
-							acknowledgedDevelopmentStates.add(developmentState);
+						if (trackedState) {
+							dismissedStates.add(trackedState);
 							removeNotice(notice);
 							initNotices();
 						} else {
 							removeNotice(notice);
+						}
+						if (config.dismissedMessage) {
+							window.ranBoosterAnnounce(
+								config.dismissedMessage,
+								'polite'
+							);
 						}
 					});
 				})

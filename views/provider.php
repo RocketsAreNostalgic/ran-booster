@@ -100,6 +100,8 @@ $credential_replacement_options = isset( $delete_replacement_credentials ) && is
 	: array();
 $file_mods_notice_id            = 'ran-booster-provider-file-mods-notice';
 $provider_trust_notice          = is_string( $provider['trust_notice'] ?? null ) ? $provider['trust_notice'] : '';
+$provider_trust_notice_state    = is_string( $provider['trust_notice_state'] ?? null ) ? trim( $provider['trust_notice_state'] ) : '';
+$provider_trust_banner_hidden   = true === ( $provider['trust_banner_dismissed'] ?? false );
 $webhook_can_add                = $has_webhook_settings && array() !== $provider['webhook_scopes'];
 $add_webhook_url                = add_query_arg( 'add_webhook_secret', '1', $secrets_url ) . '#ran-booster-webhook-editor';
 $webhook_capacity_note          = sprintf( /* translators: %d: the Git provider's webhook-secret limit. */ __( 'Limit of %d webhook secrets reached.', 'ran-booster' ), $webhook_secret_limit ) . ' '
@@ -280,13 +282,21 @@ $provider_heading_attributes = is_array( $active_confirm_action )
 	<?php } ?>
 
 	<?php
-	if ( '' !== $provider_trust_notice && ! $is_repository_detail ) {
+	if ( '' !== $provider_trust_notice && ! $provider_trust_banner_hidden && ! $is_repository_detail ) {
+		$provider_trust_dismissible = '' !== $provider_trust_notice_state;
+		$provider_trust_attributes  = array( 'data-ran-booster-provider-trust-notice' => true );
+		if ( $provider_trust_dismissible ) {
+			$provider_trust_attributes['data-ran-booster-notice-preference'] = 'provider-trust';
+			$provider_trust_attributes['data-ran-booster-notice-state']      = $provider_trust_notice_state;
+		}
 		\RAN\Admin\Component\AdminNotice::print_text(
 			'info',
 			$provider_trust_notice,
 			array(
-				'classes'    => array( 'ran-booster-provider__trust-notice' ),
-				'attributes' => array( 'data-ran-booster-provider-trust-notice' => true ),
+				'classes'        => array( 'ran-booster-provider__trust-notice' ),
+				'dismissible'    => $provider_trust_dismissible,
+				'dismiss_button' => $provider_trust_dismissible,
+				'attributes'     => $provider_trust_attributes,
 			)
 		);
 	}

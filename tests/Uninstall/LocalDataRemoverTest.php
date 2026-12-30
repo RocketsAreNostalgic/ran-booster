@@ -25,6 +25,7 @@ use RAN\Admin\Feedback\FeedbackFlash;
 use RAN\Admin\GitHubSupplierNotice;
 use RAN\Admin\Interaction\SignedAdminInteractionFlow;
 use RAN\Admin\OnboardingPresenter;
+use RAN\Admin\ProviderSettingsPresenter;
 use RAN\Deployment\DeploymentCoordinator;
 use RAN\Deployment\WordPressWorkerWakeup;
 use RAN\Logging\TemporaryDebugCapture;
@@ -66,6 +67,7 @@ final class LocalDataRemoverTest extends TestCase {
 		CoreSelfUpdateDevelopmentNotice::USER_META_KEY,
 		CredentialExpiryNotice::USER_META_KEY,
 		DeploymentAdminPresenter::USER_META_KEY,
+		ProviderSettingsPresenter::TRUST_NOTICE_USER_META_KEY,
 		FeedbackFlash::USER_META_KEY,
 		SignedAdminInteractionFlow::MESSAGE_META_KEY,
 	);
@@ -124,6 +126,7 @@ final class LocalDataRemoverTest extends TestCase {
 					5 => array( FeedbackFlash::USER_META_KEY => 'flash' ),
 					6 => array( CoreSelfUpdateDevelopmentNotice::USER_META_KEY => 'source-checkout-v1' ),
 					7 => array( SignedAdminInteractionFlow::MESSAGE_META_KEY => 'msg' ),
+					8 => array( ProviderSettingsPresenter::TRUST_NOTICE_USER_META_KEY => 'state' ),
 				),
 				'cron'                    => array(
 					WordPressWorkerWakeup::HOOK => true,
@@ -165,6 +168,7 @@ final class LocalDataRemoverTest extends TestCase {
 			CoreSelfUpdateDevelopmentNotice::USER_META_KEY => array( 6 ),
 			CredentialExpiryNotice::USER_META_KEY          => array( 2 ),
 			DeploymentAdminPresenter::USER_META_KEY        => array( 3 ),
+			ProviderSettingsPresenter::TRUST_NOTICE_USER_META_KEY => array( 8 ),
 			FeedbackFlash::USER_META_KEY                   => array( 5 ),
 			SignedAdminInteractionFlow::MESSAGE_META_KEY   => array( 7 ),
 			'unrelated_meta'                               => array( 4 ),

@@ -60,6 +60,9 @@ use Throwable;
  * @phpstan-type PackageProviderSettings array{default_provider: string, providers: list<PackageProviderChoice>, restore_args?: array<string, string>, unavailable_notice_html?: string}
  */
 final readonly class ProviderSettingsPresenter {
+	public const string TRUST_NOTICE_USER_META_KEY = '_ran_booster_provider_trust_notice_dismissed';
+	public const string TRUST_NOTICE_STATE_PATTERN = '/\Aprovider-trust-v1:[a-f0-9]{64}\z/';
+
 	private PublicRepositoryLookupProfileStore $public_lookup_profiles;
 	private CredentialExpiryObservationStore $expiry_observations;
 	private CredentialExpiryReminder $expiry_reminders;
@@ -182,6 +185,8 @@ final readonly class ProviderSettingsPresenter {
 					'label'                       => 'GitHub',
 					'owner_label'                 => __( 'Owner', 'ran-booster' ),
 					'trust_notice'                => null,
+					'trust_notice_state'          => null,
+					'trust_banner_dismissed'      => false,
 					'invalid_constant_notice'     => null,
 					'credential_kinds'            => array(),
 					'webhook_scopes'              => array(),
@@ -283,6 +288,7 @@ final readonly class ProviderSettingsPresenter {
 		$invalid_constant_notice = null === $invalid_constant
 			? null
 			: $invalid_constant['message'] . ' ' . SecretsFile::invalid_constant_remediation( $invalid_constant['constant_names'] );
+		$provider_fact           = $this->overview_provider_facts()[ $selected_provider ] ?? null;
 
 		return array(
 			'github_supplier'              => 'gh' === $selected_provider && null !== $this->github_supplier?->sentence() ? array(
@@ -292,7 +298,9 @@ final readonly class ProviderSettingsPresenter {
 			'selected_provider'            => $selected_provider,
 			'providers'                    => $this->tabs( $available, $selected_provider ),
 			'provider'                     => $this->provider( $selected, $metadata, $admin ) + array(
-				'trust_notice'            => $this->provider_trust_notice( $selected_provider, $metadata->label ),
+				'trust_notice'            => $this->provider_trust_notice( $selected_provider, $metadata->label, $provider_fact ),
+				'trust_notice_state'      => $this->provider_trust_notice_state( $selected_provider, $provider_fact ),
+				'trust_banner_dismissed'  => $this->is_provider_trust_banner_dismissed( $selected_provider, fact: $provider_fact ),
 				'invalid_constant_notice' => $invalid_constant_notice,
 			),
 			'credential_profiles'          => $credentials,
@@ -329,7 +337,7 @@ final readonly class ProviderSettingsPresenter {
 			$file           = $extension['plugin'] ?? null;
 			$implementation = $extension['provider_implementation'] ?? null;
 			$provider       = is_string( $code ) ? ( $this->providers->all()[ $code ] ?? null ) : null;
-			if ( is_string( $code ) && isset( $facts[ $code ] ) && null !== $provider && is_string( $file ) && is_string( $implementation ) && $provider::class === $implementation && defined( 'WP_PLUGIN_DIR' ) && is_file( WP_PLUGIN_DIR . '/' . $file ) && function_exists( 'is_plugin_active' ) && is_plugin_active( $file ) && is_string( $extension['name'] ?? null ) ) {
+			if ( is_string( $code ) && isset( $facts[ $code ] ) && null !== $provider && is_string( $file ) && is_string( $implementation ) && $provider::class === $implementation && $this->providers->is_verified_wp_plugin_supplier( $code, dirname( $file ) ) && defined( 'WP_PLUGIN_DIR' ) && is_file( WP_PLUGIN_DIR . '/' . $file ) && function_exists( 'is_plugin_active' ) && is_plugin_active( $file ) && is_string( $extension['name'] ?? null ) ) {
 				$facts[ $code ]['source_kind'] = 'extension';
 				$facts[ $code ]['source_name'] = $extension['name'];
 			}
@@ -361,13 +369,13 @@ final readonly class ProviderSettingsPresenter {
 	}
 
 	/**
-	 * The trust notice for a provider not bundled with Booster, or null for the bundled provider.
+	 * The trust notice for third-party providers and external GitHub replacements, or null for bundled and verified first-party catalog extensions.
 	 *
 	 * @param array{admitted:bool,message:?string,source_kind:?string,source_name:?string}|null $fact
 	 */
 	public function provider_trust_notice( string $provider_code, ?string $provider_label = null, ?array $fact = null ): ?string {
 		$fact ??= $this->overview_provider_facts()[ $provider_code ] ?? null;
-		if ( null === $fact || ! $fact['admitted'] || 'bundled' === $fact['source_kind'] ) {
+		if ( null === $fact || ! $fact['admitted'] || in_array( $fact['source_kind'], array( 'bundled', 'extension' ), true ) ) {
 			return null;
 		}
 		$provider_label = is_string( $provider_label ) && '' !== $provider_label
@@ -388,6 +396,68 @@ final readonly class ProviderSettingsPresenter {
 			__( 'A separate plugin provides %s and can read its saved credentials. Only use Git provider plugins you trust.', 'ran-booster' ),
 			$provider_label
 		);
+	}
+
+	/**
+	 * Deterministic supplier-bound dismissal token for a third-party or GitHub-replacement provider's top-of-page trust banner.
+	 *
+	 * Returns null for bundled providers and verified first-party catalog extensions.
+	 *
+	 * @param array{admitted:bool,message:?string,source_kind:?string,source_name:?string}|null $fact
+	 */
+	public function provider_trust_notice_state( string $provider_code, ?array $fact = null ): ?string {
+		$fact ??= $this->overview_provider_facts()[ $provider_code ] ?? null;
+		if ( null === $fact || ! $fact['admitted'] || in_array( $fact['source_kind'], array( 'bundled', 'extension' ), true ) ) {
+			return null;
+		}
+		$provider = $this->providers->all()[ $provider_code ] ?? null;
+		$parts    = array(
+			$provider_code,
+			is_string( $fact['source_kind'] ) ? trim( $fact['source_kind'] ) : '',
+			is_string( $fact['source_name'] ) ? trim( $fact['source_name'] ) : '',
+			is_object( $provider ) ? $provider::class : '',
+			trim( $this->providers->provider_supplier( $provider_code ) ?? '' ),
+		);
+
+		return 'provider-trust-v1:' . hash( 'sha256', implode( '|', array_map( static fn ( string $part ): string => strlen( $part ) . ':' . $part, $parts ) ) );
+	}
+
+	/**
+	 * Map admitted non-bundled provider codes to their current supplier-bound trust banner tokens.
+	 *
+	 * @return array<string, string>
+	 */
+	public function provider_trust_notice_states(): array {
+		$states = array();
+		foreach ( $this->overview_provider_facts() as $code => $fact ) {
+			$state = $this->provider_trust_notice_state( $code, $fact );
+			if ( null !== $state ) {
+				$states[ $code ] = $state;
+			}
+		}
+
+		return $states;
+	}
+
+	/**
+	 * Whether the current administrator dismissed the trust banner for this provider's active supplier.
+	 *
+	 * @param array{admitted:bool,message:?string,source_kind:?string,source_name:?string}|null $fact
+	 */
+	public function is_provider_trust_banner_dismissed( string $provider_code, ?int $user_id = null, ?array $fact = null, ?NoticePreference $preferences = null ): bool {
+		$state            = $this->provider_trust_notice_state( $provider_code, $fact );
+		$resolved_user_id = $user_id ?? ( function_exists( 'get_current_user_id' ) ? (int) get_current_user_id() : 0 );
+		if ( null === $state || $resolved_user_id < 1 ) {
+			return false;
+		}
+
+		return in_array( $provider_code, ( $preferences ?? new NoticePreference() )->suppressed_events( $resolved_user_id, self::TRUST_NOTICE_USER_META_KEY, array( $provider_code => $state ) ), true );
+	}
+
+	/** Whether a provider tab currently renders a dismissible non-bundled trust banner for this administrator. */
+	public function should_show_provider_trust_banner( string $provider_code, ?int $user_id = null, ?NoticePreference $preferences = null ): bool {
+		$fact = $this->overview_provider_facts()[ $provider_code ] ?? null;
+		return null !== $this->provider_trust_notice_state( $provider_code, $fact ) && ! $this->is_provider_trust_banner_dismissed( $provider_code, $user_id, $fact, $preferences );
 	}
 
 	/**

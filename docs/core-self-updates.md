@@ -381,11 +381,19 @@ reconsideration triggers remain in the private architecture review archive.
 
 ## Settings and explicit checking
 
-Booster Settings exposes the discovery preference. Missing/saved true requests
-`auto`; saved false disables discovery. Any defined `RAN_BOOSTER_SELF_UPDATE_MODE`
-locks the field: `auto` still requires provenance eligibility; `disabled` and
-invalid modes stay off; `enabled` remains a code-only bypass. General Save never
-changes a dormant saved value shadowed by a constant.
+Booster Settings exposes the **Booster core updates** (**Check for Booster
+core updates**) discovery preference. Missing or saved `true` requests `auto`;
+saved `false` disables discovery on verified releases. Installation provenance
+(`source_checkout` or `release_marker_missing_or_invalid`) takes precedence over
+any dormant saved preference whenever `RAN_BOOSTER_SELF_UPDATE_MODE` is not
+explicitly overriding the mode: Settings renders the switch disabled and Off
+with no hidden `0` fallback input and a disabled **Save setting** button, and
+the server-side save path refuses mutations to `self_update_discovery` while
+leaving any dormant saved value in `wp_options` untouched. Any defined
+`RAN_BOOSTER_SELF_UPDATE_MODE` locks the field: `auto` still enforces
+provenance eligibility; `disabled` and invalid modes stay locked Off; `enabled`
+remains a code-only bypass locked On. General Save never changes a dormant saved
+value shadowed by a constant or installation provenance.
 
 The exact Core target remains registered with manual/disabled/forced-off policy,
 a fresh operation guard, and a fresh descriptor-admission callback. The selected

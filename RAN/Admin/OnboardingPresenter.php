@@ -893,7 +893,6 @@ final readonly class OnboardingPresenter {
 				continue;
 			}
 			$review    = 'needs_review' === $outcome['state'];
-			$facts     = json_decode( (string) $record['facts'], true );
 			$bucket_id = $outcome['state'] . ':' . $types[ $index ];
 			if ( ! isset( $update_buckets[ $bucket_id ] ) ) {
 				$update_buckets[ $bucket_id ] = array(
@@ -904,9 +903,7 @@ final readonly class OnboardingPresenter {
 			}
 			$update_buckets[ $bucket_id ]['entries'][] = array(
 				'name' => $names[ $index ],
-				'url'  => $review
-					? $activity_url . '&attempt=' . rawurlencode( (string) ( is_array( $facts ) ? $facts['deployment_attempt_id'] ?? '' : '' ) ) . '&reference=' . rawurlencode( (string) $record['correlation'] )
-					: $activity_url . '&activity_package=' . rawurlencode( (string) wp_json_encode( array( $record['provider'], $record['subject_type'], $record['subject_identity'] ) ) ),
+				'url'  => self::attention_update_url( $types[ $index ], $packages[ $index ]['subject_identity'], $record, $review, $activity_url ),
 				'time' => is_string( $record['sort_at'] ?? null ) && '' !== trim( $record['sort_at'] ) ? trim( $record['sort_at'] ) : null,
 			);
 		}
@@ -1044,6 +1041,39 @@ final readonly class OnboardingPresenter {
 			'items'             => $items,
 			'total'             => count( $items ),
 		);
+	}
+
+	/**
+	 * Resolve the Needs attention Review destination for a decisive package update outcome.
+	 *
+	 * Native release updates link to the package page; branch deployments link to the deployment
+	 * attempt (when needing review) or package-filtered Activity history.
+	 *
+	 * @param array<string, int|string|null> $record
+	 */
+	private static function attention_update_url( string $type, string $identifier, array $record, bool $review, string $activity_url ): string {
+		$facts      = json_decode( (string) ( $record['facts'] ?? '' ), true );
+		$attempt_id = is_array( $facts ) && isset( $facts['deployment_attempt_id'] ) && is_scalar( $facts['deployment_attempt_id'] )
+			? trim( (string) $facts['deployment_attempt_id'] )
+			: '';
+		if ( '' === $attempt_id && null === ( $record['deployment_attempt_id'] ?? null ) && 'package.update' === ( $record['operation'] ?? null ) ) {
+			$page_slug = 'theme' === $type
+				? PackagePagePresenter::theme()->get_page_slug()
+				: PackagePagePresenter::plugin()->get_page_slug();
+
+			return add_query_arg(
+				array(
+					'page'    => $page_slug,
+					'package' => $identifier,
+				),
+				AdminRoutes::admin_url()
+			);
+		}
+		if ( $review ) {
+			return $activity_url . '&attempt=' . rawurlencode( $attempt_id ) . '&reference=' . rawurlencode( (string) ( $record['correlation'] ?? '' ) );
+		}
+
+		return $activity_url . '&activity_package=' . rawurlencode( (string) wp_json_encode( array( $record['provider'] ?? '', $record['subject_type'] ?? '', $record['subject_identity'] ?? '' ) ) );
 	}
 
 	/**

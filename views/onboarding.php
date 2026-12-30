@@ -515,7 +515,6 @@ $render_storage_site_origin_warning    = static function () use ( $overview_stor
 					?>
 					<p class="ran-booster-overview-attention__system"><?php echo wp_kses( $overview_storage_problem_html, $allowed_inline_link ); ?></p>
 				<?php } ?>
-				<p class="ran-booster-overview-attention__footnote"><?php esc_html_e( 'Release updates aren’t shown here yet.', 'ran-booster' ); ?></p>
 			<?php
 			\RAN\Admin\Component\AdminDisclosure::print(
 				'overview-attention',

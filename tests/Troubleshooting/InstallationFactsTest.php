@@ -82,7 +82,7 @@ final class InstallationFactsTest extends TestCase {
 		$GLOBALS['ran_booster_test_plugin_active'] = false;
 		$rows                                      = ( new InstallationFacts( new ProviderRegistry() ) )->components();
 		self::assertCount( 1, $rows );
-		self::assertSame( 'No', $rows[0]['Active'] );
+		self::assertSame( array( 'No', 'Bitbucket Cloud' ), array( $rows[0]['Active'], $rows[0]['Plugin Name'] ) );
 
 		$GLOBALS['ran_booster_test_plugin_active'] = true;
 		$declared_addon                            = TroubleshootingTestFixtures::addon_registry( TroubleshootingTestFixtures::addon_tab( 'ran-booster-bitbucket', 'bitbucket', 'Bitbucket', new ExtensionMetadata( version: 'dev-main' ) ) );
@@ -96,6 +96,28 @@ final class InstallationFactsTest extends TestCase {
 				TroubleshootingTestFixtures::assert_assoc( TroubleshootingTestFixtures::decode_json( ( new SupportReport( $facts ) )->generate( array() )['text'] )['sections']['installation']['data']['components'][0], name: 'Bitbucket Cloud', version: 'Unknown' );
 			}
 		}
+
+		// Plugin Name header resolves for active and inactive extensions (provider + migrator) and never leaks to SupportReport.
+		TroubleshootingTestFixtures::write_file( $root . '/ran-booster-wp-pusher-migrator/ran-booster-wp-pusher-migrator.php', '<?php throw new Exception("must not execute");' );
+		$GLOBALS['ran_booster_support_version']      = '1.0.0-beta.41';
+		$GLOBALS['ran_booster_support_plugin_names'] = array(
+			'ran-booster-bitbucket.php'          => '  RAN Booster for Bitbucket Cloud  ',
+			'ran-booster-wp-pusher-migrator.php' => 'RAN Booster Migrator for WP Pusher',
+		);
+		foreach ( array( true, false ) as $is_active ) {
+			$GLOBALS['ran_booster_test_plugin_active'] = $is_active;
+			$facts_with_headers                        = new InstallationFacts( $is_active ? $official : new ProviderRegistry() );
+			$header_rows                               = array_column( $facts_with_headers->components(), null, 'Name' );
+			self::assertSame( 'RAN Booster for Bitbucket Cloud', $header_rows['Bitbucket Cloud']['Plugin Name'] ?? null );
+			self::assertSame( 'RAN Booster Migrator for WP Pusher', $header_rows['WP Pusher Migrator']['Plugin Name'] ?? null );
+			$report_text = ( new SupportReport( $facts_with_headers ) )->generate( array() )['text'];
+			foreach ( TroubleshootingTestFixtures::decode_json( $report_text )['sections']['installation']['data']['components'] as $exported_component ) {
+				self::assertArrayNotHasKey( 'plugin_name', $exported_component );
+				self::assertArrayNotHasKey( 'Plugin Name', $exported_component );
+			}
+			TroubleshootingTestFixtures::assert_none_contained( array( 'RAN Booster for Bitbucket Cloud', 'RAN Booster Migrator for WP Pusher', 'plugins.php', '<a ' ), $report_text );
+		}
+		unset( $GLOBALS['ran_booster_support_plugin_names'] );
 
 		$GLOBALS['ran_booster_support_version'] = '1.0.0+private-version-canary';
 		self::assertSame( 'Unknown', ( new InstallationFacts( new ProviderRegistry() ) )->core()['installed_version'] );

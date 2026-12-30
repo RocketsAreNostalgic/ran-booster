@@ -141,8 +141,11 @@ if ( ! $repository_integration_available ) {
 }
 ?>
 <section class="ran-booster-provider-section ran-booster-card" data-ran-booster-card="provider" aria-labelledby="ran-booster-repository-integrations-heading"><div class="ran-wp-ui-card ran-wp-ui-box-sizing ran-booster-card__surface"><div class="ran-booster-card__content">
-	<header class="ran-booster-provider-section__header">
+	<header class="ran-booster-provider-section__header ran-booster-provider-section__header--with-action">
 		<h3 id="ran-booster-repository-integrations-heading" class="ran-booster-section__title"><?php esc_html_e( 'Repository integrations', 'ran-booster' ); ?></h3>
+		<?php if ( '' !== $activity_url ) { ?>
+			<a class="<?php echo esc_attr( \RAN\Admin\Component\ButtonClasses::for( 'neutral', 'outline', true, true ) ); ?>" href="<?php echo esc_url( $activity_url ); ?>"><?php \RAN\Admin\Component\AdminIcon::print( 'history', 'ran-booster-icon--muted', 15 ); ?><span><?php esc_html_e( 'Activity log', 'ran-booster' ); ?></span></a>
+		<?php } ?>
 	</header>
 	<div class="ran-booster-provider-section__body">
 		<div
@@ -487,7 +490,6 @@ if ( ! $repository_integration_available ) {
 						</div></div></section>
 					<?php } ?>
 				<?php } ?>
-				<p class="ran-booster-standalone-link-row"><a href="<?php echo esc_url( $activity_url ); ?>"><?php esc_html_e( 'View activity', 'ran-booster' ); ?></a></p>
 			</section>
 			<?php } else { ?>
 			<section id="ran-booster-provider-task-panel" class="ran-booster-provider-task-panel" data-ran-booster-provider-task="repositories" aria-labelledby="ran-booster-managed-webhook-repositories-heading">

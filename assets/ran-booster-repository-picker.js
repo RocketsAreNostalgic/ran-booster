@@ -4140,7 +4140,11 @@
 				}
 			}
 
+			const isReleaseFailureReturn =
+				url.searchParams.get('ran_booster_release_success') === '0' &&
+				url.searchParams.has('ran_booster_release_result');
 			if (
+				!isReleaseFailureReturn &&
 				(url.searchParams.has('credential_saved') ||
 					retryLookupParam ||
 					url.searchParams.has('return_mode') ||

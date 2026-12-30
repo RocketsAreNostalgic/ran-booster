@@ -380,10 +380,11 @@ final class ManagedReleaseActivityAndCheckEnvelopeTest extends ManagedReleaseRun
 	#[RunInSeparateProcess]
 	#[PreserveGlobalState( false )]
 	public function test_native_release_updates_failures_and_secret_free_boundary_logs(): void {
-		[ $registrar, $connection ] = $this->activity_world();
-		$log_offset                 = count( $this->captured_log_lines() );
-		$hook_extra                 = self::NATIVE_EXTRA + array( 'temp_backup' => array( 'slug' => 'example' ) );
-		$upgrader                   = (object) array(
+		[ $registrar, $connection, , $package ] = $this->activity_world();
+		$expected_token                         = AdoptionIdentity::of( $package );
+		$log_offset                             = count( $this->captured_log_lines() );
+		$hook_extra                             = self::NATIVE_EXTRA + array( 'temp_backup' => array( 'slug' => 'example' ) );
+		$upgrader                               = (object) array(
 			'bulk'   => false,
 			'skin'   => (object) array( 'result' => null ),
 			'result' => null,
@@ -404,6 +405,7 @@ final class ManagedReleaseActivityAndCheckEnvelopeTest extends ManagedReleaseRun
 		);
 		$this->run_shutdown_rechecks();
 		self::assertSame( array( 'package.update', 'package.update', 'package.update' ), array_column( $connection->inserted, 'operation' ) );
+		self::assertSame( array( $expected_token, $expected_token, $expected_token ), array_column( $connection->inserted, 'adoption_token' ) );
 		$joined = implode( "\n", array_slice( $this->captured_log_lines(), $log_offset ) );
 		foreach ( array( 'native release download authorized', 'native release mutation handoff', '"outcome_code":"update_completed"', '"outcome_code":"outcome_uncertain"', '"outcome_code":"shutdown_restore_deferred"', '"source_code":"copy_failed"', 'native release deferred lock released', '"package_slug":"example"', '"provider":"gh"' ) as $expected_fragment ) {
 			self::assertStringContainsString( $expected_fragment, $joined );
@@ -460,7 +462,7 @@ final class ManagedReleaseActivityAndCheckEnvelopeTest extends ManagedReleaseRun
 					);
 				}
 				$this->run_shutdown_rechecks();
-				self::assertSame( array( 1, 'package.update', 'failed', 'upgrader_failed' ), array( count( $case_connection->rows ), $case_connection->rows[0]['operation'], $case_connection->rows[0]['status'], $case_connection->rows[0]['reason'] ), $label );
+				self::assertSame( array( 1, 'package.update', 'failed', 'upgrader_failed', AdoptionIdentity::of( $package ) ), array( count( $case_connection->rows ), $case_connection->rows[0]['operation'], $case_connection->rows[0]['status'], $case_connection->rows[0]['reason'], $case_connection->rows[0]['adoption_token'] ), $label );
 				$captured_logs = implode( "\n", array_slice( $this->captured_log_lines(), $case_log_offset ) );
 				if ( 'bulk_skin_error' === $mode ) {
 					self::assertStringContainsString( '"source_code":"download_failed"', $captured_logs, $label );
@@ -477,6 +479,7 @@ final class ManagedReleaseActivityAndCheckEnvelopeTest extends ManagedReleaseRun
 	public function test_pre_upgrader_install_release_and_withdraw_switch_record_activity_once(): void {
 		foreach ( array(
 			'chosen release pre-upgrader failure'   => array( false, 'failed', 'acquisition_failed', 'package.update', 'failed', 'install_failed' ),
+			'chosen release pre-upgrader maintenance refusal' => array( false, 'refused', 'maintenance_active', 'package.update', 'rejected', 'install_rejected' ),
 			'chosen release pre-upgrader uncertain' => array( false, 'failed', 'unverified_install_result', 'package.update', 'incomplete', 'release_update.unconfirmed' ),
 			'switch pre-upgrader refusal'           => array( true, 'refused', 'confirmation_changed', 'package.switch', 'rejected', 'release_switch_refused' ),
 			'switch pre-upgrader uncertain'         => array( true, 'failed', 'unverified_install_result', 'package.switch', 'incomplete', 'release_switch.unconfirmed' ),

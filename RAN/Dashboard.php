@@ -1052,9 +1052,16 @@ class Dashboard {
 		$success           = $this->package_admin()->add_success_notice( $this, $package_view->get_type() );
 		$connect_choices   = $this->connect_choices( $package_view );
 		$connection        = $this->requested_connection( $package_view->get_type(), $connect_choices['choices'] ?? array() );
+		$failed_release    = ReleaseManagementControls::verified_failed_prospective_install_result( $package_view->get_type() );
 		$requested         = self::requested_provider();
 		$provider          = $connection['connect_provider'] ?? $requested;
+		$provider_choices  = ProviderSettingsPresenter::package_choices( $this->provider_settings->build_package_form( $provider ) );
 		$return_credential = $this->requested_credential_saved();
+		if ( '' === $return_credential && null !== $failed_release && '' !== ( $failed_release['return_form']['credential_id'] ?? '' ) ) {
+			$active            = array_values( array_filter( $provider_choices['providers'], static fn ( array $option ): bool => $option['code'] === $provider_choices['default_provider'] ) );
+			$candidate         = $failed_release['return_form']['credential_id'];
+			$return_credential = in_array( $candidate, array_column( $active[0]['credential_profiles'] ?? array(), 'id' ), true ) ? $candidate : '';
+		}
 		// phpcs:ignore WordPress.Security.NonceVerification.Recommended -- Read-only return prefill validated by PackageConnectionEligibility.
 		$return_repository = self::normalize_install_return_fields( $_GET )['return_repository'];
 		$create_extras     = array( 'connect_choices' => $connect_choices ) + $connection;
@@ -1064,12 +1071,21 @@ class Dashboard {
 		if ( '' !== $return_repository && ! isset( $create_extras['connect_repository'] ) ) {
 			$create_extras['return_repository'] = $return_repository;
 		}
+		if ( null !== $failed_release ) {
+			$create_extras['release_install_failed'] = true;
+			if ( '' !== ( $failed_release['return_form']['deployment_policy'] ?? '' ) ) {
+				$create_extras['return_deployment_policy'] = $failed_release['return_form']['deployment_policy'];
+			}
+			if ( 'prerelease' === $failed_release['channel'] ) {
+				$create_extras['return_release_channel'] = 'prerelease';
+			}
+		}
 		return $this->render(
 			'packages/create',
 			array_merge(
 				$create_extras,
 				$package_view->create(
-					ProviderSettingsPresenter::package_choices( $this->provider_settings->build_package_form( $provider ) ),
+					$provider_choices,
 					( null !== $requested && '' !== $requested ) || isset( $connection['connect_provider'] ),
 					$this->requested_open_picker(),
 					self::requested_package_source_view(),

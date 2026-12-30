@@ -40,6 +40,7 @@ $package_inventory   = is_array( $troubleshooting['package_inventory'] ?? null )
 $admin_base          = is_multisite() ? network_admin_url( 'admin.php' ) : admin_url( 'admin.php' );
 $wp_plugins_url      = is_multisite() ? network_admin_url( 'plugins.php' ) : admin_url( 'plugins.php' );
 $can_manage_options  = current_user_can( 'manage_options' );
+$can_manage_plugins  = is_multisite() ? current_user_can( 'manage_network_plugins' ) : current_user_can( 'activate_plugins' );
 $diagnostics_url     = $admin_base . '?page=ran-booster&tab=troubleshooting&panel=diagnostics';
 $logging_url         = $admin_base . '?page=ran-booster&tab=troubleshooting&panel=logging';
 $storage_docs_url    = $admin_base . '?page=ran-booster&tab=documentation#ran-booster-credential-storage';
@@ -397,13 +398,21 @@ if ( array() === $components ) {
 }
 $basic_labels = array( 'Installed', 'Active', 'Version', 'Admission', 'Selection', 'Availability', 'Supplier' );
 foreach ( $components as $component ) {
-	$component_name   = $component['Name'] ?? __( 'Unknown', 'ran-booster' );
-	$technical_fields = array_diff_key( $component, array_flip( array_merge( $basic_labels, array( 'Name', 'Capabilities' ) ) ) );
-	$has_capabilities = is_string( $component['Capabilities'] ?? null ) && '' !== $component['Capabilities'];
-	$is_github        = ( $component['Provider'] ?? '' ) === 'gh';
-	$active           = $component['Active'] ?? null;
-	$is_unavailable   = 'Unavailable' === ( $component['Availability'] ?? null );
-	$component_status = match ( true ) {
+	$component_name         = $component['Name'] ?? __( 'Unknown', 'ran-booster' );
+	$technical_fields       = array_diff_key( $component, array_flip( array_merge( $basic_labels, array( 'Name', 'Capabilities', 'Plugin Name' ) ) ) );
+	$has_capabilities       = is_string( $component['Capabilities'] ?? null ) && '' !== $component['Capabilities'];
+	$is_github              = ( $component['Provider'] ?? '' ) === 'gh';
+	$is_bundled_github      = $is_github && 'Add-on' !== ( $component['Supplier'] ?? null );
+	$is_installed_extension = 'Yes' === ( $component['Installed'] ?? null ) && ! $is_bundled_github;
+	$installed_plugin_name  = is_string( $component['Plugin Name'] ?? null ) && '' !== trim( $component['Plugin Name'] )
+		? trim( $component['Plugin Name'] )
+		: $component_name;
+	$extension_plugins_url  = $is_installed_extension && $can_manage_plugins
+		? add_query_arg( 's', rawurlencode( $installed_plugin_name ), $wp_plugins_url )
+		: null;
+	$active                 = $component['Active'] ?? null;
+	$is_unavailable         = 'Unavailable' === ( $component['Availability'] ?? null );
+	$component_status       = match ( true ) {
 		$is_unavailable                                                                                => __( 'Unavailable', 'ran-booster' ),
 		'No' === $active                                                                               => __( 'Inactive', 'ran-booster' ),
 		'Yes' === $active || ( isset( $component['Provider'] ) && 'Admitted' === ( $component['Admission'] ?? null ) ) => __( 'Active', 'ran-booster' ),
@@ -488,11 +497,29 @@ foreach ( $components as $component ) {
 </dl>
 		<?php
 	}
+	if ( 'Yes' === $active && ! $is_unavailable && null !== $extension_plugins_url ) {
+		?>
+<p class="ran-booster-standalone-link-row"><a href="<?php echo esc_url( $extension_plugins_url ); ?>"><?php esc_html_e( 'Manage plugin', 'ran-booster' ); ?><span class="screen-reader-text">: <?php echo esc_html( $component_name ); ?></span></a></p>
+		<?php
+	}
+	$entry_body        = (string) ob_get_clean();
+	$is_inactive_entry = $is_installed_extension && 'No' === $active && '' === trim( $entry_body );
+	$entry_description = match ( true ) {
+		$is_inactive_entry && null !== $extension_plugins_url => sprintf(
+			/* translators: 1: opening link tag to WordPress Plugins; 2: closing link tag with screen-reader extension name. */
+			esc_html__( 'Installed extension · Activate in %1$sPlugins%2$s to view details.', 'ran-booster' ),
+			'<a href="' . esc_url( $extension_plugins_url ) . '">',
+			'<span class="screen-reader-text">: ' . esc_html( $component_name ) . '</span></a>'
+		),
+		$is_inactive_entry                                    => esc_html__( 'Installed extension · Details appear once activated.', 'ran-booster' ),
+		null !== $source || isset( $component['Provider'] )   => esc_html( $source ?? __( 'Provider source unknown', 'ran-booster' ) ),
+		default                                               => '',
+	};
 	$render_installation_entry(
 		esc_html( $component_name ) . $version_markup,
-		null !== $source || isset( $component['Provider'] ) ? esc_html( $source ?? __( 'Provider source unknown', 'ran-booster' ) ) : '',
+		$entry_description,
 		\RAN\Admin\Component\StatusBadge::for_intent( (string) $component_status, $badge_intent ),
-		(string) ob_get_clean(),
+		$entry_body,
 		$is_github ? 'ran-booster-github-provider-diagnostics' : '',
 		$is_unavailable
 	);

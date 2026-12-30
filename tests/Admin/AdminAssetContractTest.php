@@ -248,6 +248,8 @@ final class AdminAssetContractTest extends AdminAssetContractTestCase {
 			'ran-booster-source-choice__radio'     => 'Native-looking radio control inside a source choice.',
 			'ran-booster-settings__switch-control' => 'Fallback for the public Switch control.',
 			'ran-booster-provider-task-tab__source-indicator' => 'Decoration on a navigation tab; the link carries screen-reader text.',
+			'ran-booster-popover__trigger'         => 'Circular info-hint trigger button (and paired no-JS <summary> fallback).',
+			'ran-booster-popover__close'           => 'Circular close button inside the Popover header.',
 			'ran-admin-shell__version'             => 'Vendored admin shell, generated from its own package; change it upstream.',
 		);
 		$pill_radius                = '/(?:^|[;\s])border(?:-[a-z]+)*-radius:\s*(?:[^;]*\b(?:999|9999|100)px|[^;]*\b50rem|50%|100%|var\(--ran-booster-radius-(?:pill|circle|badge)\))/';

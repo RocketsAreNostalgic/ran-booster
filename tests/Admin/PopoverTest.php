@@ -12,7 +12,7 @@ namespace RAN\Tests\Admin;
 use PHPUnit\Framework\Attributes\PreserveGlobalState;
 use PHPUnit\Framework\Attributes\RunInSeparateProcess;
 use PHPUnit\Framework\TestCase;
-use RAN\Admin\Component\{NoticeIcon, Popover};
+use RAN\Admin\Component\Popover;
 use RAN\Tests\Support\{AssertsMarkupStrings, DomXPathTrait};
 
 /** Verifies Popover no-JS fallback, HTML/attribute escaping, print parity, and view translation/safety boundaries. */
@@ -29,7 +29,9 @@ final class PopoverTest extends TestCase {
 		$html = Popover::markup( 'About captured events', '<p>Background.</p>' );
 		self::assertSame(
 			'<details class="ran-booster-popover" data-ran-booster-popover data-ran-booster-popover-close-label="Close">'
-			. '<summary class="ran-booster-popover__toggle">' . NoticeIcon::status_markup( 'info', 'ran-booster-popover__icon', 20 ) . '<span class="screen-reader-text">About captured events</span></summary>'
+			. '<summary class="ran-booster-popover__toggle">'
+			. '<svg class="ran-booster-popover__icon" xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false"><path d="M12 16.5V10.75M12 8.25V7.25"/></svg>'
+			. '<span class="screen-reader-text">About captured events</span></summary>'
 			. '<div class="ran-booster-popover__content" data-ran-booster-popover-content><p>Background.</p></div>'
 			. '</details>',
 			$html

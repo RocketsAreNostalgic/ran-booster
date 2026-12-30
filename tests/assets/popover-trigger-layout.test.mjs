@@ -147,10 +147,7 @@ test('popover triggers meet WCAG 2.2 AA target size, visual weight, contrast, an
 	);
 
 	const rest = findCssRule(primitiveRules, triggerSelector);
-	assert.match(
-		rest,
-		/\bborder-radius:\s*var\(--ran-booster-radius-control\);/
-	);
+	assert.match(rest, /\bborder-radius:\s*var\(--ran-booster-radius-pill\);/);
 	assert.match(rest, /\bbackground:\s*var\(--ran-booster-surface-info\);/);
 	assert.match(rest, /\bcolor:\s*var\(--ran-booster-link\);/);
 	const borderMix = rest.match(
@@ -205,10 +202,11 @@ test('popover triggers meet WCAG 2.2 AA target size, visual weight, contrast, an
 	assert.match(focus, /\boutline-offset:\s*2px;/);
 
 	const icon = findCssRule(primitiveRules, '.ran-booster-popover__icon');
-	assert.match(icon, /\bstroke-width:\s*1\.85;/);
+	assert.match(icon, /\bstroke-width:\s*2;/);
+	assert.doesNotMatch(popoverPhp, /NoticeIcon::status_markup\(/);
 	assert.match(
 		popoverPhp,
-		/NoticeIcon::status_markup\(\s*'info',\s*'ran-booster-popover__icon',\s*20\s*\)/
+		/<svg class="ran-booster-popover__icon" xmlns="http:\/\/www\.w3\.org\/2000\/svg" viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false"><path d="M12 16\.5V10\.75M12 8\.25V7\.25"\/><\/svg>/
 	);
 
 	// Verify computed WCAG 2.2 AA contrast ratios from 00-foundations.css tokens.
@@ -247,9 +245,10 @@ test('popover triggers meet WCAG 2.2 AA target size, visual weight, contrast, an
 	}
 });
 
-test('popup close button stays borderless and forced-colors active preserves trigger states', () => {
+test('popup close button stays round and borderless and forced-colors active preserves trigger states', () => {
 	const close = findCssRule(primitiveRules, '.ran-booster-popover__close');
 	assert.match(close, /\bborder:\s*0;/);
+	assert.match(close, /\bborder-radius:\s*var\(--ran-booster-radius-pill\);/);
 	assert.match(close, /\bbackground:\s*transparent;/);
 	assert.match(close, /\bcolor:\s*var\(--ran-booster-text-muted\);/);
 

@@ -1421,7 +1421,7 @@
 }
 
 /*
- * Tinted control affordance at rest: >= 3:1 border contrast on both
+ * Tinted circular control affordance at rest: >= 3:1 border contrast on both
  * --ran-booster-surface and --ran-booster-surface-subtle and >= 6:1 icon
  * contrast on the info tint, deepening on hover and inverting when open
  * across both the enhanced trigger and the no-JS <summary> fallback.
@@ -1435,7 +1435,7 @@
 			var(--ran-booster-link) 70%,
 			var(--ran-booster-surface)
 		);
-	border-radius: var(--ran-booster-radius-control);
+	border-radius: var(--ran-booster-radius-pill);
 	background: var(--ran-booster-surface-info);
 	color: var(--ran-booster-link);
 }
@@ -1472,14 +1472,14 @@
 }
 
 /*
- * Strengthen the 24x24 NoticeIcon info glyph from 1.5 to 1.85 SVG units so
- * the 20px trigger icon renders at ~1.54px rather than a hairline stroke.
+ * Draw the bare 24x24 "i" glyph inside the circular trigger at 2 SVG units
+ * (~1.67px at 20px) so the glyph stays crisp inside the circular button border.
  */
 
 .ran-booster-popover__icon {
 	display: block;
 	flex: none;
-	stroke-width: 1.85;
+	stroke-width: 2;
 }
 
 .ran-booster-popover__content {
@@ -1535,7 +1535,7 @@ div:has(> .ran-booster-popover__popup) {
 	margin-block-start: calc(-1 * var(--ran-booster-space-2));
 	margin-inline-end: calc(-1 * var(--ran-booster-space-4));
 	border: 0;
-	border-radius: var(--ran-booster-radius-control);
+	border-radius: var(--ran-booster-radius-pill);
 	background: transparent;
 	color: var(--ran-booster-text-muted);
 }

@@ -107,6 +107,12 @@ final class RepositoryWebhookManagementControlsTest extends TestCase {
 		$xpath = self::dom_xpath( $single['html'] );
 		self::assert_xpath_count( 1, $xpath, '//form[@id="repository-webhook-management-form" and @novalidate]' );
 		self::assert_xpath_count( 1, $xpath, '//select[@id="repository-webhook-management-saved-credential" and @aria-describedby="repository-webhook-management-saved-credential-hint"]/option[@value="cred_1" and @selected]' );
+		self::assert_xpath_count( 1, $xpath, '//div[contains(@class,"ran-booster-popover-anchor")]/p[@id="repository-webhook-management-saved-credential-hint"]' );
+		self::assert_xpath_count( 1, $xpath, '//div[contains(@class,"ran-booster-popover-anchor")]/details[@data-ran-booster-popover and not(@id)]' );
+		self::assert_xpath_count( 0, $xpath, '//details[@data-ran-booster-popover]//*[@id="repository-webhook-management-saved-credential-hint"] | //p//details[@data-ran-booster-popover]' );
+		self::assertSame( 'Choose the saved credential used to manage this repository webhook.', self::xpath_text( $xpath, '//p[@id="repository-webhook-management-saved-credential-hint"]' ) );
+		self::assertSame( 'About credential verification', self::xpath_text( $xpath, '//details[@data-ran-booster-popover]/summary' ) );
+		self::assertStringContainsString( 'until Set up, Validate, or Remove runs.', self::xpath_text( $xpath, '//*[@data-ran-booster-popover-content]' ) );
 		self::assert_xpath_count( 1, $xpath, '//select[@id="repository-webhook-management-webhook-profile" and not(@required)]/option[@value="' . $secret_id . '" and @selected]' );
 		self::assert_omits_all( $single['html'], array( 'formnovalidate', 'validate_ping_nonce', 'Working.', 'ran-booster-repository-webhook-lifecycle', 'data-ran-booster-ui-disclosure="repository-webhook-setup"' ) );
 

@@ -401,6 +401,23 @@
 	line-height: var(--ran-booster-line-height-heading);
 }
 
+.ran-booster-source-choice .ran-booster-popover-anchor {
+	margin-block-start: var(--ran-booster-space-6);
+}
+
+.ran-booster-source-choice
+	.ran-booster-popover-anchor
+	> .ran-booster-source-choice__meta {
+	margin-block-start: 0;
+}
+
+/* Keep source-card popover triggers clickable above the stretched card trigger ::after overlay. */
+.ran-booster-source-choice
+	:is(.ran-booster-popover, .ran-booster-popover__host) {
+	position: relative;
+	z-index: 1;
+}
+
 .ran-booster-source-choice code {
 	padding: 0;
 	background: none;
@@ -531,6 +548,13 @@
 }
 
 .ran-booster-admin .ran-booster-release-track-control > .description {
+	max-inline-size: 720px;
+	margin-block: var(--ran-booster-space-8) 0;
+}
+
+.ran-booster-admin
+	fieldset.ran-booster-release-track-control
+	+ .ran-booster-popover-anchor {
 	max-inline-size: 720px;
 	margin-block: var(--ran-booster-space-8) 0;
 }

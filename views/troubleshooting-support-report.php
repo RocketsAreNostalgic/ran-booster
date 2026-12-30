@@ -12,7 +12,10 @@ $plain_text_summary = '' !== $report_json ? \RAN\Troubleshooting\SupportReport::
 ?>
 <div class="ran-booster-troubleshooting__panel-header">
 	<h3 class="ran-booster-section__title"><?php esc_html_e( 'Diagnostic report', 'ran-booster' ); ?></h3>
-	<p class="ran-booster-section__description"><?php esc_html_e( 'Generate a local, sanitized report. The report is not transmitted or logged; suitably authorized administrators also receive fresh basic diagnostics, which may contact admitted providers without selecting credentials or repositories.', 'ran-booster' ); ?></p>
+	<div class="ran-booster-popover-anchor">
+		<p class="ran-booster-section__description description"><?php esc_html_e( 'Generate a local, sanitized report. Never transmitted or logged.', 'ran-booster' ); ?></p>
+		<?php \RAN\Admin\Component\Popover::print( __( 'What the diagnostic report includes', 'ran-booster' ), '<p>' . esc_html__( 'Suitably authorized administrators also receive fresh basic diagnostics, which may contact admitted providers without selecting credentials or repositories. Diagnostic runs from the last hour are included automatically.', 'ran-booster' ) . '</p>' ); ?>
+	</div>
 </div>
 <form method="post" action="<?php echo esc_url( $troubleshooting_base . '&panel=support-report' ); ?>" data-copy-value-tools data-ran-booster-submit-busy>
 	<?php \RAN\Admin\Component\NonceField::print( 'ran-booster-generate-support-report' ); ?>

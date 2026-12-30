@@ -133,11 +133,12 @@ bytes; zero new mounted component families).
   `Switch` and the no-JS fallback) render in WPDS default brand blue
   (`#3858e9`) across WordPress admin colour schemes. Its disclosure summary
   reads `"Stable track"` or `"Preview track"` (or `"Unknown"` when status is
-  unavailable). On managed Releases edit, its hint reads `"Adds
-alpha, beta and release-candidate builds to the releases below and to update
-offers. Saves when changed. Nothing installs until you choose a release."`
-  (in Switch to releases: `"Adds alpha, beta and release-candidate builds to the
-release offered here and to update offers."`).
+  unavailable). On managed Releases edit, its inline hint reads `"Saves when
+  changed. Nothing installs until you choose a release."` paired with an
+  `"About preview releases"` `Popover` explaining alpha, beta, and
+  release-candidate builds (drafts excluded) (in Switch to releases: `"Adds
+  alpha, beta and release-candidate builds to the release offered here and to
+  update offers."`).
 - **Save on change and waiting line:** with JavaScript, toggling the managed
   switch dispatches `ran-booster:ui-switch-update` immediately so the
   controlled `@wordpress/ui` `Switch` stays aligned, submits
@@ -450,11 +451,12 @@ acceptance are separate from synthetic browser fixtures and source gates.
 
 ### Shared Popover for background hints
 
-Background hints on Settings, Troubleshooting and Transporter use the public
-`Popover` export of `@wordpress/ui` 0.26.0 (`Popover.Root`, `Trigger`, `Popup`,
-`Title` and `Close`), published on `window.ranBoosterUI.Popover` by the overlay
-module and driven by `assets/ran-booster-popover.js` on WordPress's own React
-(`wp-element`) (#783). Jetpack's `icon-tooltip` was a behaviour reference only;
+Background hints on Settings, Troubleshooting, Transporter, Provider, and Package
+screens use the public `Popover` export of `@wordpress/ui` 0.26.0
+(`Popover.Root`, `Trigger`, `Popup`, `Title` and `Close`), published on
+`window.ranBoosterUI.Popover` by the overlay module and driven by
+`assets/ran-booster-popover.js` on WordPress's own React (`wp-element`) (#783).
+Jetpack's `icon-tooltip` was a behaviour reference only;
 no Jetpack or `@wordpress/components` code is used.
 
 - **Markup:** `RAN\Admin\Component\Popover::print( $label, $content_html )`

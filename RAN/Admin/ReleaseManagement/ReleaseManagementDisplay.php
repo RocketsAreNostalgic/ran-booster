@@ -3212,7 +3212,7 @@ final class ReleaseManagementDisplay {
 	private function render_release_track( ?string $selected_channel, string $mode = 'branch', bool $disabled = false, string $description_id = 'ran-booster-release-track-description', ?string $custom_description = null, string $form_id = '', string $input_id = 'ran-booster-release-channel' ): void {
 		$managed     = 'managed' === $mode;
 		$preview     = 'prerelease' === $selected_channel;
-		$description = $custom_description ?? __( 'Adds alpha, beta and release-candidate builds to the releases below and to update offers. Saves when changed. Nothing installs until you choose a release.', 'ran-booster' );
+		$description = $custom_description ?? __( 'Saves when changed. Nothing installs until you choose a release.', 'ran-booster' );
 		?>
 		<fieldset class="ran-booster-release-track-control<?php echo $disabled ? ' is-disabled' : ''; ?>"<?php disabled( $disabled ); ?><?php echo 'branch' === $mode ? ' data-ran-booster-release-channel-control' : ''; ?>>
 			<legend class="screen-reader-text"><?php esc_html_e( 'Release track', 'ran-booster' ); ?></legend>
@@ -3234,16 +3234,22 @@ final class ReleaseManagementDisplay {
 				)
 			);
 			?>
-			<p id="<?php echo esc_attr( $description_id ); ?>" class="description"><?php echo esc_html( $description ); ?></p>
-			<?php if ( $managed ) { ?>
-				<?php if ( ! $disabled ) { ?>
-					<div class="ran-booster-release-track-actions">
-						<button id="ran-booster-save-release-channel" type="submit" class="<?php echo esc_attr( \RAN\Admin\Component\ButtonClasses::secondary() ); ?>" data-ran-booster-toggle-save data-ran-booster-busy-label="<?php echo esc_attr( __( 'Saving…', 'ran-booster' ) ); ?>" data-ran-booster-busy-message="<?php echo esc_attr( __( 'Saving the release track. This can take a few seconds.', 'ran-booster' ) ); ?>"><?php esc_html_e( 'Save setting', 'ran-booster' ); ?></button>
-					</div>
-				<?php } ?>
-				<span class="screen-reader-text" role="status" aria-live="polite" data-ran-booster-submit-busy-status></span>
+			<?php if ( ! $managed ) { ?>
+				<p id="<?php echo esc_attr( $description_id ); ?>" class="description"><?php echo esc_html( $description ); ?></p>
 			<?php } ?>
 		</fieldset>
+		<?php if ( $managed ) { ?>
+			<div class="ran-booster-popover-anchor">
+				<p id="<?php echo esc_attr( $description_id ); ?>" class="description"><?php echo esc_html( $description ); ?></p>
+				<?php \RAN\Admin\Component\Popover::print( __( 'About preview releases', 'ran-booster' ), '<p>' . esc_html__( 'Includes alpha, beta and release-candidate builds in the releases below and in update offers. Drafts remain excluded.', 'ran-booster' ) . '</p>' ); ?>
+			</div>
+			<?php if ( ! $disabled ) { ?>
+				<div class="ran-booster-release-track-actions">
+					<button id="ran-booster-save-release-channel" type="submit" class="<?php echo esc_attr( \RAN\Admin\Component\ButtonClasses::secondary() ); ?>" data-ran-booster-toggle-save data-ran-booster-busy-label="<?php echo esc_attr( __( 'Saving…', 'ran-booster' ) ); ?>" data-ran-booster-busy-message="<?php echo esc_attr( __( 'Saving the release track. This can take a few seconds.', 'ran-booster' ) ); ?>"><?php esc_html_e( 'Save setting', 'ran-booster' ); ?></button>
+				</div>
+			<?php } ?>
+			<span class="screen-reader-text" role="status" aria-live="polite" data-ran-booster-submit-busy-status></span>
+		<?php } ?>
 		<?php
 	}
 

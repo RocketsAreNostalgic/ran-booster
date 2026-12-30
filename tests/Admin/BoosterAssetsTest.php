@@ -187,16 +187,16 @@ final class BoosterAssetsTest extends TestCase {
 			array( 'toplevel_page_ran-booster', array( 'gh' ), false, false, false ),
 			array( 'toplevel_page_ran-booster', 'documentation', false, false, false ),
 			array( 'toplevel_page_ran-booster', 'troubleshooting', true, true, true ),
-			array( 'toplevel_page_ran-booster', 'gh', true, true, false ),
-			array( 'toplevel_page_ran-booster', 'bb', true, true, false ),
+			array( 'toplevel_page_ran-booster', 'gh', true, true, true ),
+			array( 'toplevel_page_ran-booster', 'bb', true, true, true ),
 			array( 'toplevel_page_ran-booster', 'portability', false, true, false ),
 			array( 'booster_page_ran-booster-extensions', null, true, false, false ),
 			array( 'booster_page_ran-booster-settings', 'portability', true, true, true ),
 			array( 'booster_page_ran-booster-transporter', null, true, true, true ),
-			array( 'booster_page_ran-booster-plugins', null, true, true, false ),
-			array( 'booster_page_ran-booster-plugins-create', null, true, true, false ),
-			array( 'booster_page_ran-booster-themes', null, true, true, false ),
-			array( 'booster_page_ran-booster-themes-create', null, true, true, false ),
+			array( 'booster_page_ran-booster-plugins', null, true, true, true ),
+			array( 'booster_page_ran-booster-plugins-create', null, true, true, true ),
+			array( 'booster_page_ran-booster-themes', null, true, true, true ),
+			array( 'booster_page_ran-booster-themes-create', null, true, true, true ),
 		);
 	}
 

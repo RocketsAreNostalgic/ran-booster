@@ -621,8 +621,20 @@ $portability_lookup_oob = implode( ',', array_map( static fn( array $lookup ): s
 					?>
 					</span>
 					<?php if ( null !== $release_review ) : ?>
-						<?php /* translators: 1: reviewed release version, 2: reviewed release tag. */ ?>
-						<p class="description"><?php echo esc_html( sprintf( __( 'Reviewed release %1$s (%2$s). Booster installs the Git provider’s first candidate, which may not be the newest. The package stays inactive with deployment Disabled.', 'ran-booster' ), (string) ( $release_review['version'] ?? '' ), (string) ( $release_review['tag'] ?? '' ) ) ); ?></p>
+						<div class="ran-booster-popover-anchor">
+							<?php /* translators: 1: reviewed release version, 2: reviewed release tag. */ ?>
+							<p class="description"><?php echo esc_html( sprintf( __( 'Reviewed release %1$s (%2$s) — installs inactive, Updates Disabled.', 'ran-booster' ), (string) ( $release_review['version'] ?? '' ), (string) ( $release_review['tag'] ?? '' ) ) ); ?></p>
+							<?php
+							$release_popover_label = '' !== $package_name
+								/* translators: %s: package display name or identifier. */
+								? sprintf( __( 'About Blueprint release installs for %s', 'ran-booster' ), $package_name )
+								: __( 'About Blueprint release installs', 'ran-booster' );
+							\RAN\Admin\Component\Popover::print(
+								$release_popover_label,
+								'<p>' . esc_html__( 'Booster installs the Git provider’s first matching release candidate, which may not be the newest. New packages stay inactive with Updates Disabled.', 'ran-booster' ) . '</p>'
+							);
+							?>
+						</div>
 					<?php endif; ?>
 					<?php if ( $has_repository_conflict ) : ?>
 						<p id="<?php echo esc_attr( $repository_conflict_id ); ?>"><?php esc_html_e( 'This Blueprint proposes conflicting sources for this repository. Select multiple branch packages or one release package, not both.', 'ran-booster' ); ?></p>

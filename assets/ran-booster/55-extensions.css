@@ -19,8 +19,22 @@
 	margin-block-start: 0;
 }
 
+/*
+ * The static Card wrapper applies box-sizing: border-box, which turns
+ * WordPress's content-box min-height: 135px into a border-box height shorter
+ * than the 24px top inset + 128px absolute icon tile. Reserve the top inset,
+ * tile height, and matching bottom inset so the tile never crosses into
+ * .plugin-card-bottom on short descriptions.
+ */
+
 .ran-booster-admin .ran-booster-extensions__grid .plugin-card-top {
-	padding-block-start: var(--ran-booster-card-inset-block-start);
+	box-sizing: border-box;
+	min-block-size: calc(
+		var(--ran-booster-card-inset-block-start) + 128px +
+			var(--ran-booster-space-24)
+	);
+	padding-block: var(--ran-booster-card-inset-block-start)
+		var(--ran-booster-space-24);
 	padding-inline: var(--ran-booster-space-24);
 }
 
@@ -32,13 +46,17 @@
 }
 
 /*
- * Curated 128px extension catalogue SVGs clip cleanly to the Card radius.
- * WordPress's own `a:focus .plugin-icon` ring takes its radius from this
- * element, so the ring hugs the tile's corners. Ring colour and width stay
- * with the core focus rule.
+ * Align the 128px extension tile with the Card's 24px logical insets across
+ * all card widths (overriding WordPress's physical 20px offset and margin) and
+ * clip it to the Card radius. WordPress's own `a:focus .plugin-icon` ring takes
+ * its radius from this element, so the ring hugs the tile's corners. Ring
+ * colour and width stay with the core focus rule.
  */
 
 .ran-booster-admin .ran-booster-extensions__grid .plugin-icon {
+	inset-block-start: var(--ran-booster-card-inset-block-start);
+	inset-inline: var(--ran-booster-space-24) auto;
+	margin: 0;
 	border-radius: var(--ran-booster-radius-card);
 }
 
@@ -169,16 +187,10 @@
 /*
  * Below 420px there is not enough room for text beside the 128px logo (for
  * example a 390px phone viewport yields a ~368px card container), so the text
- * stacks under it. The logo is absolutely placed, so the title clears it with
- * a block margin of the logo height plus a 16px gap, and aligns with the card's
- * 24px inset.
+ * stacks under it. The logo is absolutely placed at the card's 24px inset, so
+ * the title clears it with a block margin of the logo height plus a 16px gap.
  */
 @container ran-booster-extension-card (max-inline-size: 420px) {
-	.ran-booster-admin .ran-booster-extensions__grid .plugin-icon {
-		inset-block-start: var(--ran-booster-card-inset-block-start);
-		inset-inline-start: var(--ran-booster-space-24);
-	}
-
 	.ran-booster-admin .ran-booster-extensions__grid .plugin-card .name {
 		margin-block-start: calc(128px + var(--ran-booster-space-16));
 	}

@@ -539,6 +539,25 @@ final class PortabilityControllerTest extends TestCase {
 		self::assert_omits_all( $html, array( '<script>', '<img', '<b>' ) );
 	}
 
+	public function test_apply_result_notice_markup_deep_links_activity_id_only_for_authorized_administrators(): void {
+		$ref  = str_repeat( 'e', 32 );
+		$html = PortabilityController::apply_result_notice_markup( 'failed', 'Row 1', 'Deployment failed. Activity ID: ' . $ref . '.', '', false );
+		self::assertStringContainsString( 'page=ran-booster&amp;tab=troubleshooting&amp;panel=activity&amp;activity_id=' . $ref . '">View in Activity</a>', $html );
+
+		$prev_caps                                = $GLOBALS['ran_booster_test_capabilities'] ?? null;
+		$GLOBALS['ran_booster_test_capabilities'] = array( 'manage_options' => false );
+		try {
+			$denied = PortabilityController::apply_result_notice_markup( 'failed', 'Row 1', 'Deployment failed. Activity ID: ' . $ref . '.', '', false );
+			self::assertStringNotContainsString( 'activity_id=', $denied );
+			self::assertStringContainsString( 'Activity ID: ' . $ref . '.', $denied );
+		} finally {
+			unset( $GLOBALS['ran_booster_test_capabilities'] );
+			if ( null !== $prev_caps ) {
+				$GLOBALS['ran_booster_test_capabilities'] = $prev_caps;
+			}
+		}
+	}
+
 	public function test_selected_row_input_is_bounded_and_strictly_typed(): void {
 		$controller = $this->preview_controller( new PortabilityReadinessSpySecretsFile( true ) );
 		$this->with_uploaded_blueprint(

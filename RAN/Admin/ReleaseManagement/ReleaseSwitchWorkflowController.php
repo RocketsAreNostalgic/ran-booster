@@ -14,6 +14,7 @@ use RAN\AddOn\ReleaseTracking\NativeReleaseTrackingFacade;
 use RAN\AddOn\ReleaseTracking\ReleaseTrackingPreflight;
 use RAN\AddOn\ReleaseTracking\ReleaseTrackingReadService;
 use RAN\AddOn\ReleaseTracking\ReleaseTrackingStatus;
+use RAN\Admin\Feedback\FeedbackFlash;
 use RAN\Admin\Interaction\AdminHttpTransport;
 use RAN\Admin\PackageStatusProjection;
 use RAN\Admin\ProviderTabLinks;
@@ -290,7 +291,9 @@ final class ReleaseSwitchWorkflowController {
 			'ran_booster_open_advanced' => '1',
 			self::SWITCH_OPEN_QUERY_KEY => '1',
 		);
-		if ( ! $result['successful'] || 'cooldown_active' === $result['code'] ) {
+		if ( $result['successful'] && 'ready' === $result['code'] ) {
+			FeedbackFlash::enqueue( 'release_switch_check_ready' );
+		} elseif ( ! $result['successful'] || 'cooldown_active' === $result['code'] ) {
 			$outcome = self::package_outcome(
 				'' !== $type ? $type : 'plugin',
 				$identifier,

@@ -552,7 +552,11 @@ final class InstallationFacts {
 		return is_string( $value ) && in_array( $value, $allowed, true ) ? $value : ( defined( $name ) ? 'Invalid' : 'Undefined' );
 	}
 
-	/** @return list<array<string,string>> */
+	/**
+	 * Bounded local provider, add-on, and catalogued extension facts for Installation and support exports.
+	 *
+	 * @return list<array<string,string>>
+	 */
 	public function components(): array {
 		return array_slice( $this->component_rows(), 0, 32 );
 	}
@@ -663,15 +667,24 @@ final class InstallationFacts {
 			if ( '' === $path || ! is_file( $path ) ) {
 				continue;
 			}
-			$header_version = get_file_data( $path, array( 'Version' => 'Version' ) )['Version'] ?? null;
+			$headers        = get_file_data(
+				$path,
+				array(
+					'Name'    => 'Plugin Name',
+					'Version' => 'Version',
+				)
+			);
+			$header_version = $headers['Version'] ?? null;
+			$header_name    = is_string( $headers['Name'] ?? null ) ? trim( $headers['Name'] ) : '';
+			$fallback_name  = is_string( $extension['name'] ) ? $extension['name'] : $id;
 			$package        = array(
-				'Name'      => is_string( $extension['name'] ) ? $extension['name'] : $id,
-				'Installed' => 'Yes',
-				'Active'    => function_exists( 'is_plugin_active' ) ? ( is_plugin_active( $file ) ? 'Yes' : 'No' ) : 'Unknown',
-				'Version'   => self::resolve_component_version( $header_version, $declared_versions[ $key ] ?? null ),
+				'Name'        => $fallback_name,
+				'Plugin Name' => '' !== $header_name ? $header_name : $fallback_name,
+				'Installed'   => 'Yes',
+				'Active'      => function_exists( 'is_plugin_active' ) ? ( is_plugin_active( $file ) ? 'Yes' : 'No' ) : 'Unknown',
+				'Version'     => self::resolve_component_version( $header_version, $declared_versions[ $key ] ?? null ),
 			);
 			$rows[ $key ]   = array_replace( $rows[ $key ] ?? array(), $package );
-
 		}
 		$this->component_observed = array_values( $rows );
 		return $this->component_observed;

@@ -542,6 +542,18 @@ switch ( $ran_booster_phase ) {
 		);
 		break;
 	case 'api-review':
+		$ran_booster_choices = $ran_booster_facade->available_credentials( 'gh' );
+		$ran_booster_assert(
+			in_array(
+				array(
+					'id'    => 'consumer-proof',
+					'label' => 'Consumer proof',
+				),
+				$ran_booster_choices,
+				true
+			) && ! str_contains( (string) wp_json_encode( $ran_booster_choices ), 'ghp_' ),
+			'available_credentials() must expose only display-safe id and label for the seeded provider credential'
+		);
 		$ran_booster_review = $ran_booster_facade->review( $ran_booster_candidate, wp_create_nonce( $ran_booster_facade->nonce_action( 'review', $ran_booster_candidate, null ) ) );
 		$ran_booster_assert( PortabilityReviewResult::ADOPT === $ran_booster_review->action, 'actionable public review required' );
 		update_option( 'ran_booster_consumer_api_review', $ran_booster_review->fingerprint, false );

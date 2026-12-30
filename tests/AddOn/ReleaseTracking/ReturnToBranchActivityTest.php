@@ -32,6 +32,7 @@ use PHPUnit\Framework\TestCase;
 use RAN\Activity\ActivityStore;
 use RAN\AddOn\ReleaseTracking\ReleaseTrackingMutationService;
 use RAN\AddOn\ReleaseTracking\ReleaseTrackingReadService;
+use RAN\AdoptionIdentity;
 use RAN\Deployment\DeploymentAttemptRepository;
 use RAN\Deployment\DeploymentOutcome;
 use RAN\Deployment\DeploymentPolicy;
@@ -189,7 +190,7 @@ final class ReturnToBranchActivityTest extends TestCase {
 		self::assertSame( $result_code, $result->code() );
 		self::assertCount( 1, $this->activity_connection->rows );
 		$row = $this->activity_connection->rows[0];
-		self::assertSame( array( 'package.switch_to_branch', $row_status, $row_reason, 42 ), array( $row['operation'], $row['status'], $row['reason'], $row['actor'] ) );
+		self::assertSame( array( 'package.switch_to_branch', $row_status, $row_reason, 42, AdoptionIdentity::of( $package ) ), array( $row['operation'], $row['status'], $row['reason'], $row['actor'], $row['adoption_token'] ) );
 		if ( 'unconfirmed' === $scenario ) {
 			self::assertSame( 'branch_switch.unconfirmed', $row['stage'] );
 			self::assertSame( 'Switch to branch could not be confirmed.', $row['message'] );
@@ -212,6 +213,15 @@ final class ReturnToBranchActivityTest extends TestCase {
 		self::assertTrue( $result->successful() );
 		self::assertSame( 'branch_restored', $result->code() );
 		self::assertSame( array(), $this->activity_connection->rows );
+	}
+
+	public function test_return_activity_falls_back_to_null_adoption_token_when_identity_mismatches(): void {
+		$package = $this->package( adoption_token: 'gh:999999999:11111111-1111-4111-8111-111111111111' );
+		$result  = $this->mutations( $package, $this->archive_provider( false ), new RuntimeReleaseStore(), $this->executor( false ), new WordPressUpdaterLock() )
+			->execute_return( 'plugin', 'example/example.php', 1, $package, $this->confirmed(), 42 );
+		self::assertTrue( $result->successful() );
+		self::assertCount( 1, $this->activity_connection->rows );
+		self::assertNull( $this->activity_connection->rows[0]['adoption_token'] );
 	}
 
 	/** @return array{branch:string,commit:string,branch_version:string,installed_version:string,allow_older:bool} */
@@ -291,10 +301,10 @@ final class ReturnToBranchActivityTest extends TestCase {
 		return $provider;
 	}
 
-	private function package( DeploymentPolicy $policy = DeploymentPolicy::MANUAL ): Package {
+	private function package( DeploymentPolicy $policy = DeploymentPolicy::MANUAL, string $adoption_token = 'gh:123456789:11111111-1111-4111-8111-111111111111' ): Package {
 		$package = $this->createStub( Plugin::class );
 		foreach ( array(
-			'get_adoption_token'         => 'gh:123456789:11111111-1111-4111-8111-111111111111',
+			'get_adoption_token'         => $adoption_token,
 			'get_identifier'             => 'example/example.php',
 			'get_slug'                   => 'example',
 			'get_deployment_policy'      => $policy,

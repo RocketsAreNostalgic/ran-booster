@@ -1422,8 +1422,8 @@ final class ActivityStore {
 	/**
 	 * The one reading of each managed package's update state for its current adoption: an unresolved
 	 * deployment or a running deployment older than STUCK_RUNNING_SECONDS needs review; otherwise the
-	 * newest decisive outcome by completion time decides failed or clear. Unavailable storage is never
-	 * an all-clear.
+	 * newest decisive branch deployment, native release update, or successful in-place source switch
+	 * by completion time decides needs_review, failed, or clear. Unavailable storage is never an all-clear.
 	 *
 	 * @param list<array{subject_type:string,subject_identity:string,adoption_token:string}> $packages
 	 * @return array{available:bool,outcomes:list<array{state:'needs_review'|'failed'|'clear',record:?Record}>}
@@ -1541,12 +1541,15 @@ final class ActivityStore {
 	}
 
 	/**
-	 * Per adoption, the deployment outcome that decides a failed update: the newest by completion time (ties by id)
-	 * of a failure other than a refusal, a resolved review, or a completed deployment. Rows without a completion time never decide.
+	 * Per adoption, the update outcome that decides a failed or unconfirmed update: the newest by completion time
+	 * (ties by id) of a qualifying branch deployment, native release update (excluding refusals), or successful
+	 * in-place Branch/Releases source switch. Rows without a completion time never decide.
 	 */
 	private function decisive_ids_sql( string $scope ): string {
-		$refusals = "'" . implode( "','", self::UPDATE_REFUSALS ) . "'";
-		return "SELECT id FROM (SELECT id, ROW_NUMBER() OVER (PARTITION BY context_key ORDER BY completed_at DESC, id DESC) AS newest FROM {$this->table} WHERE ($scope) AND purpose IS NULL AND completed_at IS NOT NULL AND deployment_attempt_id IS NOT NULL AND ((status = 'failed' AND reason NOT IN ($refusals)) OR (status = 'succeeded' AND reason = 'deployed') OR (status = 'incomplete' AND deployment_state = 'needs_attention' AND deployment_resolved_at IS NOT NULL))) AS decisive WHERE newest = 1";
+		$refusals   = "'" . implode( "','", self::UPDATE_REFUSALS ) . "'";
+		$deployment = "deployment_attempt_id IS NOT NULL AND ((status = 'failed' AND reason NOT IN ($refusals)) OR (status = 'succeeded' AND reason = 'deployed') OR (status = 'incomplete' AND deployment_state = 'needs_attention' AND deployment_resolved_at IS NOT NULL))";
+		$release    = "deployment_attempt_id IS NULL AND provenance = 'core' AND ((operation = 'package.update' AND ((status = 'failed' AND reason NOT IN ($refusals)) OR (status = 'succeeded' AND reason = 'release_updated') OR (status = 'incomplete' AND stage = 'release_update.unconfirmed'))) OR (operation = 'package.switch' AND status = 'succeeded' AND reason = 'release_enabled') OR (operation = 'package.switch_to_branch' AND status = 'succeeded' AND reason = 'branch_restored'))";
+		return "SELECT id FROM (SELECT id, ROW_NUMBER() OVER (PARTITION BY context_key ORDER BY completed_at DESC, id DESC) AS newest FROM {$this->table} WHERE ($scope) AND purpose IS NULL AND completed_at IS NOT NULL AND (($deployment) OR ($release))) AS decisive WHERE newest = 1";
 	}
 
 	/** @return list<string|null> */

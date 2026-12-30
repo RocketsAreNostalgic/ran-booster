@@ -199,7 +199,7 @@ final class GeneralPreferenceStore {
 	 * @param callable():bool $github_hide_eligible
 	 * @return 'saved'|'unchanged'|'stale'|'invalid'|'failed'
 	 */
-	public function save( string $expected_token, array $submitted, callable $with_management_admission_lock, callable $github_hide_eligible, string $scope = 'all' ): string {
+	public function save( string $expected_token, array $submitted, callable $with_management_admission_lock, callable $github_hide_eligible, string $scope = 'all', bool $self_update_eligible = true ): string {
 		if ( 'all' !== $scope && ! isset( self::SCOPES[ $scope ] ) ) {
 			return 'invalid';
 		}
@@ -208,7 +208,7 @@ final class GeneralPreferenceStore {
 			return 'failed';
 		}
 		try {
-			return $this->outcome( $with_management_admission_lock( fn (): string => $this->save_locked( $wpdb, $expected_token, $submitted, $github_hide_eligible, $scope ) ) );
+			return $this->outcome( $with_management_admission_lock( fn (): string => $this->save_locked( $wpdb, $expected_token, $submitted, $github_hide_eligible, $scope, $self_update_eligible ) ) );
 		} catch ( \Throwable $exception ) {
 			\RAN\Logging\BoosterLogger::log_exception(
 				'General Settings could not be saved.',
@@ -227,7 +227,7 @@ final class GeneralPreferenceStore {
 	 * @param callable():bool $github_hide_eligible
 	 * @return 'saved'|'unchanged'|'stale'|'invalid'|'failed'
 	 */
-	private function save_locked( mixed $wpdb, string $expected_token, array $submitted, callable $github_hide_eligible, string $scope ): string {
+	private function save_locked( mixed $wpdb, string $expected_token, array $submitted, callable $github_hide_eligible, string $scope, bool $self_update_eligible ): string {
 		$state = $this->read_locked_option( $wpdb );
 		if ( null === $state ) {
 			return $this->finish( $wpdb, false, 'stale' );
@@ -251,6 +251,12 @@ final class GeneralPreferenceStore {
 			$editable = array_values( array_filter( $editable, static fn ( string $key ): bool => 'hide_github' !== $key ) );
 			if ( $hide_submitted ) {
 				return $this->finish( $wpdb, false, 'stale' );
+			}
+		}
+		if ( ! $self_update_eligible ) {
+			$editable = array_values( array_filter( $editable, static fn ( string $key ): bool => 'self_update_discovery' !== $key ) );
+			if ( array_key_exists( 'self_update_discovery', $submitted ) ) {
+				return $this->finish( $wpdb, false, 'invalid' );
 			}
 		}
 		if ( 'all' === $scope ) {

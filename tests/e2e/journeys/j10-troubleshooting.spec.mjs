@@ -31,7 +31,12 @@
 
 import { expect, test } from '@playwright/test';
 import { scanBoosterAccessibility } from '../helpers/axe.mjs';
-import { assertNoHorizontalOverflow, VIEWPORTS } from '../helpers/geometry.mjs';
+import {
+	assertHeadingHierarchy,
+	assertNoHorizontalOverflow,
+	assertShellComputedParity,
+	VIEWPORTS,
+} from '../helpers/geometry.mjs';
 import {
 	cleanupActivityRows,
 	prepareCleanHarnessStorage,
@@ -524,6 +529,8 @@ test.describe('J10: Troubleshooting Support Workflow', () => {
 			page,
 			'J10 Troubleshooting support report desktop'
 		);
+		await assertHeadingHierarchy(page, 'J10 support report');
+		await assertShellComputedParity(page, 'J10 support report');
 		await scanBoosterAccessibility(page, {
 			journey: 'J10',
 			state: 'troubleshooting-support-report-generated',
@@ -552,6 +559,8 @@ test.describe('J10: Troubleshooting Support Workflow', () => {
 		});
 		await page.setViewportSize(VIEWPORTS.mobile);
 		await assertNoHorizontalOverflow(page, 'J10 Troubleshooting mobile');
+		await assertHeadingHierarchy(page, 'J10 Troubleshooting mobile');
+		await assertShellComputedParity(page, 'J10 Troubleshooting mobile');
 		await page.setViewportSize(VIEWPORTS.desktop);
 
 		// Verify direct Documentation deep link opens target disclosure and focuses target (tabindex="-1").
@@ -572,6 +581,8 @@ test.describe('J10: Troubleshooting Support Workflow', () => {
 			page,
 			'J10 Documentation deep-link desktop'
 		);
+		await assertHeadingHierarchy(page, 'J10 docs deep-link');
+		await assertShellComputedParity(page, 'J10 docs deep-link');
 		await scanBoosterAccessibility(page, {
 			journey: 'J10',
 			state: 'documentation-deep-link-focused',

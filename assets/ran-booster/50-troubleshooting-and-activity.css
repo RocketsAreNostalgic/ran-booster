@@ -290,6 +290,16 @@
 	white-space: nowrap;
 }
 
+.ran-booster-admin
+	.ran-booster-activity
+	.ran-booster-package-list-filters
+	.ran-booster-activity__id-filter {
+	flex: 1 1 18rem;
+	min-inline-size: 0;
+	max-inline-size: 100%;
+	min-block-size: 32px;
+}
+
 .ran-booster-admin .ran-booster-activity__details {
 	display: grid;
 	max-inline-size: 1000px;
@@ -342,6 +352,17 @@
 
 .ran-booster-admin .ran-booster-attempt-row__summary > td {
 	vertical-align: middle;
+}
+
+/* Highlight a single deep-linked Activity ID match with a logical start border that holds in RTL and forced colors. */
+.ran-booster-admin .ran-booster-attempt-row--matched > tr > td:first-child {
+	border-inline-start: 3px solid var(--ran-booster-focus-color);
+}
+
+@media (forced-colors: active) {
+	.ran-booster-admin .ran-booster-attempt-row--matched > tr > td:first-child {
+		border-inline-start-color: Highlight;
+	}
 }
 
 /*
@@ -626,6 +647,14 @@
 		.ran-booster-package-list-filters
 		#ran-booster-activity-package {
 		flex: 1 1 100%;
+	}
+
+	.ran-booster-admin
+		.ran-booster-activity
+		.ran-booster-package-list-filters
+		.ran-booster-activity__id-filter {
+		flex: 1 1 100%;
+		min-block-size: 40px;
 	}
 }
 

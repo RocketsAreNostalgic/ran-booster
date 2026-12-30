@@ -133,6 +133,34 @@ final class OnboardingViewTest extends TestCase {
 			$dashboard_html,
 			array( 'Provider extension: &lt;Selected Plugin&gt;', '&quot;&gt;&lt;img src=x onerror=alert(&quot;time&quot;)&gt;' )
 		);
+		self::assert_omits_all( $dashboard_html, array( 'Release updates aren’t shown here yet.', 'ran-booster-overview-attention__footnote' ) );
+
+		$release_attention_html = $this->render_view(
+			null,
+			self::DASHBOARD_URLS + array(
+				'view'      => 'dashboard',
+				'attention' => array(
+					'updates_available' => true,
+					'total'             => 1,
+					'items'             => array(
+						array(
+							'type'          => 'plugin',
+							'label'         => 'Release <Demo>',
+							'badge'         => 'Update failed',
+							'time'          => 'Dec 5, 2026 12:15',
+							'time_datetime' => '2026-12-05T12:15:00Z',
+							'url'           => 'https://example.test/wp-admin/admin.php?page=ran-booster-plugins&package=demo/demo.php',
+							'critical'      => true,
+						),
+					),
+				),
+			)
+		);
+		$release_xpath          = self::dom_xpath( $release_attention_html );
+		self::assertSame( 1.0, $release_xpath->evaluate( 'count(//li[@data-ran-booster-attention-severity="critical"]//time[@datetime="2026-12-05T12:15:00Z"])' ) );
+		self::assertSame( 1.0, $release_xpath->evaluate( 'count(//li[@data-ran-booster-attention-severity="critical"]//a[@aria-describedby="ran-booster-overview-attention-item-0-title ran-booster-overview-attention-item-0-condition" and contains(@href,"page=ran-booster-plugins&package=demo/demo.php")])' ) );
+		self::assertStringContainsString( 'Release &lt;Demo&gt;', $release_attention_html );
+		self::assertStringNotContainsString( 'Release <Demo>', $release_attention_html );
 	}
 
 	public function test_presentations_enforce_manage_options_nonces_omit_inline_storage_mutations_and_gate_completion(): void {

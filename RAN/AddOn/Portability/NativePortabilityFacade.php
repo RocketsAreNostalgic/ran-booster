@@ -13,8 +13,13 @@ use RAN\Activity\ActivityStore;
 use RAN\Logging\BoosterLogger;
 use RAN\PackageConnectionEligibility;
 use RAN\Portability\PortabilityApplicationService;
+use RAN\RepositoryProvider\ProviderCode;
+use RAN\RepositoryProvider\ProviderCredentialPolicySupplier;
+use RAN\RepositoryProvider\ProviderRegistry;
 use RAN\Runtime\RuntimeSupport;
 use RAN\Secrets\CredentialAuthority;
+use RAN\Secrets\SecretsFile;
+use RAN\Secrets\SecretsStorageUnavailable;
 use RAN\Storage\PluginRepository;
 use RAN\Storage\ThemeRepository;
 use Throwable;
@@ -38,7 +43,9 @@ final class NativePortabilityFacade extends PortabilityFacade {
 		?callable $verify_nonce = null,
 		private ?ActivityStore $activity = null,
 		private ?PluginRepository $plugins = null,
-		private ?ThemeRepository $themes = null
+		private ?ThemeRepository $themes = null,
+		private ?ProviderRegistry $providers = null,
+		private ?SecretsFile $secrets = null
 	) {
 		$this->can_manage   = null === $can_manage
 			? static fn ( string $type, bool $apply ): bool => current_user_can( 'manage_options' )
@@ -143,6 +150,58 @@ final class NativePortabilityFacade extends PortabilityFacade {
 			return $repository->has_management_record( $identifier );
 		} catch ( Throwable ) {
 			return null;
+		}
+	}
+
+	/**
+	 * List display-safe saved credential choices for one registered provider.
+	 *
+	 * @return list<array{id: string, label: string}>
+	 */
+	public function available_credentials( string $provider_code ): array {
+		$providers = $this->providers;
+		$secrets   = $this->secrets;
+		if ( null === $providers || null === $secrets ) {
+			return array();
+		}
+
+		try {
+			if ( ! RuntimeSupport::current()->allows_managed_operations()
+				|| ! ( $this->can_manage )( 'plugin', false )
+				|| ! CredentialAuthority::held() ) {
+				return array();
+			}
+
+			$code = ProviderCode::parse( $provider_code );
+			if ( ! $providers->get( $code ) instanceof ProviderCredentialPolicySupplier ) {
+				return array();
+			}
+
+			try {
+				$raw_profiles = $secrets->credential_profiles( $code );
+			} catch ( SecretsStorageUnavailable ) {
+				$constant     = $secrets->constant_credential_profile( $code );
+				$raw_profiles = null === $constant ? array() : array( SecretsFile::CONSTANT_PROFILE => $constant );
+			}
+
+			$choices = array();
+			foreach ( $raw_profiles as $profile ) {
+				$id    = trim( $profile['id'] );
+				$label = trim( $profile['label'] );
+				if ( '' === $label
+					|| 1 !== preg_match( '/\A[A-Za-z0-9_-]{3,64}\z/D', $id )
+					|| 1 === preg_match( '/[\x00-\x1F\x7F]/', $label ) ) {
+					continue;
+				}
+				$choices[] = array(
+					'id'    => $id,
+					'label' => $label,
+				);
+			}
+
+			return $choices;
+		} catch ( Throwable ) {
+			return array();
 		}
 	}
 

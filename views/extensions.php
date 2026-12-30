@@ -251,14 +251,33 @@ foreach ( $extensions as $candidate ) {
 		<?php endforeach; ?>
 		</div>
 		<?php
-		// Dialog tabs, in order. Each section renders its panel below; add an
-		// entry and its panel to grow the set. One Details tab is intended.
-		$details_sections = array(
+		// Dialog tabs, in order. Each section renders its panel below; Changelog
+		// is appended per extension only when changelog entries are present.
+		$details_sections            = array(
 			array(
 				'id'    => 'details',
 				'label' => __( 'Details', 'ran-booster' ),
 			),
 		);
+		$extension_http_url          = static fn ( mixed $value ): string => is_string( $value ) && 1 === preg_match( '#^https?://#i', trim( $value ) ) ? trim( $value ) : '';
+		$extension_changelog_entries = static function ( array $extension ): array {
+			$entries = array();
+			foreach ( is_array( $extension['changelog'] ?? null ) ? $extension['changelog'] : array() as $entry ) {
+				if ( ! is_array( $entry ) ) {
+					continue;
+				}
+				$version = is_string( $entry['version'] ?? null ) ? trim( $entry['version'] ) : '';
+				$changes = array_values( array_filter( array_map( static fn ( mixed $item ): string => is_string( $item ) ? trim( $item ) : '', is_array( $entry['changes'] ?? null ) ? $entry['changes'] : array() ), static fn ( string $item ): bool => '' !== $item ) );
+				if ( '' !== $version && array() !== $changes ) {
+					$entries[] = array(
+						'version' => $version,
+						'date'    => is_string( $entry['date'] ?? null ) ? trim( $entry['date'] ) : '',
+						'changes' => $changes,
+					);
+				}
+			}
+			return $entries;
+		};
 		?>
 		<?php foreach ( $extensions as $extension ) : ?>
 			<?php
@@ -277,8 +296,44 @@ foreach ( $extensions as $candidate ) {
 			$installed_version        = $extension['installed'] && is_string( $extension['installed_version'] ?? null ) ? $extension['installed_version'] : '';
 			$repository               = is_string( $extension['repository'] ?? null ) ? $extension['repository'] : '';
 			$repository_url           = is_string( $extension['canonical_update_uri'] ?? null ) ? $extension['canonical_update_uri'] : '';
+			$changelog_entries        = $extension_changelog_entries( $extension );
+			$release_page_url         = $extension_http_url( $extension['manual_install_url'] ?? null );
+			$changelog_file_url       = $extension_http_url( $extension['changelog_url'] ?? null );
+			$sr_close                 = '<span class="screen-reader-text">: ' . esc_html( $extension_title ) . '</span></a>';
+			$changelog_links          = match ( true ) {
+				'' !== $release_page_url && '' !== $changelog_file_url => sprintf(
+					/* translators: 1: opening link tag to GitHub release notes; 2: closing link tag; 3: opening link tag to CHANGELOG.md; 4: closing link tag. */
+					esc_html__( 'Read the %1$sfull release notes%2$s or %3$sCHANGELOG.md%4$s on GitHub.', 'ran-booster' ),
+					'<a href="' . esc_url( $release_page_url ) . '">',
+					$sr_close,
+					'<a href="' . esc_url( $changelog_file_url ) . '">',
+					$sr_close
+				),
+				'' !== $release_page_url => sprintf(
+					/* translators: 1: opening link tag to GitHub release notes; 2: closing link tag. */
+					esc_html__( 'Read the %1$sfull release notes%2$s on GitHub.', 'ran-booster' ),
+					'<a href="' . esc_url( $release_page_url ) . '">',
+					$sr_close
+				),
+				'' !== $changelog_file_url => sprintf(
+					/* translators: 1: opening link tag to CHANGELOG.md; 2: closing link tag. */
+					esc_html__( 'Read %1$sCHANGELOG.md%2$s on GitHub.', 'ran-booster' ),
+					'<a href="' . esc_url( $changelog_file_url ) . '">',
+					$sr_close
+				),
+				default => '',
+			};
+			$extension_sections = array() === $changelog_entries ? $details_sections : array_merge(
+				$details_sections,
+				array(
+					array(
+						'id'    => 'changelog',
+						'label' => __( 'Changelog', 'ran-booster' ),
+					),
+				)
+			);
 			?>
-			<section id="<?php echo esc_attr( $details_id ); ?>" class="ran-booster-extension-details-host" aria-labelledby="<?php echo esc_attr( $details_title_id ); ?>" data-ran-booster-dialog-sections="<?php echo esc_attr( implode( ' ', array_column( $details_sections, 'id' ) ) ); ?>" hidden>
+			<section id="<?php echo esc_attr( $details_id ); ?>" class="ran-booster-extension-details-host" aria-labelledby="<?php echo esc_attr( $details_title_id ); ?>" data-ran-booster-dialog-sections="<?php echo esc_attr( implode( ' ', array_column( $extension_sections, 'id' ) ) ); ?>" hidden>
 				<div id="<?php echo esc_attr( $details_id . '-banner' ); ?>" class="ran-booster-extension-banner<?php echo '' === $banner_url ? ' ran-booster-extension-banner--fallback' : ''; ?>">
 				<?php if ( '' !== $banner_url ) : ?>
 					<img class="ran-booster-extension-banner__image" src="<?php echo esc_url( $banner_url ); ?>"<?php echo '' !== $banner_2x_url ? ' srcset="' . esc_attr( esc_url( $banner_url ) . ' 1x, ' . esc_url( $banner_2x_url ) . ' 2x' ) . '"' : ''; ?> width="772" height="250" alt="" decoding="async">
@@ -292,26 +347,45 @@ foreach ( $extensions as $candidate ) {
 				<p class="ran-booster-extension-details-host__description"><?php echo esc_html( $extension['description'] ); ?></p>
 				<div id="<?php echo esc_attr( $details_id . '-content' ); ?>" class="ran-booster-extension-details">
 					<div class="ran-booster-extension-details__main">
-					<?php foreach ( $details_sections as $details_section ) : ?>
+					<?php foreach ( $extension_sections as $details_section ) : ?>
 						<div id="<?php echo esc_attr( $details_id . '-section-' . $details_section['id'] ); ?>" class="ran-booster-extension-details__section" data-ran-booster-dialog-section-label="<?php echo esc_attr( $details_section['label'] ); ?>">
-						<?php if ( '' !== $extension['details'] ) : ?>
+						<?php if ( 'details' === $details_section['id'] ) : ?>
+							<?php if ( '' !== $extension['details'] ) : ?>
 							<h3><?php esc_html_e( 'About this extension', 'ran-booster' ); ?></h3>
 							<p><?php echo esc_html( $extension['details'] ); ?></p>
-						<?php endif; ?>
-						<?php if ( array() !== $extension['features'] ) : ?>
+							<?php endif; ?>
+							<?php if ( array() !== $extension['features'] ) : ?>
 							<h3><?php esc_html_e( 'What it adds', 'ran-booster' ); ?></h3>
 							<ul>
-							<?php foreach ( $extension['features'] as $feature ) : ?>
+								<?php foreach ( $extension['features'] as $feature ) : ?>
 								<li><?php echo esc_html( $feature ); ?></li>
 							<?php endforeach; ?>
 							</ul>
+							<?php endif; ?>
+							<h3><?php esc_html_e( 'Requirements', 'ran-booster' ); ?></h3>
+							<ul>
+							<?php foreach ( $extension['requirements'] as $requirement ) : ?>
+								<li><?php echo esc_html( $requirement ); ?></li>
+							<?php endforeach; ?>
+							</ul>
+						<?php elseif ( 'changelog' === $details_section['id'] ) : ?>
+							<?php foreach ( $changelog_entries as $entry_index => $changelog_entry ) : ?>
+								<?php
+								$version_label = '' !== $changelog_entry['date'] ? $changelog_entry['version'] . ' (' . $changelog_entry['date'] . ')' : $changelog_entry['version'];
+								/* translators: %s: Extension release version and optional release date. */
+								$entry_heading = 0 === $entry_index ? sprintf( __( 'Changelog — %s', 'ran-booster' ), $version_label ) : $version_label;
+								?>
+							<h3><?php echo esc_html( $entry_heading ); ?></h3>
+							<ul>
+								<?php foreach ( $changelog_entry['changes'] as $change ) : ?>
+								<li><?php echo esc_html( $change ); ?></li>
+								<?php endforeach; ?>
+							</ul>
+							<?php endforeach; ?>
+							<?php if ( '' !== $changelog_links ) : ?>
+							<p><?php echo wp_kses( $changelog_links, $allowed_link_tags ); ?></p>
+							<?php endif; ?>
 						<?php endif; ?>
-						<h3><?php esc_html_e( 'Requirements', 'ran-booster' ); ?></h3>
-						<ul>
-						<?php foreach ( $extension['requirements'] as $requirement ) : ?>
-							<li><?php echo esc_html( $requirement ); ?></li>
-						<?php endforeach; ?>
-						</ul>
 						</div>
 					<?php endforeach; ?>
 					</div>
@@ -339,8 +413,8 @@ foreach ( $extensions as $candidate ) {
 						<?php endif; ?>
 						</dl>
 						<p><a href="<?php echo esc_url( $extension['docs_url'] ); ?>"><?php esc_html_e( 'Documentation', 'ran-booster' ); ?></a></p>
-						<?php if ( ! empty( $extension['manual_install_url'] ) ) : ?>
-							<p><a href="<?php echo esc_url( $extension['manual_install_url'] ); ?>"><?php esc_html_e( 'Release page', 'ran-booster' ); ?></a></p>
+						<?php if ( '' !== $release_page_url ) : ?>
+							<p><a href="<?php echo esc_url( $release_page_url ); ?>"><?php esc_html_e( 'Release page', 'ran-booster' ); ?></a></p>
 						<?php endif; ?>
 						<p><a href="<?php echo esc_url( $extension['support_url'] ); ?>"><?php esc_html_e( 'Issues', 'ran-booster' ); ?></a></p>
 					</div>

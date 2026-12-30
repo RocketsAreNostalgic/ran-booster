@@ -24,6 +24,7 @@ use RAN\PackageArtifactLimit;
 use RAN\PackageSource;
 use RAN\RepositoryProvider\ProviderCode;
 use RAN\RepositoryProvider\ProviderRegistry;
+use RAN\RepositoryProvider\RepositoryReference;
 use RAN\Storage\PluginRepository;
 use RAN\Storage\ThemeRepository;
 use RAN\UpdaterSupport\V1\PackageDirectory;
@@ -871,14 +872,15 @@ final readonly class ReleaseTrackingMutationService {
 		}
 		try {
 			ProviderCode::parse( $provider );
-			$message = self::return_activity_message( $code );
-			$id      = $store->begin(
+			[ $adoption_token, $repository ] = self::return_activity_adoption( $provider, $package );
+			$message                         = self::return_activity_message( $code );
+			$id                              = $store->begin(
 				$provider,
-				new ActivityRequest( 'package.switch_to_branch', null, $type, $identifier ),
+				new ActivityRequest( 'package.switch_to_branch', $repository, $type, $identifier ),
 				array(
 					'subject_type'     => $type,
 					'subject_identity' => $identifier,
-					'adoption_token'   => null,
+					'adoption_token'   => $adoption_token,
 					'context'          => '',
 					'purpose'          => null,
 					'provenance'       => 'core',
@@ -893,6 +895,28 @@ final readonly class ReleaseTrackingMutationService {
 		} catch ( Throwable $failure ) {
 			$this->log_mutation_failure( 'Return-to-branch Activity not recorded.', $failure, 'package.switch_to_branch', 'activity' );
 		}
+	}
+
+	/**
+	 * Extract the package's current adoption token and matching repository reference for Activity attribution.
+	 *
+	 * @return array{0: ?string, 1: ?RepositoryReference<string>}
+	 */
+	private static function return_activity_adoption( string $provider, Package $package ): array {
+		$token = AdoptionIdentity::of( $package );
+		if ( null === $token ) {
+			return array( null, null );
+		}
+		try {
+			$reference = $package->get_repository()->reference;
+		} catch ( Throwable ) {
+			return array( null, null );
+		}
+		if ( ! AdoptionIdentity::matches( $token, $provider, $reference->provider_repository_id ) ) {
+			return array( null, null );
+		}
+
+		return array( $token, $reference );
 	}
 
 	private function available_activity_store(): ?ActivityStore {

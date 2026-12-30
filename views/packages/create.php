@@ -134,7 +134,10 @@ $deployment_policy                   = '' !== $connect_working_copy
 	? \RAN\Deployment\DeploymentPolicy::DISABLED->value
 	: ( isset( $submitted_package['deployment_policy'] ) && is_scalar( $submitted_package['deployment_policy'] )
 		? sanitize_key( wp_unslash( (string) $submitted_package['deployment_policy'] ) )
-		: \RAN\Deployment\DeploymentPolicy::MANUAL->value );
+		: ( is_string( $return_deployment_policy ?? null ) && null !== \RAN\Deployment\DeploymentPolicy::tryFrom( $return_deployment_policy )
+			? $return_deployment_policy
+			: \RAN\Deployment\DeploymentPolicy::MANUAL->value ) );
+$release_install_failed              = true === ( $release_install_failed ?? false );
 $provider_code                       = isset( $submitted_package['provider'] ) && is_scalar( $submitted_package['provider'] )
 	? sanitize_key( wp_unslash( (string) $submitted_package['provider'] ) )
 	: ( $can_connect && isset( $connect_provider ) && is_string( $connect_provider ) ? $connect_provider : $default_provider_code );
@@ -278,7 +281,7 @@ $has_blocking_lookup_error     = $has_repository_submit_error
 		&& in_array( $install_lookup_result['data']['field'] ?? '', array( 'repository', 'credential' ), true ) );
 $repository_found              = $lookup_found
 	|| $has_subdirectory_error
-	|| ( $submitted_action === $package_view->get_action( 'install' )
+	|| ( ( $submitted_action === $package_view->get_action( 'install' ) || $release_install_failed )
 		&& ! $has_blocking_lookup_error
 		&& '' !== trim( $repository_value ) );
 $package_repository_ready      = ! $has_blocking_repository_error
@@ -392,6 +395,8 @@ $create_form_action_url = add_query_arg(
 			<?php echo array() !== $package_summary_errors ? 'aria-describedby="ran-booster-package-error-summary"' : ''; ?>
 			data-ran-booster-package-create="1"
 			data-ran-booster-repository-found="<?php echo esc_attr( $repository_found ? '1' : '0' ); ?>"
+			<?php echo $release_install_failed ? 'data-ran-booster-release-install-failed="1"' : ''; ?>
+			<?php echo $release_install_failed && 'prerelease' === ( $return_release_channel ?? '' ) ? 'data-ran-booster-return-release-channel="prerelease"' : ''; ?>
 			data-ran-booster-explicit-provider="<?php echo esc_attr( $explicit_provider ? '1' : '0' ); ?>"
 			data-ran-booster-open-picker="<?php echo esc_attr( $open_repository_picker ? '1' : '0' ); ?>"
 			data-ran-booster-package-mutation-available="<?php echo esc_attr( $package_mutation_available ? '1' : '0' ); ?>"

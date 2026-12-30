@@ -27,9 +27,11 @@
 import { expect, test } from '@playwright/test';
 import { scanBoosterAccessibility } from '../helpers/axe.mjs';
 import {
+	assertHeadingHierarchy,
 	assertNoElementOverlap,
 	assertNoHorizontalOverflow,
 	assertNoscriptVisible,
+	assertShellComputedParity,
 	VIEWPORTS,
 } from '../helpers/geometry.mjs';
 import {
@@ -210,6 +212,8 @@ test.describe('J04: General Settings & Secure Storage', () => {
 		).toBeVisible();
 
 		await assertNoHorizontalOverflow(page, 'J04 Settings desktop initial');
+		await assertHeadingHierarchy(page, 'J04 Settings desktop initial');
+		await assertShellComputedParity(page, 'J04 Settings desktop initial');
 		await assertNoPhpErrors(page, { logOffset: phpLogOffset });
 		await scanBoosterAccessibility(page, {
 			journey: 'J04',
@@ -454,6 +458,8 @@ test.describe('J04: General Settings & Secure Storage', () => {
 			matchBadge: true,
 		});
 		await assertNoHorizontalOverflow(page, 'J04 Settings mobile');
+		await assertHeadingHierarchy(page, 'J04 Settings mobile');
+		await assertShellComputedParity(page, 'J04 Settings mobile');
 
 		assertZeroBlockedOutbound();
 		await assertNoPhpErrors(page, { logOffset: phpLogOffset });
@@ -510,6 +516,8 @@ test.describe('J04: General Settings & Secure Storage', () => {
 		expect(savedFlag).toBe('false');
 
 		await assertNoHorizontalOverflow(page, 'J04 no-JS Settings desktop');
+		await assertHeadingHierarchy(page, 'J04 no-JS Settings desktop');
+		await assertShellComputedParity(page, 'J04 no-JS Settings desktop');
 		await page.setViewportSize({ width: 1440, height: 900 });
 		await assertSwitchBadgeHeights(page, {
 			trackPx: 16,

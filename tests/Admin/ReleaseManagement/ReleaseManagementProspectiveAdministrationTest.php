@@ -815,6 +815,105 @@ final class ReleaseManagementProspectiveAdministrationTest extends TestCase {
 		}
 	}
 
+	public function test_failed_prospective_install_redirect_retains_allowlisted_inputs_and_signs_them_while_success_and_auth_errors_clear(): void {
+		$fp = 'v2:' . str_repeat( 'a', 64 );
+		foreach ( array(
+			array( 'plugin', 'bb', 'workspace/demo-plugin', 'cred_bb_1', DeploymentPolicy::AUTOMATIC, 'prerelease', ProspectiveReleaseResult::failure( 'release_invalid', array( 'rejection_reason' => 'package_asset_missing' ) ), 'release_unavailable' ),
+			array( 'theme', 'gh', 'owner/demo-theme', 'cred_gh_2', DeploymentPolicy::DISABLED, 'stable', ProspectiveReleaseResult::failure( 'release_invalid', array( 'rejection_reason' => 'digest_missing' ) ), 'release_unavailable' ),
+			array( 'plugin', 'gh', 'owner/header-bad', 'cred_gh_3', DeploymentPolicy::MANUAL, 'prerelease', ProspectiveReleaseResult::failure( 'release_invalid', array( 'rejection_reason' => 'package_header_missing' ) ), 'release_header_missing' ),
+			array( 'theme', 'bb', 'workspace/net-err', 'cred_bb_4', DeploymentPolicy::MANUAL, 'stable', ProspectiveReleaseResult::failure( 'unable_to_check', array( 'provider_failure' => 'unreachable' ) ), 'unable_to_check' ),
+		) as [$type, $provider, $repo, $cred_id, $policy, $channel, $result, $expected_code] ) {
+			$prospective                     = new ProspectiveReleaseFacadeDouble();
+			$prospective->results['install'] = $result;
+			$controls                        = ReleaseManagementFixture::controls( prospective: $prospective );
+			$request                         = array(
+				'expected_type'                     => $type,
+				'release_id'                        => '42',
+				'release_tag'                       => 'v0.1.3',
+				'release_fingerprint'               => $fp,
+				'release_channel'                   => $channel,
+				'ran_booster_release_install_nonce' => 'nonce-for-' . $prospective->nonce_action( 'install', $type, null, $policy ),
+				'ran_booster'                       => array(
+					'provider'          => $provider,
+					'repository'        => $repo,
+					'credential_id'     => $cred_id,
+					'deployment_policy' => $policy->value,
+					'token'             => 'ghp_secret_value_never_echoed',
+					'secret'            => 'top-secret-never-echoed',
+				),
+			);
+			$redirect                        = $controls->process_prospective_install_redirect( $request );
+			$query                           = ReleaseManagementTestHelpers::parse_url_query( $redirect );
+			self::assertStringNotContainsString( 'ghp_secret_value_never_echoed', $redirect );
+			self::assertStringNotContainsString( 'top-secret-never-echoed', $redirect );
+			self::assertSame(
+				array( 'ran-booster-' . ( 'plugin' === $type ? 'plugins' : 'themes' ) . '-create', $expected_code, '0', $provider, $repo, $cred_id, $policy->value, $channel ),
+				array( $query['page'] ?? null, $query['ran_booster_release_result'] ?? null, $query['ran_booster_release_success'] ?? null, $query['provider'] ?? null, $query['return_repository'] ?? null, $query['return_credential_id'] ?? null, $query['return_deployment_policy'] ?? null, $query['ran_booster_release_channel'] ?? null )
+			);
+
+			$_GET     = $query;
+			$verified = ReleaseManagementControls::verified_failed_prospective_install_result( $type );
+			self::assertSame(
+				array(
+					'channel'     => $channel,
+					'return_form' => array(
+						'provider'          => $provider,
+						'repository'        => $repo,
+						'credential_id'     => $cred_id,
+						'deployment_policy' => $policy->value,
+					),
+				),
+				$verified
+			);
+			self::assertNull( ReleaseManagementControls::verified_failed_prospective_install_result( 'plugin' === $type ? 'theme' : 'plugin' ) );
+
+			$tamper_cases = array(
+				'provider'                    => 'other',
+				'return_repository'           => 'evil/repo',
+				'return_credential_id'        => 'cred_tampered',
+				'return_deployment_policy'    => 'disabled',
+				'ran_booster_release_channel' => 'stable' === $channel ? 'prerelease' : 'stable',
+			);
+			foreach ( $tamper_cases as $tamper_key => $tamper_val ) {
+				if ( ( $query[ $tamper_key ] ?? '' ) === $tamper_val ) {
+					$tamper_val = 'manual';
+				}
+				$_GET = array( $tamper_key => $tamper_val ) + $query;
+				self::assertNull( ReleaseManagementControls::verified_failed_prospective_install_result( $type ), 'Tampering ' . $tamper_key . ' must invalidate nonce.' );
+			}
+		}
+
+		// Auth failure, bad nonce, and successful installs (including install_another) never echo form inputs.
+		$prospective                              = new ProspectiveReleaseFacadeDouble();
+		$controls                                 = ReleaseManagementFixture::controls( prospective: $prospective );
+		$base                                     = $this->install_fields( $this->request( 'install', 'plugin', 'gh', 'prerelease' ), '42', 'v1.2.3', $fp );
+		$base['ran_booster']['deployment_policy'] = DeploymentPolicy::MANUAL->value;
+
+		$bad_nonce                                      = $base;
+		$bad_nonce['ran_booster_release_install_nonce'] = 'bad-nonce';
+		$bad_nonce_query                                = ReleaseManagementTestHelpers::parse_url_query( $controls->process_prospective_install_redirect( $bad_nonce ) );
+		self::assertSame( 'invalid_request', $bad_nonce_query['ran_booster_release_result'] ?? null );
+		self::assertArrayNotHasKey( 'return_repository', $bad_nonce_query );
+		self::assertArrayNotHasKey( 'return_credential_id', $bad_nonce_query );
+
+		$GLOBALS['ran_booster_release_management_test_denied_capabilities'] = array( 'install_plugins' );
+		$forbidden_query = ReleaseManagementTestHelpers::parse_url_query( $controls->process_prospective_install_redirect( $base ) );
+		$GLOBALS['ran_booster_release_management_test_denied_capabilities'] = array();
+		self::assertSame( 'forbidden', $forbidden_query['ran_booster_release_result'] ?? null );
+		self::assertArrayNotHasKey( 'return_repository', $forbidden_query );
+		self::assertArrayNotHasKey( 'return_credential_id', $forbidden_query );
+
+		$prospective->results['install'] = ProspectiveReleaseResult::success( 'installed', array( 'identifier' => 'example/example.php' ) );
+		foreach ( array( '0', '1' ) as $another ) {
+			$ok_req = $base + array( 'ran_booster_release_install_another' => $another );
+			$ok_q   = ReleaseManagementTestHelpers::parse_url_query( $controls->process_prospective_install_redirect( $ok_req ) );
+			self::assertSame( '1', $ok_q['ran_booster_release_success'] ?? null );
+			foreach ( array( 'provider', 'return_repository', 'return_credential_id', 'return_deployment_policy' ) as $absent ) {
+				self::assertArrayNotHasKey( $absent, $ok_q );
+			}
+		}
+	}
+
 	/** @param array{nonce_calls: list<array{operation: string, policy: DeploymentPolicy}>, install_policies: list<DeploymentPolicy>} $captured */
 	private function policy_recording_controls( array &$captured ): ReleaseManagementControls {
 		$facade = new class( $captured ) extends NativeProspectiveReleaseFacade {

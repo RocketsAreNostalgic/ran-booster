@@ -244,3 +244,53 @@ test('dispatchRepositoryContextChanged includes reason, found state, and optiona
 		repository: null,
 	});
 });
+
+test('restoreReturnFromCredentialScreen preserves return_repository on failed release install redirects while cleaning credential returns', () => {
+	const replaced = [];
+	const run = (href) => {
+		replaced.length = 0;
+		const restore = loadFunction(
+			source,
+			'restoreReturnFromCredentialScreen',
+			{
+				window: {
+					location: { href },
+					history: {
+						state: null,
+						replaceState: (_s, _t, next) => replaced.push(next),
+					},
+				},
+				URL,
+				pickerStorage: null,
+				getCurrentCreatePageSlug: () => 'ran-booster-plugins-create',
+				readInstallReturnState: () => null,
+				clearInstallReturnState: () => {},
+				findFormControl: () => null,
+				getFormProvider: () => null,
+				selectCredential: () => {},
+				triggerLookupAction: () => {},
+			},
+			{ indent: '\t\t' }
+		);
+		restore({
+			getAttribute: (name) =>
+				name === 'data-ran-booster-package-create' ? '1' : null,
+		});
+		return [...replaced];
+	};
+
+	assert.deepEqual(
+		run(
+			'https://example.test/wp-admin/admin.php?page=ran-booster-plugins-create&provider=gh&return_repository=owner%2Fexample&return_credential_id=cred_1&ran_booster_release_result=release_unavailable&ran_booster_release_success=0&ran_booster_release_result_nonce=tok'
+		),
+		[]
+	);
+	assert.deepEqual(
+		run(
+			'https://example.test/wp-admin/admin.php?page=ran-booster-plugins-create&credential_saved=cred_1&return_repository=owner%2Fexample'
+		),
+		[
+			'https://example.test/wp-admin/admin.php?page=ran-booster-plugins-create',
+		]
+	);
+});

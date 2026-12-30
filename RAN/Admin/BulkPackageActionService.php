@@ -249,7 +249,7 @@ final readonly class BulkPackageActionService {
 		$user_id = function_exists( 'get_current_user_id' ) ? (int) get_current_user_id() : 0;
 
 		foreach ( $action->identifiers as $identifier ) {
-			if ( 'plugin' === $action->package_type && PackageMutationGuard::is_booster_plugin_file( $identifier ) ) {
+			if ( 'plugin' === $action->package_type && PackageMutationGuard::is_protected_plugin_identifier( $identifier ) ) {
 				$this->increment( $skipped, 'self_update' );
 				continue;
 			}

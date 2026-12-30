@@ -183,9 +183,26 @@ final class PackageConnectControllerTest extends TestCase {
 			self::assertSame( 'This plugin can\'t be connected. Choose another plugin, or refresh the page.', $captured_error->get_error_message(), $identifier );
 		}
 
-		foreach ( array( 'ran-booster/ran-booster.php', 'RAN-Booster/ran-booster.php', 'ran-booster/extra.php' ) as $identifier ) {
-			$this->seed_plugin( $identifier, 'Booster', '1.0.0', '' );
+		foreach ( array(
+			'ran-booster/ran-booster.php',
+			'RAN-Booster/ran-booster.php',
+			'ran-booster/extra.php',
+			'ran-booster-bitbucket/ran-booster-bitbucket.php',
+			'RAN-Booster-Bitbucket/ran-booster-bitbucket.php',
+			'ran-booster-bitbucket/extra.php',
+			'ran-booster-wp-pusher-migrator/ran-booster-wp-pusher-migrator.php',
+			'RAN-Booster-WP-Pusher-Migrator/extra.php',
+		) as $identifier ) {
+			$GLOBALS['ran_booster_connect_controller']['status'] = 200;
+			$this->seed_plugin( $identifier, 'Booster Extension', '1.0.0', 'false' );
 			self::assertNull( PackageConnectionEligibility::connect_facts( 'plugin', $identifier ), $identifier );
+
+			$captured_error = null;
+			$result         = $this->controller( str_repeat( 'a', 40 ) )->manage( $this->refusing_dashboard( $captured_error ), 'install-plugin', $this->connect_request( $identifier ), true );
+			self::assertFalse( $result, $identifier );
+			self::assertSame( 400, $GLOBALS['ran_booster_connect_controller']['status'], $identifier );
+			self::assertInstanceOf( WP_Error::class, $captured_error, $identifier );
+			self::assertSame( 'ran_booster_connect_refused', $captured_error->get_error_code(), $identifier );
 		}
 	}
 
@@ -280,6 +297,23 @@ final class PackageConnectControllerTest extends TestCase {
 			'<a href="https://example.test/wp-admin/admin.php?page=ran-booster-themes-create&amp;connect=example-theme&amp;provider=gh&amp;repository=owner%2Fexample-theme">Connect Example Theme instead</a>',
 			$theme_captured->get_error_message()
 		);
+
+		// Listed Booster extension destination collision omits Connect link.
+		$this->seed_plugin( 'ran-booster-bitbucket/ran-booster-bitbucket.php', 'RAN Booster for Bitbucket Cloud', '0.1.0-beta.24', 'false' );
+		$extension_captured = $this->perform_capturing_error(
+			$controller,
+			'install-plugin',
+			$this->perform_input(
+				array(
+					'repository'             => 'RocketsAreNostalgic/ran-booster-bitbucket',
+					'package_slug'           => 'ran-booster-bitbucket',
+					'provider_repository_id' => '1312284489',
+				)
+			)
+		);
+		self::assertInstanceOf( WP_Error::class, $extension_captured );
+		self::assertStringNotContainsString( 'connect=ran-booster-bitbucket', $extension_captured->get_error_message() );
+		self::assertStringNotContainsString( 'Connect RAN Booster for Bitbucket Cloud instead', $extension_captured->get_error_message() );
 
 		// Update URI mismatch omits Connect link.
 		$mismatch_captured = $this->perform_capturing_error(

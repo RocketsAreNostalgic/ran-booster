@@ -9,6 +9,7 @@ declare(strict_types=1);
 
 namespace RAN\Deployment;
 
+use RAN\Booster;
 use RAN\Logging\BoosterLogger;
 use RAN\Package;
 use RAN\PackageSource;
@@ -38,23 +39,46 @@ final class PackageMutationGuard {
 	public static function assert_admin_action_allowed( string $action, array $request ): void {
 		self::assert_package_mutation_allowed();
 
-		if ( in_array( $action, array( 'edit-plugin', 'update-plugin', 'unlink-plugin', 'unlink-delete-plugin' ), true ) ) {
+		if ( 'unlink-plugin' === $action ) {
+			self::assert_core_plugin_file_allowed( $request['file'] ?? null );
+		} elseif ( in_array( $action, array( 'edit-plugin', 'update-plugin', 'unlink-delete-plugin' ), true ) ) {
 			self::assert_plugin_file_allowed( $request['file'] ?? null );
 		}
 	}
 
+	/**
+	 * Reject package mutations targeting Booster Core or any listed first-party Booster extension.
+	 *
+	 * @throws RuntimeException When the identifier names Booster Core or a listed Booster extension.
+	 */
 	public static function assert_plugin_file_allowed( mixed $identifier ): void {
-		if ( self::is_booster_plugin_file( $identifier ) ) {
-			BoosterLogger::log(
-				'mutation guard blocked deployment',
-				array(
-					'step'  => 'plugin_file_guard',
-					'event' => 'self_update_blocked',
-				)
-			);
-			// phpcs:ignore WordPress.Security.EscapeOutput.ExceptionNotEscaped -- Plain-text domain exception; presentation owns escaping.
-			throw new RuntimeException( self::guard_message( 'ran_booster_self_update_blocked' ) );
+		if ( self::is_protected_plugin_file( $identifier ) ) {
+			self::reject_self_update();
 		}
+	}
+
+	/**
+	 * Reject operations targeting Booster Core while allowing non-destructive unlinking of previously managed extensions.
+	 *
+	 * @throws RuntimeException When the identifier names Booster Core.
+	 */
+	public static function assert_core_plugin_file_allowed( mixed $identifier ): void {
+		if ( self::is_booster_plugin_file( $identifier ) ) {
+			self::reject_self_update();
+		}
+	}
+
+	/** @throws RuntimeException Always rejects protected Booster targets after logging the blocked event. */
+	private static function reject_self_update(): never {
+		BoosterLogger::log(
+			'mutation guard blocked deployment',
+			array(
+				'step'  => 'plugin_file_guard',
+				'event' => 'self_update_blocked',
+			)
+		);
+		// phpcs:ignore WordPress.Security.EscapeOutput.ExceptionNotEscaped -- Plain-text domain exception; presentation owns escaping.
+		throw new RuntimeException( self::guard_message( 'ran_booster_self_update_blocked' ) );
 	}
 
 	/**
@@ -123,9 +147,21 @@ final class PackageMutationGuard {
 		}
 	}
 
-	/** A plugin install folder that a case-folding filesystem would treat as Booster's own. */
+	/** A plugin install folder that a case-folding filesystem would treat as Booster's own or a listed Booster extension's. */
 	public static function is_booster_folder( string $type, string $folder ): bool {
-		return 'plugin' === $type && PackageDirectory::names_collide( 'ran-booster', $folder );
+		if ( 'plugin' !== $type ) {
+			return false;
+		}
+		if ( PackageDirectory::names_collide( 'ran-booster', $folder ) ) {
+			return true;
+		}
+		foreach ( self::listed_extension_plugin_files() as $plugin_file ) {
+			if ( PackageDirectory::names_collide( PackageDirectory::installed_slug( 'plugin', $plugin_file ), $folder ) ) {
+				return true;
+			}
+		}
+
+		return false;
 	}
 
 	/**
@@ -172,7 +208,7 @@ final class PackageMutationGuard {
 		return match ( true ) {
 			PackageSourceGate::pauses( $source, fresh: true ) => 'source_paused',
 			$check_file_mods && self::file_mods_disabled() => 'file_mods_disabled',
-			self::is_booster_folder( $type, $folder ) || ( null !== $identifier && self::is_booster_plugin_file( $identifier ) ) => 'self_update_blocked',
+			self::is_booster_folder( $type, $folder ) || ( null !== $identifier && self::is_protected_plugin_file( $identifier ) ) => 'self_update_blocked',
 			$check_destination && true === ( null !== $destination_exists ? $destination_exists( $type, $folder ) : self::install_destination_exists( $type, $folder ) ) => 'destination_exists',
 			null !== $unresolved_attempt && null !== $identifier && $unresolved_attempt( $type, $identifier ) => 'unresolved_attempt',
 			$check_maintenance && self::maintenance_active( $maintenance_path ) => 'maintenance_active',
@@ -272,6 +308,40 @@ final class PackageMutationGuard {
 
 	public static function is_booster_plugin_file( mixed $identifier ): bool {
 		return is_string( $identifier ) && self::BOOSTER_PLUGIN_FILE === trim( str_replace( '\\', '/', $identifier ) );
+	}
+
+	/** Whether an identifier names a listed first-party Booster extension plugin file from Core's catalogue. */
+	public static function is_booster_extension_plugin_file( mixed $identifier ): bool {
+		return is_string( $identifier )
+			&& in_array( trim( str_replace( '\\', '/', $identifier ) ), self::listed_extension_plugin_files(), true );
+	}
+
+	/** Whether an identifier names Booster Core or a listed first-party Booster extension plugin file. */
+	public static function is_protected_plugin_file( mixed $identifier ): bool {
+		return self::is_booster_plugin_file( $identifier ) || self::is_booster_extension_plugin_file( $identifier );
+	}
+
+	/** Whether a plugin identifier targets Booster Core, a listed extension plugin file, or a case-colliding protected folder. */
+	public static function is_protected_plugin_identifier( mixed $identifier ): bool {
+		return self::is_protected_plugin_file( $identifier )
+			|| ( is_string( $identifier ) && str_contains( $identifier, '/' ) && self::is_booster_folder( 'plugin', PackageDirectory::installed_slug( 'plugin', $identifier ) ) );
+	}
+
+	/**
+	 * Derive protected first-party extension plugin basenames directly from Core's catalogue.
+	 *
+	 * @return list<string>
+	 */
+	private static function listed_extension_plugin_files(): array {
+		$files = array();
+		foreach ( Booster::extension_declarations( false ) as $extension ) {
+			$plugin = $extension['plugin'] ?? null;
+			if ( is_string( $plugin ) && '' !== trim( $plugin ) ) {
+				$files[] = trim( str_replace( '\\', '/', $plugin ) );
+			}
+		}
+
+		return $files;
 	}
 
 	public static function assert_package_mutation_allowed(): void {

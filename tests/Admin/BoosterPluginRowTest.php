@@ -13,8 +13,10 @@ use PHPUnit\Framework\Attributes\PreserveGlobalState;
 use PHPUnit\Framework\Attributes\RunInSeparateProcess;
 use PHPUnit\Framework\TestCase;
 use RAN\{Booster, Plugin};
+use RAN\Admin\{AdminTabRegistry, ProviderTabLinks};
 use RAN\Internal\CoreContainer;
-use RAN\RepositoryProvider\{ProviderCode, ProviderMetadata, ProviderRegistry};
+use RAN\RepositoryProvider\{ProviderCode, ProviderMetadata, ProviderRegistry, RepositoryProvider};
+use RAN\RepositoryProvider\Admin\ProviderAdminMetadata;
 use RAN\Storage\{Database, DatabaseCompatibilityFailure, PluginRepository};
 
 /** Verifies Plugins screen hook registration, lazy reads, capability gating, Connect rules, and filename encoding. */
@@ -25,6 +27,7 @@ final class BoosterPluginRowTest extends TestCase {
 
 	// phpcs:ignore RANOwnedMethods.NamingConventions.ValidMethodName.NotSnakeCase -- PHPUnit requires this exact lifecycle override name.
 	protected function setUp(): void {
+		require_once dirname( __DIR__ ) . '/Support/WordPressTestStubs.php';
 		require_once __DIR__ . '/BoosterPluginRowWordPressFunctions.php';
 		require_once __DIR__ . '/BoosterPluginRowRuntimeFunctions.php';
 		$this->reset_row_state();
@@ -188,6 +191,115 @@ final class BoosterPluginRowTest extends TestCase {
 		self::assertCount( 1, $this->row( 'my-plugin/my-plugin.php', 'https://github.com/owner/my-plugin' ), 'Rule 1 without transient' );
 	}
 
+	#[RunInSeparateProcess]
+	#[PreserveGlobalState( false )]
+	public function test_listed_extensions_block_connect_and_render_capability_gated_active_settings_links(): void {
+		$bitbucket = 'ran-booster-bitbucket/ran-booster-bitbucket.php';
+		$migrator  = 'ran-booster-wp-pusher-migrator/ran-booster-wp-pusher-migrator.php';
+		$activate  = array(
+			'activate' => '<a href="https://example.test/wp-admin/plugins.php?action=activate">Activate</a>',
+			'delete'   => '<a href="https://example.test/wp-admin/plugins.php?action=delete">Delete</a>',
+		);
+		$deact     = array(
+			'deactivate' => '<a href="https://example.test/wp-admin/plugins.php?action=deactivate">Deactivate</a>',
+		);
+
+		// Inactive listed extensions show native links only, never Connect to Booster or Settings, and perform zero inventory reads.
+		$this->booster( 'ready' )->prepare_plugin_action_links();
+		foreach ( array(
+			array( $bitbucket, 'https://github.com/RocketsAreNostalgic/ran-booster-bitbucket' ),
+			array( $bitbucket, 'false' ),
+			array( $bitbucket, '' ),
+			array( $migrator, 'https://github.com/RocketsAreNostalgic/ran-booster-wp-pusher-migrator' ),
+			array( $migrator, 'false' ),
+			array( 'RAN-Booster-Bitbucket/ran-booster-bitbucket.php', 'false' ),
+			array( 'ran-booster-bitbucket/other.php', 'false' ),
+			array( 'RAN-Booster-WP-Pusher-Migrator/other.php', 'false' ),
+		) as [ $file, $update_uri ] ) {
+			self::assertSame( $activate, $this->row( $file, $update_uri, $activate ), 'Inactive extension must never show Connect or Settings: ' . $file );
+		}
+		self::assertSame( array(), $GLOBALS['ran_booster_plugin_row_reads'], 'Listed extension rows must not read package storage.' );
+		self::assertSame( array(), $GLOBALS['ran_booster_plugin_row_transient_reads'], 'Listed extension rows must not read update_plugins.' );
+
+		// Auto-update column leaves listed extensions untouched without reading inventory.
+		self::assertSame( '<span class="auto-update">Native</span>', $this->hook( 'plugin_auto_update_setting_html' )['callback']( '<span class="auto-update">Native</span>', $bitbucket ) );
+		self::assertSame( array(), $GLOBALS['ran_booster_plugin_row_reads'] );
+
+		// Active listed extensions on single-site receive a deep-linked Settings action link and no Connect link, even when storage is unready.
+		$this->reset_row_state();
+		$GLOBALS['ran_booster_plugin_row_active_plugins'] = array( $bitbucket, $migrator );
+		$this->booster( 'unready' )->prepare_plugin_action_links();
+		self::assertSame(
+			array(
+				'settings'   => '<a href="https://example.test/wp-admin/admin.php?page=ran-booster&amp;tab=bb" aria-label="Settings for RAN Booster for Bitbucket Cloud">Settings</a>',
+				'deactivate' => $deact['deactivate'],
+			),
+			$this->row( $bitbucket, 'https://github.com/RocketsAreNostalgic/ran-booster-bitbucket', $deact )
+		);
+		self::assertSame(
+			array(
+				'settings'   => '<a href="https://example.test/wp-admin/admin.php?page=ran-booster-transporter" aria-label="Settings for RAN Booster Migrator for WP Pusher">Settings</a>',
+				'deactivate' => $deact['deactivate'],
+			),
+			$this->row( $migrator, 'https://github.com/RocketsAreNostalgic/ran-booster-wp-pusher-migrator', $deact )
+		);
+		// Preserve an existing settings link without duplicating.
+		$custom_settings = array( 'settings' => '<a href="https://example.test/custom">Custom</a>' ) + $deact;
+		self::assertSame( $custom_settings, $this->row( $bitbucket, 'false', $custom_settings ) );
+
+		// Users lacking manage_options never receive Settings even if the filter callback is invoked directly.
+		$GLOBALS['ran_booster_plugin_row_capabilities']['manage_options'] = false;
+		self::assertSame( $deact, $this->row( $bitbucket, 'false', $deact ) );
+		self::assertSame( $deact, $this->row( $migrator, 'false', $deact ) );
+
+		// Multisite network admin gates Settings on network activation and manage_network_options, using network_admin_url().
+		$this->reset_row_state();
+		$GLOBALS['ran_booster_plugin_row_multisite']                              = true;
+		$GLOBALS['ran_booster_plugin_row_active_plugins']                         = array( $bitbucket, $migrator );
+		$GLOBALS['ran_booster_plugin_row_capabilities']['manage_network_options'] = true;
+		$this->booster( 'ready' )->prepare_plugin_action_links();
+		// Site-only active (not network-active) omits Settings on network/plugins.php.
+		self::assertSame( $activate, $this->row( $bitbucket, 'false', $activate, 'network_admin_plugin_action_links' ) );
+		self::assertSame( $activate, $this->row( $migrator, 'false', $activate, 'network_admin_plugin_action_links' ) );
+
+		// Network-active extensions receive network_admin_url() Settings links.
+		$GLOBALS['ran_booster_plugin_row_network_active_plugins'] = array( $bitbucket, $migrator );
+		self::assertSame(
+			array(
+				'settings'   => '<a href="https://example.test/wp-admin/network/admin.php?page=ran-booster&amp;tab=bb" aria-label="Settings for RAN Booster for Bitbucket Cloud">Settings</a>',
+				'deactivate' => $deact['deactivate'],
+			),
+			$this->row( $bitbucket, 'false', $deact, 'network_admin_plugin_action_links' )
+		);
+		self::assertSame(
+			array(
+				'settings'   => '<a href="https://example.test/wp-admin/network/admin.php?page=ran-booster-transporter" aria-label="Settings for RAN Booster Migrator for WP Pusher">Settings</a>',
+				'deactivate' => $deact['deactivate'],
+			),
+			$this->row( $migrator, 'false', $deact, 'network_admin_plugin_action_links' )
+		);
+
+		// Missing manage_network_options on Multisite omits Settings.
+		$GLOBALS['ran_booster_plugin_row_capabilities']['manage_network_options'] = false;
+		self::assertSame( $deact, $this->row( $bitbucket, 'false', $deact, 'network_admin_plugin_action_links' ) );
+		self::assertSame( $deact, $this->row( $migrator, 'false', $deact, 'network_admin_plugin_action_links' ) );
+
+		// Active provider extension whose provider tab failed registration (e.g. API skew) omits Settings cleanly while keeping Connect blocked.
+		$this->reset_row_state();
+		$GLOBALS['ran_booster_plugin_row_active_plugins'] = array( $bitbucket, $migrator );
+		$this->booster( 'ready', false )->prepare_plugin_action_links();
+		self::assertSame( $deact, $this->row( $bitbucket, 'false', $deact ), 'Unregistered provider tab must omit Settings link.' );
+		self::assertSame(
+			array(
+				'settings'   => '<a href="https://example.test/wp-admin/admin.php?page=ran-booster-transporter" aria-label="Settings for RAN Booster Migrator for WP Pusher">Settings</a>',
+				'deactivate' => $deact['deactivate'],
+			),
+			$this->row( $migrator, 'false', $deact ),
+			'Migrator Settings link remains available when Bitbucket provider tab is absent.'
+		);
+		self::assertSame( array(), $GLOBALS['ran_booster_plugin_row_reads'], 'Provider tab verification must perform zero storage reads.' );
+	}
+
 	private function assert_decoded_link( string $file, string $update_uri, string $base_url, string $param, string $encoded, string $label ): void {
 		$links = $this->row( $file, $update_uri );
 		self::assertSame( array( self::link( $base_url . '&amp;' . $param . '=' . $encoded, $label ) ), $links, $file );
@@ -211,19 +323,21 @@ final class BoosterPluginRowTest extends TestCase {
 	}
 
 	private function reset_row_state(): void {
-		$GLOBALS['ran_booster_plugin_row_hooks']             = array();
-		$GLOBALS['ran_booster_plugin_row_capability_checks'] = array();
-		$GLOBALS['ran_booster_plugin_row_capabilities']      = array(
+		$GLOBALS['ran_booster_plugin_row_hooks']                  = array();
+		$GLOBALS['ran_booster_plugin_row_capability_checks']      = array();
+		$GLOBALS['ran_booster_plugin_row_capabilities']           = array(
 			'manage_options'  => true,
 			'install_plugins' => true,
 			'update_plugins'  => true,
 		);
-		$GLOBALS['ran_booster_plugin_row_multisite']         = false;
-		$GLOBALS['ran_booster_plugin_row_basename']          = 'ran-booster/ran-booster.php';
-		$GLOBALS['ran_booster_plugin_row_basename_inputs']   = array();
-		$GLOBALS['ran_booster_plugin_row_admin_url_inputs']  = array();
-		$GLOBALS['ran_booster_plugin_row_transient_reads']   = array();
-		$GLOBALS['ran_booster_plugin_row_transients']        = array(
+		$GLOBALS['ran_booster_plugin_row_multisite']              = false;
+		$GLOBALS['ran_booster_plugin_row_active_plugins']         = array();
+		$GLOBALS['ran_booster_plugin_row_network_active_plugins'] = array();
+		$GLOBALS['ran_booster_plugin_row_basename']               = 'ran-booster/ran-booster.php';
+		$GLOBALS['ran_booster_plugin_row_basename_inputs']        = array();
+		$GLOBALS['ran_booster_plugin_row_admin_url_inputs']       = array();
+		$GLOBALS['ran_booster_plugin_row_transient_reads']        = array();
+		$GLOBALS['ran_booster_plugin_row_transients']             = array(
 			'update_plugins' => (object) array(
 				'last_checked' => 1764806400,
 				'checked'      => array(
@@ -245,7 +359,7 @@ final class BoosterPluginRowTest extends TestCase {
 				'no_update'    => array( 'akismet/akismet.php' => self::wporg_entry( 'akismet', '5.0' ) ),
 			),
 		);
-		$GLOBALS['ran_booster_plugin_row_reads']             = array();
+		$GLOBALS['ran_booster_plugin_row_reads']                  = array();
 
 		$_GET                      = array();
 		$_SERVER['REQUEST_METHOD'] = 'GET';
@@ -304,9 +418,10 @@ final class BoosterPluginRowTest extends TestCase {
 				}
 			}
 		);
-		$providers = array( 'gh' => new ProviderMetadata( ProviderCode::parse( 'gh' ), 'GitHub', 'https://github.com/', 'Owner' ) );
+		$admin_metadata = new ProviderAdminMetadata( array(), array() );
+		$providers      = array( 'gh' => new ProviderMetadata( ProviderCode::parse( 'gh' ), 'GitHub', 'https://github.com/', 'Owner', $admin_metadata ) );
 		if ( $bitbucket ) {
-			$providers['bb'] = new ProviderMetadata( ProviderCode::parse( 'bb' ), 'Bitbucket', 'https://bitbucket.org/', 'Workspace' );
+			$providers['bb'] = new ProviderMetadata( ProviderCode::parse( 'bb' ), 'Bitbucket', 'https://bitbucket.org/', 'Workspace', $admin_metadata );
 		}
 		$container->bind(
 			ProviderRegistry::class,
@@ -321,6 +436,18 @@ final class BoosterPluginRowTest extends TestCase {
 					return $this->providers;
 				}
 			}
+		);
+
+		$tab_providers = array();
+		foreach ( $providers as $metadata ) {
+			$provider = $this->createStub( RepositoryProvider::class );
+			$provider->method( 'get_metadata' )->willReturn( $metadata );
+			$tab_providers[] = $provider;
+		}
+		$tab_registry = new AdminTabRegistry( new ProviderRegistry( $tab_providers ) );
+		$container->bind(
+			ProviderTabLinks::class,
+			new ProviderTabLinks( static fn (): AdminTabRegistry => $tab_registry )
 		);
 
 		return new Booster( $container );

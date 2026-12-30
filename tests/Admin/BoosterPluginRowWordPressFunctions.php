@@ -90,6 +90,24 @@ if ( ! function_exists( __NAMESPACE__ . '\\esc_html' ) ) {
 	}
 }
 
+if ( ! function_exists( __NAMESPACE__ . '\\esc_attr' ) ) {
+	function esc_attr( string $text ): string {
+		return htmlspecialchars( $text, ENT_QUOTES, 'UTF-8' );
+	}
+}
+
+if ( ! function_exists( __NAMESPACE__ . '\\is_plugin_active' ) ) {
+	function is_plugin_active( string $plugin ): bool {
+		return in_array( $plugin, (array) ( $GLOBALS['ran_booster_plugin_row_active_plugins'] ?? array() ), true );
+	}
+}
+
+if ( ! function_exists( __NAMESPACE__ . '\\is_plugin_active_for_network' ) ) {
+	function is_plugin_active_for_network( string $plugin ): bool {
+		return in_array( $plugin, (array) ( $GLOBALS['ran_booster_plugin_row_network_active_plugins'] ?? array() ), true );
+	}
+}
+
 if ( ! function_exists( __NAMESPACE__ . '\\__' ) ) {
 	function __( string $text, string $domain = 'default' ): string {
 		unset( $domain );

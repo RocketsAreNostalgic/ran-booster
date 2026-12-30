@@ -59,7 +59,7 @@ final readonly class PackageRemovalService {
 			throw new \InvalidArgumentException( 'The package type is invalid.' );
 		}
 		if ( 'plugin' === $type ) {
-			PackageMutationGuard::assert_plugin_file_allowed( $identifier );
+			PackageMutationGuard::assert_core_plugin_file_allowed( $identifier );
 		}
 		$record                     = ( 'plugin' === $type ? $this->plugins : $this->themes )->recovery_record( $identifier );
 		$record['installed_digest'] = $this->wordpress->installed_fingerprint( $type, $identifier );
@@ -99,7 +99,7 @@ final readonly class PackageRemovalService {
 			throw new \InvalidArgumentException( 'The package type is invalid.' );
 		}
 		if ( 'plugin' === $type ) {
-			PackageMutationGuard::assert_plugin_file_allowed( $identifier );
+			PackageMutationGuard::assert_core_plugin_file_allowed( $identifier );
 		}
 		if ( array_key_exists( $identifier, $this->wordpress->installed_targets( $type ) ) ) {
 			throw new \RuntimeException( 'The package is registered in WordPress.' );
@@ -250,6 +250,9 @@ final readonly class PackageRemovalService {
 		$provider      = $operation->provider_code ?? self::provider_from_token( (string) ( $operation->get_expected_adoption_token() ?? '' ) );
 		$unlink_threw  = false;
 		if ( 'unlink-and-delete' === $operation->operation ) {
+			if ( 'plugin' === $operation->package_type ) {
+				PackageMutationGuard::assert_plugin_file_allowed( $identifier );
+			}
 			PackageMutationGuard::assert_filesystem_mutation_allowed();
 		}
 		try {

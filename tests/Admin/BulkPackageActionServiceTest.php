@@ -359,6 +359,16 @@ final class BulkPackageActionServiceTest extends TestCase {
 			array( 'self_update' => 1 ),
 			'eligible',
 		);
+		yield 'skips listed booster extension selection without blocking eligible packages' => array(
+			static fn (): array => array( self::package( 'eligible/eligible.php' ) ),
+			array( 'ran-booster-bitbucket/ran-booster-bitbucket.php', 'RAN-Booster-WP-Pusher-Migrator/other.php', 'eligible/eligible.php' ),
+			true,
+			null,
+			1,
+			'scheduled',
+			array( 'self_update' => 2 ),
+			'eligible',
+		);
 	}
 
 	/**

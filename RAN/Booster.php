@@ -7,12 +7,15 @@
 
 namespace RAN; // phpcs:ignore WordPress.NamingConventions.PrefixAllGlobals.NonPrefixedNamespaceFound -- Core owns the established three-character RAN namespace; WPCS requires four characters.
 
+use RAN\Admin\AdminAddOnRegistry;
 use RAN\Admin\AdminTab;
 use RAN\Admin\AdminTabRegistry;
 use RAN\Admin\ExtensionsController;
 use RAN\Admin\GitHubVisibility;
+use RAN\Admin\ProviderTabLinks;
 use RAN\Deployment\DeploymentPolicy;
 use RAN\Deployment\DeploymentWorker;
+use RAN\Deployment\PackageMutationGuard;
 use RAN\Deployment\WordPressWorkerWakeup;
 use RAN\Internal\CoreContainer;
 use RAN\Logging\BoosterLogger;
@@ -653,6 +656,7 @@ class Booster {
 					)
 				),
 				'plugin'               => 'ran-booster-wp-pusher-migrator/ran-booster-wp-pusher-migrator.php',
+				'settings_path'        => 'admin.php?page=ran-booster-transporter',
 				'image'                => 'wp-pusher-migrator.svg',
 				'availability'         => self::text( $translated, static fn (): string => __( 'Free', 'ran-booster' ) ),
 				'required_apis'        => array(
@@ -1003,6 +1007,8 @@ class Booster {
 	}
 
 	/**
+	 * Add native Plugins row links for Booster Core, active listed extensions, and managed/connectable plugins.
+	 *
 	 * @param mixed $links       Row links from WordPress or other plugins.
 	 * @param mixed $plugin_file Plugin basename.
 	 * @param mixed $plugin_data Installed plugin headers.
@@ -1014,10 +1020,22 @@ class Booster {
 			return $links;
 		}
 		$own_file = plugin_basename( $this->booster_path . 'ran-booster.php' );
-		if ( $own_file === $plugin_file || \RAN\Deployment\PackageMutationGuard::is_booster_plugin_file( $plugin_file ) ) {
+		if ( $own_file === $plugin_file || PackageMutationGuard::is_booster_plugin_file( $plugin_file ) ) {
 			if ( ! is_multisite() ) {
 				$links[] = '<a href="' . esc_url( admin_url( 'admin.php?page=ran-booster-transporter#ran-booster-portability-export' ) ) . '">' . esc_html__( 'Export settings before deleting', 'ran-booster' ) . '</a>';
 			}
+			return $links;
+		}
+		$extension = self::listed_extension_for_plugin( $plugin_file );
+		if ( null !== $extension ) {
+			$canonical_file = is_string( $extension['plugin'] ?? null ) ? $extension['plugin'] : $plugin_file;
+			$settings_link  = $this->extension_settings_action_link( $extension, $canonical_file );
+			if ( null !== $settings_link && ! isset( $links['settings'] ) ) {
+				$links = array( 'settings' => $settings_link ) + $links;
+			}
+			return $links;
+		}
+		if ( PackageMutationGuard::is_protected_plugin_identifier( $plugin_file ) ) {
 			return $links;
 		}
 		$this->plugin_row_state ??= $this->package_row_state( 'plugin' );
@@ -1029,6 +1047,102 @@ class Booster {
 		}
 
 		return $links;
+	}
+
+	/**
+	 * Match one plugin basename against Core's authoritative fixed extension catalogue.
+	 *
+	 * @return array<string, mixed>|null
+	 */
+	private static function listed_extension_for_plugin( string $plugin_file ): ?array {
+		$normalized = trim( str_replace( '\\', '/', $plugin_file ) );
+		foreach ( self::extension_declarations( false ) as $extension ) {
+			$declared = $extension['plugin'] ?? null;
+			if ( is_string( $declared ) && trim( str_replace( '\\', '/', $declared ) ) === $normalized ) {
+				return $extension;
+			}
+		}
+
+		return null;
+	}
+
+	/**
+	 * Build a capability- and activation-gated Settings row action link for a listed Booster extension.
+	 *
+	 * @param array<string, mixed> $extension
+	 */
+	private function extension_settings_action_link( array $extension, string $plugin_file ): ?string {
+		$is_multisite = is_multisite();
+		if ( ! current_user_can( 'manage_options' )
+			|| ( $is_multisite && ! current_user_can( 'manage_network_options' ) )
+			|| ! self::is_extension_plugin_active( $plugin_file ) ) {
+			return null;
+		}
+		$path = $this->extension_settings_path( $extension );
+		if ( null === $path ) {
+			return null;
+		}
+		$url        = $is_multisite ? network_admin_url( $path ) : admin_url( $path );
+		$title      = is_string( $extension['title'] ?? null ) && '' !== trim( $extension['title'] )
+			? trim( $extension['title'] )
+			: ( is_string( $extension['name'] ?? null ) ? trim( $extension['name'] ) : '' );
+		$label_attr = '' !== $title
+			/* translators: %s: Booster extension plugin name. */
+			? ' aria-label="' . esc_attr( sprintf( __( 'Settings for %s', 'ran-booster' ), $title ) ) . '"'
+			: '';
+
+		return '<a href="' . esc_url( $url ) . '"' . $label_attr . '>' . esc_html__( 'Settings', 'ran-booster' ) . '</a>';
+	}
+
+	/**
+	 * Resolve the relative wp-admin path for a listed Booster extension's owning Booster page.
+	 *
+	 * @param array<string, mixed> $extension
+	 */
+	private function extension_settings_path( array $extension ): ?string {
+		$provider_code = is_string( $extension['provider_code'] ?? null ) ? trim( $extension['provider_code'] ) : '';
+		if ( '' !== $provider_code ) {
+			return $this->provider_tab_available( $provider_code )
+				? 'admin.php?page=ran-booster&tab=' . rawurlencode( $provider_code )
+				: null;
+		}
+		$settings_path = is_string( $extension['settings_path'] ?? null ) ? trim( $extension['settings_path'] ) : '';
+		if ( '' !== $settings_path ) {
+			return $settings_path;
+		}
+		$extension_id = is_string( $extension['id'] ?? null ) ? trim( $extension['id'] ) : '';
+		$add_ons      = '' !== $extension_id ? $this->optional_service( AdminAddOnRegistry::class ) : null;
+		if ( $add_ons instanceof AdminAddOnRegistry ) {
+			foreach ( $add_ons->all() as $tab ) {
+				if ( $tab->add_on_slug() === $extension_id ) {
+					return 'admin.php?page=ran-booster&tab=' . rawurlencode( $tab->key() );
+				}
+			}
+		}
+
+		return null;
+	}
+
+	/** Report whether a provider extension's Booster tab is registered and reachable without storage reads. */
+	private function provider_tab_available( string $provider_code ): bool {
+		$links = $this->optional_service( ProviderTabLinks::class );
+		if ( $links instanceof ProviderTabLinks ) {
+			return $links->available( $provider_code );
+		}
+		$tabs = $this->optional_service( AdminTabRegistry::class );
+
+		return $tabs instanceof AdminTabRegistry && null !== $tabs->find( $provider_code );
+	}
+
+	/** Report whether a listed extension plugin is active in the current single-site or network Plugins scope. */
+	private static function is_extension_plugin_active( string $plugin_file ): bool {
+		if ( is_multisite() ) {
+			return ( function_exists( __NAMESPACE__ . '\\is_plugin_active_for_network' ) || function_exists( 'is_plugin_active_for_network' ) )
+				&& is_plugin_active_for_network( $plugin_file );
+		}
+
+		return ( function_exists( __NAMESPACE__ . '\\is_plugin_active' ) || function_exists( 'is_plugin_active' ) )
+			&& is_plugin_active( $plugin_file );
 	}
 
 	/**
@@ -1044,7 +1158,7 @@ class Booster {
 			return $html;
 		}
 		$own_file = plugin_basename( ( $this->booster_path ?? '' ) . 'ran-booster.php' );
-		if ( $own_file === $plugin_file || \RAN\Deployment\PackageMutationGuard::is_booster_plugin_file( $plugin_file ) ) {
+		if ( $own_file === $plugin_file || PackageMutationGuard::is_protected_plugin_identifier( $plugin_file ) ) {
 			return $html;
 		}
 		$this->plugin_row_state ??= $this->package_row_state( 'plugin' );

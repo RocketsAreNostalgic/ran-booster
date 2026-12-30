@@ -1013,7 +1013,7 @@ class DeploymentCoordinator {
 			'theme'  => $this->themes->all_deployment_themes(),
 		) as $type => $packages ) {
 			foreach ( $packages as $package ) {
-				if ( PackageMutationGuard::is_booster_plugin_file( $package->get_identifier() )
+				if ( ( 'plugin' === $type && PackageMutationGuard::is_protected_plugin_identifier( $package->get_identifier() ) )
 					|| $package->get_provider_code() !== $event->provider->value ) {
 					continue;
 				}

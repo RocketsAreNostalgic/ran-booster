@@ -132,6 +132,11 @@ final class FeedbackFlash {
 		return __( 'Release check complete.', 'ran-booster' );
 	}
 
+	/** The one copy source for a ready Switch to releases readiness check, shared by HTMX and no-JS flash. */
+	public static function release_switch_check_ready(): string {
+		return __( 'Release readiness check complete. Ready to switch to releases.', 'ran-booster' );
+	}
+
 	/**
 	 * The one copy source for a Check releases result that is not a success:
 	 * the inline notice shows the summary and the detail, and the host reads the summary from the notice for the snackbar.
@@ -240,6 +245,7 @@ final class FeedbackFlash {
 		return match ( $code ) {
 			'release_check_current'               => array( 'success', __( 'Release check complete. No newer eligible release was found.', 'ran-booster' ) ),
 			'release_check_update'                => array( 'success', self::release_checked() ),
+			'release_switch_check_ready'          => array( 'success', self::release_switch_check_ready() ),
 			'core_updates_checked'                => array( 'success', __( 'The Core updates check completed.', 'ran-booster' ) ),
 			'storage_configured'                  => array( 'success', __( 'Secure credential storage was configured.', 'ran-booster' ) ),
 			'storage_adopted'                     => array( 'success', __( 'Existing credential storage was reconnected.', 'ran-booster' ) ),

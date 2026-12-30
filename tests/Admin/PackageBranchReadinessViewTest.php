@@ -10,6 +10,7 @@ declare(strict_types=1);
 namespace RAN\Tests\Admin;
 
 require_once __DIR__ . '/WebhookManagement/Display/WebhookDisplayModelWordPressFunctions.php';
+require_once dirname( __DIR__ ) . '/Support/WordPressTestStubs.php';
 
 use PHPUnit\Framework\Attributes\DataProvider;
 use PHPUnit\Framework\TestCase;
@@ -108,6 +109,11 @@ final class PackageBranchReadinessViewTest extends TestCase {
 				self::assertStringContainsString( 'name="ran_booster_repository_branch_check" value="0123456789abcdef"', $editable );
 				self::assertStringContainsString( 'name="_ran_booster_repository_branch_nonce" value="check-nonce"', $editable );
 				self::assertStringContainsString( 'data-ran-booster-save-and-check', $editable );
+				self::assertStringContainsString( 'data-ran-booster-enhanced-mutation', $editable );
+				self::assertStringContainsString( 'data-ran-booster-error-target="#ran-booster-package-mutation-error"', $editable );
+				self::assertStringContainsString( 'hx-get="/wp-admin/admin.php"', $editable );
+				self::assertStringContainsString( 'hx-target="#wpbody-content" hx-select="#wpbody-content" hx-swap="outerHTML show:none" hx-sync="this:drop"', $editable );
+				self::assertStringNotContainsString( 'data-ran-booster-submit-busy>', $editable );
 				self::assertStringNotContainsString( '<form method="post"', $editable );
 
 				$GLOBALS['ran_booster_test_capabilities'][ $cap ] = false;
@@ -121,6 +127,44 @@ final class PackageBranchReadinessViewTest extends TestCase {
 				$GLOBALS['ran_booster_test_capabilities'] = $prev;
 			}
 		}
+	}
+
+	public function test_standalone_branch_check_emits_single_feedback_item_for_verified_and_repository_changed_outcomes(): void {
+		$verified = self::render_readiness(
+			array(
+				'repository_branch_check_outcome' => 'verified',
+				'repository_confirm_result'       => array( 'outcome' => 'current' ),
+			)
+		);
+		self::assertStringContainsString( 'data-feedback-key="package_branch_check_verified" data-intent="success" role="status">Branch check complete. The saved branch is accessible.</div>', $verified );
+		self::assertSame( 1, substr_count( $verified, 'data-feedback-key=' ) );
+
+		$changed = self::render_readiness(
+			array(
+				'repository_branch_check_outcome' => 'repository_changed',
+				'repository_confirm_result'       => self::json_row( '{"outcome":"different","repository":"owner/example","repository_id":"999"}' ),
+			)
+		);
+		self::assertStringContainsString( 'id="ran-booster-repository-confirm-result"', $changed );
+		self::assertStringContainsString( 'data-feedback-key="package_branch_check"', $changed );
+		self::assertStringContainsString( 'data-feedback-summary="Branch check needs attention."', $changed );
+		self::assertSame( 1, substr_count( $changed, 'data-feedback-key=' ) );
+
+		$replayed = self::render_readiness(
+			array(
+				'repository_branch_check_outcome'  => 'verified',
+				'repository_branch_check_replayed' => true,
+			)
+		);
+		self::assertStringNotContainsString( 'data-feedback-key=', $replayed );
+
+		$save_landing = self::render_readiness(
+			array(
+				'is_save_landing'                 => true,
+				'repository_branch_check_outcome' => 'verified',
+			)
+		);
+		self::assertStringNotContainsString( 'data-feedback-key=', $save_landing );
 	}
 
 	public function test_refused_branch_invalid_date_dst_overlap_and_superseded_replay_stay_accurate(): void {

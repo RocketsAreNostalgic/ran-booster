@@ -286,3 +286,15 @@ test('narrow-viewport switches uniformly scale to 24px across all switch kinds w
 		match: [/inset-block:/],
 	});
 });
+
+test('earlier releases disclosure inside release candidates keeps logical top spacing', () => {
+	assertRule(
+		releaseManagementRules,
+		'.ran-booster-admin .ran-booster-release-candidates [data-ran-booster-ui-disclosure]',
+		{
+			label: 'earlier releases disclosure spacing',
+			match: [/margin-block-start:\s*var\(--ran-booster-space-12\);/],
+			omit: [/\bmargin-top\s*:/, /\bdisplay\s*:/],
+		}
+	);
+});

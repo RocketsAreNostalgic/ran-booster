@@ -35,7 +35,7 @@ $troubleshooting_url    = add_query_arg(
 	),
 	$package_view->get_admin_url()
 );
-$recovery_heading_html  = '' === $recovery_name
+$recovery_heading_html  = '' === trim( $recovery_name )
 	? ''
 	: sprintf(
 		'healthy' === $recovery_state
@@ -43,7 +43,7 @@ $recovery_heading_html  = '' === $recovery_name
 			? esc_html__( 'Management settings are available for %s', 'ran-booster' )
 			/* translators: %s is an HTML-escaped <code> element with the plugin or theme name. */
 			: esc_html__( 'Booster can’t open settings for %s', 'ran-booster' ),
-		'<code>' . esc_html( $recovery_name ) . '</code>'
+		'<code>' . esc_html( trim( $recovery_name ) ) . '</code>'
 	);
 $recovery_badge_html = match ( $recovery_state ) {
 	'unregistered' => \RAN\Admin\Component\StatusBadge::for_intent( __( 'Missing or damaged', 'ran-booster' ), 'medium' ),
@@ -79,7 +79,9 @@ $recovery_strapline = match ( true ) {
 			$recovery_fields           = $recovery_unregistered ? array( 'adoption_token', 'digest' ) : array( 'adoption_token', 'digest', 'installed_digest' );
 			$recovery_detail_term      = $recovery_unregistered ? __( 'On disk', 'ran-booster' ) : __( 'Problem', 'ran-booster' );
 			$recovery_detail_text      = ! $recovery_unregistered
-				? __( 'Booster’s saved management settings are invalid and cannot be used for updates.', 'ran-booster' )
+				? ( '' !== trim( $recovery_reason )
+					? trim( $recovery_reason )
+					: __( 'Booster’s saved management settings are invalid and cannot be used for updates.', 'ran-booster' ) )
 				: ( $recovery_folder_absent
 					? __( 'Folder not found — ready to reinstall once removed.', 'ran-booster' )
 					: __( 'Folder still on disk — remove it manually before reinstalling.', 'ran-booster' ) );

@@ -140,7 +140,8 @@ final class RepeatPackageViewTest extends TestCase {
 		$theme_view  = PackagePagePresenter::theme();
 		$identifier  = 'example/example.php';
 
-		$damaged = $this->render_recovery( $plugin_view, 'damaged', self::json_row( '{"id":"42","package":"example/example.php","type":1,"source":"branch","adoption_token":"lifetime-token","digest":"record-digest","installed_digest":"installed-digest"}' ) );
+		$damaged_confirmation = self::json_row( '{"id":"42","package":"example/example.php","type":1,"source":"branch","adoption_token":"lifetime-token","digest":"record-digest","installed_digest":"installed-digest"}' );
+		$damaged              = $this->render_recovery( $plugin_view, 'damaged', $damaged_confirmation );
 		self::assert_html_markers(
 			$damaged,
 			array(
@@ -150,8 +151,7 @@ final class RepeatPackageViewTest extends TestCase {
 				'<dl class="ran-booster-summary-grid">',
 				'<dt>Plugin file</dt>',
 				'<dd><code>example/example.php</code></dd>',
-				'<dt>Problem</dt>',
-				'Booster’s saved management settings are invalid and cannot be used for updates.',
+				'<dt>Problem</dt><dd>A bounded &lt;reason&gt;.</dd>',
 				'<dt>What happens</dt>',
 				'Removes Booster’s record only. Installed files, activation state, credentials, and activity history stay untouched.',
 				'name="_wpnonce" value="' . PackageAdminController::recovery_action( 'plugin', $identifier, 'lifetime-token', 'record-digest', 'installed-digest' ) . '"',
@@ -161,7 +161,15 @@ final class RepeatPackageViewTest extends TestCase {
 				'is-brand is-outline',
 				'>Back to Plugins</a>',
 			),
-			array( '<package>', 'confirm_package_removal', 'ran-booster-button--danger', 'Stop managing Example' )
+			array( '<package>', '<reason>', 'confirm_package_removal', 'ran-booster-button--danger', 'Stop managing Example' )
+		);
+		self::assert_html_markers(
+			$this->render_recovery( $plugin_view, 'damaged', $damaged_confirmation, null, '   ', '   ' ),
+			array(
+				'Package management settings unavailable',
+				'<dt>Problem</dt><dd>Booster’s saved management settings are invalid and cannot be used for updates.</dd>',
+			),
+			array( '<code></code>', '<code>   </code>' )
 		);
 
 		$unregistered_theme = $this->render_recovery( $theme_view, 'unregistered', self::json_row( '{"id":"42","package":"example/example.php","type":2,"source":"release_asset","adoption_token":"lifetime-token","digest":"record-digest","folder_absent":true}' ) );
@@ -337,11 +345,11 @@ final class RepeatPackageViewTest extends TestCase {
 	}
 
 	/** @param ?array<string, mixed> $confirmation */
-	private function render_recovery( PackagePagePresenter $target_view, string $state, ?array $confirmation = null, ?string $blocker = null ): string {
+	private function render_recovery( PackagePagePresenter $target_view, string $state, ?array $confirmation = null, ?string $blocker = null, string $reason = 'A bounded <reason>.', string $name = 'Example <package>' ): string {
 		$package_view          = $target_view;
 		$recovery_identifier   = 'example/example.php';
-		$recovery_name         = 'Example <package>';
-		$recovery_reason       = 'A bounded <reason>.';
+		$recovery_name         = $name;
+		$recovery_reason       = $reason;
 		$recovery_blocker      = $blocker;
 		$recovery_state        = $state;
 		$recovery_confirmation = $confirmation;

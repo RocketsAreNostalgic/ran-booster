@@ -109,7 +109,7 @@ final class ExtensionsPageTest extends TestCase {
 	#[RunInSeparateProcess]
 	#[PreserveGlobalState( false )]
 	public function test_install_and_activate_forms_require_capabilities_and_target_bound_nonces(): void {
-		$this->define_apis( 15, 17, 6, 3 );
+		$this->define_apis( 17, 18, 6, 3 );
 
 		$output = $this->render();
 		self::assert_contains_all(
@@ -128,8 +128,8 @@ final class ExtensionsPageTest extends TestCase {
 
 		$GLOBALS['ran_booster_test_capabilities']['install_plugins']                                  = true;
 		$GLOBALS['ran_booster_extensions_plugins']['ran-booster-bitbucket/ran-booster-bitbucket.php'] = array(
-			'Name'    => 'RAN Booster Bitbucket Cloud',
-			'Version' => '0.1.0-beta.21',
+			'Name'    => 'RAN Booster for Bitbucket Cloud',
+			'Version' => '0.1.0-beta.24',
 		);
 		self::assert_contains_all( $this->render(), array( 'name="action" value="ran_booster_extension_activate"', 'name="_wpnonce" value="activate-plugin_ran-booster-bitbucket/ran-booster-bitbucket.php"' ) );
 
@@ -142,7 +142,7 @@ final class ExtensionsPageTest extends TestCase {
 	#[RunInSeparateProcess]
 	#[PreserveGlobalState( false )]
 	public function test_result_notices_require_verified_wp_state_and_reject_untrusted_query_values(): void {
-		$this->define_apis( 15, 17, 6, 3 );
+		$this->define_apis( 17, 18, 6, 3 );
 		$plugin = 'ran-booster-bitbucket/ran-booster-bitbucket.php';
 
 		// Install success requires matching inactive version.
@@ -150,10 +150,10 @@ final class ExtensionsPageTest extends TestCase {
 		$_GET['ran_booster_extension_result'] = 'installed';
 		self::assertStringNotContainsString( 'Extension installed.', $this->render() );
 
-		$GLOBALS['ran_booster_extensions_plugins'][ $plugin ] = array( 'Version' => '0.1.0-beta.20' );
+		$GLOBALS['ran_booster_extensions_plugins'][ $plugin ] = array( 'Version' => '0.1.0-beta.23' );
 		self::assertStringNotContainsString( 'Extension installed.', $this->render() );
 
-		$GLOBALS['ran_booster_extensions_plugins'][ $plugin ] = array( 'Version' => '0.1.0-beta.21' );
+		$GLOBALS['ran_booster_extensions_plugins'][ $plugin ] = array( 'Version' => '0.1.0-beta.24' );
 		self::assertStringContainsString( 'Extension installed.', $this->render() );
 
 		// Activation success requires active WP state.
@@ -198,12 +198,12 @@ final class ExtensionsPageTest extends TestCase {
 		$migrator  = 'ran-booster-wp-pusher-migrator/ran-booster-wp-pusher-migrator.php';
 
 		return array(
-			'provider api 12 rejects api 15 bitbucket' => array( 12, 17, 6, 3, array( $bitbucket => array( 'Name' => 'Bitbucket' ) ), array( $bitbucket ), array( 'disabled aria-describedby="ran-booster-extension-compatibility-ran-booster-bitbucket">Incompatible</button>' ), array( '>Active<', 'name="action" value="ran_booster_extension_activate"' ) ),
-			'portability api 3 rejects api 6 migrator' => array( 15, 17, 3, 3, array( $migrator => array( 'Name' => 'Migrator' ) ), array( $migrator ), array( 'disabled aria-describedby="ran-booster-extension-compatibility-ran-booster-wp-pusher-migrator">Incompatible</button>' ), array( '>Active<' ) ),
-			'portability api 5 hides install for api 6 migrator' => array( 15, 17, 5, 3, array(), array(), array( 'name="extension_id" value="ran-booster-bitbucket"' ), array( 'name="extension_id" value="ran-booster-wp-pusher-migrator"' ) ),
+			'provider api 12 rejects api 17 bitbucket' => array( 12, 18, 6, 3, array( $bitbucket => array( 'Name' => 'Bitbucket' ) ), array( $bitbucket ), array( 'disabled aria-describedby="ran-booster-extension-compatibility-ran-booster-bitbucket">Incompatible</button>' ), array( '>Active<', 'name="action" value="ran_booster_extension_activate"' ) ),
+			'portability api 3 rejects api 6 migrator' => array( 17, 18, 3, 3, array( $migrator => array( 'Name' => 'Migrator' ) ), array( $migrator ), array( 'disabled aria-describedby="ran-booster-extension-compatibility-ran-booster-wp-pusher-migrator">Incompatible</button>' ), array( '>Active<' ) ),
+			'portability api 5 hides install for api 6 migrator' => array( 17, 18, 5, 3, array(), array(), array( 'name="extension_id" value="ran-booster-bitbucket"' ), array( 'name="extension_id" value="ran-booster-wp-pusher-migrator"' ) ),
 			'older installed migrator directs update in Plugins' => array(
-				15,
 				17,
+				18,
 				6,
 				3,
 				array(
@@ -217,8 +217,8 @@ final class ExtensionsPageTest extends TestCase {
 				array( 'Manage plugin' ),
 			),
 			'newer or unverified versions never offer downgrade' => array(
-				15,
 				17,
+				18,
 				6,
 				3,
 				array(
@@ -228,7 +228,7 @@ final class ExtensionsPageTest extends TestCase {
 					),
 					$bitbucket => array(
 						'Name'    => 'Bitbucket',
-						'Version' => '0.1.0-beta.21+local',
+						'Version' => '0.1.0-beta.24+local',
 					),
 				),
 				array(),

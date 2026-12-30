@@ -17,7 +17,12 @@ use RAN\Deployment\DeploymentStorageFailure;
 use RAN\Deployment\WordPressWorkerWakeup;
 use RAN\Internal\CoreContainer;
 use RAN\Secrets\SecretsFile;
+use RAN\Secrets\SiteKeyStore;
 use RAN\Webhook\WebhookStateStore;
+
+// Prevent WP-CLI control commands from spawning WP-Cron or poisoning doing_cron on shutdown.
+remove_action( 'init', 'wp_cron' );
+remove_action( 'shutdown', '_wp_cron' );
 
 /**
  * Verify exact disposable WordPress boundaries before any filesystem or option mutation.
@@ -31,19 +36,16 @@ function ran_booster_delivery_assert_disposable_site(): array {
 	require_once ABSPATH . 'wp-admin/includes/plugin.php';
 	$expected_raw = getenv( 'RAN_BOOSTER_WORDPRESS_PATH' );
 	$site_root    = realpath( ABSPATH );
-	$expected     = is_string( $expected_raw ) ? realpath( $expected_raw ) : false;
-	$content_root = realpath( WP_CONTENT_DIR );
 	$plugin_root  = realpath( WP_PLUGIN_DIR );
-	$marker       = ABSPATH . '.ran-booster-disposable-test-site';
 	$siteurl      = (string) get_option( 'siteurl', '' );
 	$home         = (string) get_option( 'home', '' );
 	$loopback     = '/\Ahttp:\/\/(?:localhost|127\.0\.0\.1)(?::[0-9]{1,5})?\z/';
 
-	if ( false === $site_root || false === $expected || $site_root !== $expected || rtrim( ABSPATH, '/' ) !== $site_root
+	if ( false === $site_root || ! is_string( $expected_raw ) || realpath( $expected_raw ) !== $site_root || rtrim( ABSPATH, '/' ) !== $site_root
 		|| is_link( ABSPATH ) || is_link( WP_CONTENT_DIR ) || is_link( WP_PLUGIN_DIR )
-		|| $site_root . '/wp-content' !== $content_root || $content_root . '/plugins' !== $plugin_root
+		|| realpath( WP_CONTENT_DIR ) !== $site_root . '/wp-content' || $site_root . '/wp-content/plugins' !== $plugin_root
 		// phpcs:ignore WordPress.WP.AlternativeFunctions.file_get_contents_file_get_contents -- Verify exact disposable-site marker before mutating files or options.
-		|| is_link( $marker ) || ! is_file( $marker ) || "RAN Booster disposable test site\n" !== file_get_contents( $marker )
+		|| is_link( ABSPATH . '.ran-booster-disposable-test-site' ) || ! is_file( ABSPATH . '.ran-booster-disposable-test-site' ) || "RAN Booster disposable test site\n" !== file_get_contents( ABSPATH . '.ran-booster-disposable-test-site' )
 		|| is_link( $plugin_root . '/ran-booster' ) || ! is_plugin_active( 'ran-booster/ran-booster.php' )
 		|| 1 !== preg_match( $loopback, $siteurl ) || 1 !== preg_match( $loopback, $home )
 		|| ( defined( 'DISABLE_WP_CRON' ) && (bool) constant( 'DISABLE_WP_CRON' ) ) ) {
@@ -94,11 +96,8 @@ function ran_booster_delivery_read_http_state( string $temp_dir ): ?array {
 
 /** @return list<array<string, mixed>> */
 function ran_booster_delivery_read_jsonl( string $path ): array {
-	if ( ! is_file( $path ) || is_link( $path ) ) {
-		return array();
-	}
 	// phpcs:ignore WordPress.WP.AlternativeFunctions.file_get_contents_file_get_contents -- Read owned temporary proof log outside WordPress.
-	$lines = preg_split( '/\r?\n/', trim( (string) file_get_contents( $path ) ) );
+	$lines = is_file( $path ) && ! is_link( $path ) ? preg_split( '/\r?\n/', trim( (string) file_get_contents( $path ) ) ) : array();
 	return array_values( array_filter( array_map( static fn ( string $line ): mixed => '' !== $line ? json_decode( $line, true ) : null, is_array( $lines ) ? $lines : array() ), 'is_array' ) );
 }
 
@@ -130,10 +129,10 @@ function ran_booster_delivery_http_seed( CoreContainer $container, wpdb $wpdb, s
 		throw new RuntimeException( 'Core SecretsFile service is unavailable.' );
 	}
 	$secrets->assert_managed_storage_ready();
-
-	$plugin_dir = $roots['plugin_root'] . DIRECTORY_SEPARATOR . $fixture['slug'];
+	$secrets_path = $secrets->path();
+	$plugin_dir   = $roots['plugin_root'] . DIRECTORY_SEPARATOR . $fixture['slug'];
 	// phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_mkdir, WordPress.WP.AlternativeFunctions.file_system_operations_file_put_contents -- Seed owned disposable v1 plugin fixture on disk.
-	if ( file_exists( $plugin_dir ) || is_link( $plugin_dir ) || ! mkdir( $plugin_dir, 0755 ) || false === file_put_contents( $plugin_dir . '/' . $fixture['slug'] . '.php', ran_booster_delivery_plugin_php( $fixture['repo'], '1.0.0' ) ) || false === file_put_contents( $plugin_dir . '/proof-marker.txt', 'v1-initial' ) ) {
+	if ( ! is_string( $secrets_path ) || '' === $secrets_path || file_exists( $plugin_dir ) || is_link( $plugin_dir ) || ! mkdir( $plugin_dir, 0755 ) || false === file_put_contents( $plugin_dir . '/' . $fixture['slug'] . '.php', ran_booster_delivery_plugin_php( $fixture['repo'], '1.0.0' ) ) || false === file_put_contents( $plugin_dir . '/proof-marker.txt', 'v1-initial' ) ) {
 		throw new RuntimeException( 'Could not seed the v1 HTTP Push-to-Deploy plugin fixture.' );
 	}
 
@@ -166,8 +165,29 @@ function ran_booster_delivery_http_seed( CoreContainer $container, wpdb $wpdb, s
 		throw new RuntimeException( 'Could not insert the managed Branch package row.' );
 	}
 
-	$secret    = 'ran_p2d_http_test_' . bin2hex( random_bytes( 24 ) );
-	$secret_id = $secrets->save_webhook(
+	$activity_table  = $wpdb->prefix . ActivityStore::TABLE_SUFFIX;
+	$min_activity_id = $wpdb->get_var( $wpdb->prepare( 'SHOW TABLES LIKE %s', $activity_table ) ) === $activity_table
+		? (int) $wpdb->get_var( $wpdb->prepare( 'SELECT COALESCE(MAX(id), 0) FROM %i', $activity_table ) )
+		: 0;
+	$missing_wakeup  = new stdClass();
+	$orig_wakeup     = get_option( DeploymentCoordinator::LAST_WORKER_WAKEUP_OPTION, $missing_wakeup );
+	// Snapshot uninitialized storage state and persist http-state.json before mutating SecretsFile.
+	$state      = array(
+		'secret_id'            => '',
+		'storage_was_absent'   => SecretsFile::managed_files_are_absent( $secrets_path ) && null === ( new SiteKeyStore() )->load(),
+		'min_activity_id'      => $min_activity_id,
+		'had_last_wakeup'      => $missing_wakeup !== $orig_wakeup,
+		'original_last_wakeup' => $missing_wakeup === $orig_wakeup ? null : $orig_wakeup,
+		'seed_time'            => time(),
+	);
+	$state_json = wp_json_encode( $state );
+	// phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_file_put_contents -- Persist pre-mutation proof state for cleanup before initializing encrypted storage.
+	if ( ! is_string( $state_json ) || false === file_put_contents( $temp_dir . '/http-state.json', $state_json ) ) {
+		throw new RuntimeException( 'Could not persist initial HTTP Push-to-Deploy proof state.' );
+	}
+
+	$secret             = 'ran_p2d_http_test_' . bin2hex( random_bytes( 24 ) );
+	$state['secret_id'] = $secrets->save_webhook(
 		'gh',
 		null,
 		array(
@@ -194,7 +214,6 @@ function ran_booster_delivery_http_seed( CoreContainer $container, wpdb $wpdb, s
 	);
 	$signature    = is_string( $payload_json ) ? 'sha256=' . hash_hmac( 'sha256', $payload_json, $secret ) : '';
 	unset( $secret );
-
 	$stub_repo     = array(
 		'id'             => $repo_id_int,
 		'name'           => $fixture['slug'],
@@ -210,22 +229,7 @@ function ran_booster_delivery_http_seed( CoreContainer $container, wpdb $wpdb, s
 		),
 	);
 	$manifest_json = wp_json_encode( array( 'repositories' => array( $fixture['repo'] => $stub_repo ) ) );
-
-	$activity_table  = $wpdb->prefix . ActivityStore::TABLE_SUFFIX;
-	$min_activity_id = $wpdb->get_var( $wpdb->prepare( 'SHOW TABLES LIKE %s', $activity_table ) ) === $activity_table
-		? (int) $wpdb->get_var( $wpdb->prepare( 'SELECT COALESCE(MAX(id), 0) FROM %i', $activity_table ) )
-		: 0;
-	$missing_wakeup  = new stdClass();
-	$orig_wakeup     = get_option( DeploymentCoordinator::LAST_WORKER_WAKEUP_OPTION, $missing_wakeup );
-	$state_json      = wp_json_encode(
-		array(
-			'secret_id'            => $secret_id,
-			'min_activity_id'      => $min_activity_id,
-			'had_last_wakeup'      => $missing_wakeup !== $orig_wakeup,
-			'original_last_wakeup' => $missing_wakeup === $orig_wakeup ? null : $orig_wakeup,
-			'seed_time'            => time(),
-		)
-	);
+	$state_json    = wp_json_encode( $state );
 	// phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_file_put_contents, WordPress.WP.AlternativeFunctions.file_system_operations_chmod -- Write owned temporary proof artifacts and restrict signature permissions.
 	if ( ! is_string( $payload_json ) || ! is_string( $manifest_json ) || ! is_string( $state_json ) || false === file_put_contents( $temp_dir . '/push-payload.json', $payload_json ) || false === file_put_contents( $temp_dir . '/push-signature', $signature ) || false === file_put_contents( $temp_dir . '/stub-manifest.json', $manifest_json ) || false === file_put_contents( $temp_dir . '/http-state.json', $state_json ) || ! chmod( $temp_dir . '/push-signature', 0600 ) ) {
 		throw new RuntimeException( 'Could not write the HTTP Push-to-Deploy temporary fixtures.' );
@@ -240,11 +244,13 @@ function ran_booster_delivery_http_assert_queued( CoreContainer $container, wpdb
 	$fixture = ran_booster_delivery_http_fixture( $run_id );
 	$state   = ran_booster_delivery_read_http_state( $temp_dir );
 	$rows    = $wpdb->get_results( $wpdb->prepare( 'SELECT state, requested_ref, package_slug FROM %i WHERE provider = %s AND delivery_id = %s', RAN\Storage\Database::attempt_table_name(), 'gh', $fixture['delivery_id'] ), ARRAY_A );
-	if ( null === $state || ! is_string( $state['secret_id'] ?? null ) || ! is_array( $rows ) || 1 !== count( $rows ) || 'queued' !== ( $rows[0]['state'] ?? null ) || ( $rows[0]['requested_ref'] ?? null ) !== $fixture['pushed_sha'] || ( $rows[0]['package_slug'] ?? null ) !== $fixture['slug'] || false === wp_get_scheduled_event( WordPressWorkerWakeup::HOOK, array() ) ) {
+	if ( null === $state || ! is_string( $state['secret_id'] ?? null ) || '' === $state['secret_id'] || ! is_array( $rows ) || 1 !== count( $rows ) || 'queued' !== ( $rows[0]['state'] ?? null ) || ( $rows[0]['requested_ref'] ?? null ) !== $fixture['pushed_sha'] || ( $rows[0]['package_slug'] ?? null ) !== $fixture['slug'] || false === wp_get_scheduled_event( WordPressWorkerWakeup::HOOK, array() ) ) {
 		throw new RuntimeException( 'The signed HTTP webhook POST did not queue one deployment attempt and schedule WP-Cron.' );
 	}
 	ran_booster_delivery_assert_verified( $container, $fixture['repo_id'], $state['secret_id'] );
 	ran_booster_delivery_assert_disk_state( $roots['plugin_root'], $fixture['slug'], $fixture['identifier'], '1.0.0', 'v1-initial' );
+	// Release the pre-POST doing_cron hold so the subsequent normal HTTP GET deterministically spawns wp-cron.php.
+	delete_transient( 'doing_cron' );
 }
 
 /** Emit current attempt state, outcome code, and WP-Cron idleness for bounded polling. */
@@ -283,11 +289,10 @@ function ran_booster_delivery_http_assert_deployed( CoreContainer $container, wp
 	// phpcs:ignore WordPress.WP.AlternativeFunctions.file_get_contents_file_get_contents -- Read owned temporary heartbeat count outside WordPress.
 	$heartbeat   = is_file( $temp_dir . '/heartbeat' ) ? (int) trim( (string) file_get_contents( $temp_dir . '/heartbeat' ) ) : 0;
 	$intercepted = ran_booster_delivery_read_jsonl( $temp_dir . '/intercept.jsonl' );
-	$stub_calls  = ran_booster_delivery_read_jsonl( $temp_dir . '/stub.jsonl' );
-	$blocked     = array_filter( $intercepted, static fn ( array $entry ): bool => 'blocked_outbound' === ( $entry['kind'] ?? null ) );
-	$gh_calls    = array_filter( $intercepted, static fn ( array $entry ): bool => 'intercepted' === ( $entry['kind'] ?? null ) && 'api.github.com' === ( $entry['host'] ?? null ) );
-	$zipballs    = array_filter( $stub_calls, static fn ( array $entry ): bool => 'zipball' === ( $entry['endpoint'] ?? null ) && ( $entry['fixture'] ?? null ) === $fixture['repo'] && 200 === ( $entry['status'] ?? null ) );
-	if ( $heartbeat < 2 || array() !== $blocked || array() === $gh_calls || array() === $zipballs ) {
+	if ( $heartbeat < 2
+		|| array() !== array_filter( $intercepted, static fn ( array $e ): bool => 'blocked_outbound' === ( $e['kind'] ?? null ) )
+		|| array() === array_filter( $intercepted, static fn ( array $e ): bool => 'intercepted' === ( $e['kind'] ?? null ) && 'api.github.com' === ( $e['host'] ?? null ) )
+		|| array() === array_filter( ran_booster_delivery_read_jsonl( $temp_dir . '/stub.jsonl' ), static fn ( array $e ): bool => 'zipball' === ( $e['endpoint'] ?? null ) && ( $e['fixture'] ?? null ) === $fixture['repo'] && 200 === ( $e['status'] ?? null ) ) ) {
 		throw new RuntimeException( 'Loopback HTTP interception or local provider stub zipball evidence failed.' );
 	}
 	WP_CLI::success( 'HTTP Push-to-Deploy proof passed: signed webhook POST queued deployment, normal WordPress HTTP triggered WP-Cron, and plugin files updated to 2.0.0 on disk.' ); // @phpstan-ignore class.notFound (External WP-CLI contract supplied by the installed eval-file process, outside the Composer-locked WordPress dependencies.)
@@ -304,11 +309,10 @@ function ran_booster_delivery_http_cleanup( CoreContainer $container, wpdb $wpdb
 			? update_option( DeploymentCoordinator::LAST_WORKER_WAKEUP_OPTION, $state['original_last_wakeup'] ?? 0, false )
 			: delete_option( DeploymentCoordinator::LAST_WORKER_WAKEUP_OPTION );
 		$secrets = $container->make( SecretsFile::class );
-		if ( $secrets instanceof SecretsFile && is_string( $state['secret_id'] ?? null ) && '' !== $state['secret_id'] ) {
-			try {
-				$secrets->delete_webhook( 'gh', $state['secret_id'] );
-			} catch ( Throwable ) { // phpcs:ignore Generic.CodeAnalysis.EmptyStatement.DetectedCatch -- Best-effort cleanup when the secret was never saved or already removed.
-			}
+		if ( $secrets instanceof SecretsFile && ! empty( $state['storage_was_absent'] ) ) {
+			$secrets->delete_managed_storage( false );
+		} elseif ( $secrets instanceof SecretsFile && is_string( $state['secret_id'] ?? null ) && '' !== $state['secret_id'] ) {
+			$secrets->delete_webhook( 'gh', $state['secret_id'] );
 		}
 	}
 
@@ -316,14 +320,11 @@ function ran_booster_delivery_http_cleanup( CoreContainer $container, wpdb $wpdb
 	if ( $webhook_state instanceof WebhookStateStore ) {
 		$webhook_state->delete( 'gh', $fixture['repo_id'] );
 	}
-
 	$wpdb->query( (string) $wpdb->prepare( 'DELETE FROM %i WHERE provider = %s AND delivery_id = %s', RAN\Storage\Database::attempt_table_name(), 'gh', $fixture['delivery_id'] ) );
 	$wpdb->query( (string) $wpdb->prepare( 'DELETE FROM %i WHERE package_type = 1 AND provider = %s AND package = %s', ran_booster_table_name(), 'gh', $fixture['identifier'] ) );
-
-	$activity_table  = $wpdb->prefix . ActivityStore::TABLE_SUFFIX;
-	$min_activity_id = is_array( $state ) && is_int( $state['min_activity_id'] ?? null ) ? $state['min_activity_id'] : 0;
+	$activity_table = $wpdb->prefix . ActivityStore::TABLE_SUFFIX;
 	if ( $wpdb->get_var( $wpdb->prepare( 'SHOW TABLES LIKE %s', $activity_table ) ) === $activity_table ) {
-		$wpdb->query( (string) $wpdb->prepare( 'DELETE FROM %i WHERE id > %d AND subject_identity IN (%s, %s, %s)', $activity_table, $min_activity_id, $fixture['identifier'], $fixture['repo'], 'gh:' . $fixture['repo_id'] ) );
+		$wpdb->query( (string) $wpdb->prepare( 'DELETE FROM %i WHERE id > %d AND subject_identity IN (%s, %s, %s, %s)', $activity_table, is_array( $state ) && is_int( $state['min_activity_id'] ?? null ) ? $state['min_activity_id'] : 0, $fixture['identifier'], $fixture['repo'], 'gh:' . $fixture['repo_id'], $fixture['repo_id'] ) );
 	}
 
 	wp_clear_scheduled_hook( WordPressWorkerWakeup::HOOK, array() );
@@ -332,7 +333,9 @@ function ran_booster_delivery_http_cleanup( CoreContainer $container, wpdb $wpdb
 	if ( 1 === preg_match( '/\Aran-p2d-http-[a-f0-9]{12}\z/', $fixture['slug'] ) && is_dir( $target ) && ! is_link( $target ) && realpath( $target ) === $target ) {
 		require_once ABSPATH . 'wp-admin/includes/file.php';
 		WP_Filesystem();
-		delete_plugins( array( $fixture['identifier'] ) );
+		if ( true !== delete_plugins( array( $fixture['identifier'] ) ) || file_exists( $target ) || is_link( $target ) ) {
+			throw new RuntimeException( 'WordPress could not delete the disposable HTTP Push-to-Deploy plugin fixture.' );
+		}
 	}
 	wp_clean_plugins_cache( false );
 }
@@ -365,8 +368,12 @@ if ( in_array( $mode, array( 'http-seed', 'http-assert-queued', 'http-assert-dep
 	};
 	return;
 }
-if ( 'http-poll' === $mode ) {
-	ran_booster_delivery_http_poll( $wpdb, $ran_booster_run_id );
+if ( in_array( $mode, array( 'http-poll', 'http-cron-hold', 'http-cron-clear' ), true ) ) {
+	match ( $mode ) {
+		'http-poll'       => ran_booster_delivery_http_poll( $wpdb, $ran_booster_run_id ),
+		'http-cron-hold'  => set_transient( 'doing_cron', sprintf( '%.22F', microtime( true ) ), defined( 'WP_CRON_LOCK_TIMEOUT' ) ? (int) constant( 'WP_CRON_LOCK_TIMEOUT' ) : 60 ),
+		'http-cron-clear' => delete_transient( 'doing_cron' ),
+	};
 	return;
 }
 

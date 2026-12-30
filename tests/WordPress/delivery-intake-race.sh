@@ -13,18 +13,9 @@ if [[ -z "$wordpress" || ! -f "$wordpress/wp-load.php" ]]; then
 	exit 2
 fi
 
-if ! command -v "$wp_cli" >/dev/null 2>&1; then
-	echo 'WP-CLI is required for the delivery-intake race proof.' >&2
-	exit 2
-fi
-if ! command -v "$php_bin" >/dev/null 2>&1; then
-	echo 'PHP is required for the delivery-intake race proof.' >&2
-	exit 2
-fi
-if ! command -v curl >/dev/null 2>&1; then
-	echo 'curl is required for the HTTP Push-to-Deploy proof.' >&2
-	exit 2
-fi
+for cmd in "$wp_cli" "$php_bin" curl; do
+	command -v "$cmd" >/dev/null 2>&1 || { printf '%s is required for the delivery-intake proof.\n' "$cmd" >&2; exit 2; }
+done
 wp_cli="$(command -v "$wp_cli")"
 wordpress="$(cd "$wordpress" && pwd -P)"
 root="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd -P)"
@@ -48,10 +39,14 @@ original_siteurl=''; original_home=''
 
 stop_server() {
 	local pid="$1"
-	[[ -n "$pid" ]] && kill -0 "$pid" 2>/dev/null || return 0
-	kill -TERM "$pid" 2>/dev/null || true
-	for _ in {1..30}; do kill -0 "$pid" 2>/dev/null || break; sleep 0.05; done
-	kill -0 "$pid" 2>/dev/null && kill -KILL "$pid" 2>/dev/null || true
+	[[ -n "$pid" ]] || return 0
+	if kill -0 -- "-$pid" 2>/dev/null || kill -0 "$pid" 2>/dev/null; then
+		kill -TERM -- "-$pid" 2>/dev/null || kill -TERM "$pid" 2>/dev/null || true
+		for _ in {1..40}; do kill -0 -- "-$pid" 2>/dev/null || kill -0 "$pid" 2>/dev/null || break; sleep 0.05; done
+		if kill -0 -- "-$pid" 2>/dev/null || kill -0 "$pid" 2>/dev/null; then
+			kill -KILL -- "-$pid" 2>/dev/null || kill -KILL "$pid" 2>/dev/null || true
+		fi
+	fi
 	wait "$pid" 2>/dev/null || true
 }
 
@@ -71,21 +66,22 @@ wait_http_200() {
 	return 1
 }
 
-cleanup_http_phase() {
+teardown_http_phase() {
 	stop_server "$wp_pid"; wp_pid=''
 	stop_server "$stub_pid"; stub_pid=''
 	if [[ "$urls_updated" == '1' ]]; then
-		"$php_bin" "$wp_cli" option update siteurl "$original_siteurl" --path="$wordpress" >/dev/null 2>&1 || true
-		"$php_bin" "$wp_cli" option update home "$original_home" --path="$wordpress" >/dev/null 2>&1 || true
+		"$php_bin" "$wp_cli" option update siteurl "$original_siteurl" --exec="define( 'DISABLE_WP_CRON', true );" --path="$wordpress" >/dev/null
+		"$php_bin" "$wp_cli" option update home "$original_home" --exec="define( 'DISABLE_WP_CRON', true );" --path="$wordpress" >/dev/null
 		urls_updated=0
 	fi
 	if [[ "$mu_plugin_installed" == '1' ]]; then
-		[[ -f "$mu_plugin_target" && ! -L "$mu_plugin_target" ]] && cmp -s "$mu_plugin_source" "$mu_plugin_target" && rm -f -- "$mu_plugin_target"
+		[[ -f "$mu_plugin_target" && ! -L "$mu_plugin_target" ]] && cmp -s "$mu_plugin_source" "$mu_plugin_target" && rm -- "$mu_plugin_target"
+		[[ ! -e "$mu_plugin_target" && ! -L "$mu_plugin_target" ]]
 		mu_plugin_installed=0
 	fi
-	[[ "$mu_plugins_created" == '1' ]] && { rmdir -- "$mu_plugins_dir" 2>/dev/null || true; mu_plugins_created=0; }
+	if [[ "$mu_plugins_created" == '1' ]]; then rmdir -- "$mu_plugins_dir"; mu_plugins_created=0; fi
 	if [[ "$http_seeded" == '1' ]]; then
-		RAN_BOOSTER_WORDPRESS_PATH="$wordpress" "$php_bin" "$wp_cli" eval-file "$control" http-cleanup "$run_id" "$temp_dir" --path="$wordpress" >/dev/null 2>&1 || true
+		RAN_BOOSTER_WORDPRESS_PATH="$wordpress" "$php_bin" "$wp_cli" eval-file "$control" http-cleanup "$run_id" "$temp_dir" --path="$wordpress"
 		http_seeded=0
 	fi
 }
@@ -94,12 +90,10 @@ cleanup() {
 	local status=$?
 	trap - EXIT INT TERM
 	for pid in "$pid_a" "$pid_b"; do
-		if [[ -n "$pid" ]] && kill -0 "$pid" 2>/dev/null; then
-			kill -KILL "$pid" 2>/dev/null || true
-			wait "$pid" 2>/dev/null || true
-		fi
+		if [[ -n "$pid" ]] && kill -0 "$pid" 2>/dev/null; then kill -KILL "$pid" 2>/dev/null || true; wait "$pid" 2>/dev/null || true; fi
 	done
-	cleanup_http_phase
+	# Calling teardown_http_phase with || true disables errexit inside it on error paths only.
+	teardown_http_phase >/dev/null 2>&1 || true
 	"$php_bin" "$wp_cli" eval-file "$control" cleanup "$run_id" --path="$wordpress" >/dev/null 2>&1 || true
 	rm -rf -- "$temp_dir"
 	exit "$status"
@@ -191,31 +185,37 @@ wp_port="$(allocate_loopback_port)"
 while [[ "$wp_port" == "$stub_port" ]]; do wp_port="$(allocate_loopback_port)"; done
 wp_base_url="http://127.0.0.1:${wp_port}"
 
-"$php_bin" "$wp_cli" option update siteurl "$wp_base_url" --path="$wordpress" >/dev/null
-"$php_bin" "$wp_cli" option update home "$wp_base_url" --path="$wordpress" >/dev/null
 urls_updated=1
+"$php_bin" "$wp_cli" option update siteurl "$wp_base_url" --exec="define( 'DISABLE_WP_CRON', true );" --path="$wordpress" >/dev/null
+"$php_bin" "$wp_cli" option update home "$wp_base_url" --exec="define( 'DISABLE_WP_CRON', true );" --path="$wordpress" >/dev/null
+"$php_bin" "$wp_cli" eval-file "$control" http-cron-clear "$run_id" --path="$wordpress"
 
-# Multi-worker PHP built-in servers prevent self-deadlock when WordPress spawns loopback wp-cron.php.
+# Launch each multi-worker PHP server in its own process group so stop_server reaps all workers.
+set -m
 RAN_E2E_STUB_MANIFEST="$temp_dir/stub-manifest.json" RAN_E2E_STUB_LOG="$temp_dir/stub.jsonl" PHP_CLI_SERVER_WORKERS=2 \
 	"$php_bin" -S "127.0.0.1:${stub_port}" "$root/tests/e2e/support/provider-stub-router.php" >"$temp_dir/stub-server.log" 2>&1 &
 stub_pid=$!
-wait_http_200 "http://127.0.0.1:${stub_port}/__e2e/ready" "$stub_pid" 'Provider stub HTTP server'
-
 RAN_E2E_STUB_URL="http://127.0.0.1:${stub_port}" RAN_E2E_INTERCEPT_LOG="$temp_dir/intercept.jsonl" \
 RAN_E2E_MAIL_LOG="$temp_dir/mail.jsonl" RAN_E2E_HEARTBEAT_FILE="$temp_dir/heartbeat" PHP_CLI_SERVER_WORKERS=4 \
 	"$php_bin" -d memory_limit=512M -d disable_functions=gethostbyname \
 	-S "127.0.0.1:${wp_port}" -t "$wordpress" "$root/tests/e2e/support/wp-router.php" >"$temp_dir/wp-server.log" 2>&1 &
 wp_pid=$!
+set +m
+wait_http_200 "http://127.0.0.1:${stub_port}/__e2e/ready" "$stub_pid" 'Provider stub HTTP server'
 wait_http_200 "${wp_base_url}/wp-login.php" "$wp_pid" 'WordPress localhost HTTP server'
 
-# Warm up WordPress and let any initial core WP-Cron events finish before sending our webhook POST.
+# Warm up WordPress and fail closed if initial core WP-Cron events do not settle to idle.
 warmup_status="$(curl --silent --output /dev/null --write-out '%{http_code}' --connect-timeout 2 --max-time 10 "${wp_base_url}/")"
 [[ "$warmup_status" == '200' ]] || { printf 'Warmup GET to WordPress returned HTTP %s.\n' "$warmup_status" >&2; exit 1; }
+warmup_idle='false'
 for _ in {1..40}; do
-	[[ "$("$php_bin" "$wp_cli" eval-file "$control" http-poll "$run_id" --path="$wordpress")" == *'|idle' ]] && break
+	if [[ "$("$php_bin" "$wp_cli" eval-file "$control" http-poll "$run_id" --path="$wordpress")" == *'|idle' ]]; then warmup_idle='true'; break; fi
 	sleep 0.25
 done
+[[ "$warmup_idle" == 'true' ]] || { echo 'Warmup WP-Cron did not settle to idle within ten seconds.' >&2; exit 1; }
 
+# Hold doing_cron across the signed webhook POST so shutdown _wp_cron cannot race http-assert-queued.
+"$php_bin" "$wp_cli" eval-file "$control" http-cron-hold "$run_id" --path="$wordpress"
 webhook_response_file="$temp_dir/webhook-response.json"
 webhook_status="$(curl --silent --show-error --connect-timeout 2 --max-time 15 --output "$webhook_response_file" --write-out '%{http_code}' -X POST -H 'Content-Type: application/json' -H 'X-GitHub-Event: push' -H "X-GitHub-Delivery: ${delivery_id}" -H "X-Hub-Signature-256: $(<"$temp_dir/push-signature")" --data-binary "@$temp_dir/push-payload.json" "${wp_base_url}/?rest_route=/ran-booster/v1/webhooks/gh")"
 [[ "$webhook_status" == '202' && "$(<"$webhook_response_file")" == '{"message":"Webhook accepted."}' ]] || { printf 'Signed webhook HTTP POST failed (status=%s body=%s).\n' "$webhook_status" "$(<"$webhook_response_file")" >&2; exit 1; }
@@ -245,6 +245,6 @@ cron_hits_after="$(grep -cF 'POST /wp-cron.php?doing_wp_cron=' "$temp_dir/wp-ser
 (( cron_hits_after > cron_hits_before )) || { printf 'Normal WordPress HTTP GET did not spawn a fresh wp-cron.php loopback POST (before=%s after=%s).\n' "$cron_hits_before" "$cron_hits_after" >&2; exit 1; }
 
 RAN_BOOSTER_WORDPRESS_PATH="$wordpress" "$php_bin" "$wp_cli" eval-file "$control" http-assert-deployed "$run_id" "$temp_dir" --path="$wordpress"
-cleanup_http_phase
+teardown_http_phase
 
-[[ "$("$php_bin" "$wp_cli" option get siteurl --path="$wordpress")" == "$original_siteurl" && "$("$php_bin" "$wp_cli" option get home --path="$wordpress")" == "$original_home" && "$("$php_bin" "$wp_cli" eval-file "$control" cron-state "$run_id" --path="$wordpress")" == "$cron_before" ]] || { echo 'HTTP Push-to-Deploy cleanup did not restore site URLs and cron state.' >&2; exit 1; }
+[[ "$("$php_bin" "$wp_cli" option get siteurl --exec="define( 'DISABLE_WP_CRON', true );" --path="$wordpress")" == "$original_siteurl" && "$("$php_bin" "$wp_cli" option get home --exec="define( 'DISABLE_WP_CRON', true );" --path="$wordpress")" == "$original_home" && "$("$php_bin" "$wp_cli" eval-file "$control" cron-state "$run_id" --path="$wordpress")" == "$cron_before" ]] || { echo 'HTTP Push-to-Deploy cleanup did not restore site URLs and cron state.' >&2; exit 1; }

@@ -22,7 +22,12 @@
 
 import { expect, test } from '@playwright/test';
 import { scanBoosterAccessibility } from '../helpers/axe.mjs';
-import { assertNoHorizontalOverflow, VIEWPORTS } from '../helpers/geometry.mjs';
+import {
+	assertHeadingHierarchy,
+	assertNoHorizontalOverflow,
+	assertShellComputedParity,
+	VIEWPORTS,
+} from '../helpers/geometry.mjs';
 import {
 	assertSecretInputEmpty,
 	cleanupActivityRows,
@@ -180,6 +185,8 @@ test.describe('J05: Provider Credentials & First-Run Secure Storage', () => {
 			page.getByRole('heading', { name: 'Repository access', level: 3 })
 		).toBeVisible();
 		await assertNoHorizontalOverflow(page, 'J05 GitHub overview initial');
+		await assertHeadingHierarchy(page, 'J05 GitHub overview initial');
+		await assertShellComputedParity(page, 'J05 GitHub overview initial');
 		await assertNoPhpErrors(page, { logOffset: phpLogOffset });
 		await scanBoosterAccessibility(page, {
 			journey: 'J05',
@@ -208,6 +215,7 @@ test.describe('J05: Provider Credentials & First-Run Secure Storage', () => {
 			state: 'credential-dialog-open',
 			media: 'default',
 		});
+		await assertHeadingHierarchy(page, 'J05 credential dialog open');
 
 		// Exercise blank-submit validation error path: focus + aria-invalid + aria-describedby.
 		const labelInput = credentialDialog.getByLabel('Label (required)');
@@ -525,6 +533,8 @@ test.describe('J05: Provider Credentials & First-Run Secure Storage', () => {
 		).toBeVisible();
 		await page.setViewportSize(VIEWPORTS.mobile);
 		await assertNoHorizontalOverflow(page, 'J05 GitHub overview mobile');
+		await assertHeadingHierarchy(page, 'J05 GitHub overview mobile');
+		await assertShellComputedParity(page, 'J05 GitHub overview mobile');
 
 		// Confirm stubbed /user endpoint handled validation with strictly sanitized journals.
 		const logs = assertZeroBlockedOutbound();

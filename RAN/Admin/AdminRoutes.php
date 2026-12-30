@@ -39,6 +39,25 @@ final class AdminRoutes {
 		return $has_function( 'admin_url' ) ? admin_url( $path ) : $path;
 	}
 
+	/** Normalize a 32-hex Activity ID, rejecting control characters and oversized or malformed values. */
+	public static function normalize_activity_id( string $value ): ?string {
+		if ( strlen( $value ) > 1024 || 1 === preg_match( '/[\x00-\x1F\x7F]/', $value ) ) {
+			return null;
+		}
+		$normalized = strtolower( trim( $value ) );
+
+		return 1 === preg_match( '/\A[a-f0-9]{32}\z/', $normalized ) ? $normalized : null;
+	}
+
+	/** Build a network-aware Booster Activity URL filtered to one validated 32-hex Activity ID. */
+	public static function activity_id_url( string $activity_id ): ?string {
+		$normalized = self::normalize_activity_id( $activity_id );
+
+		return null === $normalized
+			? null
+			: self::admin_url() . '?page=ran-booster&tab=troubleshooting&panel=activity&activity_id=' . rawurlencode( $normalized );
+	}
+
 	/** Validate an opaque, already unslashed provider ID used in administration. */
 	public static function repository_id( mixed $value ): string {
 		return is_string( $value )

@@ -65,6 +65,22 @@ abstract class PortabilityFacade {
 	abstract public function is_package_managed( string $type, string $identifier ): ?bool;
 
 	/**
+	 * List display-safe saved credential choices for one registered provider.
+	 *
+	 * Performs zero network calls and returns only opaque profile identifiers
+	 * and display labels — never secret bytes, configuration fields, store
+	 * paths, or expiry/permission claims. Returns an empty list if the current
+	 * actor lacks credential authority, the runtime is unsupported, or the
+	 * provider is unknown, unregistered, or has no readable credentials.
+	 *
+	 * @return list<array{id: string, label: string}>
+	 */
+	public function available_credentials( string $provider_code ): array {
+		unset( $provider_code );
+		return array();
+	}
+
+	/**
 	 * Report a closed first-party add-on failure to Activity and Booster's logger.
 	 * Only null or an integer error code in 0..999999 is accepted; any other value fails closed.
 	 */

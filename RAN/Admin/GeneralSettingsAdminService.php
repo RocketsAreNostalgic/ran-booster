@@ -93,7 +93,14 @@ final readonly class GeneralSettingsAdminService {
 			$visibility['hidden'] = false;
 			// Unavailable local evidence keeps ordinary GitHub access visible.
 		}
-		$status                      = $this->core_updates?->diagnostics() ?? array();
+		$status = $this->core_updates?->diagnostics() ?? array();
+		if ( ! is_string( $status['reason'] ?? null ) ) {
+			$provenance_lock = CoreSelfUpdatePolicy::provenance_lock_reason( $plugin_file, $plugin_version );
+			if ( null !== $provenance_lock ) {
+				$status['effective_mode'] = CoreSelfUpdatePolicy::MODE_DISABLED;
+				$status['reason']         = $provenance_lock;
+			}
+		}
 		$status['installed_version'] = $plugin_version;
 		$url                         = null;
 		if ( 'enabled' === ( $status['effective_mode'] ?? null ) && 'active' === ( $status['updater_state'] ?? null )
@@ -205,10 +212,22 @@ final readonly class GeneralSettingsAdminService {
 			}
 		}
 
+		$self_update_lock_reason = in_array( $scope, array( 'all', 'self_update_discovery' ), true )
+			? CoreSelfUpdatePolicy::provenance_lock_reason( $plugin_file, $plugin_version )
+			: null;
+		if ( 'self_update_discovery' === $scope && null !== $self_update_lock_reason ) {
+			$this->log_general_save( 'save_self_update_discovery', $self_update_lock_reason );
+			$message = 'source_checkout' === $self_update_lock_reason
+				? __( 'This development copy cannot receive Booster core updates, so this setting cannot be changed here.', 'ran-booster' )
+				: __( 'This installation cannot verify its release information, so this setting cannot be changed here.', 'ran-booster' );
+
+			return $this->save_outcome( false, array(), array(), $failed_scope, true, $message );
+		}
+
 		$fields = $preferences->projection( false, true );
 		foreach ( $fields as $key => $field ) {
 			$request_key = 'max_download_bytes' === $key ? 'max_download_mib' : $key;
-			if ( ! $field['locked'] && is_string( $values[ $request_key ] ?? null ) ) {
+			if ( ! $field['locked'] && ( 'self_update_discovery' !== $key || null === $self_update_lock_reason ) && is_string( $values[ $request_key ] ?? null ) ) {
 				$attempted[ $key ] = substr( $values[ $request_key ], 0, 32 );
 				if ( null === $preferences->parse_submission( array( $request_key => $values[ $request_key ] ), array( $key ) ) ) {
 					$errors[ $key ] = __( 'Enter a valid value within the displayed limits.', 'ran-booster' );
@@ -216,7 +235,7 @@ final readonly class GeneralSettingsAdminService {
 			}
 		}
 
-		$result    = $preferences->save( $token, $values, $this->github_visibility->with_management_admission_lock( ... ), $this->github_visibility->github_hide_eligible( ... ), $scope );
+		$result    = $preferences->save( $token, $values, $this->github_visibility->with_management_admission_lock( ... ), $this->github_visibility->github_hide_eligible( ... ), $scope, null === $self_update_lock_reason );
 		$saved     = in_array( $result, array( 'saved', 'unchanged' ), true );
 		$sources   = 'branch_sources' === $scope;
 		$discovery = $saved && in_array( $scope, array( 'all', 'self_update_discovery' ), true )

@@ -93,7 +93,7 @@ $group_icons         = array(
 );
 $group_titles        = array(
 	'hide_github'                  => __( 'Appearance', 'ran-booster' ),
-	'self_update_discovery'        => __( 'Core updates', 'ran-booster' ),
+	'self_update_discovery'        => __( 'Booster core updates', 'ran-booster' ),
 	'security_advisories'          => __( 'Security advisories', 'ran-booster' ),
 	'branch_sources'               => __( 'Branch sources', 'ran-booster' ),
 	'mutable_release_auto_updates' => __( 'Mutable release auto-updates', 'ran-booster' ),
@@ -192,13 +192,17 @@ $branch_ceiling         = $download_code_invalid
 $branch_ceiling_mib     = null === $branch_ceiling ? null : $mib_value( $branch_ceiling );
 $status_mode            = is_string( $core_update_status['effective_mode'] ?? null ) ? $core_update_status['effective_mode'] : 'disabled';
 $status_reason          = is_string( $core_update_status['reason'] ?? null ) ? $core_update_status['reason'] : '';
+$discovery_eligible     = ! in_array( $status_reason, array( 'source_checkout', 'release_marker_missing_or_invalid' ), true );
+$discovery_locked       = true === $discovery['locked'] || ! $discovery_eligible;
+$discovery_confirmed    = $discovery_eligible && (bool) $discovery['value'];
+$discovery_display      = $discovery_eligible && '1' === ( $general_attempted['self_update_discovery'] ?? ( $discovery['value'] ? '1' : '0' ) );
 $status_intent          = 'enabled' !== $status_mode && ! in_array( $status_reason, array( 'source_checkout', 'configuration_disabled', 'preference_disabled' ), true ) ? 'warning' : 'info';
 $update_reasons         = array(
-	'source_checkout'                   => __( 'This development copy cannot receive Core updates.', 'ran-booster' ),
-	'release_marker_missing_or_invalid' => __( 'This installation cannot verify its release information.', 'ran-booster' ),
-	'configuration_disabled'            => __( 'Your site configuration has turned Core updates off. This setting cannot be changed here.', 'ran-booster' ),
-	'configuration_invalid'             => __( 'Your site’s Core updates configuration is invalid. Correct it before checking.', 'ran-booster' ),
-	'preference_disabled'               => __( 'Core updates are turned off. Enable the switch to turn them on.', 'ran-booster' ),
+	'source_checkout'                   => __( 'This development copy cannot receive Booster core updates. This setting is locked on source checkouts.', 'ran-booster' ),
+	'release_marker_missing_or_invalid' => __( 'This installation cannot verify its release information. This setting cannot be changed here.', 'ran-booster' ),
+	'configuration_disabled'            => __( 'Your site configuration has turned Booster core updates off. This setting cannot be changed here.', 'ran-booster' ),
+	'configuration_invalid'             => __( 'Your site’s Booster core updates configuration is invalid. Correct it before checking.', 'ran-booster' ),
+	'preference_disabled'               => __( 'Booster core updates are turned off. Enable the switch to turn them on.', 'ran-booster' ),
 );
 $installed_version      = is_string( $core_update_status['installed_version'] ?? null ) ? $core_update_status['installed_version'] : null;
 $offered_version        = is_string( $core_update_status['offered_version'] ?? null ) ? $core_update_status['offered_version'] : null;
@@ -231,12 +235,12 @@ foreach ( array( 'history_rows', 'history_days', 'max_download_bytes' ) as $nume
 }
 $general_admin_url = is_multisite() ? network_admin_url( 'admin.php' ) : admin_url( 'admin.php' );
 /** @param string $scope Fixed Core-owned preference group. */
-$open_scope = static function ( string $scope ) use ( $general_admin_url, $general_tokens, $general_feedback, $general_feedback_warning, $general_save_succeeded, $general_failed_scope, $general_save_level_error, $general_scope, $github_visibility, $field, $field_error, $general_errors, $global_failure, $mib_value, $download_bytes, $download_code_invalid, $numeric_baseline, $numeric_fields ): void {
+$open_scope = static function ( string $scope ) use ( $general_admin_url, $general_tokens, $general_feedback, $general_feedback_warning, $general_save_succeeded, $general_failed_scope, $general_save_level_error, $general_scope, $github_visibility, $discovery_eligible, $field, $field_error, $general_errors, $global_failure, $mib_value, $download_bytes, $download_code_invalid, $numeric_baseline, $numeric_fields ): void {
 	$failed     = ( $general_scope === $scope && false === $general_save_succeeded ) || $general_failed_scope === $scope;
 	$is_numeric = 'numeric' === $scope;
 	$fields     = match ( $scope ) {
 		'hide_github' => array( 'hide_github' => array( 'ran-booster-hide-github-error', __( 'Hide GitHub UI', 'ran-booster' ) ) ),
-		'self_update_discovery' => array( 'self_update_discovery' => array( 'ran-booster-self-update-discovery-error', __( 'Check for Core updates', 'ran-booster' ) ) ),
+		'self_update_discovery' => array( 'self_update_discovery' => array( 'ran-booster-self-update-discovery-error', __( 'Check for Booster core updates', 'ran-booster' ) ) ),
 		'security_advisories' => array( 'security_advisories' => array( 'ran-booster-security-advisories-error', __( 'Check for RAN Booster security advisories', 'ran-booster' ) ) ),
 		'branch_sources' => array( 'branch_sources' => array( 'ran-booster-branch-sources-error', __( 'Allow branch sources', 'ran-booster' ) ) ),
 		'mutable_release_auto_updates' => array( 'mutable_release_auto_updates' => array( 'ran-booster-mutable-release-auto-updates-error', __( 'Allow automatic updates from mutable releases', 'ran-booster' ) ) ),
@@ -279,13 +283,16 @@ $open_scope = static function ( string $scope ) use ( $general_admin_url, $gener
 	$form_action  = $is_numeric
 		? $settings_url
 		: $settings_url . '#ran-booster-general-' . $scope;
+	$confirmed    = (bool) $field( $scope )['value']
+		&& ( 'hide_github' !== $scope || $github_visibility['eligible'] )
+		&& ( 'self_update_discovery' !== $scope || $discovery_eligible );
 	?>
 	<div id="ran-booster-general-<?php echo esc_attr( $scope ); ?>" data-ran-booster-general-scope="<?php echo esc_attr( $scope ); ?>"<?php echo ! empty( $general_save_succeeded ) ? ' data-ran-booster-general-saved' : ''; ?>>
 	<?php
 	if ( 'self_update_discovery' === $scope ) {
 		?>
 		<form id="ran-booster-check-core-updates" method="post" action="<?php echo esc_url( $settings_url ); ?>" data-ran-booster-submit-busy><?php \RAN\Admin\Component\NonceField::print( 'ran-booster-check-core-updates' ); ?><input type="hidden" name="ran_booster[action]" value="check-core-updates"><span class="screen-reader-text" role="status" aria-live="polite" data-ran-booster-submit-busy-status></span></form><?php } ?>
-	<form method="post" action="<?php echo esc_url( $form_action ); ?>" class="ran-booster-settings__general-form"<?php echo $is_numeric ? ' novalidate' : ''; ?> data-ran-booster-general-form data-ran-booster-settings-scope="<?php echo esc_attr( $scope ); ?>" data-ran-booster-confirmed="<?php echo esc_attr( $is_numeric ? '' : ( $field( $scope )['value'] && ( 'hide_github' !== $scope || $github_visibility['eligible'] ) ? '1' : '0' ) ); ?>" data-ran-booster-baseline="<?php echo esc_attr( (string) wp_json_encode( $numeric_baseline ) ); ?>" data-ran-booster-enhanced-mutation data-ran-booster-error-target="#ran-booster-general-<?php echo esc_attr( $scope ); ?>-error" hx-post="<?php echo esc_url( $settings_url ); ?>" hx-target="#ran-booster-general-<?php echo esc_attr( $scope ); ?>" hx-swap="outerHTML show:none" hx-sync="this:drop" hx-request='{"timeout":30000}'>
+	<form method="post" action="<?php echo esc_url( $form_action ); ?>" class="ran-booster-settings__general-form"<?php echo $is_numeric ? ' novalidate' : ''; ?> data-ran-booster-general-form data-ran-booster-settings-scope="<?php echo esc_attr( $scope ); ?>" data-ran-booster-confirmed="<?php echo esc_attr( $is_numeric ? '' : ( $confirmed ? '1' : '0' ) ); ?>" data-ran-booster-baseline="<?php echo esc_attr( (string) wp_json_encode( $numeric_baseline ) ); ?>" data-ran-booster-enhanced-mutation data-ran-booster-error-target="#ran-booster-general-<?php echo esc_attr( $scope ); ?>-error" hx-post="<?php echo esc_url( $settings_url ); ?>" hx-target="#ran-booster-general-<?php echo esc_attr( $scope ); ?>" hx-swap="outerHTML show:none" hx-sync="this:drop" hx-request='{"timeout":30000}'>
 		<?php \RAN\Admin\Component\NonceField::print( 'ran-booster-save-general-settings' ); ?>
 		<input type="hidden" name="ran_booster[action]" value="save-general-settings">
 		<input type="hidden" name="ran_booster[scope]" value="<?php echo esc_attr( $scope ); ?>">
@@ -293,7 +300,7 @@ $open_scope = static function ( string $scope ) use ( $general_admin_url, $gener
 		<?php
 		$scope_error_detail = '';
 		if ( $failed ) {
-			$current_detail = $field( $scope )['value'] ? __( 'On', 'ran-booster' ) : __( 'Off', 'ran-booster' );
+			$current_detail = $confirmed ? __( 'On', 'ran-booster' ) : __( 'Off', 'ran-booster' );
 			if ( $is_numeric ) {
 				$current_detail = $download_code_invalid
 					? sprintf(
@@ -428,9 +435,9 @@ $open_scope = static function ( string $scope ) use ( $general_admin_url, $gener
 			<fieldset class="ran-booster-settings__group">
 				<legend><span class="ran-booster-inline-label"><?php \RAN\Admin\Component\AdminIcon::print( $group_icons['self_update_discovery'], 'ran-booster-icon--muted', 16 ); ?><span><?php echo esc_html( $group_titles['self_update_discovery'] ); ?></span></span></legend>
 				<div class="ran-booster-settings__update-controls">
-					<div><?php $render_switch( 'self_update_discovery', 'ran-booster-self-update-discovery', __( 'Check for Core updates', 'ran-booster' ), (bool) $discovery['value'], (bool) $discovery['locked'], 'ran-booster-self-update-discovery-help' . ( null === $field_error( 'self_update_discovery' ) ? '' : ' ran-booster-self-update-discovery-error' ) ); ?></div>
+					<div><?php $render_switch( 'self_update_discovery', 'ran-booster-self-update-discovery', __( 'Check for Booster core updates', 'ran-booster' ), $discovery_confirmed, $discovery_locked, 'ran-booster-self-update-discovery-help' . ( null === $field_error( 'self_update_discovery' ) ? '' : ' ran-booster-self-update-discovery-error' ), $discovery_display ); ?></div>
 				</div>
-				<?php $render_reason( 'ran-booster-self-update-discovery-help', $status_intent, 'enabled' === $status_mode ? __( 'Core updates are enabled.', 'ran-booster' ) : ( $update_reasons[ $status_reason ] ?? __( 'Core updates are currently unavailable.', 'ran-booster' ) ) ); ?>
+				<?php $render_reason( 'ran-booster-self-update-discovery-help', $status_intent, 'enabled' === $status_mode ? __( 'Booster core updates are enabled.', 'ran-booster' ) : ( $update_reasons[ $status_reason ] ?? __( 'Booster core updates are currently unavailable.', 'ran-booster' ) ) ); ?>
 				<?php if ( is_string( $core_update_check_error ?? null ) && '' !== $core_update_check_error ) { ?>
 					<?php
 					\RAN\Admin\Component\AdminNotice::print_text(
@@ -453,7 +460,7 @@ $open_scope = static function ( string $scope ) use ( $general_admin_url, $gener
 						<div><dt><?php esc_html_e( 'Available version', 'ran-booster' ); ?></dt><dd><code><?php echo esc_html( $offered_version ?? __( 'No newer offer', 'ran-booster' ) ); ?></code></dd></div>
 						<div><dt><?php esc_html_e( 'Latest check result', 'ran-booster' ); ?></dt><dd><code><?php echo esc_html( $core_update_status['last_check_outcome'] ?? __( 'No completed check recorded', 'ran-booster' ) ); ?></code></dd></div>
 					</dl>
-					<button form="ran-booster-check-core-updates" type="submit" class="<?php echo esc_attr( \RAN\Admin\Component\ButtonClasses::secondary() ); ?>" data-ran-booster-busy-label="<?php esc_attr_e( 'Checking…', 'ran-booster' ); ?>" data-ran-booster-busy-message="<?php esc_attr_e( 'Checking for Core updates. This can take a few seconds.', 'ran-booster' ); ?>"<?php echo $check_available ? '' : ( 'enabled' === $status_mode ? ' aria-describedby="ran-booster-check-updates-unavailable"' : ' aria-describedby="ran-booster-self-update-discovery-help"' ); ?><?php disabled( ! $check_available ); ?>><?php esc_html_e( 'Check for updates', 'ran-booster' ); ?></button>
+					<button form="ran-booster-check-core-updates" type="submit" class="<?php echo esc_attr( \RAN\Admin\Component\ButtonClasses::secondary() ); ?>" data-ran-booster-busy-label="<?php esc_attr_e( 'Checking…', 'ran-booster' ); ?>" data-ran-booster-busy-message="<?php esc_attr_e( 'Checking for Booster core updates. This can take a few seconds.', 'ran-booster' ); ?>"<?php echo $check_available ? '' : ( 'enabled' === $status_mode ? ' aria-describedby="ran-booster-check-updates-unavailable"' : ' aria-describedby="ran-booster-self-update-discovery-help"' ); ?><?php disabled( ! $check_available ); ?>><?php esc_html_e( 'Check for updates', 'ran-booster' ); ?></button>
 				</div>
 
 				<?php if ( ! $check_available && 'enabled' === $status_mode ) { ?>
@@ -476,7 +483,7 @@ $open_scope = static function ( string $scope ) use ( $general_admin_url, $gener
 				<?php $render_configuration( array( 'self_update_discovery' => 'RAN_BOOSTER_SELF_UPDATE_MODE' ) ); ?>
 			</fieldset>
 <div class="ran-booster-settings__toggle-actions">
-	<button id="ran-booster-save-self_update_discovery" type="submit" class="<?php echo esc_attr( \RAN\Admin\Component\ButtonClasses::secondary() ); ?>" data-ran-booster-toggle-save<?php disabled( $discovery['locked'] ); ?>><?php esc_html_e( 'Save setting', 'ran-booster' ); ?></button>
+	<button id="ran-booster-save-self_update_discovery" type="submit" class="<?php echo esc_attr( \RAN\Admin\Component\ButtonClasses::secondary() ); ?>" data-ran-booster-toggle-save<?php disabled( $discovery_locked ); ?>><?php esc_html_e( 'Save setting', 'ran-booster' ); ?></button>
 </div>
 </form></div>
 <?php } ?>
@@ -501,7 +508,7 @@ if ( 'all' === $general_scope || 'security_advisories' === $general_scope ) {
 		<?php $render_switch( 'security_advisories', 'ran-booster-security-advisories', __( 'Check for RAN Booster security advisories', 'ran-booster' ), (bool) $advisories['value'], (bool) $advisories['locked'], $advisories_described ); ?>
 		<?php
 		if ( $advisories_waiting ) {
-			$render_reason( 'ran-booster-security-advisories-status', 'info', __( 'Advisory checks wait until Core update checks are active on this installation.', 'ran-booster' ) );
+			$render_reason( 'ran-booster-security-advisories-status', 'info', __( 'Advisory checks wait until Booster core update checks are active on this installation.', 'ran-booster' ) );
 		}
 		?>
 		<p id="ran-booster-security-advisories-help" class="description"><?php esc_html_e( 'Checks GitHub every 12–24 hours for signed security and compatibility notices about Booster.', 'ran-booster' ); ?> <a href="<?php echo esc_url( 'https://github.com/RocketsAreNostalgic/ran-booster/blob/main/SECURITY.md#security-advisories' ); ?>" target="_blank" rel="noopener noreferrer"><?php esc_html_e( 'What this check sends', 'ran-booster' ); ?> <?php echo \RAN\Admin\Component\ExternalLinkMarker::markup(); // phpcs:ignore WordPress.Security.EscapeOutput.OutputNotEscaped -- Returns constant external-link SVG markup around an escaped translation. ?></a></p>

@@ -125,12 +125,11 @@ final class DeploymentAdminPresenter {
 			return null;
 		}
 		status_header( 400 );
-		$provider_label   = '';
-		$facts            = null === $explanation_html ? $this->retained_branch_facts( $reference, operation: $operation, provider_label: $provider_label ) : null;
-		$outcome_html     = $explanation_html ?? DeploymentOutcomeMessage::for_code_html( $outcome_code, $facts, $provider_label );
-		$outcome_has_link = 1 === preg_match( '/<a(?:\s|>)/i', $outcome_html );
-		if ( ! $outcome_has_link && current_user_can( 'manage_options' ) ) {
-			$activity_url = AdminRoutes::admin_url() . '?page=ran-booster&tab=troubleshooting&panel=activity';
+		$provider_label = '';
+		$facts          = null === $explanation_html ? $this->retained_branch_facts( $reference, operation: $operation, provider_label: $provider_label ) : null;
+		$outcome_html   = $explanation_html ?? DeploymentOutcomeMessage::for_code_html( $outcome_code, $facts, $provider_label );
+		$activity_url   = current_user_can( 'manage_options' ) ? AdminRoutes::activity_id_url( $reference ) : null;
+		if ( null !== $activity_url ) {
 			/* translators: 1: safe deployment result, 2: activity page URL, 3: activity ID. */
 			$message = sprintf( __( '%1$s <a href="%2$s">Activity ID</a>: <code>%3$s</code>.', 'ran-booster' ), $outcome_html, esc_url( $activity_url ), esc_html( $reference ) );
 		} else {
@@ -296,8 +295,9 @@ final class DeploymentAdminPresenter {
 			'packages'  => array(),
 		);
 		$filter_state           = array(
-			'provider' => '',
-			'package'  => '',
+			'provider'    => '',
+			'package'     => '',
+			'activity_id' => '',
 		);
 		$filter_notice          = null;
 		$base                   = compact( 'mode', 'items', 'unavailable', 'has_cursor', 'next_cursor', 'activity_filter_key', 'later_verified_attempt', 'package_settings_urls', 'package_display_names', 'package_labels', 'filter_options', 'filter_state', 'filter_notice' );
@@ -555,12 +555,12 @@ final class DeploymentAdminPresenter {
 	}
 
 	/**
-	 * Normalize the two browse controls against retained choices before querying history.
+	 * Normalize the Activity browse controls against retained choices and bounded ID syntax before querying history.
 	 * @param list<array{provider:string,has_non_package:bool}> $providers
 	 * @param list<array{provider:string,subject_type:string,subject_identity:string}> $packages
 	 * @param array<string, string> $provider_labels
 	 * @param array<string, string> $package_labels
-	 * @return array{filters:array<string,string>,options:array{providers:list<array{value:string,label:string}>,packages:list<array<string,string>>},state:array{provider:string,package:string},notice:?string,reset_cursor:bool}
+	 * @return array{filters:array<string,string>,options:array{providers:list<array{value:string,label:string}>,packages:list<array<string,string>>},state:array{provider:string,package:string,activity_id:string},notice:?string,reset_cursor:bool}
 	 */
 	private function activity_filter_selection( array $providers, array $packages, array $provider_labels, array $package_labels ): array {
 		$notice = null;
@@ -683,6 +683,14 @@ final class DeploymentAdminPresenter {
 				$notice           = __( 'The Activity subject filter was cleared because it does not match the selected Git provider.', 'ran-booster' );
 			}
 		}
+		$raw_activity_id      = $this->activity_filter_value( 'activity_id' );
+		$selected_activity_id = null !== $raw_activity_id ? AdminRoutes::normalize_activity_id( $raw_activity_id ) : null;
+		if ( null === $selected_activity_id
+			&& $this->query_has_key( 'activity_id' )
+			&& ( ( null === $raw_activity_id && '' !== $this->query_value( 'activity_id' ) )
+				|| ( null !== $raw_activity_id && '' !== trim( $raw_activity_id ) ) ) ) {
+			$notice = __( 'That Activity ID filter was cleared. Enter a 32-character hexadecimal Activity ID.', 'ran-booster' );
+		}
 		$reset_cursor = null !== $notice;
 		$filters      = array();
 		if ( null !== $selected_provider_filter ) {
@@ -695,6 +703,9 @@ final class DeploymentAdminPresenter {
 			$filters['subject_type']     = $selected_package['subject_type'];
 			$filters['subject_identity'] = $selected_package['subject_identity'];
 		}
+		if ( null !== $selected_activity_id ) {
+			$filters['correlation'] = $selected_activity_id;
+		}
 		return array(
 			'filters'      => $filters,
 			'options'      => array(
@@ -702,8 +713,9 @@ final class DeploymentAdminPresenter {
 				'packages'  => $visible_packages,
 			),
 			'state'        => array(
-				'provider' => $selected_provider_value ?? '',
-				'package'  => $selected_non_package ? 'non-package' : ( $selected_package['value'] ?? '' ),
+				'provider'    => $selected_provider_value ?? '',
+				'package'     => $selected_non_package ? 'non-package' : ( $selected_package['value'] ?? '' ),
+				'activity_id' => $selected_activity_id ?? '',
 			),
 			'notice'       => $notice,
 			'reset_cursor' => $reset_cursor,
@@ -779,6 +791,12 @@ final class DeploymentAdminPresenter {
 					$query['activity_package'] = $encoded;
 				}
 			}
+		}
+
+		// phpcs:ignore WordPress.Security.NonceVerification.Recommended -- Callers verify action nonces before redirecting; every value is strictly validated below.
+		$activity_id = isset( $_GET['activity_id'] ) && is_string( $_GET['activity_id'] ) ? AdminRoutes::normalize_activity_id( wp_unslash( $_GET['activity_id'] ) ) : null;
+		if ( null !== $activity_id ) {
+			$query['activity_id'] = $activity_id;
 		}
 
 		// phpcs:ignore WordPress.Security.NonceVerification.Recommended -- Callers verify action nonces before redirecting; every value is strictly validated below.

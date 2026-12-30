@@ -20,6 +20,7 @@ use DOMElement;
 use PHPUnit\Framework\Attributes\Before;
 use PHPUnit\Framework\TestCase;
 use RAN\AddOn\ReleaseTracking\{ReleaseTrackingEligibility, ReleaseTrackingPreflight, ReleaseTrackingStatus};
+use RAN\Admin\Feedback\FeedbackFlash;
 use RAN\Admin\ReleaseManagement\ReleaseManagementDisplay;
 use RAN\RepositoryProvider\{RepositoryReleaseCandidate, RepositoryReleaseCandidateList};
 use RAN\Tests\Admin\ReleaseManagement\Support\{PackageProjection, ReleaseManagementFixture, ReleaseTrackingFacadeDouble};
@@ -75,7 +76,7 @@ final class SwitchToReleasesPanelTest extends TestCase {
 				'Can&#039;t switch yet. Fix the failed item, then Recheck.',
 			)
 		);
-		self::assert_omits_all( $html, array( 'Switching resets Automatic to Manual.', 'package-switch-advanced-release' ) );
+		self::assert_omits_all( $html, array( 'Switching resets Automatic to Manual.', 'package-switch-advanced-release', 'data-feedback-key=' ) );
 
 		// Plural failed items on Automatic policy omits Automatic-reset warning and pluralizes count.
 		$gates                              = self::sample_gates( 6 );
@@ -155,9 +156,10 @@ final class SwitchToReleasesPanelTest extends TestCase {
 				'hx-swap-oob="outerHTML">8 of 8 ready · checked 2026-12-07</small>',
 				'data-ran-booster-use-releases-ready="true" aria-disabled="false"',
 				'<option value="rel-2.0.0" data-ran-booster-release-tag="v2.0.0" data-ran-booster-release-latest="1" selected="selected">',
+				'data-feedback-key="release_switch_check_ready" data-intent="success" role="status">Release readiness check complete. Ready to switch to releases.</div>',
 			)
 		);
-		self::assertStringNotContainsString( '<details', $response['html'] );
+		self::assert_omits_all( $response['html'], array( '<details', 'data-ran-booster-switch-announce=' ) );
 		self::assertSame( array( 'check_switch_readiness', 'save_switch_check', 'list_candidates' ), array_column( $tracking->calls, 0 ) );
 
 		// Selected release survives Recheck; kept_only=1 loads picker without readiness check (or 409 when absent).
@@ -185,7 +187,15 @@ final class SwitchToReleasesPanelTest extends TestCase {
 		);
 		$cooldown                      = $controls->process_switch_check_htmx_request( $valid_request );
 		self::assertSame( 200, $cooldown['status'] );
-		self::assert_contains_all( $cooldown['html'], array( 'Checked just now. Showing the last check result.', 'data-ran-booster-use-releases-ready="true" aria-disabled="false"' ) );
+		self::assert_contains_all( $cooldown['html'], array( 'Checked just now. Showing the last check result.', 'data-ran-booster-use-releases-ready="true" aria-disabled="false"', 'data-feedback-key="release_switch_check_notice"' ) );
+		self::assertStringNotContainsString( 'data-feedback-key="release_switch_check_ready"', $cooldown['html'] );
+
+		// Cooldown on a partial kept check emits only the cooldown notice key, never stacking a second fail-notice toast.
+		$tracking->kept_switch_check = self::kept_record( 7, 'stable', 'v2.0.0', '2.0.0', $checked_at );
+		$partial_cooldown            = $controls->process_switch_check_htmx_request( $valid_request );
+		self::assertSame( 200, $partial_cooldown['status'] );
+		self::assertSame( 1, substr_count( $partial_cooldown['html'], 'data-feedback-key=' ) );
+		self::assertStringContainsString( 'data-feedback-key="release_switch_check_notice"', $partial_cooldown['html'] );
 
 		$tracking->kept_switch_check = self::kept_record( 8, 'prerelease', 'v2.1.0-beta.1', '2.1.0-beta.1', $checked_at );
 		$mismatched_cooldown         = $controls->process_switch_check_htmx_request( $valid_request );
@@ -223,26 +233,58 @@ final class SwitchToReleasesPanelTest extends TestCase {
 		$response = ReleaseManagementFixture::controls( $tracking )
 			->process_switch_check_htmx_request( self::switch_request( $tracking, 'preflight', 'stable' ) );
 		self::assertSame( 200, $response['status'] );
-		self::assert_contains_all( $response['html'], array( '1 of 8 ready', 'data-ran-booster-use-releases-ready="false" aria-disabled="true"' ) );
-		self::assertStringNotContainsString( 'role="alert" data-ran-booster-switch-fail-notice', $response['html'] );
+		self::assert_contains_all( $response['html'], array( '1 of 8 ready', 'data-ran-booster-use-releases-ready="false" aria-disabled="true"', 'data-feedback-key="release_switch_check"' ) );
+		self::assert_omits_all( $response['html'], array( 'role="alert" data-ran-booster-switch-fail-notice', 'data-feedback-key="release_switch_check_ready"' ) );
 		self::assertNotNull( $tracking->kept_switch_check );
 		self::assertFalse( $tracking->kept_switch_check['is_ready'] );
 	}
 
 	public function test_no_js_switch_check_post_redirects_back_to_branch_with_switch_panel_open(): void {
-		$tracking                      = new ReleaseTrackingFacadeDouble( ReleaseManagementFixture::status( 'branch', 'plugin' ) );
-		$tracking->kept_switch_check   = self::kept_record( 8, 'stable', 'v2.0.0', '2.0.0', 1796637600 );
-		$tracking->switch_check_result = array(
-			'successful'      => true,
-			'code'            => 'cooldown_active',
-			'cooldown_active' => true,
+		$GLOBALS['ran_booster_feedback_test'] = array(
+			'user' => 1,
+			'blog' => 1,
+			'caps' => array( 'manage_options' ),
+			'meta' => array(),
 		);
+		try {
+			$tracking                      = new ReleaseTrackingFacadeDouble( ReleaseManagementFixture::status( 'branch', 'plugin' ) );
+			$tracking->kept_switch_check   = self::kept_record( 8, 'stable', 'v2.0.0', '2.0.0', 1796637600 );
+			$tracking->switch_check_result = array(
+				'successful'      => true,
+				'code'            => 'cooldown_active',
+				'cooldown_active' => true,
+			);
 
-		$redirect_url = ReleaseManagementFixture::controls( $tracking )
-			->process_switch_check_post_request( self::switch_request( $tracking, 'preflight', 'stable' ) );
+			$redirect_url = ReleaseManagementFixture::controls( $tracking )
+				->process_switch_check_post_request( self::switch_request( $tracking, 'preflight', 'stable' ) );
 
-		self::assert_contains_all( $redirect_url, array( 'source_view=branch', 'ran_booster_switch_releases_open=1', 'ran_booster_release_result=switch_check_recent' ) );
-		self::assertStringEndsWith( '#ran-booster-switch-to-releases', $redirect_url );
+			self::assert_contains_all( $redirect_url, array( 'source_view=branch', 'ran_booster_switch_releases_open=1', 'ran_booster_release_result=switch_check_recent' ) );
+			self::assertStringEndsWith( '#ran-booster-switch-to-releases', $redirect_url );
+			self::assertSame( '', ReleaseManagementTestHelpers::capture_output( static fn () => FeedbackFlash::render() ) );
+
+			// Ready no-JS switch check enqueues the closed success flash so completion confirms even when gates did not change.
+			$tracking->switch_check_result = array(
+				'successful'      => true,
+				'code'            => 'ready',
+				'cooldown_active' => false,
+				'checked'         => true,
+				'checked_at'      => 1796637600,
+				'release_tag'     => 'v2.0.0',
+				'release_version' => '2.0.0',
+				'provider_code'   => 'gh',
+				'branch'          => 'main',
+			);
+			$ready_redirect                = ReleaseManagementFixture::controls( $tracking )
+				->process_switch_check_post_request( self::switch_request( $tracking, 'preflight', 'stable' ) );
+			self::assert_contains_all( $ready_redirect, array( 'source_view=branch', 'ran_booster_switch_releases_open=1' ) );
+			self::assertStringEndsWith( '#ran-booster-switch-to-releases', $ready_redirect );
+			self::assertStringContainsString(
+				'data-feedback-key="release_switch_check_ready" data-intent="success" role="status">Release readiness check complete. Ready to switch to releases.</div>',
+				ReleaseManagementTestHelpers::capture_output( static fn () => FeedbackFlash::render() )
+			);
+		} finally {
+			unset( $GLOBALS['ran_booster_feedback_test'] );
+		}
 	}
 
 	public function test_package_list_rows_show_no_release_readiness_for_branch_packages(): void {

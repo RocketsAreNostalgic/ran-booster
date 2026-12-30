@@ -34,7 +34,12 @@ import { expect, test } from '@playwright/test';
 import fs from 'node:fs';
 import path from 'node:path';
 import { scanBoosterAccessibility } from '../helpers/axe.mjs';
-import { assertNoHorizontalOverflow, VIEWPORTS } from '../helpers/geometry.mjs';
+import {
+	assertHeadingHierarchy,
+	assertNoHorizontalOverflow,
+	assertShellComputedParity,
+	VIEWPORTS,
+} from '../helpers/geometry.mjs';
 import {
 	assertSecretInputEmpty,
 	fillSecretInput,
@@ -741,6 +746,8 @@ test.describe('J06: Webhooks, Signing Secrets & Delivery', () => {
 			await expect(unusedRow).toHaveCount(1);
 			await expect(unusedRow).toContainText('Not used');
 			await assertNoHorizontalOverflow(page, 'J06 webhook secrets table');
+			await assertHeadingHierarchy(page, 'J06 webhook secrets table');
+			await assertShellComputedParity(page, 'J06 webhook secrets table');
 			await scanBoosterAccessibility(page, {
 				journey: 'J06',
 				state: 'webhook-secrets-list-not-used',
@@ -1261,6 +1268,8 @@ test.describe('J06: Webhooks, Signing Secrets & Delivery', () => {
 				page,
 				'J06 GitHub overview mobile'
 			);
+			await assertHeadingHierarchy(page, 'J06 GitHub overview mobile');
+			await assertShellComputedParity(page, 'J06 GitHub overview mobile');
 
 			// Confirm stubbed webhook API endpoints ran with strictly sanitized journals.
 			const logs = assertZeroBlockedOutbound(runtime);

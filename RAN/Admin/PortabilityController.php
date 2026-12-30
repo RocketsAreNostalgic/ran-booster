@@ -721,7 +721,14 @@ final readonly class PortabilityController {
 			'unavailable'           => __( 'Repository credential was not made available on this site.', 'ran-booster' ),
 			default                 => '',
 		};
-		$body       = '<p>' . esc_html( $summary ) . '</p>'
+		$summary_html = esc_html( $summary );
+		if ( in_array( $intent, array( 'error', 'warning' ), true ) && current_user_can( 'manage_options' ) && 1 === preg_match( '/\b([a-f0-9]{32})\b\.?\z/', $message, $activity_match ) ) {
+			$activity_url = AdminRoutes::activity_id_url( $activity_match[1] );
+			if ( null !== $activity_url ) {
+				$summary_html .= ' <a href="' . esc_url( $activity_url ) . '">' . esc_html__( 'View in Activity', 'ran-booster' ) . '</a>';
+			}
+		}
+		$body       = '<p>' . $summary_html . '</p>'
 			. ( '' !== $credential_note ? '<p>' . esc_html( $credential_note ) . '</p>' : '' );
 		$attributes = array(
 			'data-portability-apply-status' => $status,

@@ -449,6 +449,84 @@ final class DashboardSharedActivityRouteTest extends DashboardIndexRoutingTestCa
 		self::assertSame( array( 'example/example.php' ), array_column( $changed['items'], 'subject_identity' ) );
 	}
 
+	public function test_activity_id_filter_normalizes_valid_hex_rejects_malformed_input_and_preserves_prg_query(): void {
+		$first_ref                 = str_repeat( 'a', 32 );
+		$second_ref                = str_repeat( 'b', 32 );
+		$missing                   = str_repeat( 'c', 32 );
+		$database                  = new DashboardActivityWpdb();
+		$database->activity_rows[] = self::activity_row(
+			1,
+			array(
+				'correlation'      => $first_ref,
+				'subject_identity' => 'alpha/alpha.php',
+			)
+		);
+		$database->activity_rows[] = self::activity_row(
+			2,
+			array(
+				'correlation'      => $second_ref,
+				'subject_identity' => 'beta/beta.php',
+			)
+		);
+		$presenter                 = $this->activity_presenter( $database );
+
+		// Valid Activity ID (trimmed & uppercased) filters to the exact correlation row and keys cursors.
+		$_GET     = array( 'activity_id' => '  ' . strtoupper( $second_ref ) . '  ' );
+		$filtered = $presenter->activity();
+		self::assertFalse( $filtered['unavailable'] );
+		self::assertNull( $filtered['filter_notice'] );
+		self::assertSame( array( 'correlation' => $second_ref ), $filtered['filters'] );
+		self::assertSame( $second_ref, $filtered['filter_state']['activity_id'] );
+		self::assertSame( array( 'beta/beta.php' ), array_column( $filtered['items'], 'subject_identity' ) );
+		self::assertSame(
+			hash( 'sha256', http_build_query( array( 'correlation' => $second_ref ), '', '&', PHP_QUERY_RFC3986 ) ),
+			$filtered['activity_filter_key']
+		);
+		self::assertSame( array( 'activity_id' => $second_ref ), DeploymentAdminPresenter::validated_activity_list_query() );
+
+		// A valid 32-hex Activity ID with no retained rows keeps the filter active and returns an empty list.
+		$_GET  = array( 'activity_id' => $missing );
+		$empty = $presenter->activity();
+		self::assertFalse( $empty['unavailable'] );
+		self::assertNull( $empty['filter_notice'] );
+		self::assertSame( array( 'correlation' => $missing ), $empty['filters'] );
+		self::assertSame( $missing, $empty['filter_state']['activity_id'] );
+		self::assertSame( array(), $empty['items'] );
+
+		// Blank or whitespace-only activity_id is treated as unset without a spurious warning.
+		foreach ( array( '', '   ' ) as $blank ) {
+			$_GET   = array( 'activity_id' => $blank );
+			$unseen = $presenter->activity();
+			self::assertNull( $unseen['filter_notice'] );
+			self::assertSame( '', $unseen['filter_state']['activity_id'] );
+			self::assertCount( 2, $unseen['items'] );
+		}
+
+		// Invalid, hostile, or non-scalar activity_id values are cleared with a safe notice and dropped from PRG redirects.
+		foreach ( array(
+			'not-hex',
+			str_repeat( 'a', 31 ),
+			str_repeat( 'a', 33 ),
+			'<script>alert(1)</script>',
+			"' OR 1=1 --",
+			$first_ref . "\n",
+			array( $first_ref ),
+		) as $invalid ) {
+			$_GET     = array(
+				'activity_id' => $invalid,
+				'before'      => 'v1|' . hash( 'sha256', '' ) . '|2026-10-12 17:00:00|activity|1',
+			);
+			$rejected = $presenter->activity();
+			self::assertFalse( $rejected['unavailable'] );
+			self::assertSame( array(), $rejected['filters'] );
+			self::assertSame( '', $rejected['filter_state']['activity_id'] );
+			self::assertFalse( $rejected['has_cursor'] );
+			self::assertSame( 'That Activity ID filter was cleared. Enter a 32-character hexadecimal Activity ID.', $rejected['filter_notice'] );
+			self::assertArrayNotHasKey( 'activity_id', DeploymentAdminPresenter::validated_activity_list_query() );
+		}
+		$_GET = array();
+	}
+
 	public function test_missing_or_unavailable_activity_store_does_not_fall_back_to_deployment_only_history(): void {
 		$database       = new DashboardActivityWpdb();
 		$database->rows = array( DashboardActivityWpdb::attempt( 1, 'succeeded' ) );

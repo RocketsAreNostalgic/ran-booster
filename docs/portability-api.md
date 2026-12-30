@@ -157,6 +157,36 @@ plugin (`dir/file.php`) or theme (`stylesheet`):
   is unavailable). It never exposes repository URLs, branches, deployment
   policies, credentials, or storage exceptions.
 
+## Display-safe saved credential choices
+
+`PortabilityFacade::available_credentials( string $provider_code ): array`
+is an additive, feature-detectable (`method_exists( $portability, 'available_credentials' )`)
+read-only method on Portability API 6 that lists saved Booster credential
+choices for one currently registered provider:
+
+- **Return shape:** `list<array{id: string, label: string}>` containing only
+  the opaque Core credential profile ID (valid for `PortabilityCandidate::$credential_id`,
+  including `'constant'` when a valid `wp-config.php` deployment credential is
+  configured) and its single-line display label.
+- **Zero secret or metadata leakage:** Performs zero network calls and never
+  returns secret material, configuration fields, store paths, service handles,
+  in-memory temporary credentials, destroyed credentials, or expiry/permission
+  claims (preserving `PT-006`, `PT-008`, `PT-015`, `PT-017`, and `PT-018`).
+- **Capability, runtime, and provider boundaries:** Requires supported
+  single-site runtime, `manage_options`, and Booster's saved-credential
+  authority (`CredentialAuthority::held()`, requiring `manage_options` and
+  `activate_plugins`). Fails closed with `array()` when unauthorized, on
+  multisite, for unknown/unregistered/disabled or non-credential providers, or
+  on invalid provider codes. When encrypted sidecar storage is unavailable, it
+  degrades safely to any valid read-only deployment constant profile (or
+  `array()`).
+- **Recommended admin selector reuse:** Source bridges rendering a credential
+  picker on Booster's Transporter surface should reuse Booster's native
+  `<select>` pattern (labeled `<select>` with a leading empty `<option value="">`
+  for public repositories and escaped `id`/`label` options matching Transporter
+  Blueprint review and Connect forms) so the control stays WCAG 2.2 AA
+  compliant and usable without JavaScript.
+
 ## Closed first-party failure reporting
 
 `PortabilityFacade::report_failure( string $addon_slug, string $reason, mixed $error_code = null ): bool`
@@ -284,7 +314,8 @@ reconcile from the two live authorities.
 Portability API 6 does not provide:
 
 - package installation, file replacement, activation, or deployment enablement;
-- credential creation, transfer, display, validation, or deletion;
+- credential creation, transfer, secret display, validation, or deletion
+  (`available_credentials()` lists only opaque profile IDs and display labels);
 - source registration, callbacks, cleanup handles, or arbitrary Core services;
 - Blueprint archives, whole-site, database, uploads, content, or multisite
   migration; or
@@ -297,7 +328,10 @@ private architecture review archive; they are not public runtime contracts.
 
 API 6 adds `is_package_managed( string $type, string $identifier ): ?bool` for
 local-only managed-package presence reads with zero remote network calls and
-minimal disclosure. Candidate keys, nonce action prefixes, canonical candidate
+minimal disclosure, and later adds the concrete, feature-detectable
+`available_credentials( string $provider_code ): array` read seam returning
+display-safe `list<array{id: string, label: string}>` choices without bumping
+`API_VERSION`. Candidate keys, nonce action prefixes, canonical candidate
 and review hash payload version 4, and the `v1:` fingerprint format are
 unchanged.
 

@@ -404,6 +404,8 @@
 
 		function selection() {
 			return {
+				activityId:
+					root.querySelector('[name="activity_id"]')?.value || '',
 				filter: root.dataset.ranBoosterActivityFilter || '',
 				package:
 					root.querySelector('[name="activity_package"]')?.value ||
@@ -589,9 +591,12 @@
 								snapshot.provider ||
 							responseRoot.dataset.ranBoosterActivityPackage !==
 								snapshot.package ||
+							(responseRoot.dataset.ranBoosterActivityId ||
+								'') !== snapshot.activityId ||
 							current.filter !== snapshot.filter ||
 							current.provider !== snapshot.provider ||
 							current.package !== snapshot.package ||
+							current.activityId !== snapshot.activityId ||
 							!validRows ||
 							(next &&
 								(!nextUrl ||
@@ -608,6 +613,10 @@
 									) !==
 										request.searchParams.get(
 											'activity_package'
+										) ||
+									nextUrl.searchParams.get('activity_id') !==
+										request.searchParams.get(
+											'activity_id'
 										)))
 						) {
 							showFailure();

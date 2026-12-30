@@ -615,6 +615,20 @@ class Booster {
 				'manual_install_url'      => 'https://github.com/RocketsAreNostalgic/ran-booster-bitbucket/releases/tag/v0.1.0-beta.24',
 				'asset_url'               => 'https://github.com/RocketsAreNostalgic/ran-booster-bitbucket/releases/download/v0.1.0-beta.24/ran-booster-bitbucket-0.1.0-beta.24.zip',
 				'asset_sha256'            => 'dcf0621e7299d1a05738a01a28fe62830bae877cc0d61b1def9443640ea71626',
+				'changelog'               => array(
+					array(
+						'version' => '0.1.0-beta.24',
+						'date'    => '2026-12-30',
+						'changes' => self::texts(
+							$translated,
+							static fn (): array => array(
+								__( 'Adopt Provider API 17, the Bitbucket SDK, token authentication, and Bitbucket Cloud releases.', 'ran-booster' ),
+								__( 'Link the paused compatibility notice directly to Booster help.', 'ran-booster' ),
+							)
+						),
+					),
+				),
+				'changelog_url'           => 'https://github.com/RocketsAreNostalgic/ran-booster-bitbucket/blob/main/CHANGELOG.md',
 				'repository'              => 'RocketsAreNostalgic/ran-booster-bitbucket',
 				'repository_id'           => '1312284489',
 				'canonical_update_uri'    => 'https://github.com/RocketsAreNostalgic/ran-booster-bitbucket',
@@ -653,6 +667,20 @@ class Booster {
 				'manual_install_url'   => 'https://github.com/RocketsAreNostalgic/ran-booster-wp-pusher-migrator/releases/tag/v0.1.0-beta.15',
 				'asset_url'            => 'https://github.com/RocketsAreNostalgic/ran-booster-wp-pusher-migrator/releases/download/v0.1.0-beta.15/ran-booster-wp-pusher-migrator-0.1.0-beta.15.zip',
 				'asset_sha256'         => '7b409c634b33edc7fd9cada320cdb1aaf7142607fcb987c33511fbbfc0664dc1',
+				'changelog'            => array(
+					array(
+						'version' => '0.1.0-beta.15',
+						'date'    => '2026-12-28',
+						'changes' => self::texts(
+							$translated,
+							static fn (): array => array(
+								__( 'Breaking: adopt Portability API 6 with the read-only migration flow and compatibility guards.', 'ran-booster' ),
+								__( 'Link the paused compatibility notice directly to Booster help.', 'ran-booster' ),
+							)
+						),
+					),
+				),
+				'changelog_url'        => 'https://github.com/RocketsAreNostalgic/ran-booster-wp-pusher-migrator/blob/main/CHANGELOG.md',
 				'repository'           => 'RocketsAreNostalgic/ran-booster-wp-pusher-migrator',
 				'repository_id'        => '1316639618',
 				'canonical_update_uri' => 'https://github.com/RocketsAreNostalgic/ran-booster-wp-pusher-migrator',

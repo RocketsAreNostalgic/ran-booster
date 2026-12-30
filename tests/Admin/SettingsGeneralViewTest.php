@@ -51,7 +51,11 @@ final class SettingsGeneralViewTest extends TestCase {
 
 		$off = $dashboard->render_general_settings_region( true );
 		self::assertSame( 1, substr_count( $off, 'id="ran-booster-core-development-notice-slot" hx-swap-oob="true"' ) );
-		self::assertStringNotContainsString( 'data-ran-booster-core-development-notice', $off );
+		self::assertSame( 1, substr_count( $off, 'data-ran-booster-core-development-notice' ), 'Dormant saved false must not suppress the source-checkout development notice.' );
+		$off_xpath = SettingsPageTest::xpath_of( $off );
+		self::assertSame( 1.0, $off_xpath->evaluate( 'count(//input[@id="ran-booster-self-update-discovery" and @disabled and not(@checked)])' ) );
+		self::assertSame( 0.0, $off_xpath->evaluate( 'count(//input[@type="hidden" and @name="ran_booster[preferences][self_update_discovery]"])' ) );
+		self::assertSame( 1.0, $off_xpath->evaluate( 'count(//button[@id="ran-booster-save-self_update_discovery" and @disabled])' ) );
 
 		foreach ( array(
 			'self_update_discovery' => array( 'id="ran-booster-general-self_update_discovery"', 'id="ran-booster-history-rows"' ),
@@ -208,6 +212,80 @@ final class SettingsGeneralViewTest extends TestCase {
 		}
 		foreach ( $excludes as $forbidden ) {
 			self::assertStringNotContainsString( $forbidden, $html );
+		}
+	}
+
+	/** @return array<string, array{array{value:bool,source:string,locked:bool,error:?string}, array{effective_mode:string,reason:string}, bool, bool, string, string, string}> */
+	public static function booster_core_updates_view_cases(): array {
+		$field  = static fn ( bool $value, string $source, bool $locked, ?string $error = null ): array => array(
+			'value'  => $value,
+			'source' => $source,
+			'locked' => $locked,
+			'error'  => $error,
+		);
+		$status = static fn ( string $effective_mode, string $reason ): array => array(
+			'effective_mode' => $effective_mode,
+			'reason'         => $reason,
+		);
+		return array(
+			'source checkout default true'      => array( $field( true, 'default', false ), $status( 'disabled', 'source_checkout' ), true, false, '0', 'Off', 'This development copy cannot receive Booster core updates.' ),
+			'source checkout dormant false'     => array( $field( false, 'saved', false ), $status( 'disabled', 'source_checkout' ), true, false, '0', 'Off', 'This development copy cannot receive Booster core updates.' ),
+			'source checkout constant auto'     => array( $field( true, 'code', true ), $status( 'disabled', 'source_checkout' ), true, false, '0', 'Off', 'This development copy cannot receive Booster core updates.' ),
+			'missing or invalid release marker' => array( $field( true, 'default', false ), $status( 'disabled', 'release_marker_missing_or_invalid' ), true, false, '0', 'Off', 'This installation cannot verify its release information.' ),
+			'constant enabled override'         => array( $field( true, 'code', true ), $status( 'enabled', 'configuration_enabled' ), true, true, '1', 'On', 'Booster core updates are enabled.' ),
+			'constant disabled override'        => array( $field( false, 'code', true ), $status( 'disabled', 'configuration_disabled' ), true, false, '0', 'Off', 'Your site configuration has turned Booster core updates off.' ),
+			'verified release enabled'          => array( $field( true, 'default', false ), $status( 'enabled', 'verified_release' ), false, true, '1', 'On', 'Booster core updates are enabled.' ),
+			'verified release preference off'   => array( $field( false, 'saved', false ), $status( 'disabled', 'preference_disabled' ), false, false, '0', 'Off', 'Booster core updates are turned off. Enable the switch to turn them on.' ),
+		);
+	}
+
+	/**
+	 * @param array{value:bool,source:string,locked:bool,error:?string} $discovery_field
+	 * @param array{effective_mode:string,reason:string}                $core_update_status
+	 */
+	#[DataProvider( 'booster_core_updates_view_cases' )]
+	public function test_booster_core_updates_group_locks_provenance_and_renders_accessible_labels(
+		array $discovery_field,
+		array $core_update_status,
+		bool $expected_locked,
+		bool $expected_checked,
+		string $expected_confirmed,
+		string $expected_badge,
+		string $expected_reason_fragment
+	): void {
+		$xpath = SettingsPageTest::general_view_xpath(
+			array(
+				'general_settings'   => array( 'self_update_discovery' => $discovery_field ),
+				'general_tokens'     => array( 'self_update_discovery' => 'tok' ),
+				'general_scope'      => 'self_update_discovery',
+				'core_update_status' => $core_update_status,
+			)
+		);
+
+		self::assertSame( 'Booster core updates', trim( (string) $xpath->evaluate( 'string(//fieldset/legend)' ) ) );
+		self::assertSame( 'Check for Booster core updates', trim( (string) $xpath->evaluate( 'string(//label[@id="ran-booster-self-update-discovery-label"])' ) ) );
+		self::assertSame( $expected_confirmed, (string) $xpath->evaluate( 'string(//form[@data-ran-booster-settings-scope="self_update_discovery"]/@data-ran-booster-confirmed)' ) );
+		self::assertSame( $expected_badge, trim( (string) $xpath->evaluate( 'string(//*[@data-ran-booster-toggle-status])' ) ) );
+		self::assertSame( $expected_locked ? 1.0 : 0.0, $xpath->evaluate( 'count(//input[@id="ran-booster-self-update-discovery" and @role="switch" and @disabled])' ) );
+		self::assertSame( $expected_checked ? 1.0 : 0.0, $xpath->evaluate( 'count(//input[@id="ran-booster-self-update-discovery" and @checked])' ) );
+		self::assertSame( $expected_locked ? 0.0 : 1.0, $xpath->evaluate( 'count(//input[@type="hidden" and @name="ran_booster[preferences][self_update_discovery]" and @value="0"])' ) );
+		self::assertSame( $expected_locked ? 1.0 : 0.0, $xpath->evaluate( 'count(//button[@id="ran-booster-save-self_update_discovery" and @disabled])' ) );
+		self::assertSame( 'ran-booster-self-update-discovery-help', (string) $xpath->evaluate( 'string(//input[@id="ran-booster-self-update-discovery"]/@aria-describedby)' ) );
+		self::assertStringContainsString( $expected_reason_fragment, (string) $xpath->evaluate( 'string(//*[@id="ran-booster-self-update-discovery-help"])' ) );
+
+		if ( 'source_checkout' === $core_update_status['reason'] && 'default' === $discovery_field['source'] ) {
+			$error_xpath = SettingsPageTest::general_view_xpath(
+				array(
+					'general_settings'   => array( 'self_update_discovery' => array_merge( $discovery_field, array( 'error' => 'invalid_code' ) ) ),
+					'general_tokens'     => array( 'self_update_discovery' => 'tok' ),
+					'general_scope'      => 'self_update_discovery',
+					'core_update_status' => array(
+						'effective_mode' => 'disabled',
+						'reason'         => 'configuration_invalid',
+					),
+				)
+			);
+			self::assertStringStartsWith( 'Check for Booster core updates:', trim( (string) $error_xpath->evaluate( 'string(//*[@id="ran-booster-self-update-discovery-error"])' ) ) );
 		}
 	}
 

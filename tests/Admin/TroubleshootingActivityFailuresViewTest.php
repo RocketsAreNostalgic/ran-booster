@@ -204,24 +204,127 @@ final class TroubleshootingActivityFailuresViewTest extends TroubleshootingViewT
 			self::assertStringContainsString( '<div><dt>Branch detail</dt><dd>temp_backup_restore_failed</dd></div>', self::render_view( 'index', $presenter->activity() ) );
 
 			$journal->rows = array( self::attempt_row( 'upgrader_failed' ) );
-			foreach ( array(
-				array( 'ghp_' . str_repeat( 'a', 36 ), 'ghp_aaaaaaaa' ),
-				array( 'github_pat_' . str_repeat( 'a', 12 ) . '_' . str_repeat( 'b', 16 ), 'github_pat_aaaa' ),
-				array( 'ATBB' . str_repeat( 'a', 24 ), 'ATBBaaaaaaaa' ),
-				array( 'ATCTT3' . str_repeat( 'a', 24 ), 'ATCTT3aaaaaa' ),
-				array( 'Authorization: Bearer secret-bearer-canary', 'secret-bearer-canary' ),
-				array( 'Authorization: Basic ' . str_repeat( 'QUJD', 4 ), 'QUJDQUJD' ),
-				array( 'whsec_' . str_repeat( 'Ab12', 8 ), 'whsec_Ab12' ),
-				array( 'webhook_secret_canary', 'webhook_secret_canary' ),
-				array( 'https://codeload.github.com/org/repo/zip/main?token=signed-url-canary', 'signed-url-canary' ),
-				array( '<script>alert(1)</script>', '<script>' ),
-			) as [ $hostile_detail, $canary ] ) {
+			foreach ( self::hostile_branch_detail_corpus() as [ $hostile_detail, $canary ] ) {
 				$db->read_results = array( array(), array(), array( self::activity_record( 'upgrader_failed', array(), array_combine( array( 'branch_reason', 'branch_detail' ), array( 'core_wordpress_failed', $hostile_detail ) ) ) ) );
 				self::assert_omits_all( self::render_view( 'index', $presenter->activity() ), array( '<dt>Branch detail</dt>', $canary ) );
 			}
 		} finally {
 			$_GET = array();
 		}
+	}
+
+	public function test_attempt_detail_view_renders_screened_branch_detail_and_drops_hostile_or_non_core_facts(): void {
+		[ $presenter, $db, $journal ] = $this->presenter_fixture( array( self::attempt_row( 'upgrader_failed' ) ) );
+		$reference                    = str_repeat( 'a', 32 );
+		$_GET                         = array_combine( array( 'attempt', 'reference' ), array( '17', $reference ) );
+		try {
+			foreach ( array( 'temp_backup_restore_failed', 'Requires PHP' ) as $safe_detail ) {
+				$db->read_results = array( array( self::activity_record( 'upgrader_failed', array(), array_combine( array( 'branch_reason', 'branch_detail' ), array( 'core_wordpress_failed', $safe_detail ) ) ) ) );
+				$html             = self::render_view( 'detail', $presenter->activity() );
+				self::assert_contains_all( $html, array( '<dt>Cause</dt><dd><code>core_wordpress_failed</code></dd>', '<div><dt>Branch detail</dt><dd>' . esc_html( $safe_detail ) . '</dd></div>' ) );
+			}
+
+			$journal->rows    = array( self::attempt_row( 'restoration_uncertain', array( 'state' => 'needs_attention' ) ) );
+			$needs_attention  = self::activity_record( 'restoration_uncertain', array( 'status' => 'incomplete' ), array_combine( array( 'deployment_state', 'branch_reason', 'branch_detail' ), array( 'needs_attention', 'core_wordpress_uncertain', 'temp_backup_restore_failed' ) ) );
+			$db->read_results = array( array( $needs_attention ) );
+			self::assert_contains_all(
+				self::render_view( 'detail', $presenter->activity() ),
+				array(
+					'<dt>Cause</dt><dd><code>core_wordpress_uncertain</code></dd>',
+					'<div><dt>Branch detail</dt><dd>temp_backup_restore_failed</dd></div>',
+				)
+			);
+
+			// Pruned attempt detail (retained Activity record) preserves screened branch_detail for needs_attention rows.
+			$journal->rows    = array();
+			$db->read_results = array( array( $needs_attention ) );
+			self::assertStringContainsString( '<div><dt>Branch detail</dt><dd>temp_backup_restore_failed</dd></div>', self::render_view( 'detail', $presenter->activity() ) );
+
+			// Absent or empty branch_detail renders cleanly without an empty Branch detail row.
+			$journal->rows = array( self::attempt_row( 'upgrader_failed' ) );
+			foreach ( array( array(), array( 'branch_detail' => '' ), array( 'branch_detail' => null ) ) as $absent_facts ) {
+				$db->read_results = array( array( self::activity_record( 'upgrader_failed', array(), $absent_facts ) ) );
+				self::assertStringNotContainsString( '<dt>Branch detail</dt>', self::render_view( 'detail', $presenter->activity() ) );
+			}
+			$db->read_results = array( array() );
+			self::assertStringNotContainsString( '<dt>Branch detail</dt>', self::render_view( 'detail', $presenter->activity() ) );
+
+			// Non-Core provenance, mismatched attempt ID, ambiguous correlation, and succeeded rows must not project branch_detail.
+			foreach ( array(
+				array( array( 'provenance' => 'provider' ), array( 'branch_detail' => 'temp_backup_restore_failed' ) ),
+				array(
+					array(),
+					array(
+						'deployment_attempt_id' => 99,
+						'branch_detail'         => 'temp_backup_restore_failed',
+					),
+				),
+				array(
+					array( 'status' => 'succeeded' ),
+					array(
+						'deployment_state' => 'succeeded',
+						'branch_detail'    => 'temp_backup_restore_failed',
+					),
+				),
+			) as [ $overrides, $extra_facts ] ) {
+				$db->read_results = array( array( self::activity_record( 'upgrader_failed', $overrides, $extra_facts ) ) );
+				self::assertStringNotContainsString( '<dt>Branch detail</dt>', self::render_view( 'detail', $presenter->activity() ) );
+			}
+			$ambiguous        = self::activity_record( 'upgrader_failed', array(), array( 'branch_detail' => 'temp_backup_restore_failed' ) );
+			$db->read_results = array( array( $ambiguous, $ambiguous ) );
+			self::assertStringNotContainsString( '<dt>Branch detail</dt>', self::render_view( 'detail', $presenter->activity() ) );
+
+			// Secret-bearing and hostile branch_detail strings are dropped across both presenter and direct view boundaries.
+			$detail_record = self::attempt_row(
+				'upgrader_failed',
+				array(
+					'resolved_at' => null,
+					'resolved_by' => null,
+				)
+			);
+			foreach ( self::hostile_branch_detail_corpus() as [ $hostile_detail, $canary ] ) {
+				$db->read_results = array( array( self::activity_record( 'upgrader_failed', array(), array_combine( array( 'branch_reason', 'branch_detail' ), array( 'core_wordpress_failed', $hostile_detail ) ) ) ) );
+				self::assert_omits_all( self::render_view( 'detail', $presenter->activity() ), array( '<dt>Branch detail</dt>', $canary ) );
+
+				$direct = self::render_view(
+					'detail',
+					array(
+						'detail_record' => $detail_record,
+						'facts'         => wp_json_encode( array( 'branch_detail' => $hostile_detail ) ),
+					)
+				);
+				self::assert_omits_all( $direct, array( '<dt>Branch detail</dt>', $canary ) );
+			}
+
+			// Translated fact labels are escaped at the view boundary.
+			$GLOBALS['ran_booster_admin_test_translations']['ran-booster']['Branch detail'] = 'Branch <detail> & "label"';
+			try {
+				$db->read_results = array( array( self::activity_record( 'upgrader_failed', array(), array( 'branch_detail' => 'Requires PHP' ) ) ) );
+				$escaped_html     = self::render_view( 'detail', $presenter->activity() );
+				self::assertStringContainsString( '<div><dt>' . esc_html( 'Branch <detail> & "label"' ) . '</dt><dd>Requires PHP</dd></div>', $escaped_html );
+				self::assertStringNotContainsString( 'Branch <detail>', $escaped_html );
+			} finally {
+				unset( $GLOBALS['ran_booster_admin_test_translations']['ran-booster']['Branch detail'] );
+			}
+		} finally {
+			$_GET = array();
+		}
+	}
+
+	/** @return list<array{string, string}> */
+	private static function hostile_branch_detail_corpus(): array {
+		return array(
+			array( 'ghp_' . str_repeat( 'a', 36 ), 'ghp_aaaaaaaa' ),
+			array( 'github_pat_' . str_repeat( 'a', 12 ) . '_' . str_repeat( 'b', 16 ), 'github_pat_aaaa' ),
+			array( 'ATBB' . str_repeat( 'a', 24 ), 'ATBBaaaaaaaa' ),
+			array( 'ATCTT3' . str_repeat( 'a', 24 ), 'ATCTT3aaaaaa' ),
+			array( 'Authorization: Bearer secret-bearer-canary', 'secret-bearer-canary' ),
+			array( 'Authorization: Basic ' . str_repeat( 'QUJD', 4 ), 'QUJDQUJD' ),
+			array( 'whsec_' . str_repeat( 'Ab12', 8 ), 'whsec_Ab12' ),
+			array( 'webhook_secret_canary', 'webhook_secret_canary' ),
+			array( 'https://codeload.github.com/org/repo/zip/main?token=signed-url-canary', 'signed-url-canary' ),
+			array( '<script>alert(1)</script>', '<script>' ),
+		);
 	}
 
 	/**

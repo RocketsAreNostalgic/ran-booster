@@ -1,9 +1,14 @@
 <?php
+/**
+ * Installed-WordPress consumer proofs for Portability API 6 (Core facade, dashboard HTTP, and WP Pusher Migrator).
+ *
+ * Every phase executes in a fresh WP-CLI request against the real installed plugins and a localhost HTTP
+ * server with no production override or synthetic upload predicate.
+ *
+ * @package RAN\Booster\Tests
+ */
 
 declare(strict_types=1);
-
-// Real installed consumers. Every phase is a fresh request; no production override
-// or fake uploaded-file predicate. The dashboard phase requires a localhost HTTP host.
 
 use RAN\AddOn\Portability\PortabilityCandidate;
 use RAN\AddOn\Portability\PortabilityFacade;
@@ -172,23 +177,23 @@ $ran_booster_dashboard = static function ( bool $apply, string $credential_actio
 };
 
 
-// Optional current Migrator consumer. The satellite wrapper owns source setup;
-// this block owns only HTTP requests and readback on the same disposable site.
+// Installed WP Pusher Migrator consumer (Portability API 6 read-only contract).
+// Proves real HTTP review/apply adoption into Booster with deployments disabled while
+// retained WP Pusher source rows remain completely untouched.
 if ( $ran_booster_migrator ) {
 	$ran_booster_assert( defined( 'WP_HTTP_BLOCK_EXTERNAL' ) && true === WP_HTTP_BLOCK_EXTERNAL && defined( 'WP_ACCESSIBLE_HOSTS' ) && 'localhost' === WP_ACCESSIBLE_HOSTS, 'site must block external HTTP and allow only localhost' );
 	if ( 'migrator-preflight' === $ran_booster_phase ) {
-		$ran_booster_assert( ! file_exists( dirname( $ran_booster_path ) ), 'fresh Migrator target required' );
+		$ran_booster_assert(
+			! file_exists( dirname( $ran_booster_path ) )
+				&& ! file_exists( WP_PLUGIN_DIR . '/ran-booster-wp-pusher-migrator' )
+				&& ! file_exists( WP_PLUGIN_DIR . '/wppusher' ),
+			'fresh Migrator target and fixture plugins required'
+		);
 		return;
 	}
-	$ran_booster_state_path    = getenv( 'RAN_BOOSTER_MIGRATOR_HTTP_STATE' );
-	$ran_booster_readback_path = getenv( 'RAN_BOOSTER_MIGRATOR_READBACK' );
-	foreach ( array( $ran_booster_state_path, $ran_booster_readback_path ) as $ran_booster_private_path ) {
-		if ( ! is_string( $ran_booster_private_path ) || ! is_file( $ran_booster_private_path ) || is_link( $ran_booster_private_path ) || realpath( $ran_booster_private_path ) !== $ran_booster_private_path ) {
-			throw new RuntimeException( 'Runner-owned private Migrator state/readback files required.' );
-		}
-	}
-	if ( ! is_string( $ran_booster_state_path ) || ! is_string( $ran_booster_readback_path ) ) {
-		throw new RuntimeException( 'Migrator proof paths are unavailable.' );
+	$ran_booster_state_path = getenv( 'RAN_BOOSTER_MIGRATOR_HTTP_STATE' );
+	if ( ! is_string( $ran_booster_state_path ) || ! is_file( $ran_booster_state_path ) || is_link( $ran_booster_state_path ) || realpath( $ran_booster_state_path ) !== $ran_booster_state_path ) {
+		throw new RuntimeException( 'Runner-owned private Migrator state file required.' );
 	}
 	// phpcs:ignore WordPress.WP.AlternativeFunctions.file_get_contents_file_get_contents -- Exact runner-owned private HTTP session state, never logged.
 	$ran_booster_bytes = file_get_contents( $ran_booster_state_path );
@@ -196,23 +201,193 @@ if ( $ran_booster_migrator ) {
 	if ( ! is_array( $ran_booster_state ) ) {
 		throw new RuntimeException( 'Invalid Migrator session state.' );
 	}
-	// phpcs:ignore WordPress.WP.AlternativeFunctions.file_get_contents_file_get_contents -- Read only the mandatory satellite wrapper's final JSON output.
-	$ran_booster_bytes    = file_get_contents( $ran_booster_readback_path );
-	$ran_booster_readback = is_string( $ran_booster_bytes ) ? json_decode( $ran_booster_bytes, true ) : null;
-	if ( ! is_array( $ran_booster_readback ) || 734001 !== ( $ran_booster_readback['source_id'] ?? null ) || true !== ( $ran_booster_readback['route_composed'] ?? null ) ) {
-		throw new RuntimeException( 'Qualified current-source wrapper readback required.' );
+	$ran_booster_migrator_source_id    = 734001;
+	$ran_booster_migrator_ledger       = 'ran_booster_wp_pusher_migrator_smoke_owner';
+	$ran_booster_migrator_expected_row = array(
+		'id'           => $ran_booster_migrator_source_id,
+		'package'      => $ran_booster_identity,
+		'repository'   => 'fixtures/ran-migrator-fixture',
+		'branch'       => 'main',
+		'type'         => 1,
+		'status'       => 1,
+		'ptd'          => 0,
+		'host'         => 'gh',
+		'private'      => 0,
+		'subdirectory' => null,
+	);
+	$ran_booster_migrator_read_source  = static function () use ( $ran_booster_assert, $ran_booster_migrator_source_id ): array {
+		$ran_booster_assert(
+			defined( 'RAN_BOOSTER_ADMIN_INTERACTION_API_VERSION' ) && 3 === constant( 'RAN_BOOSTER_ADMIN_INTERACTION_API_VERSION' ),
+			'expected Admin Interaction API 3'
+		);
+		$ran_booster_assert(
+			is_plugin_active( 'ran-booster-wp-pusher-migrator/ran-booster-wp-pusher-migrator.php' )
+				&& ! is_plugin_active( 'wppusher/wppusher.php' ),
+			'installed Migrator must be active and WP Pusher must remain inactive'
+		);
+		$controller_instance = null;
+		$hook                = $GLOBALS['wp_filter']['admin_post_ran_booster_wp_pusher_migrator_package'] ?? null;
+		if ( $hook instanceof WP_Hook ) {
+			foreach ( $hook->callbacks as $callbacks ) {
+				foreach ( $callbacks as $callback ) {
+					$handler = $callback['function'] ?? null;
+					if ( is_array( $handler )
+						&& is_object( $handler[0] ?? null )
+						&& 'handle_admin_post' === ( $handler[1] ?? null ) ) {
+						$controller = new ReflectionObject( $handler[0] );
+						if ( 'RAN\\BoosterWpPusherMigrator\\MigrationRequestController' === $controller->getName()
+							&& WP_PLUGIN_DIR . '/ran-booster-wp-pusher-migrator/src/MigrationRequestController.php' === $controller->getFileName() ) {
+							$controller_instance = $handler[0];
+						}
+					}
+				}
+			}
+		}
+		if ( ! is_object( $controller_instance ) ) {
+			throw new RuntimeException( 'Installed consumer proof: actual API 6 Migrator admin-post route must be composed' );
+		}
+		$controller_reflection = new ReflectionObject( $controller_instance );
+		$source                = $controller_reflection->getProperty( 'source' )->getValue( $controller_instance );
+		if ( ! is_object( $source ) ) {
+			throw new RuntimeException( 'Installed consumer proof: installed WpPusherSource instance required' );
+		}
+		$source_reflection = new ReflectionObject( $source );
+		$ran_booster_assert(
+			'RAN\\BoosterWpPusherMigrator\\WpPusherSource' === $source_reflection->getName()
+				&& WP_PLUGIN_DIR . '/ran-booster-wp-pusher-migrator/src/WpPusherSource.php' === $source_reflection->getFileName(),
+			'WpPusherSource must load from the installed Migrator plugin'
+		);
+		$table_present = (bool) $source_reflection->getMethod( 'supported_package_table_present' )->invoke( $source );
+		$packages      = $source_reflection->getMethod( 'packages' )->invoke( $source );
+		$ran_booster_assert( is_array( $packages ), 'installed WpPusherSource::packages() must return a list' );
+		$found_fingerprint = null;
+		$found_row         = null;
+		foreach ( is_array( $packages ) ? $packages : array() as $package ) {
+			if ( ! is_object( $package ) ) {
+				continue;
+			}
+			$package_reflection = new ReflectionObject( $package );
+			if ( $package_reflection->hasProperty( 'id' )
+				&& $ran_booster_migrator_source_id === $package_reflection->getProperty( 'id' )->getValue( $package ) ) {
+				$fingerprint       = $package_reflection->getMethod( 'fingerprint' )->invoke( $package );
+				$row               = $package_reflection->getMethod( 'to_array' )->invoke( $package );
+				$found_fingerprint = is_string( $fingerprint ) ? $fingerprint : null;
+				$found_row         = is_array( $row ) ? $row : null;
+			}
+		}
+		return array(
+			'table_present'      => $table_present,
+			'count'              => is_array( $packages ) ? count( $packages ) : 0,
+			'present'            => null !== $found_row && null !== $found_fingerprint,
+			'source_fingerprint' => $found_fingerprint,
+			'row'                => $found_row,
+		);
+	};
+	$ran_booster_migrator_table_hash   = static function ( array $snapshot ): string {
+		$hash = is_array( $snapshot['tables'] ?? null ) ? ( $snapshot['tables'][2] ?? null ) : null;
+		if ( ! is_string( $hash ) || '' === $hash ) {
+			throw new RuntimeException( 'Installed consumer proof: WP Pusher package table snapshot is unavailable' );
+		}
+		return $hash;
+	};
+	$ran_booster_sessions              = WP_Session_Tokens::get_instance( get_current_user_id() );
+	if ( 'migrator-cleanup' === $ran_booster_phase ) {
+		global $wpdb;
+		if ( is_string( $ran_booster_state['token'] ?? null ) && '' !== $ran_booster_state['token'] ) {
+			$ran_booster_sessions->destroy( $ran_booster_state['token'] );
+		}
+		$ran_booster_owner = get_option( $ran_booster_migrator_ledger, null );
+		if ( is_array( $ran_booster_owner ) ) {
+			$ran_booster_readback = $ran_booster_migrator_read_source();
+			$ran_booster_expected = is_string( $ran_booster_owner['fingerprint'] ?? null ) ? $ran_booster_owner['fingerprint'] : '';
+			$ran_booster_assert( '' !== $ran_booster_expected && $ran_booster_readback['table_present'], 'cleanup requires owned source table and fingerprint' );
+			$ran_booster_table = $wpdb->prefix . 'wppusher_packages';
+			if ( $ran_booster_readback['present'] ) {
+				$ran_booster_assert(
+					is_string( $ran_booster_readback['source_fingerprint'] )
+						&& hash_equals( $ran_booster_expected, $ran_booster_readback['source_fingerprint'] ),
+					'cleanup refuses a modified WP Pusher source row'
+				);
+				$ran_booster_assert(
+					1 === $wpdb->delete( $ran_booster_table, array( 'id' => $ran_booster_migrator_source_id ), array( '%d' ) ),
+					'cleanup failed to delete owned fixture row'
+				);
+			}
+			$ran_booster_after_cleanup = $ran_booster_migrator_read_source();
+			$ran_booster_assert( 0 === $ran_booster_after_cleanup['count'], 'cleanup requires empty retained fixture inventory' );
+			if ( true === ( $ran_booster_owner['table_created'] ?? false ) ) {
+				$ran_booster_assert( 1 === preg_match( '/\A[A-Za-z0-9_]+\z/D', $wpdb->prefix ), 'valid database prefix required for fixture table cleanup' );
+				// phpcs:ignore WordPress.DB.DirectDatabaseQuery.DirectQuery, WordPress.DB.DirectDatabaseQuery.NoCaching, WordPress.DB.DirectDatabaseQuery.SchemaChange, WordPress.DB.PreparedSQL.InterpolatedNotPrepared -- Drops only the empty disposable smoke fixture table created by this run.
+				$ran_booster_assert( false !== $wpdb->query( "DROP TABLE `{$ran_booster_table}`" ), 'cleanup failed to drop disposable fixture table' );
+			}
+			$ran_booster_assert( delete_option( $ran_booster_migrator_ledger ), 'cleanup failed to release fixture ownership' );
+		}
+		// phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_file_put_contents -- Clear this disposable proof's private HTTP state file on cleanup.
+		if ( false === file_put_contents( $ran_booster_state_path, wp_json_encode( array(), JSON_THROW_ON_ERROR ), LOCK_EX ) ) {
+			throw new RuntimeException( 'Cannot clear private Migrator HTTP state.' );
+		}
+		return;
 	}
-	$ran_booster_sessions = WP_Session_Tokens::get_instance( get_current_user_id() );
-	if ( 'migrator-session' === $ran_booster_phase ) {
-		$ran_booster_assert( array() === $ran_booster_state && true === $ran_booster_readback['present'] && is_string( $ran_booster_readback['source_fingerprint'] ), 'fresh seeded Migrator source required' );
-		$ran_booster_state = array(
+	if ( 'migrator-seed' === $ran_booster_phase ) {
+		global $wpdb;
+		$ran_booster_assert( array() === $ran_booster_state, 'fresh Migrator session state required' );
+		$ran_booster_assert( Fixture::DIRECTORY === $ran_booster_container->make( ProviderRegistry::class )->github_supplier(), 'the offline provider fixture supplies gh' );
+		$ran_booster_assert( null === get_option( $ran_booster_migrator_ledger, null ), 'no existing Migrator smoke ownership expected' );
+		$ran_booster_initial = $ran_booster_migrator_read_source();
+		$ran_booster_assert( 0 === $ran_booster_initial['count'], 'seeding requires empty WP Pusher source inventory' );
+		$ran_booster_table_created = false;
+		$ran_booster_table         = $wpdb->prefix . 'wppusher_packages';
+		if ( ! $ran_booster_initial['table_present'] ) {
+			$ran_booster_assert( 1 === preg_match( '/\A[A-Za-z0-9_]+\z/D', $wpdb->prefix ), 'valid database prefix required for fixture table' );
+			// phpcs:ignore WordPress.DB.DirectDatabaseQuery.DirectQuery, WordPress.DB.DirectDatabaseQuery.NoCaching, WordPress.DB.DirectDatabaseQuery.SchemaChange, WordPress.DB.PreparedSQL.InterpolatedNotPrepared -- Exact validated prefix and constant WP Pusher 3.0.18 schema on a disposable site.
+			$ran_booster_created = $wpdb->query( "CREATE TABLE `{$ran_booster_table}` (`id` mediumint NOT NULL,`package` varchar(255) NOT NULL,`repository` varchar(255) NOT NULL,`branch` varchar(255) NOT NULL,`type` int NOT NULL,`status` int NOT NULL,`ptd` int NOT NULL,`host` varchar(10) NOT NULL,`private` int NOT NULL,`subdirectory` varchar(255) NULL,PRIMARY KEY (`id`))" );
+			$ran_booster_assert( false !== $ran_booster_created, 'could not create disposable WP Pusher source table' );
+			$ran_booster_table_created = true;
+		}
+		// Omit format specifiers so WordPress preserves SQL NULL for subdirectory.
+		// phpcs:ignore WordPress.DB.DirectDatabaseQuery.DirectQuery -- Seeds the single disposable smoke fixture row.
+		$ran_booster_assert( 1 === $wpdb->insert( $ran_booster_table, $ran_booster_migrator_expected_row ), 'could not insert disposable WP Pusher source row' );
+		$ran_booster_seeded = $ran_booster_migrator_read_source();
+		$ran_booster_assert(
+			$ran_booster_seeded['present']
+				&& 1 === $ran_booster_seeded['count']
+				&& is_string( $ran_booster_seeded['source_fingerprint'] )
+				&& 1 === preg_match( '/\Av1:[a-f0-9]{64}\z/D', $ran_booster_seeded['source_fingerprint'] )
+				&& $ran_booster_migrator_expected_row === $ran_booster_seeded['row'],
+			'seeded WP Pusher source readback must match the exact installed WpPusherSource fingerprint'
+		);
+		$ran_booster_assert(
+			add_option(
+				$ran_booster_migrator_ledger,
+				array(
+					'fingerprint'   => $ran_booster_seeded['source_fingerprint'],
+					'table_created' => $ran_booster_table_created,
+				),
+				'',
+				false
+			),
+			'could not record disposable Migrator fixture ownership'
+		);
+		$ran_booster_assert( false === $ran_booster_facade->is_package_managed( 'plugin', $ran_booster_identity ), 'unmanaged Migrator fixture must report false before adoption' );
+		$ran_booster_seed_snapshot = $ran_booster_snapshot();
+		$ran_booster_state         = array(
 			'token'              => $ran_booster_sessions->create( time() + 1800 ),
 			'expiry'             => time() + 1800,
 			'user'               => get_current_user_id(),
-			'source_fingerprint' => $ran_booster_readback['source_fingerprint'],
+			'source_fingerprint' => $ran_booster_seeded['source_fingerprint'],
+			'table_hash'         => $ran_booster_migrator_table_hash( $ran_booster_seed_snapshot ),
 		);
+		// phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_file_put_contents -- Persist only this disposable proof's private bounded HTTP session state; no production session store.
+		if ( false === file_put_contents( $ran_booster_state_path, wp_json_encode( $ran_booster_state, JSON_THROW_ON_ERROR ), LOCK_EX ) ) {
+			throw new RuntimeException( 'Cannot retain private Migrator HTTP state.' );
+		}
+		return;
 	}
-	if ( ! is_string( $ran_booster_state['token'] ?? null ) || ! is_int( $ran_booster_state['expiry'] ?? null ) || get_current_user_id() !== ( $ran_booster_state['user'] ?? null ) ) {
+	if ( ! is_string( $ran_booster_state['token'] ?? null )
+		|| ! is_int( $ran_booster_state['expiry'] ?? null )
+		|| get_current_user_id() !== ( $ran_booster_state['user'] ?? null )
+		|| ! is_string( $ran_booster_state['source_fingerprint'] ?? null )
+		|| ! is_string( $ran_booster_state['table_hash'] ?? null ) ) {
 		throw new RuntimeException( 'Migrator HTTP session prerequisite is missing.' );
 	}
 	$ran_booster_http = static function ( ?array $form = null ) use ( $ran_booster_state, $ran_booster_assert ): array {
@@ -228,7 +403,7 @@ if ( $ran_booster_migrator ) {
 			$options['body']                  = $form['fields'];
 			$response                         = wp_remote_post( Fixture::expected_origin() . '/wp-admin/admin-post.php', $options );
 		} else {
-			$response = wp_remote_get( Fixture::expected_origin() . '/wp-admin/admin.php?page=ran-booster&tab=portability', $options );
+			$response = wp_remote_get( Fixture::expected_origin() . '/wp-admin/admin.php?page=ran-booster-transporter', $options );
 		}
 		$ran_booster_assert( ! is_wp_error( $response ), 'Migrator authenticated HTTP transport' );
 		return array(
@@ -236,11 +411,11 @@ if ( $ran_booster_migrator ) {
 			'body'   => wp_remote_retrieve_body( $response ),
 		);
 	};
-	$ran_booster_form = static function ( string $html, string $operation ) use ( $ran_booster_assert ): array {
+	$ran_booster_form = static function ( string $html, string $operation ) use ( $ran_booster_assert, $ran_booster_migrator_source_id ): array {
 		$document = new DOMDocument();
 		$document->loadHTML( '<?xml encoding="UTF-8"><table>' . $html . '</table>', LIBXML_NOERROR | LIBXML_NOWARNING );
 		$xpath = new DOMXPath( $document );
-		$forms = $xpath->query( '//form[input[@name="source_id" and @value="734001"] and input[@name="ran_booster_wp_pusher_migrator_action" and @value="' . $operation . '"]]' );
+		$forms = $xpath->query( '//form[input[@name="source_id" and @value="' . $ran_booster_migrator_source_id . '"] and input[@name="ran_booster_wp_pusher_migrator_action" and @value="' . $operation . '"]]' );
 		$form  = false === $forms ? null : $forms->item( 0 );
 		if ( ! $form instanceof DOMElement ) {
 			throw new RuntimeException( 'Actual actionable Migrator form is missing.' );
@@ -255,15 +430,13 @@ if ( $ran_booster_migrator ) {
 			}
 		}
 		$ran_booster_assert( 'ran_booster_wp_pusher_migrator_package' === ( $fields['action'] ?? null ) && is_string( $fields['_wpnonce'] ?? null ), 'actual authorized Migrator form' );
-		$fields['credential_id'] = ''; // This helper's exact retained source row is public.
+		$fields['credential_id'] = ''; // This fixture's retained source row is public.
 		return array(
 			'target' => ltrim( $form->getAttribute( 'hx-target' ), '#' ),
 			'fields' => $fields,
 		);
 	};
 	switch ( $ran_booster_phase ) {
-		case 'migrator-session':
-			break;
 		case 'migrator-review':
 			$ran_booster_page = $ran_booster_http();
 			$ran_booster_assert( 200 === $ran_booster_page['status'], 'real Transporter page' );
@@ -277,21 +450,61 @@ if ( $ran_booster_migrator ) {
 			if ( ! is_array( $ran_booster_state['apply'] ?? null ) ) {
 				throw new RuntimeException( 'Actual reviewed Migrator Apply form is required.' );
 			}
-			$ran_booster_before   = $ran_booster_snapshot();
+			$ran_booster_before = $ran_booster_snapshot();
+			$ran_booster_assert( ! $ran_booster_before['managed'], 'Migrator Apply requires an unmanaged target' );
 			$ran_booster_response = $ran_booster_http( $ran_booster_state['apply'] );
-			$ran_booster_assert( 200 === $ran_booster_response['status'] && str_contains( $ran_booster_response['body'], 'data-ran-booster-wp-pusher-migration-complete="true"' ), 'fresh Migrator completes verified adoption and cleanup' );
+			$ran_booster_assert(
+				200 === $ran_booster_response['status']
+					&& str_contains( $ran_booster_response['body'], 'data-ran-booster-wp-pusher-migration-complete="true"' )
+					&& str_contains( $ran_booster_response['body'], 'WP Pusher record left untouched.' ),
+				'fresh Migrator Apply completes read-only adoption'
+			);
 			wp_cache_delete( Fixture::COUNTERS, 'options' );
 			$ran_booster_counts = Fixture::counters();
 			$ran_booster_assert( $ran_booster_counts['provider_calls'] > 0, 'fresh Migrator Apply checks the superseding provider' );
 			$ran_booster_after = $ran_booster_snapshot();
-			$ran_booster_assert( $ran_booster_before['target'] === $ran_booster_after['target'] && $ran_booster_before['ciphertext'] === $ran_booster_after['ciphertext'], 'Migrator does not replace package bytes or credentials' );
+			$ran_booster_assert(
+				$ran_booster_after['managed']
+					&& $ran_booster_before['target'] === $ran_booster_after['target']
+					&& $ran_booster_before['ciphertext'] === $ran_booster_after['ciphertext'],
+				'Migrator adopts target without replacing package bytes or credentials'
+			);
+			$ran_booster_assert(
+				$ran_booster_before['tables'][1] === $ran_booster_after['tables'][1]
+					&& $ran_booster_migrator_table_hash( $ran_booster_before ) === $ran_booster_migrator_table_hash( $ran_booster_after ),
+				'Migrator Apply must neither deploy nor mutate retained WP Pusher rows'
+			);
 			break;
 		case 'migrator-complete':
-			$ran_booster_assert( false === $ran_booster_readback['present'] && null === $ran_booster_readback['source_fingerprint'], 'successful Apply removes exact source row' );
+			$ran_booster_readback = $ran_booster_migrator_read_source();
+			$ran_booster_assert(
+				$ran_booster_readback['present']
+					&& 1 === $ran_booster_readback['count']
+					&& is_string( $ran_booster_readback['source_fingerprint'] )
+					&& hash_equals( $ran_booster_state['source_fingerprint'], $ran_booster_readback['source_fingerprint'] )
+					&& $ran_booster_migrator_expected_row === $ran_booster_readback['row'],
+				'API 6 read-only Apply must leave the retained WP Pusher source row completely untouched'
+			);
+			$ran_booster_after_readback = $ran_booster_snapshot();
+			$ran_booster_assert( $ran_booster_state['table_hash'] === $ran_booster_migrator_table_hash( $ran_booster_after_readback ), 'retained WP Pusher table hash must remain identical after Apply' );
+			$ran_booster_assert( true === $ran_booster_facade->is_package_managed( 'plugin', $ran_booster_identity ), 'fresh request must observe adopted Migrator package as managed' );
 			$ran_booster_package = $ran_booster_plugins->booster_plugin_from_file( $ran_booster_identity );
 			$ran_booster_assert( DeploymentPolicy::DISABLED === $ran_booster_package->get_deployment_policy(), 'Migrator adoption persists Disabled' );
+			$ran_booster_assert( ! is_plugin_active( $ran_booster_identity ), 'Migrator adoption keeps the target plugin inactive' );
 			$ran_booster_comparison = $ran_booster_container->make( PortabilityApplicationService::class )->compare_local( new BlueprintPackage( 'plugin', $ran_booster_identity, 'Migrator fixture', 'gh', 'offline-fixture:fixtures/ran-migrator-fixture', 'fixtures/ran-migrator-fixture', 'main', null ) );
 			$ran_booster_assert( 'matching' === $ran_booster_comparison['state'] && 'unknown' === $ran_booster_comparison['installed_equality'], 'Migrator adoption is configuration equality only' );
+			$ran_booster_reloaded = $ran_booster_http();
+			$ran_booster_assert(
+				200 === $ran_booster_reloaded['status']
+					&& str_contains( $ran_booster_reloaded['body'], 'Already managed by Booster' )
+					&& str_contains( $ran_booster_reloaded['body'], 'WP Pusher record left untouched.' )
+					&& str_contains( $ran_booster_reloaded['body'], 'ran-booster-wp-pusher-migrator__completion-panel--visible' ),
+				'reloaded Transporter page must show retained WP Pusher row as already managed with completion advisory'
+			);
+			$ran_booster_reload_dom = new DOMDocument();
+			$ran_booster_reload_dom->loadHTML( '<?xml encoding="UTF-8">' . $ran_booster_reloaded['body'], LIBXML_NOERROR | LIBXML_NOWARNING );
+			$ran_booster_remaining_forms = ( new DOMXPath( $ran_booster_reload_dom ) )->query( '//form[input[@name="source_id" and @value="' . $ran_booster_migrator_source_id . '"]]' );
+			$ran_booster_assert( false !== $ran_booster_remaining_forms && 0 === $ran_booster_remaining_forms->length, 'already-managed WP Pusher row must not offer review or apply forms' );
 			$ran_booster_sessions->destroy( $ran_booster_state['token'] );
 			$ran_booster_state = array();
 			break;

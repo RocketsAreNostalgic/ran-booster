@@ -1030,9 +1030,16 @@ jobs:
             env:
                 RAN_BOOSTER_WORDPRESS_PATH: ${{ github.workspace }}/build/wordpress
                 RAN_BOOSTER_RECOVERY_HTTP_DIAGNOSTICS: '1'
+                RAN_MIGRATOR_ARCHIVE: ${{ github.workspace }}/build/ran-booster-wp-pusher-migrator-0.1.0-beta.15.zip
             run: |
-                export PHP_BIN="$(command -v php)"
-                export WP_CLI_BIN="$(command -v wp)"
+                curl --fail --location --silent --show-error \
+                    --connect-timeout 15 --max-time 120 \
+                    --retry 3 --retry-delay 2 --retry-all-errors \
+                    'https://github.com/RocketsAreNostalgic/ran-booster-wp-pusher-migrator/releases/download/v0.1.0-beta.15/ran-booster-wp-pusher-migrator-0.1.0-beta.15.zip' \
+                    --output "$RAN_MIGRATOR_ARCHIVE"
+                PHP_BIN="$(command -v php)"
+                WP_CLI_BIN="$(command -v wp)"
+                export PHP_BIN WP_CLI_BIN
                 # The disposable runner must allow PHP to serve the fixed localhost:80 fixture URL.
                 sudo setcap 'cap_net_bind_service=+ep' "$(readlink -f "$PHP_BIN")"
                 "$PHP_BIN" -S localhost:80 -t "$RAN_BOOSTER_WORDPRESS_PATH" > build/portability-http.log 2>&1 &
@@ -1053,7 +1060,7 @@ jobs:
                 }
                 trap cleanup_http_server EXIT
                 ready=0
-                for attempt in {1..20}; do
+                for _ in {1..20}; do
                     if ! kill -0 "$server_pid" 2>/dev/null; then
                         server_status=0
                         wait "$server_pid" || server_status=$?
@@ -1080,6 +1087,9 @@ jobs:
                     "$PHP_BIN" "$WP_CLI_BIN" eval-file tests/WordPress/adoption-recovery-smoke.php \
                     --path="$RAN_BOOSTER_WORDPRESS_PATH"
                 bash tests/WordPress/portability-installed-smoke.sh
+                "$PHP_BIN" "$WP_CLI_BIN" config set WP_HTTP_BLOCK_EXTERNAL true --raw --type=constant --path="$RAN_BOOSTER_WORDPRESS_PATH"
+                "$PHP_BIN" "$WP_CLI_BIN" config set WP_ACCESSIBLE_HOSTS localhost --type=constant --path="$RAN_BOOSTER_WORDPRESS_PATH"
+                bash tests/WordPress/portability-installed-smoke.sh migrator
 
   php-ceiling:
     name: WordPress 7.2 / MySQL 8.4 / PHP ${{ matrix.php }}${{ matrix.advisory && ' (advisory)' || '' }}

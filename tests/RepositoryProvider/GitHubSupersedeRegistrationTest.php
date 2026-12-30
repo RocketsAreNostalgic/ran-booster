@@ -161,7 +161,7 @@ final class GitHubSupersedeRegistrationTest extends TestCase {
 		$lines = $this->captured_log_lines();
 		$this->assert_logged_factory_failure( $lines, 'bundled' );
 		foreach ( $lines as $line ) {
-			self::assertStringNotContainsString( 'bundled failure', $line );
+			self::assertStringNotContainsString( 'The bundled module failed to build.', $line );
 		}
 	}
 

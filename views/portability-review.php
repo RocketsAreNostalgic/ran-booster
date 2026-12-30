@@ -149,10 +149,7 @@ $portability_lookup_oob = implode( ',', array_map( static fn( array $lookup ): s
 
 ?>
 <?php if ( ! empty( $portability_requirements_summary ) ) : ?>
-	<div data-ran-booster-ui-disclosure="transporter-blueprint-requirements" data-ran-booster-ui-disclosure-density="compact">
-	<details data-ran-booster-ui-disclosure-fallback class="ran-booster-portability__package-details ran-booster-portability__blueprint-requirements ran-booster-disclosure">
-		<summary><?php esc_html_e( 'Minimum requirements', 'ran-booster' ); ?></summary>
-		<div data-ran-booster-ui-disclosure-content class="ran-booster-portability__details-body ran-booster-disclosure__body">
+	<?php ob_start(); ?>
 		<p><?php esc_html_e( 'Minimum versions reported for all packages in this Blueprint, including packages you have not selected. These reports do not guarantee compatibility.', 'ran-booster' ); ?></p>
 		<ul>
 		<?php foreach ( $portability_requirements_summary as $field => $floor ) : ?>
@@ -171,8 +168,17 @@ $portability_lookup_oob = implode( ',', array_map( static fn( array $lookup ): s
 			</li>
 		<?php endforeach; ?>
 		</ul>
-		</div>
-	</details></div>
+	<?php
+	\RAN\Admin\Component\AdminDisclosure::print(
+		'transporter-blueprint-requirements',
+		__( 'Minimum requirements', 'ran-booster' ),
+		(string) ob_get_clean(),
+		array(
+			'classes'      => array( 'ran-booster-portability__package-details', 'ran-booster-portability__blueprint-requirements' ),
+			'body_classes' => array( 'ran-booster-portability__details-body' ),
+		)
+	);
+	?>
 <?php endif; ?>
 <?php if ( array() !== $portability_credential_rows || array() !== $portability_lookup_rows ) : ?>
 	<section class="ran-booster-portability__credential-review" aria-labelledby="ran-booster-portability-credentials-heading">
@@ -253,17 +259,20 @@ $portability_lookup_oob = implode( ',', array_map( static fn( array $lookup ): s
 				<?php endif; ?>
 			</div>
 			<span id="<?php echo esc_attr( $description_id ); ?>" class="screen-reader-text"><?php echo esc_html( $package_summary ); ?>.</span>
-			<div data-ran-booster-ui-disclosure="transporter-credential-packages" data-ran-booster-ui-disclosure-density="compact">
-			<details data-ran-booster-ui-disclosure-fallback class="ran-booster-portability__credential-packages ran-booster-disclosure">
-				<summary><?php echo esc_html( $package_summary ); ?></summary>
-				<div data-ran-booster-ui-disclosure-content class="ran-booster-disclosure__body">
-					<ul>
-				<?php foreach ( $packages as $package ) : ?>
-					<li><span><?php echo esc_html( (string) ( $package['name'] ?? '' ) ); ?></span> <span class="description"><?php echo esc_html( (string) ( $package['type'] ?? '' ) ); ?></span></li>
-				<?php endforeach; ?>
-					</ul>
-				</div>
-			</details></div>
+			<?php ob_start(); ?>
+				<ul>
+			<?php foreach ( $packages as $package ) : ?>
+				<li><span><?php echo esc_html( (string) ( $package['name'] ?? '' ) ); ?></span> <span class="description"><?php echo esc_html( (string) ( $package['type'] ?? '' ) ); ?></span></li>
+			<?php endforeach; ?>
+				</ul>
+			<?php
+			\RAN\Admin\Component\AdminDisclosure::print(
+				'transporter-credential-packages',
+				$package_summary,
+				(string) ob_get_clean(),
+				array( 'classes' => array( 'ran-booster-portability__credential-packages' ) )
+			);
+			?>
 
 			<?php if ( $decision_required ) : ?>
 				<div class="ran-booster-portability__credential-actions">
@@ -679,11 +688,7 @@ $portability_lookup_oob = implode( ',', array_map( static fn( array $lookup ): s
 				<?php if ( null !== $requirements || null !== $comparison ) : ?>
 				<tr data-portability-details-for="<?php echo esc_attr( (string) $row_index ); ?>">
 					<td colspan="4" class="ran-booster-portability__details-cell">
-						<div data-ran-booster-ui-disclosure="transporter-package-details" data-ran-booster-ui-disclosure-density="compact">
-						<details data-ran-booster-ui-disclosure-fallback class="ran-booster-portability__package-details ran-booster-disclosure">
-							<?php /* translators: %s: package name. */ ?>
-							<summary aria-label="<?php echo esc_attr( sprintf( __( 'Package details for %s', 'ran-booster' ), $package_name ) ); ?>"><?php esc_html_e( 'Package details', 'ran-booster' ); ?></summary>
-							<div data-ran-booster-ui-disclosure-content class="ran-booster-portability__details-body ran-booster-disclosure__body">
+						<?php ob_start(); ?>
 					<?php if ( is_array( $requirements ) ) : ?>
 						<section class="ran-booster-portability__requirements-details">
 							<h5><?php esc_html_e( 'Requirement checks and dependencies', 'ran-booster' ); ?></h5>
@@ -776,8 +781,19 @@ $portability_lookup_oob = implode( ',', array_map( static fn( array $lookup ): s
 							</section>
 						<?php endif; ?>
 					<?php endif; ?>
-							</div>
-						</details></div>
+						<?php
+						\RAN\Admin\Component\AdminDisclosure::print(
+							'transporter-package-details',
+							__( 'Package details', 'ran-booster' ),
+							(string) ob_get_clean(),
+							array(
+								'classes'            => array( 'ran-booster-portability__package-details' ),
+								/* translators: %s: package name. */
+								'summary_aria_label' => sprintf( __( 'Package details for %s', 'ran-booster' ), $package_name ),
+								'body_classes'       => array( 'ran-booster-portability__details-body' ),
+							)
+						);
+						?>
 					</td>
 				</tr>
 				<?php endif; ?>

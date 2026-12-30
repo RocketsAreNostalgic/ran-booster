@@ -424,17 +424,20 @@ $portability_ajax_url = wp_make_link_relative( admin_url( 'admin-ajax.php' ) );
 									</span>
 								</label>
 								<?php if ( 0 < $package_count ) : ?>
-									<div data-ran-booster-ui-disclosure="transporter-credential-packages" data-ran-booster-ui-disclosure-density="compact">
-									<details data-ran-booster-ui-disclosure-fallback class="ran-booster-portability__credential-packages ran-booster-disclosure">
-										<summary><?php echo esc_html( $package_summary ); ?></summary>
-										<div data-ran-booster-ui-disclosure-content class="ran-booster-disclosure__body">
-											<ul>
-										<?php foreach ( $packages as $package ) : ?>
-											<li><span><?php echo esc_html( (string) ( $package['name'] ?? '' ) ); ?></span> <span class="description"><?php echo esc_html( 'theme' === ( $package['type'] ?? null ) ? __( 'Theme', 'ran-booster' ) : __( 'Plugin', 'ran-booster' ) ); ?></span></li>
-										<?php endforeach; ?>
-											</ul>
-										</div>
-									</details></div>
+									<?php ob_start(); ?>
+										<ul>
+									<?php foreach ( $packages as $package ) : ?>
+										<li><span><?php echo esc_html( (string) ( $package['name'] ?? '' ) ); ?></span> <span class="description"><?php echo esc_html( 'theme' === ( $package['type'] ?? null ) ? __( 'Theme', 'ran-booster' ) : __( 'Plugin', 'ran-booster' ) ); ?></span></li>
+									<?php endforeach; ?>
+										</ul>
+									<?php
+									\RAN\Admin\Component\AdminDisclosure::print(
+										'transporter-credential-packages',
+										$package_summary,
+										(string) ob_get_clean(),
+										array( 'classes' => array( 'ran-booster-portability__credential-packages' ) )
+									);
+									?>
 								<?php endif; ?>
 								<?php if ( $lookup ) : ?>
 									<p class="description"><?php echo esc_html( 0 < $package_count ? __( 'Also used for public repository lookup', 'ran-booster' ) : __( 'Public repository lookup', 'ran-booster' ) ); ?></p>

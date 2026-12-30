@@ -145,21 +145,22 @@ $render_credential_cell = static function ( array $profile, string $column ) use
 				$credential_label
 			)
 			: __( 'Copy credential ID', 'ran-booster' );
+		ob_start();
 		?>
-		<div data-ran-booster-ui-disclosure="credential-details" data-ran-booster-ui-disclosure-density="compact">
-			<details data-ran-booster-ui-disclosure-fallback class="ran-booster-disclosure">
-				<summary><?php esc_html_e( 'Credential details', 'ran-booster' ); ?></summary>
-				<div data-ran-booster-ui-disclosure-content class="ran-booster-disclosure__body">
-					<dl class="ran-booster-repository-detail__facts">
-						<div>
-							<dt><?php esc_html_e( 'Credential ID', 'ran-booster' ); ?></dt>
-							<dd><?php require __DIR__ . '/../copy-displayed-value.php'; ?></dd>
-						</div>
-					</dl>
-				</div>
-			</details>
-		</div>
+		<dl class="ran-booster-repository-detail__facts">
+			<div>
+				<dt><?php esc_html_e( 'Credential ID', 'ran-booster' ); ?></dt>
+				<dd><?php require __DIR__ . '/../copy-displayed-value.php'; ?></dd>
+			</div>
+		</dl>
 		<?php
+		\RAN\Admin\Component\AdminDisclosure::print(
+			'credential-details',
+			__( 'Credential details', 'ran-booster' ),
+			(string) ob_get_clean(),
+			/* translators: %s: saved credential display label. */
+			'' !== $credential_label ? array( 'summary_aria_label' => sprintf( __( 'Credential details for %s', 'ran-booster' ), $credential_label ) ) : array()
+		);
 		return;
 	}
 

@@ -514,10 +514,7 @@ $package_intro_html = trim( (string) ob_get_clean() );
 		</tr>
 		<tr class="ran-booster-package-row ran-booster-package-row--details<?php echo $word_press_package_active ? ' ran-booster-package-row--wordpress-active' : ''; ?>">
 			<td colspan="3" class="ran-booster-package-row__details">
-				<div data-ran-booster-ui-disclosure="package-details" data-ran-booster-ui-disclosure-density="compact">
-				<details data-ran-booster-ui-disclosure-fallback class="ran-booster-disclosure">
-					<summary><?php echo esc_html( (string) $row['details_label'] ); ?></summary>
-					<div data-ran-booster-ui-disclosure-content class="ran-booster-disclosure__body">
+				<?php ob_start(); ?>
 					<dl class="ran-booster-repository-detail__facts">
 						<div>
 							<dt><?php esc_html_e( 'Git provider', 'ran-booster' ); ?></dt>
@@ -618,8 +615,15 @@ $package_intro_html = trim( (string) ob_get_clean() );
 							</div>
 						<?php } ?>
 					</dl>
-					</div>
-				</details></div>
+				<?php
+				\RAN\Admin\Component\AdminDisclosure::print(
+					'package-details',
+					(string) $row['details_label'],
+					(string) ob_get_clean(),
+					/* translators: 1: disclosure summary label, 2: package display name. */
+					array( 'summary_aria_label' => sprintf( _x( '%1$s: %2$s', 'package details disclosure', 'ran-booster' ), (string) $row['details_label'], $package->get_display_name() ) )
+				);
+				?>
 			</td>
 		</tr>
 		<?php } ?>

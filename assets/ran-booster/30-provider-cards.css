@@ -63,10 +63,6 @@
 	grid-column: 1 / -1;
 }
 
-.ran-booster-admin .ran-booster-provider-disclosure {
-	margin-block-start: var(--ran-booster-space-10);
-}
-
 .ran-booster-admin .ran-booster-public-lookup-profile {
 	margin-block-start: var(--ran-booster-space-20);
 	padding-block-start: var(--ran-booster-space-20);

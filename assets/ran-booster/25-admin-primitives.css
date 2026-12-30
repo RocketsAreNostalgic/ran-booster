@@ -1054,122 +1054,20 @@
 	font-weight: 400;
 }
 
-/*
- * The Advanced settings summary is a direct child of the native trigger.
- * Let the mounted title, note and chevron participate in the same grid.
- * The package still owns the trigger, its focus ring and the chevron SVG.
- */
-
-.ran-booster-admin
-	.ran-booster-package-settings--create
-	:is(details, .ran-booster-ui-disclosure__header)
-	> :is(summary, [role="button"]):has(.ran-booster-advanced-source-summary) {
-	display: grid;
-	grid-template-columns: fit-content(50%) minmax(0, 1fr) auto;
-	align-items: start;
-	gap: var(--ran-booster-space-4) var(--wpds-dimension-gap-sm);
-}
-
-.ran-booster-admin
-	.ran-booster-package-settings--create
-	.ran-booster-ui-disclosure__header:has(.ran-booster-advanced-source-summary)
-	:is([role="button"] > :first-child, .ran-booster-ui-disclosure__meta) {
-	display: contents;
-}
-
-.ran-booster-admin
-	.ran-booster-package-settings--create
-	[data-ran-booster-ui-disclosure="package-advanced-settings"]
-	.ran-booster-advanced-source-summary {
-	display: flex;
-	max-inline-size: 100%;
-	margin: 0;
-	justify-self: end;
-	font-size: var(--ran-booster-font-size-sm);
-	text-align: start;
-	overflow-wrap: anywhere;
-}
-
-.ran-booster-admin
-	.ran-booster-package-settings--create
-	.ran-booster-advanced-source-settings
-	> summary
-	> .ran-booster-section__title {
-	line-height: inherit;
-}
-
-/*
- * A multi-part summary (title, then a status line of badges) stacks on narrow
- * screens: the title keeps its row with the chevron and the status line takes
- * the next row, start-aligned. The native fallback summary does the same with a
- * two-column grid so its chevron stays on the title row.
- */
-@media screen and (max-width: 480px) {
-	.ran-booster-admin
-		[data-ran-booster-ui-disclosure="package-advanced-settings"]
-		> *
-		> .ran-booster-ui-disclosure
-		> .ran-booster-ui-disclosure__header
-		.ran-booster-ui-disclosure__meta {
-		flex: 1 1 100%;
-		margin-inline: 0;
-	}
-
-	.ran-booster-admin
-		[data-ran-booster-ui-disclosure="package-advanced-settings"]
-		> details[data-ran-booster-ui-disclosure-fallback]
-		> summary,
-	.ran-booster-admin
-		.ran-booster-package-settings--create
-		[data-ran-booster-ui-disclosure="package-advanced-settings"][data-ran-booster-ui-disclosure-density][data-ran-booster-ui-disclosure]
-		> details[data-ran-booster-ui-disclosure-fallback]
-		> summary,
-	.ran-booster-admin
-		.ran-booster-package-settings--create
-		.ran-booster-ui-disclosure__header
-		> [role="button"]:has(.ran-booster-advanced-source-summary) {
-		display: grid;
-		grid-template-columns: minmax(0, 1fr) auto;
-		align-items: start;
-		row-gap: var(--ran-booster-space-4);
-	}
-
-	.ran-booster-admin
-		[data-ran-booster-ui-disclosure="package-advanced-settings"]
-		> details[data-ran-booster-ui-disclosure-fallback]
-		> summary::after,
-	.ran-booster-admin
-		.ran-booster-package-settings--create
-		.ran-booster-ui-disclosure__header
-		> [role="button"]:has(.ran-booster-advanced-source-summary)
-		> :last-child {
-		grid-column: 2;
-		grid-row: 1;
-	}
-
-	.ran-booster-admin
-		[data-ran-booster-ui-disclosure="package-advanced-settings"]
-		> details[data-ran-booster-ui-disclosure-fallback]
-		> summary
-		> [data-ran-booster-ui-disclosure-meta] {
-		grid-column: 1 / -1;
-		margin-inline: 0;
-	}
-
-	.ran-booster-admin
-		.ran-booster-package-settings--create
-		[data-ran-booster-ui-disclosure="package-advanced-settings"]
-		.ran-booster-advanced-source-summary[data-ran-booster-ui-disclosure-meta] {
-		grid-column: 1;
-		justify-self: start;
-	}
-}
-
 .ran-booster-admin .ran-booster-ui-disclosure__header > [role="button"] {
 	padding: 8px 16px;
 	font-size: var(--ran-booster-font-size-md);
 	font-weight: var(--ran-booster-font-weight-medium);
 	line-height: 20px;
+}
+
+.ran-booster-admin
+	[data-ran-booster-ui-disclosure-density="compact"]
+	.ran-booster-ui-disclosure__header
+	.ran-booster-section__title {
+	font-size: inherit;
+	font-weight: inherit;
+	line-height: inherit;
 }
 
 /*
@@ -1307,11 +1205,6 @@
 
 .ran-booster-admin [data-ran-booster-ui-disclosure="provider-webhook-setup"] {
 	margin-block-start: var(--ran-booster-space-10);
-}
-
-.ran-booster-admin
-	[data-ran-booster-ui-disclosure="package-advanced-settings"] {
-	margin-block-start: var(--ran-booster-card-gap);
 }
 
 .ran-booster-admin [data-ran-booster-ui-disclosure="package-release-track"] {
@@ -2051,16 +1944,12 @@ label + .ran-booster-secret-field {
 }
 
 /*
- * Shared prominent disclosure card header (title, one-line description, and
- * optional badge) used by Settings cards, Package Update Source, and
- * Troubleshooting Installation entries.
+ * Shared disclosure card header (title, one-line description, and optional
+ * badge) used by Settings cards, Package Update Source, Troubleshooting
+ * Installation entries, and Troubleshooting credential checks.
  */
 
-.ran-booster-admin
-	:is(
-		.ran-booster-disclosure-card__heading,
-		.ran-booster-troubleshooting__entry-heading
-	) {
+.ran-booster-admin .ran-booster-disclosure-card__heading {
 	display: flex;
 	flex-direction: column;
 	align-items: flex-start;
@@ -2088,22 +1977,14 @@ label + .ran-booster-secret-field {
 	padding-block: var(--ran-booster-space-16);
 }
 
-.ran-booster-admin
-	:is(h3, h4):is(
-		.ran-booster-disclosure-card__title,
-		.ran-booster-troubleshooting__entry-title
-	) {
+.ran-booster-admin :is(h3, h4).ran-booster-disclosure-card__title {
 	margin: 0;
 	padding: 0;
 	color: inherit;
 	font: inherit;
 }
 
-.ran-booster-admin
-	:is(
-		.ran-booster-disclosure-card__description,
-		.ran-booster-troubleshooting__entry-description
-	) {
+.ran-booster-admin .ran-booster-disclosure-card__description {
 	margin-block-start: var(--ran-booster-space-4);
 	color: var(--ran-booster-text-subtle);
 	font-size: var(--ran-booster-font-size-md);
@@ -2112,10 +1993,7 @@ label + .ran-booster-secret-field {
 }
 
 .ran-booster-admin
-	:is(
-		.ran-booster-disclosure-card,
-		.ran-booster-troubleshooting__installation-entry
-	)
+	.ran-booster-disclosure-card
 	> details[data-ran-booster-ui-disclosure-fallback]
 	> summary {
 	align-items: flex-start;
@@ -2123,15 +2001,8 @@ label + .ran-booster-secret-field {
 }
 
 .ran-booster-admin
-	:is(
-		.ran-booster-disclosure-card,
-		.ran-booster-troubleshooting__installation-entry
-	)
-	:is(
-		.ran-booster-ui-disclosure__meta,
-		.ran-booster-disclosure-card__meta,
-		.ran-booster-troubleshooting__entry-meta
-	) {
+	.ran-booster-disclosure-card
+	:is(.ran-booster-ui-disclosure__meta, .ran-booster-disclosure-card__meta) {
 	flex: none;
 	align-self: flex-start;
 	margin-block-start: 1px;
@@ -2139,51 +2010,29 @@ label + .ran-booster-secret-field {
 }
 
 .ran-booster-admin
-	:is(
-		.ran-booster-disclosure-card,
-		.ran-booster-troubleshooting__installation-entry
-	)
+	.ran-booster-disclosure-card
 	> details[data-ran-booster-ui-disclosure-fallback]
 	> summary
-	> :is(
-		.ran-booster-disclosure-card__heading,
-		.ran-booster-troubleshooting__entry-heading
-	) {
+	> .ran-booster-disclosure-card__heading {
 	flex: 1 1 auto;
 }
 
-.ran-booster-admin
-	:is(
-		.ran-booster-disclosure-card,
-		.ran-booster-troubleshooting__installation-entry
-	) {
+.ran-booster-admin .ran-booster-disclosure-card {
 	container-type: inline-size;
 }
 
 @container (max-width: 40rem) {
 	.ran-booster-admin
-		:is(
-			.ran-booster-disclosure-card,
-			.ran-booster-troubleshooting__installation-entry
-		)
+		.ran-booster-disclosure-card
 		.ran-booster-ui-disclosure__header
 		> [role="button"],
 	.ran-booster-admin
-		:is(
-			.ran-booster-disclosure-card,
-			.ran-booster-troubleshooting__installation-entry
-		)[data-ran-booster-ui-disclosure]
+		.ran-booster-disclosure-card[data-ran-booster-ui-disclosure]
 		> details[data-ran-booster-ui-disclosure-fallback]
 		> summary,
 	.ran-booster-admin
-		:is(
-			.ran-booster-disclosure-card,
-			.ran-booster-troubleshooting__installation-entry
-		)
-		:is(
-			.ran-booster-disclosure-card__row,
-			.ran-booster-troubleshooting__entry-row
-		) {
+		.ran-booster-disclosure-card
+		.ran-booster-disclosure-card__row {
 		display: grid;
 		grid-template-columns: minmax(0, 1fr) auto auto;
 		align-items: start;
@@ -2191,75 +2040,47 @@ label + .ran-booster-secret-field {
 	}
 
 	.ran-booster-admin
-		:is(
-			.ran-booster-disclosure-card,
-			.ran-booster-troubleshooting__installation-entry
-		)[data-ran-booster-ui-disclosure-density]
+		.ran-booster-disclosure-card[data-ran-booster-ui-disclosure-density]
 		.ran-booster-ui-disclosure__header
 		> [role="button"]
 		> :first-child,
 	.ran-booster-admin
-		:is(
-			.ran-booster-disclosure-card,
-			.ran-booster-troubleshooting__installation-entry
-		)
+		.ran-booster-disclosure-card
 		.ran-booster-ui-disclosure__header
 		> [role="button"]
 		> :first-child
 		> [aria-hidden="true"],
 	.ran-booster-admin
-		:is(
-			.ran-booster-disclosure-card,
-			.ran-booster-troubleshooting__installation-entry
-		)
-		:is(
-			.ran-booster-disclosure-card__heading,
-			.ran-booster-troubleshooting__entry-heading
-		) {
+		.ran-booster-disclosure-card
+		.ran-booster-disclosure-card__heading {
 		display: contents;
 	}
 
 	.ran-booster-admin
-		:is(
-			.ran-booster-disclosure-card,
-			.ran-booster-troubleshooting__installation-entry
-		)
-		:is(
-			.ran-booster-disclosure-card__title,
-			.ran-booster-troubleshooting__entry-title
-		) {
+		.ran-booster-disclosure-card
+		.ran-booster-disclosure-card__title {
 		grid-row: 1;
 		grid-column: 1;
 		min-inline-size: 0;
 	}
 
 	.ran-booster-admin
-		:is(
-			.ran-booster-disclosure-card,
-			.ran-booster-troubleshooting__installation-entry
-		)
+		.ran-booster-disclosure-card
 		:is(
 			.ran-booster-ui-disclosure__meta,
-			.ran-booster-disclosure-card__meta,
-			.ran-booster-troubleshooting__entry-meta
+			.ran-booster-disclosure-card__meta
 		) {
 		grid-row: 1;
 		grid-column: 2;
 	}
 
 	.ran-booster-admin
-		:is(
-			.ran-booster-disclosure-card,
-			.ran-booster-troubleshooting__installation-entry
-		)
+		.ran-booster-disclosure-card
 		.ran-booster-ui-disclosure__header
 		> [role="button"]
 		> :last-child,
 	.ran-booster-admin
-		:is(
-			.ran-booster-disclosure-card,
-			.ran-booster-troubleshooting__installation-entry
-		)
+		.ran-booster-disclosure-card
 		> details[data-ran-booster-ui-disclosure-fallback]
 		> summary::after {
 		grid-row: 1;
@@ -2267,14 +2088,8 @@ label + .ran-booster-secret-field {
 	}
 
 	.ran-booster-admin
-		:is(
-			.ran-booster-disclosure-card,
-			.ran-booster-troubleshooting__installation-entry
-		)
-		:is(
-			.ran-booster-disclosure-card__description,
-			.ran-booster-troubleshooting__entry-description
-		) {
+		.ran-booster-disclosure-card
+		.ran-booster-disclosure-card__description {
 		grid-row: 2;
 		grid-column: 1 / -1;
 		min-inline-size: 0;
@@ -2282,12 +2097,8 @@ label + .ran-booster-secret-field {
 }
 
 .ran-booster-admin
-	:is(
-		.ran-booster-disclosure-card--static
-			.ran-booster-disclosure-card__header,
-		.ran-booster-troubleshooting__installation-entry--static
-			.ran-booster-troubleshooting__entry-header
-	) {
+	.ran-booster-disclosure-card--static
+	.ran-booster-disclosure-card__header {
 	box-sizing: border-box;
 	border: var(--wpds-border-width-xs) solid
 		var(--wpds-color-stroke-surface-neutral);
@@ -2298,11 +2109,7 @@ label + .ran-booster-secret-field {
 	line-height: 24px;
 }
 
-.ran-booster-admin
-	:is(
-		.ran-booster-disclosure-card__row,
-		.ran-booster-troubleshooting__entry-row
-	) {
+.ran-booster-admin .ran-booster-disclosure-card__row {
 	display: flex;
 	align-items: flex-start;
 	justify-content: space-between;

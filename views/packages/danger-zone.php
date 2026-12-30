@@ -38,11 +38,8 @@ foreach ( $delete_capabilities as $delete_capability ) {
 	}
 }
 
+ob_start();
 ?>
-<div id="ran-booster-danger-zone" data-ran-booster-ui-disclosure="package-danger-zone" data-ran-booster-ui-disclosure-density="prominent" data-ran-booster-ui-disclosure-tone="danger">
-<details id="ran-booster-package-danger-zone" class="ran-booster-settings-disclosure ran-booster-package-danger-zone ran-booster-disclosure" data-ran-booster-ui-disclosure-fallback data-ran-booster-package-disclosure <?php echo $package_danger_open ? 'open' : ''; ?><?php echo $package_readopt ? ' data-ran-booster-force-open' : ''; ?> aria-labelledby="ran-booster-package-danger-zone-heading">
-	<summary><span id="ran-booster-package-danger-zone-heading" class="ran-booster-section__title ran-booster-settings-disclosure__label" data-ran-booster-ui-disclosure-heading="h3"><?php esc_html_e( 'Danger zone', 'ran-booster' ); ?></span></summary>
-	<div data-ran-booster-ui-disclosure-content class="ran-booster-settings-disclosure__body ran-booster-package-danger-zone__actions ran-booster-disclosure__body">
 		<form action="" method="POST" data-ran-booster-confirmed-package-removal data-ran-booster-unlink-form data-ran-booster-package-mutation data-ran-booster-native-submit data-ran-booster-submit-busy>
 			<?php \RAN\Admin\Component\NonceField::print( \RAN\Admin\PackageAdminController::package_nonce_action( $package_view->get_action( 'unlink' ), $identifier_value ) ); ?>
 			<input type="hidden" name="ran_booster[action]" value="<?php echo esc_attr( $package_view->get_action( 'unlink' ) ); ?>">
@@ -157,5 +154,25 @@ foreach ( $delete_capabilities as $delete_capability ) {
 				<span class="screen-reader-text" role="status" aria-live="polite" data-ran-booster-submit-busy-status></span>
 			</form>
 		<?php } ?>
-	</div>
-</details></div>
+<?php
+\RAN\Admin\Component\AdminDisclosure::print(
+	'package-danger-zone',
+	__( 'Danger zone', 'ran-booster' ),
+	(string) ob_get_clean(),
+	array(
+		'density'            => 'prominent',
+		'open'               => $package_danger_open,
+		'heading_tag'        => 'h3',
+		'heading_id'         => 'ran-booster-package-danger-zone-heading',
+		'id'                 => 'ran-booster-danger-zone',
+		'classes'            => array( 'ran-booster-package-danger-zone' ),
+		'details_id'         => 'ran-booster-package-danger-zone',
+		'details_attributes' => array(
+			'data-ran-booster-package-disclosure' => true,
+			'aria-labelledby'                     => 'ran-booster-package-danger-zone-heading',
+		),
+		'body_classes'       => array( 'ran-booster-package-danger-zone__actions' ),
+		'tone'               => 'danger',
+		'force_open'         => $package_readopt,
+	)
+);

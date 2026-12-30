@@ -27,10 +27,7 @@ $plain_text_summary = '' !== $report_json ? \RAN\Troubleshooting\SupportReport::
 		?>
 	</div>
 	<p data-copy-value-status role="status" aria-live="polite" aria-atomic="true" data-copied-message="<?php esc_attr_e( 'Diagnostic report copied to the clipboard.', 'ran-booster' ); ?>" data-copy-failed-message="<?php esc_attr_e( 'Clipboard access failed. The report is selected; use your browser copy command.', 'ran-booster' ); ?>" data-download-failed-message="<?php esc_attr_e( 'Download failed. Select the report and save it manually.', 'ran-booster' ); ?>"></p>
-<div class="ran-booster-troubleshooting__support-disclosure" data-ran-booster-ui-disclosure="troubleshooting-evidence" data-ran-booster-ui-disclosure-density="compact">
-<details data-ran-booster-ui-disclosure-fallback class="ran-booster-troubleshooting__disclosure ran-booster-disclosure">
-	<summary><?php esc_html_e( 'Evidence and recovery guidance', 'ran-booster' ); ?></summary>
-	<div data-ran-booster-ui-disclosure-content class="ran-booster-troubleshooting__disclosure-body ran-booster-disclosure__body">
+<?php ob_start(); ?>
 		<p><?php esc_html_e( 'Diagnostic runs from the last hour are included automatically.', 'ran-booster' ); ?></p>
 		<p>
 			<?php
@@ -47,8 +44,17 @@ $plain_text_summary = '' !== $report_json ? \RAN\Troubleshooting\SupportReport::
 			?>
 		</p>
 		<p><?php esc_html_e( 'If administration cannot load, use WordPress recovery mode or inspect the PHP and web-server error logs on the server. External server logs are not collected.', 'ran-booster' ); ?></p>
-	</div>
-</details></div>
+<?php
+\RAN\Admin\Component\AdminDisclosure::print(
+	'troubleshooting-evidence',
+	__( 'Evidence and recovery guidance', 'ran-booster' ),
+	(string) ob_get_clean(),
+	array(
+		'classes'      => array( 'ran-booster-troubleshooting__support-disclosure' ),
+		'body_classes' => array( 'ran-booster-troubleshooting__disclosure-body' ),
+	)
+);
+?>
 	<div class="ran-booster-card-footer">
 		<button type="submit" class="<?php echo esc_attr( \RAN\Admin\Component\ButtonClasses::primary() ); ?>" data-ran-booster-busy-label="<?php esc_attr_e( 'Generating…', 'ran-booster' ); ?>" data-ran-booster-busy-message="<?php esc_attr_e( 'Generating the diagnostic report. This can take a few seconds.', 'ran-booster' ); ?>"><?php esc_html_e( 'Generate diagnostic report', 'ran-booster' ); ?></button>
 		<button type="button" class="<?php echo esc_attr( \RAN\Admin\Component\ButtonClasses::secondary() . ' hide-if-no-js' ); ?>" data-support-report-summary-copy data-support-report-summary="<?php echo esc_attr( $plain_text_summary ); ?>" data-copied-message="<?php esc_attr_e( 'Plain-text summary copied to the clipboard.', 'ran-booster' ); ?>" data-copy-failed-message="<?php esc_attr_e( 'Clipboard access failed. Copy the diagnostic report manually.', 'ran-booster' ); ?>"<?php disabled( '' === $plain_text_summary ); ?>><?php \RAN\Admin\Component\AdminIcon::print( 'copy', 'ran-booster-icon--muted', 15 ); ?><span><?php esc_html_e( 'Copy plain-text summary', 'ran-booster' ); ?></span></button>

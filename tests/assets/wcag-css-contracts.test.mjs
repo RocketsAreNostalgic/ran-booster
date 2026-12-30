@@ -621,3 +621,42 @@ test('PageHeader CSS enforces responsive 48px-to-40px tiles, flush provider noti
 		/\.ran-booster-(?:provider-management__header|package-heading-row|package-settings__heading)\b/
 	);
 });
+
+test('AdminDisclosure CSS and cards.js enforce compact heading parity, no-JS disabled blocking, heading.id hoisting, and retired aliases', () => {
+	const cardsJs = fs.readFileSync(
+		new URL('../../assets/ran-booster-cards.js', import.meta.url),
+		'utf8'
+	);
+	matchPairs([
+		[
+			primitives,
+			/\[data-ran-booster-ui-disclosure-density="compact"\]\s+\.ran-booster-ui-disclosure__header\s+\.ran-booster-section__title\s*\{[^}]*font-size:\s*inherit;[^}]*font-weight:\s*inherit;[^}]*line-height:\s*inherit;/,
+		],
+		[
+			settings,
+			/\.ran-booster-switch-disclosure__disabled-trigger\s*\{[^}]*padding-block:\s*var\(--ran-booster-space-8\);[^}]*font-weight:\s*var\(--ran-booster-font-weight-medium\);[^}]*line-height:\s*20px;/,
+		],
+		[
+			settings,
+			/\.ran-booster-switch-disclosure__disabled-trigger\s+\.ran-booster-section__title\s*\{[^}]*font-size:\s*inherit;[^}]*font-weight:\s*inherit;[^}]*line-height:\s*inherit;/,
+		],
+		[
+			settings,
+			/\[data-ran-booster-disclosure-disabled="true"\]\s*>\s*details\s*>\s*summary\[aria-disabled="true"\]\s*\{[^}]*pointer-events:\s*none;/,
+		],
+		[
+			releaseManagement,
+			/\.ran-booster-switch-confirmation__changes\s+:is\(h3,\s*h5\)/,
+		],
+		[
+			cardsJs,
+			/headerProps\.id\s*=\s*headingId;\s*heading\.removeAttribute\('id'\);/,
+		],
+		[cardsJs, /entry\.heading\.id\s*=\s*entry\.headingId;/],
+	]);
+	assert.doesNotMatch(
+		primitives,
+		/package-advanced-settings|\.ran-booster-troubleshooting__entry-/
+	);
+	assert.doesNotMatch(cardsJs, /installation-component/);
+});

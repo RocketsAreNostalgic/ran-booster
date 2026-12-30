@@ -112,23 +112,28 @@ $configuration_value = static function ( bool|int $value ): string {
 /** @param array<string,string> $constants */
 $render_configuration = static function ( array $constants ) use ( $field, $source_labels, $configuration_value ): void {
 	$configuration_id = 'ran-booster-configuration-' . str_replace( '_', '-', (string) array_key_first( $constants ) );
-	?>
-	<div class="ran-booster-settings__configuration" data-ran-booster-ui-disclosure="settings-configuration" data-ran-booster-ui-disclosure-density="compact" data-ran-booster-configuration-id="<?php echo esc_attr( $configuration_id ); ?>">
-	<details id="<?php echo esc_attr( $configuration_id ); ?>" class="ran-booster-disclosure ran-booster-settings__configuration" data-ran-booster-ui-disclosure-fallback>
-		<summary id="<?php echo esc_attr( $configuration_id . '-summary' ); ?>"><?php esc_html_e( 'Configuration constants', 'ran-booster' ); ?></summary>
-		<div class="ran-booster-disclosure__body" data-ran-booster-ui-disclosure-content>
-			<?php foreach ( $constants as $setting_key => $configuration_constant ) { ?>
-				<?php $setting_field = $field( $setting_key ); ?>
-				<?php if ( 'max_download_bytes' === $setting_key && 'invalid_code' === ( $setting_field['error'] ?? null ) ) { ?>
-					<p><code><?php echo esc_html( $configuration_constant ); ?></code>: <?php echo esc_html( $source_labels[ $setting_field['source'] ] ?? __( 'Unknown source', 'ran-booster' ) ); ?> — <?php esc_html_e( 'Invalid; archive downloads blocked', 'ran-booster' ); ?></p>
-				<?php } else { ?>
-					<p><code><?php echo esc_html( $configuration_constant ); ?></code>: <?php echo esc_html( $source_labels[ $setting_field['source'] ] ?? __( 'Unknown source', 'ran-booster' ) ); ?> — <code><?php echo esc_html( $configuration_value( $setting_field['value'] ) ); ?></code></p>
-				<?php } ?>
-			<?php } ?>
-		</div>
-	</details>
-	</div>
-	<?php
+	ob_start();
+	foreach ( $constants as $setting_key => $configuration_constant ) {
+		$setting_field = $field( $setting_key );
+		if ( 'max_download_bytes' === $setting_key && 'invalid_code' === ( $setting_field['error'] ?? null ) ) {
+			?>
+			<p><code><?php echo esc_html( $configuration_constant ); ?></code>: <?php echo esc_html( $source_labels[ $setting_field['source'] ] ?? __( 'Unknown source', 'ran-booster' ) ); ?> — <?php esc_html_e( 'Invalid; archive downloads blocked', 'ran-booster' ); ?></p>
+		<?php } else { ?>
+			<p><code><?php echo esc_html( $configuration_constant ); ?></code>: <?php echo esc_html( $source_labels[ $setting_field['source'] ] ?? __( 'Unknown source', 'ran-booster' ) ); ?> — <code><?php echo esc_html( $configuration_value( $setting_field['value'] ) ); ?></code></p>
+			<?php
+		}
+	}
+	\RAN\Admin\Component\AdminDisclosure::print(
+		'settings-configuration',
+		__( 'Configuration constants', 'ran-booster' ),
+		(string) ob_get_clean(),
+		array(
+			'classes'    => array( 'ran-booster-settings__configuration' ),
+			'attributes' => array( 'data-ran-booster-configuration-id' => $configuration_id ),
+			'details_id' => $configuration_id,
+			'summary_id' => $configuration_id . '-summary',
+		)
+	);
 };
 $visibility_reasons     = array(
 	'no_other_provider'         => __( 'Another active non-GitHub provider is required before this can be hidden.', 'ran-booster' ),
@@ -678,16 +683,18 @@ if ( 'all' === $general_scope || 'deployment_failure_emails' === $general_scope 
 	<?php
 }
 if ( 'all' === $general_scope ) {
-	$card_body        = (string) ob_get_clean();
-	$card_id          = 'ran-booster-general-heading';
-	$card_modifier    = 'ran-booster-settings__preferences';
-	$card_title       = '<span class="ran-booster-inline-label">' . \RAN\Admin\Component\AdminIcon::markup( 'sliders', 'ran-booster-icon--muted', 16 ) . '<span>' . esc_html__( 'General preferences', 'ran-booster' ) . '</span></span>';
-	$card_description = esc_html( implode( ' · ', array( $group_titles['hide_github'], $group_titles['self_update_discovery'], $group_titles['security_advisories'], $group_titles['branch_sources'], $group_titles['mutable_release_auto_updates'], $group_titles['deployment_failure_emails'] ) ) );
-	$card_badge       = '';
-	$card_open        = true;
-	$card_body_class  = '';
-	$card_attributes  = array();
-	require __DIR__ . '/settings-card.php';
+	\RAN\Admin\Component\AdminDisclosure::print_card(
+		'settings-card',
+		'<span class="ran-booster-inline-label">' . \RAN\Admin\Component\AdminIcon::markup( 'sliders', 'ran-booster-icon--muted', 16 ) . '<span>' . esc_html__( 'General preferences', 'ran-booster' ) . '</span></span>',
+		(string) ob_get_clean(),
+		array(
+			'description_html' => esc_html( implode( ' · ', array( $group_titles['hide_github'], $group_titles['self_update_discovery'], $group_titles['security_advisories'], $group_titles['branch_sources'], $group_titles['mutable_release_auto_updates'], $group_titles['deployment_failure_emails'] ) ) ),
+			'id'               => 'ran-booster-general-heading',
+			'classes'          => array( 'ran-booster-settings__card', 'ran-booster-settings__preferences' ),
+			'open'             => true,
+			'body_classes'     => array( 'ran-booster-settings__card-body' ),
+		)
+	);
 	ob_start();
 }
 ?>
@@ -738,16 +745,18 @@ if ( 'all' === $general_scope ) {
 <?php } ?>
 <?php
 if ( 'all' === $general_scope ) {
-	$card_body        = (string) ob_get_clean();
-	$card_id          = 'ran-booster-limits-heading';
-	$card_modifier    = 'ran-booster-settings__limits';
-	$card_title       = '<span class="ran-booster-inline-label">' . \RAN\Admin\Component\AdminIcon::markup( 'history', 'ran-booster-icon--muted', 16 ) . '<span>' . esc_html__( 'History and download limits', 'ran-booster' ) . '</span></span>';
-	$card_description = esc_html( implode( ' · ', array( $group_titles['history'], $group_titles['download'] ) ) );
-	$card_badge       = '';
-	$card_open        = true;
-	$card_body_class  = 'ran-booster-settings__card-body--footed';
-	$card_attributes  = array();
-	require __DIR__ . '/settings-card.php';
+	\RAN\Admin\Component\AdminDisclosure::print_card(
+		'settings-card',
+		'<span class="ran-booster-inline-label">' . \RAN\Admin\Component\AdminIcon::markup( 'history', 'ran-booster-icon--muted', 16 ) . '<span>' . esc_html__( 'History and download limits', 'ran-booster' ) . '</span></span>',
+		(string) ob_get_clean(),
+		array(
+			'description_html' => esc_html( implode( ' · ', array( $group_titles['history'], $group_titles['download'] ) ) ),
+			'id'               => 'ran-booster-limits-heading',
+			'classes'          => array( 'ran-booster-settings__card', 'ran-booster-settings__limits' ),
+			'open'             => true,
+			'body_classes'     => array( 'ran-booster-settings__card-body', 'ran-booster-settings__card-body--footed' ),
+		)
+	);
 	?>
 	</div>
 	<?php

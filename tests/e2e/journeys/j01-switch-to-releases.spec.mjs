@@ -20,6 +20,7 @@
  *   sanitized stub journal contract, and zero console/page errors.
  */
 
+import AxeBuilder from '@axe-core/playwright';
 import { expect, test } from '@playwright/test';
 import path from 'node:path';
 import { scanBoosterAccessibility } from '../helpers/axe.mjs';
@@ -199,6 +200,98 @@ function cleanupFixtures() {
 	});
 }
 
+async function assertUpdateSourceDisclosureParity(
+	page,
+	kinds,
+	{ workingCopyTarget = null } = {}
+) {
+	const result = await page.evaluate(
+		({ disclosureKinds, disabledTarget }) => {
+			const samples = [];
+			for (const kind of disclosureKinds) {
+				const host = document.querySelector(
+					`[data-ran-booster-ui-disclosure="${kind}"]`
+				);
+				if (!host) {
+					continue;
+				}
+				const trigger =
+					host.querySelector(
+						'.ran-booster-ui-disclosure__header > [role="button"]'
+					) ?? host.querySelector(':scope > details > summary');
+				const heading =
+					host.querySelector(
+						'h4.ran-booster-ui-disclosure__header'
+					) ??
+					host.querySelector(
+						':scope > details > summary > [role="heading"][aria-level="4"]'
+					);
+				const labelEl =
+					trigger?.querySelector(
+						'[data-ran-booster-ui-disclosure-heading]'
+					) ?? trigger;
+				const cs = labelEl ? window.getComputedStyle(labelEl) : null;
+				samples.push({
+					kind,
+					hasH4: Boolean(heading),
+					fontSize: cs?.fontSize ?? null,
+					fontWeight: cs?.fontWeight ?? null,
+					height: trigger
+						? Math.round(trigger.getBoundingClientRect().height)
+						: null,
+				});
+			}
+			if (disabledTarget) {
+				const trigger = document.querySelector(
+					`[data-ran-booster-working-copy-switch="${disabledTarget}"] button[data-ran-booster-working-copy="1"]`
+				);
+				const cs = trigger ? window.getComputedStyle(trigger) : null;
+				samples.push({
+					kind: `working-copy-${disabledTarget}`,
+					hasH4: Boolean(trigger?.closest('h4')),
+					fontSize: cs?.fontSize ?? null,
+					fontWeight: cs?.fontWeight ?? null,
+					height: trigger
+						? Math.round(trigger.getBoundingClientRect().height)
+						: null,
+				});
+			}
+			const dangling = [...document.querySelectorAll('[aria-labelledby]')]
+				.flatMap((el) =>
+					(el.getAttribute('aria-labelledby') || '')
+						.trim()
+						.split(/\s+/)
+						.filter(Boolean)
+				)
+				.filter((id) => !document.getElementById(id));
+			const seen = new Set();
+			const duplicateIds = [];
+			for (const el of document.querySelectorAll('[id]')) {
+				if (seen.has(el.id)) {
+					duplicateIds.push(el.id);
+				} else {
+					seen.add(el.id);
+				}
+			}
+			return { samples, dangling, duplicateIds };
+		},
+		{ disclosureKinds: kinds, disabledTarget: workingCopyTarget }
+	);
+	expect(result.dangling).toEqual([]);
+	expect(result.duplicateIds).toEqual([]);
+	expect(result.samples).toHaveLength(
+		kinds.length + (workingCopyTarget ? 1 : 0)
+	);
+	for (const sample of result.samples) {
+		expect(sample.hasH4, sample.kind).toBe(true);
+		expect([sample.fontSize, sample.fontWeight], sample.kind).toEqual([
+			'13px',
+			'500',
+		]);
+	}
+	return result.samples;
+}
+
 async function expectWorkingCopySwitchDisabled(page, target) {
 	const trigger = page.locator(
 		`[data-ran-booster-working-copy-switch="${target}"] button[data-ran-booster-working-copy="1"]`
@@ -245,6 +338,11 @@ test.describe('J01: Switch to Releases (Plugin)', () => {
 		await expect(
 			page.getByRole('heading', { name: SWITCH_NAME })
 		).toBeVisible();
+		const branchSamples = await assertUpdateSourceDisclosureParity(page, [
+			'package-switch-to-releases',
+			'package-branch-readiness',
+			'package-branch-settings',
+		]);
 		await assertNoHorizontalOverflow(page, 'J01 package edit initial');
 		await scanBoosterAccessibility(page, {
 			journey: 'J01',
@@ -362,6 +460,11 @@ test.describe('J01: Switch to Releases (Plugin)', () => {
 			state: 'switch-to-releases-confirm',
 			media: 'reduced-motion',
 		});
+		const dialogAxe = await new AxeBuilder({ page })
+			.include('[role="dialog"]')
+			.withRules(['heading-order', 'duplicate-id-aria'])
+			.analyze();
+		expect(dialogAxe.violations).toEqual([]);
 
 		const confirmButton = confirmDialog.getByRole('button', {
 			name: /Upgrade to 2\.0\.0|Install.*2\.0\.0/i,
@@ -400,6 +503,38 @@ test.describe('J01: Switch to Releases (Plugin)', () => {
 		await expect(
 			page.getByRole('link', { name: 'Open WordPress updates' })
 		).toBeVisible();
+		const releaseSamples = await assertUpdateSourceDisclosureParity(page, [
+			'package-switch-to-branch',
+			'package-release-readiness',
+			'package-release-track',
+		]);
+		const allSamples = [...branchSamples, ...releaseSamples];
+		const allHeights = allSamples.map((s) => s.height);
+		const unbadgedHeights = allSamples
+			.filter((s) =>
+				[
+					'package-branch-settings',
+					'package-switch-to-releases',
+					'package-switch-to-branch',
+				].includes(s.kind)
+			)
+			.map((s) => s.height);
+		const badgedHeights = allSamples
+			.filter((s) =>
+				['package-release-readiness', 'package-release-track'].includes(
+					s.kind
+				)
+			)
+			.map((s) => s.height);
+		expect(
+			Math.max(...unbadgedHeights) - Math.min(...unbadgedHeights)
+		).toBeLessThanOrEqual(2);
+		expect(
+			Math.max(...badgedHeights) - Math.min(...badgedHeights)
+		).toBeLessThanOrEqual(2);
+		expect(
+			Math.max(...allHeights) - Math.min(...allHeights)
+		).toBeLessThanOrEqual(6);
 
 		// Exercise Check now on the settled Releases package.
 		const checkNowBtn = await ensureReadinessOpen(page);
@@ -436,6 +571,11 @@ test.describe('J01: Switch to Releases (Plugin)', () => {
 			page.getByText(/\.git|working copy|local copy/i).first()
 		).toBeVisible();
 		await expectWorkingCopySwitchDisabled(page, 'releases');
+		await assertUpdateSourceDisclosureParity(
+			page,
+			['package-branch-readiness', 'package-branch-settings'],
+			{ workingCopyTarget: 'releases' }
+		);
 		await scanBoosterAccessibility(page, {
 			journey: 'J01',
 			state: 'working-copy-blocked',
@@ -481,6 +621,11 @@ test.describe('J01: Switch to Releases (Plugin)', () => {
 		await expect(
 			page.getByRole('heading', { name: SWITCH_NAME })
 		).toBeVisible();
+		const nojsBranch = await assertUpdateSourceDisclosureParity(page, [
+			'package-switch-to-releases',
+			'package-branch-readiness',
+			'package-branch-settings',
+		]);
 
 		// Native <details> starts closed; open and run native PRG Check.
 		const switchDetails = page.locator('#ran-booster-switch-to-releases');
@@ -542,6 +687,17 @@ test.describe('J01: Switch to Releases (Plugin)', () => {
 		await expect(
 			page.getByRole('link', { name: 'Open WordPress updates' })
 		).toBeVisible();
+		const nojsReleases = await assertUpdateSourceDisclosureParity(page, [
+			'package-switch-to-branch',
+			'package-release-readiness',
+			'package-release-track',
+		]);
+		const nojsHeights = [...nojsBranch, ...nojsReleases].map(
+			(s) => s.height
+		);
+		expect(
+			Math.max(...nojsHeights) - Math.min(...nojsHeights)
+		).toBeLessThanOrEqual(4);
 
 		// Native PRG Check now round-trip signs identity-check query args and renders completion notice.
 		const checkNowBtn = await ensureReadinessOpen(page);

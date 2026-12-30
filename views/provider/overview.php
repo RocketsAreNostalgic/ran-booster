@@ -266,19 +266,8 @@ if ( ! $repository_integration_available ) {
 							)
 						);
 					}
+					ob_start();
 					?>
-					<div data-ran-booster-ui-disclosure="provider-push-readiness" data-ran-booster-ui-disclosure-density="compact">
-						<details data-ran-booster-ui-disclosure-fallback class="ran-booster-provider-disclosure ran-booster-disclosure ran-booster-push-readiness-disclosure"<?php echo $push_readiness['open'] ? ' open' : ''; ?>>
-							<summary>
-								<span data-ran-booster-ui-disclosure-heading="h4"><?php esc_html_e( 'Readiness', 'ran-booster' ); ?></span>
-								<span data-ran-booster-ui-disclosure-meta>
-									<?php if ( ! in_array( $push_readiness['state'], array( 'set_up', 'neutral' ), true ) ) { ?>
-										<span class="ran-booster-push-readiness-disclosure__summary"><?php echo esc_html( $push_readiness['summary'] ); ?></span>
-									<?php } ?>
-									<?php \RAN\Admin\Component\StatusBadge::print_intent( $push_readiness['badge'], $push_readiness['badge_intent'] ); ?>
-								</span>
-							</summary>
-							<div data-ran-booster-ui-disclosure-content class="ran-booster-provider-disclosure__body ran-booster-disclosure__body ran-booster-readiness-disclosure__body">
 								<ul class="ran-booster-readiness-list ran-booster-push-readiness__list">
 									<li class="ran-booster-readiness-item ran-booster-push-readiness__item <?php echo esc_attr( $receiver_row_state ); ?>">
 										<?php \RAN\Admin\Component\NoticeIcon::print_state( $receiver_row_state ); ?>
@@ -337,10 +326,23 @@ if ( ! $repository_integration_available ) {
 										<?php } ?>
 									</li>
 								</ul>
-							</div>
-						</details>
-					</div>
 					<?php
+					$push_readiness_meta = ( ! in_array( $push_readiness['state'], array( 'set_up', 'neutral' ), true )
+						? '<span class="ran-booster-push-readiness-disclosure__summary">' . esc_html( $push_readiness['summary'] ) . '</span>'
+						: '' )
+						. \RAN\Admin\Component\StatusBadge::for_intent( $push_readiness['badge'], $push_readiness['badge_intent'] );
+					\RAN\Admin\Component\AdminDisclosure::print(
+						'provider-push-readiness',
+						__( 'Readiness', 'ran-booster' ),
+						(string) ob_get_clean(),
+						array(
+							'open'            => (bool) $push_readiness['open'],
+							'heading_tag'     => 'h4',
+							'details_classes' => array( 'ran-booster-push-readiness-disclosure' ),
+							'meta_html'       => $push_readiness_meta,
+							'body_classes'    => array( 'ran-booster-readiness-disclosure__body' ),
+						)
+					);
 					$receiver_rows = array_values(
 						array_filter(
 							$repository_table_rows,
@@ -428,10 +430,7 @@ if ( ! $repository_integration_available ) {
 						<div><dt><?php esc_html_e( 'Event', 'ran-booster' ); ?></dt><dd><?php echo esc_html( $webhook_setup['event'] ); ?></dd></div><?php } ?>
 				</dl>
 					<?php if ( null !== $webhook_setup ) { ?>
-					<div data-ran-booster-ui-disclosure="provider-webhook-setup" data-ran-booster-ui-disclosure-density="compact">
-					<details data-ran-booster-ui-disclosure-fallback class="ran-booster-provider-disclosure ran-booster-disclosure">
-						<summary><?php esc_html_e( 'Detailed manual setup and troubleshooting', 'ran-booster' ); ?></summary>
-						<div data-ran-booster-ui-disclosure-content class="ran-booster-provider-disclosure__body ran-booster-disclosure__body">
+						<?php ob_start(); ?>
 							<p><?php echo esc_html( $manual_setup_description ); ?></p>
 							<ol><li><?php esc_html_e( 'Paste the payload URL and a matching webhook secret.', 'ran-booster' ); ?></li><li><?php esc_html_e( 'Keep SSL verification enabled and select the push event.', 'ran-booster' ); ?></li><li><?php esc_html_e( 'Trigger a delivery and confirm the Git provider records a successful response.', 'ran-booster' ); ?></li></ol>
 							<p><?php esc_html_e( 'Keep the webhook receiver URL reachable: do not cache, challenge or transform its requests on this route.', 'ran-booster' ); ?></p>
@@ -441,8 +440,13 @@ if ( ! $repository_integration_available ) {
 							<?php if ( $webhook_setup['documentation_url'] !== $webhook_setup['delivery_documentation_url'] ) { ?>
 								<p><a href="<?php echo esc_url( $webhook_setup['delivery_documentation_url'] ); ?>" target="_blank" rel="noopener noreferrer"><?php esc_html_e( 'Delivery troubleshooting', 'ran-booster' ); ?> <?php \RAN\Admin\Component\ExternalLinkMarker::print(); ?></a></p>
 							<?php } ?>
-						</div>
-					</details></div>
+						<?php
+						\RAN\Admin\Component\AdminDisclosure::print(
+							'provider-webhook-setup',
+							__( 'Detailed manual setup and troubleshooting', 'ran-booster' ),
+							(string) ob_get_clean()
+						);
+						?>
 				<?php } else { ?>
 					<p><?php esc_html_e( 'Keep the webhook receiver URL reachable: do not cache, challenge or transform its requests on this route.', 'ran-booster' ); ?></p>
 					<p><?php esc_html_e( 'For timeouts and failed responses, compare Git provider delivery history with the Git provider request ID in Booster Activity.', 'ran-booster' ); ?></p>

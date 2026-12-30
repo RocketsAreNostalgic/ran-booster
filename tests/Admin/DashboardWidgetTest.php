@@ -114,9 +114,10 @@ final class DashboardWidgetTest extends TestCase {
 		$inline = $GLOBALS['ran_booster_repository_admin_inline_styles']['dashboard'] ?? array();
 		self::assertCount( 1, $inline );
 		self::assertStringStartsWith( '#ran_booster_dashboard_widget{', $inline[0] );
-		self::assert_contains_all( $inline[0], array( '.postbox-header>h2{display:inline-flex;align-items:center;justify-content:flex-start;gap:7px}', '.postbox-header>h2::before', 'mask:', '18px', '#10364e', 'grid-template-columns:minmax(0,1fr) auto', '@container (max-width:260px)', 'flex-wrap:wrap', 'max-inline-size:100%', '@container (max-width:240px)', '@media (forced-colors:active)', '.ran-booster-dash__tiles .rbd-th svg{color:LinkText}', '.ran-booster-dash h3 svg,.ran-booster-dash__activity .rbd-ao svg{color:CanvasText}', '.ran-booster-dash__alert.is-error', 'CanvasText', 'LinkText', 'Highlight' ) );
+		self::assert_contains_all( $inline[0], array( '.postbox-header>h2{display:inline-flex;align-items:center;justify-content:flex-start;gap:7px}', '.postbox-header>h2::before', 'mask:', '18px', '#10364e', 'grid-template-columns:minmax(0,1fr) auto', '@container (max-width:260px)', 'flex-wrap:wrap', 'max-inline-size:100%', '@container (max-width:240px)', '.inside,.ran-booster-dash,.ran-booster-dash__footer{border-end-start-radius:inherit;border-end-end-radius:inherit}', '@media (forced-colors:active)', '.ran-booster-dash__tiles .rbd-th svg{color:LinkText}', '.ran-booster-dash h3 svg,.ran-booster-dash__activity .rbd-ao svg{color:CanvasText}', '.ran-booster-dash__alert.is-error', 'CanvasText', 'LinkText', 'Highlight' ) );
 		self::assertSame( 3, substr_count( $inline[0], '#10364e' ) );
 		self::assertStringNotContainsString( '#12395b', $inline[0] );
+		self::assertDoesNotMatchRegularExpression( '/overflow(?:-[xy]|-inline|-block)?\s*:\s*(?:hidden|clip)\b/i', $inline[0] );
 		self::assertLessThan( 6000, strlen( $inline[0] ) );
 		self::assertSame( array( 'ran-booster-menu' ), $GLOBALS['ran_booster_asset_test_enqueued_styles'] );
 		self::assertSame( array(), $GLOBALS['ran_booster_asset_test_enqueued_scripts'] );

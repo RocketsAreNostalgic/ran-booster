@@ -16,10 +16,19 @@ use PHPUnit\Framework\Attributes\PreserveGlobalState;
 use PHPUnit\Framework\Attributes\RunInSeparateProcess;
 use PHPUnit\Framework\TestCase;
 use RAN\Admin\AdminRoutes;
+use RAN\Admin\DevelopmentSafetyNoticeController;
+use RAN\Admin\GitHubSupplierNotice;
+use RAN\Admin\NoticePreference;
 use RAN\Admin\PackageUpdateProgressController;
+use RAN\Admin\ProviderSettingsPresenter;
 use RAN\Booster;
 use RAN\Internal\CoreContainer;
 use RAN\RepositoryProvider\ProviderRegistry;
+use RAN\Secrets\SecretsFile;
+use RAN\Storage\CredentialUsageReader;
+use RAN\Tests\Admin\Support\GitHubSupplierState;
+use RAN\Tests\RepositoryProvider\Support\ExternalFixtureProvider;
+use RAN\Tests\Support\OptionsLeaseDatabase;
 use RAN\Tests\Support\TempDirectoryTrait;
 
 require_once __DIR__ . '/DashboardRoutingWordPressFunctions.php';
@@ -292,8 +301,80 @@ final class BoosterAssetsTest extends TestCase {
 		self::assertFalse( $probe->provider_tab( null ) );
 	}
 
+	public function test_provider_trust_dismissal_script_enqueues_only_for_visible_non_bundled_provider_banners(): void {
+		$previous_wpdb = $GLOBALS['wpdb'] ?? null;
+		// phpcs:ignore WordPress.WP.GlobalVariablesOverride.Prohibited -- Install the isolated wp_options CAS lease database double for this test.
+		$GLOBALS['wpdb']                                     = new OptionsLeaseDatabase();
+		$GLOBALS['ran_booster_repository_admin_user_id']     = 17;
+		$GLOBALS['ran_booster_repository_admin_user_meta']   = array();
+		$GLOBALS['ran_booster_repository_admin_allowed']     = true;
+		$GLOBALS['ran_booster_repository_admin_nonce_valid'] = true;
+
+		try {
+			$registry  = GitHubSupplierState::apply(
+				new ProviderRegistry( array( new ExternalFixtureProvider( 'gh' ), new ExternalFixtureProvider( 'bb' ) ) ),
+				ProviderRegistry::GITHUB_BUNDLED
+			);
+			$presenter = new ProviderSettingsPresenter( $registry, $this->createStub( SecretsFile::class ), new CredentialUsageReader(), github_supplier: new GitHubSupplierNotice( $registry ) );
+			$booster   = $this->booster( presenter_override: $presenter );
+
+			// Bundled GitHub tab does not enqueue notice-preference.js.
+			$_GET = array( 'tab' => 'gh' );
+			$booster->load_scripts( 'toplevel_page_ran-booster' );
+			self::assertNotContains( 'ran-booster-notice-preference', $GLOBALS['ran_booster_asset_test_enqueued_scripts'] );
+
+			// Non-bundled provider tabs enqueue notice-preference.js with ranBoosterProviderTrustNotice.
+			foreach ( array( 'overview', 'credentials', 'signing-secrets' ) as $view ) {
+				$this->set_up();
+				$_GET = array(
+					'tab'  => 'bb',
+					'view' => $view,
+				);
+				$booster->load_scripts( 'toplevel_page_ran-booster' );
+				self::assertContains( 'ran-booster-notice-preference', $GLOBALS['ran_booster_asset_test_enqueued_scripts'], $view );
+				$localized = $GLOBALS['ran_booster_asset_test_localized_scripts']['ran-booster-notice-preference']['ranBoosterProviderTrustNotice'] ?? null;
+				self::assertIsArray( $localized, $view );
+				self::assertSame( DevelopmentSafetyNoticeController::AJAX_ACTION, $localized['action'], $view );
+				self::assertSame( 'nonce-for-' . hash( 'sha256', DevelopmentSafetyNoticeController::NONCE_ACTION ), $localized['nonce'], $view );
+				self::assertSame( 'Notice dismissed.', $localized['dismissedMessage'], $view );
+			}
+
+			// Repository detail omits the trust banner, so notice-preference.js is not enqueued there.
+			$this->set_up();
+			$_GET = array(
+				'tab'        => 'bb',
+				'view'       => 'overview',
+				'repository' => 'owner/repo',
+			);
+			$booster->load_scripts( 'toplevel_page_ran-booster' );
+			self::assertNotContains( 'ran-booster-notice-preference', $GLOBALS['ran_booster_asset_test_enqueued_scripts'] );
+
+			// Once dismissed for the current admin + supplier, non-bundled tabs stop enqueuing notice-preference.js.
+			$state = $presenter->provider_trust_notice_state( 'bb' );
+			self::assertIsString( $state );
+			( new NoticePreference() )->save_events( 17, ProviderSettingsPresenter::TRUST_NOTICE_USER_META_KEY, array( 'bb' => $state ), NoticePreference::MODE_DISMISS, array( 'bb' => $state ) );
+			$this->set_up();
+			$_GET = array( 'tab' => 'bb' );
+			$booster->load_scripts( 'toplevel_page_ran-booster' );
+			self::assertNotContains( 'ran-booster-notice-preference', $GLOBALS['ran_booster_asset_test_enqueued_scripts'] );
+		} finally {
+			if ( null === $previous_wpdb ) {
+				unset( $GLOBALS['wpdb'] );
+			} else {
+				// phpcs:ignore WordPress.WP.GlobalVariablesOverride.Prohibited -- Restore prior global database handle.
+				$GLOBALS['wpdb'] = $previous_wpdb;
+			}
+			unset(
+				$GLOBALS['ran_booster_repository_admin_user_id'],
+				$GLOBALS['ran_booster_repository_admin_user_meta'],
+				$GLOBALS['ran_booster_repository_admin_allowed'],
+				$GLOBALS['ran_booster_repository_admin_nonce_valid']
+			);
+		}
+	}
+
 	/** @param array<string, mixed> $package_providers */
-	private function booster( array $package_providers = array( 'gh' => array( 'label' => 'GitHub' ) ) ): Booster {
+	private function booster( array $package_providers = array( 'gh' => array( 'label' => 'GitHub' ) ), ?ProviderSettingsPresenter $presenter_override = null ): Booster {
 		$container     = new CoreContainer();
 		$booster       = new class( $container ) extends Booster {
 			protected function is_provider_admin_tab( ?string $tab ): bool {
@@ -320,7 +401,7 @@ final class BoosterAssetsTest extends TestCase {
 				);
 			}
 		};
-		$container->bind( 'RAN\\Admin\\ProviderSettingsPresenter', $presenter );
+		$container->bind( 'RAN\\Admin\\ProviderSettingsPresenter', $presenter_override ?? $presenter );
 		$booster->booster_path = dirname( __DIR__, 2 );
 		$booster->booster_url  = 'https://example.test/wp-content/plugins/ran-booster';
 		return $booster;

@@ -1770,12 +1770,13 @@ class Booster {
 			}
 		}
 
-		if ( in_array( $page_slug, array( 'ran-booster', 'ran-booster-plugins-create', 'ran-booster-themes-create' ), true ) ) {
-			$this->load_notice_preference_script(
-				'ranBoosterDevelopmentSafetyNotice',
-				\RAN\Admin\DevelopmentSafetyNoticeController::AJAX_ACTION,
-				\RAN\Admin\DevelopmentSafetyNoticeController::NONCE_ACTION
-			);
+		$notice_preference_object = match ( true ) {
+			( 'ran-booster' === $page_slug && ! $provider_dialog ) || in_array( $page_slug, array( 'ran-booster-plugins-create', 'ran-booster-themes-create' ), true ) => 'ranBoosterDevelopmentSafetyNotice',
+			$provider_dialog && is_string( $requested_tab ) && $this->should_load_provider_trust_notice_script( $requested_tab ) => 'ranBoosterProviderTrustNotice',
+			default => null,
+		};
+		if ( null !== $notice_preference_object ) {
+			$this->load_notice_preference_script( $notice_preference_object, \RAN\Admin\DevelopmentSafetyNoticeController::AJAX_ACTION, \RAN\Admin\DevelopmentSafetyNoticeController::NONCE_ACTION );
 		}
 
 		if ( $is_package_page ) {
@@ -2008,6 +2009,24 @@ class Booster {
 		$this->register_script( 'ran-booster-rate-limit', 'assets/ran-booster-rate-limit.js', array( 'wp-dom-ready', 'wp-i18n' ), translated: true );
 	}
 
+	/** Whether the current provider tab renders a dismissible non-bundled trust banner. */
+	private function should_load_provider_trust_notice_script( string $provider_code ): bool {
+		// phpcs:ignore WordPress.Security.NonceVerification.Recommended -- Read-only route inspection avoids loading dismissal assets on repository detail views.
+		$provider_view = isset( $_GET['view'] ) && is_string( $_GET['view'] ) ? sanitize_key( wp_unslash( $_GET['view'] ) ) : 'overview';
+		// phpcs:ignore WordPress.Security.NonceVerification.Recommended -- Read-only route inspection avoids loading dismissal assets on repository detail views.
+		if ( 'overview' === $provider_view && isset( $_GET['repository'] ) && is_string( $_GET['repository'] ) && '' !== \RAN\Admin\AdminRoutes::repository_id( wp_unslash( $_GET['repository'] ) ) ) {
+			return false;
+		}
+
+		try {
+			$presenter = $this->service( \RAN\Admin\ProviderSettingsPresenter::class );
+		} catch ( \Throwable ) {
+			return false;
+		}
+
+		return $presenter instanceof \RAN\Admin\ProviderSettingsPresenter && $presenter->should_show_provider_trust_banner( $provider_code );
+	}
+
 	private function load_notice_preference_script( string $object_name, string $action, string $nonce_action ): void {
 		// The dismissal script only loads beside a visible Booster notice, so
 		// its announcement helper loads only there too.
@@ -2017,10 +2036,11 @@ class Booster {
 			'ran-booster-notice-preference',
 			$object_name,
 			array(
-				'ajaxUrl'      => admin_url( 'admin-ajax.php' ),
-				'action'       => $action,
-				'nonce'        => wp_create_nonce( $nonce_action ),
-				'errorMessage' => __( 'Booster could not save this notice preference. Please try again.', 'ran-booster' ),
+				'ajaxUrl'          => admin_url( 'admin-ajax.php' ),
+				'action'           => $action,
+				'nonce'            => wp_create_nonce( $nonce_action ),
+				'dismissedMessage' => __( 'Notice dismissed.', 'ran-booster' ),
+				'errorMessage'     => __( 'Booster could not save this notice preference. Please try again.', 'ran-booster' ),
 			)
 		);
 		wp_enqueue_script( 'ran-booster-notice-preference' );

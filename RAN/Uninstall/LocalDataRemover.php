@@ -13,6 +13,7 @@ use RAN\Admin\CoreSelfUpdateDevelopmentNotice;
 use RAN\Admin\DevelopmentSafetyNoticeController;
 use RAN\Admin\Feedback\FeedbackFlash;
 use RAN\Admin\Interaction\SignedAdminInteractionFlow;
+use RAN\Admin\ProviderSettingsPresenter;
 use RAN\Settings\PublicRepositoryLookupProfileStore;
 use RAN\WordPress\SwitchToReleasesCheckStore;
 use RAN\Deployment\RepositoryBranchCheckEvidenceStore;
@@ -59,6 +60,7 @@ class LocalDataRemover {
 		CoreSelfUpdateDevelopmentNotice::USER_META_KEY,
 		CredentialExpiryNotice::USER_META_KEY,
 		DeploymentAdminPresenter::USER_META_KEY,
+		ProviderSettingsPresenter::TRUST_NOTICE_USER_META_KEY,
 		FeedbackFlash::USER_META_KEY,
 		SignedAdminInteractionFlow::MESSAGE_META_KEY,
 	);

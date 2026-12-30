@@ -11,7 +11,7 @@ namespace RAN\Tests\Admin;
 
 use PHPUnit\Framework\Attributes\PreserveGlobalState;
 use PHPUnit\Framework\Attributes\RunInSeparateProcess;
-use RAN\Admin\{GitHubSupplierNotice, PortabilityController, ProviderSettingsPresenter};
+use RAN\Admin\{DevelopmentSafetyNoticeController, GitHubSupplierNotice, PortabilityController, ProviderSettingsPresenter};
 use RAN\Deployment\{DeploymentAttemptRepository, DeploymentCoordinator, WordPressWorkerWakeup};
 use RAN\PackageOperationService;
 use RAN\PackageRemoval\{PackageRemovalGateway, PackageRemovalService};
@@ -21,7 +21,8 @@ use RAN\Secrets\SecretsFile;
 use RAN\Storage\{CredentialUsageReader, PluginRepository, ThemeRepository};
 use RAN\Tests\Admin\Support\GitHubSupplierState;
 use RAN\Tests\RepositoryProvider\Support\ExternalFixtureProvider;
-use RAN\Tests\Support\TempDirectoryTrait;
+use RAN\Tests\Support\{OptionsLeaseDatabase, TempDirectoryTrait};
+use RAN\Uninstall\LocalDataRemover;
 use RAN\WordPress\WordPressUpdaterLock;
 
 require_once dirname( __DIR__ ) . '/Support/RepositoryAdminWordPressFunctions.php';
@@ -88,15 +89,97 @@ final class ProviderTrustNoticeTest extends TroubleshootingViewTestCase {
 	public function test_provider_page_and_modals_render_trust_notice_only_for_non_bundled_providers(): void {
 		self::assert_omits_all( $this->render_trust_page( null, 'overview', open_credential_form: true ), array( 'data-ran-booster-provider-trust-notice', 'Only use Git provider plugins you trust' ) );
 
+		$state = 'provider-trust-v1:' . str_repeat( 'a', 64 );
 		foreach ( array( 'overview', 'credentials', 'signing-secrets' ) as $view ) {
-			$addon_html = $this->render_trust_page( self::BITBUCKET_NOTICE, $view );
+			$addon_html = $this->render_trust_page( self::BITBUCKET_NOTICE, $view, trust_notice_state: $state );
 			self::assertSame( 2, substr_count( $addon_html, 'data-ran-booster-provider-trust-notice' ), $view );
 			self::assertSame( 2, substr_count( $addon_html, self::BITBUCKET_NOTICE ), $view );
+			self::assertStringContainsString( 'is-dismissible', $addon_html, $view );
+			self::assertStringContainsString( 'data-ran-booster-notice-preference="provider-trust"', $addon_html, $view );
+			self::assertStringContainsString( 'data-ran-booster-notice-state="' . $state . '"', $addon_html, $view );
+			self::assertStringContainsString( '<button type="button" class="notice-dismiss" hidden style="display:none">', $addon_html, $view );
+
+			$dismissed_html = $this->render_trust_page( self::BITBUCKET_NOTICE, $view, trust_notice_state: $state, trust_banner_dismissed: true );
+			self::assertStringNotContainsString( 'ran-booster-provider__trust-notice', $dismissed_html, $view );
+			self::assertStringNotContainsString( 'data-ran-booster-notice-preference="provider-trust"', $dismissed_html, $view );
+			// Point-of-action reminder inside the credential modal stays intact after dismissing the banner.
+			self::assertSame( 1, substr_count( $dismissed_html, 'data-ran-booster-provider-trust-notice' ), $view );
+			self::assertSame( 1, substr_count( $dismissed_html, self::BITBUCKET_NOTICE ), $view );
 		}
 
-		$open_modal_html = $this->render_trust_page( self::BITBUCKET_NOTICE, 'credentials', open_credential_form: true );
+		// Fail closed: omit dismiss button/preference attributes when no supplier-bound state token is present.
+		$stateless_html = $this->render_trust_page( self::BITBUCKET_NOTICE, 'overview' );
+		self::assertStringNotContainsString( 'data-ran-booster-notice-preference="provider-trust"', $stateless_html );
+		self::assertStringNotContainsString( 'class="notice-dismiss"', $stateless_html );
+
+		$open_modal_html = $this->render_trust_page( self::BITBUCKET_NOTICE, 'credentials', open_credential_form: true, trust_notice_state: $state, trust_banner_dismissed: true );
 		self::assertSame( 1.0, $this->xpath( $open_modal_html )->evaluate( 'count(//div[@id="ran-booster-credential-editor" and not(@hidden)]//p[@data-ran-booster-provider-trust-notice])' ) );
-		self::assertStringNotContainsString( 'ran-booster-provider__trust-notice', $this->render_trust_page( self::BITBUCKET_NOTICE, 'overview', 'repositories', 'repo-1' ) );
+		self::assertStringNotContainsString( 'ran-booster-provider__trust-notice', $this->render_trust_page( self::BITBUCKET_NOTICE, 'overview', 'repositories', 'repo-1', trust_notice_state: $state ) );
+	}
+
+	#[RunInSeparateProcess]
+	#[PreserveGlobalState( false )]
+	public function test_provider_trust_banner_dismissal_is_per_admin_and_reappears_on_supplier_or_provider_change(): void {
+		// phpcs:ignore WordPress.WP.GlobalVariablesOverride.Prohibited -- Install the isolated wp_options CAS lease database double for this test.
+		$GLOBALS['wpdb']                                     = new OptionsLeaseDatabase();
+		$GLOBALS['ran_booster_repository_admin_allowed']     = true;
+		$GLOBALS['ran_booster_repository_admin_nonce_valid'] = true;
+		$GLOBALS['ran_booster_repository_admin_user_id']     = 17;
+		$GLOBALS['ran_booster_repository_admin_user_meta']   = array();
+		$GLOBALS['ran_booster_repository_admin_user_meta_write_fails'] = false;
+
+		$registry_a  = GitHubSupplierState::apply(
+			new ProviderRegistry( array( new ExternalFixtureProvider( 'gh' ), new ExternalFixtureProvider( 'bb' ), new ExternalFixtureProvider( 'gl' ) ) ),
+			'supplier-fixture-a',
+			array( 'supplier-fixture-a' )
+		);
+		$presenter_a = $this->provider_presenter( $registry_a );
+		$gh_state_a  = $presenter_a->provider_trust_notice_state( 'gh' );
+		$bb_state    = $presenter_a->provider_trust_notice_state( 'bb' );
+		$gl_state    = $presenter_a->provider_trust_notice_state( 'gl' );
+
+		self::assertIsString( $gh_state_a );
+		self::assertIsString( $bb_state );
+		self::assertIsString( $gl_state );
+		self::assertMatchesRegularExpression( ProviderSettingsPresenter::TRUST_NOTICE_STATE_PATTERN, $gh_state_a );
+		self::assertNotSame( $gh_state_a, $bb_state );
+		self::assertNotSame( $bb_state, $gl_state );
+		self::assertNull( $this->provider_presenter( GitHubSupplierState::apply( new ProviderRegistry( array( new ExternalFixtureProvider( 'gh' ) ) ), ProviderRegistry::GITHUB_BUNDLED ) )->provider_trust_notice_state( 'gh' ) );
+
+		// Dismissing gh (supplier-fixture-a) suppresses only gh for admin 17; bb, gl, and admin 18 remain visible.
+		$_POST  = array(
+			'mode'  => 'dismiss',
+			'state' => $gh_state_a,
+		);
+		$result = ( new DevelopmentSafetyNoticeController( provider_settings: $presenter_a ) )->handle();
+		self::assertTrue( $result['success'] ?? false );
+		self::assertTrue( $presenter_a->is_provider_trust_banner_dismissed( 'gh', 17 ) );
+		self::assertFalse( $presenter_a->should_show_provider_trust_banner( 'gh', 17 ) );
+		self::assertTrue( $presenter_a->build( 'gh' )['provider']['trust_banner_dismissed'] ?? false );
+		self::assertIsString( $presenter_a->build( 'gh' )['provider']['trust_notice'] ?? null );
+		self::assertFalse( $presenter_a->is_provider_trust_banner_dismissed( 'gh', 18 ) );
+		self::assertFalse( $presenter_a->is_provider_trust_banner_dismissed( 'bb', 17 ) );
+		self::assertTrue( $presenter_a->should_show_provider_trust_banner( 'bb', 17 ) );
+		self::assertFalse( $presenter_a->is_provider_trust_banner_dismissed( 'gl', 17 ) );
+
+		// If another supplying plugin takes over gh, the state token changes and the banner automatically reappears.
+		$registry_b  = GitHubSupplierState::apply(
+			new ProviderRegistry( array( new ExternalFixtureProvider( 'gh' ), new ExternalFixtureProvider( 'bb' ) ) ),
+			'supplier-fixture-b',
+			array( 'supplier-fixture-b' )
+		);
+		$presenter_b = $this->provider_presenter( $registry_b );
+		$gh_state_b  = $presenter_b->provider_trust_notice_state( 'gh' );
+		self::assertIsString( $gh_state_b );
+		self::assertNotSame( $gh_state_a, $gh_state_b );
+		self::assertFalse( $presenter_b->is_provider_trust_banner_dismissed( 'gh', 17 ) );
+		self::assertTrue( $presenter_b->should_show_provider_trust_banner( 'gh', 17 ) );
+		self::assertFalse( $presenter_b->build( 'gh' )['provider']['trust_banner_dismissed'] ?? true );
+
+		// Uninstall removes the persisted dismissal key.
+		$removed = ( new \ReflectionClassConstant( LocalDataRemover::class, 'USER_META_KEYS' ) )->getValue();
+		self::assertIsArray( $removed );
+		self::assertContains( ProviderSettingsPresenter::TRUST_NOTICE_USER_META_KEY, $removed );
 	}
 
 	public function test_portability_controller_propagates_trust_notice_only_for_non_bundled_providers(): void {
@@ -207,12 +290,16 @@ final class ProviderTrustNoticeTest extends TroubleshootingViewTestCase {
 		);
 	}
 
-	private function render_trust_page( ?string $trust_notice, string $provider_view, string $provider_task = 'repositories', string $requested_repository_id = '', bool $open_credential_form = false ): string {
+	private function render_trust_page( ?string $trust_notice, string $provider_view, string $provider_task = 'repositories', string $requested_repository_id = '', bool $open_credential_form = false, ?string $trust_notice_state = null, bool $trust_banner_dismissed = false ): string {
 		$provider = $this->provider(
 			null === $trust_notice ? 'gh' : 'bb',
 			null === $trust_notice ? 'GitHub' : 'Bitbucket Cloud',
 			webhooks: true,
-			extra: array( 'trust_notice' => $trust_notice ),
+			extra: array(
+				'trust_notice'           => $trust_notice,
+				'trust_notice_state'     => $trust_notice_state,
+				'trust_banner_dismissed' => $trust_banner_dismissed,
+			),
 			credentials: true,
 			credential_kinds: array(
 				array(

@@ -36,6 +36,7 @@ use Throwable;
  * Builds the Onboarding panel, Overview dashboard, and WordPress Dashboard widget payloads from local admin state.
  *
  * @phpstan-import-type ReadinessProjection from WebhookReadiness
+ * @phpstan-type UnavailableManagedRecord array{identifier: string, repository: string, provider: string, source: string}
  * @phpstan-type DashboardWidgetAlert array{id: string, severity: 'warning'|'error', message: string, action_label: string, action_context: string, url: string}
  * @phpstan-type DashboardWidgetPayload array{
  *     alerts: list<DashboardWidgetAlert>,
@@ -120,8 +121,9 @@ final readonly class OnboardingPresenter {
 		$plugin_count     = $inventory['plugins'];
 		$theme_count      = $inventory['themes'];
 		$managed          = $inventory['managed'];
+		$unavailable      = $inventory['unavailable'];
 		$complete         = null !== $plugin_count && null !== $theme_count;
-		if ( 'automatic' === $choice && $complete && 0 === $plugin_count && 0 === $theme_count ) {
+		if ( 'automatic' === $choice && $complete && 0 === $plugin_count && 0 === $theme_count && array() === $unavailable ) {
 			$overview['view'] = 'onboarding';
 		}
 		$overview['provider_summaries'] = array();
@@ -160,7 +162,7 @@ final readonly class OnboardingPresenter {
 			'items'  => array(),
 		);
 		$overview['paused']            = $this->paused_lines( $paused_counts );
-		$overview['attention']         = $this->attention( $managed, $activity, $overview['credential_expiry'], $overview['activity_url'], $overview['paused'], $overview['provider_summaries'], $readiness_by_provider, $provider_facts, $overview['troubleshooting_url'] );
+		$overview['attention']         = $this->attention( $managed, $activity, $overview['credential_expiry'], $overview['activity_url'], $overview['paused'], $overview['provider_summaries'], $readiness_by_provider, $provider_facts, $overview['troubleshooting_url'], $unavailable );
 		return $overview;
 	}
 
@@ -186,7 +188,7 @@ final readonly class OnboardingPresenter {
 	): array {
 		$inventory    = $this->load_managed_inventory( $plugins, $themes );
 		$overview_url = self::admin_url_for( 'page=ran-booster&tab=overview' );
-		$alerts       = $this->dashboard_widget_alerts( $storage_summary, $credential_expiry, $webhook_state, $overview_url );
+		$alerts       = $this->dashboard_widget_alerts( $storage_summary, $credential_expiry, $webhook_state, $overview_url, $inventory['unavailable'] );
 		$alert_tone   = array() === $alerts
 			? null
 			: ( in_array( 'error', array_column( $alerts, 'severity' ), true ) ? 'error' : 'warning' );
@@ -218,14 +220,15 @@ final readonly class OnboardingPresenter {
 	}
 
 	/**
-	 * Read local managed plugin and theme counts without failing closed on a single unavailable store.
+	 * Read local managed plugin/theme counts and unavailable managed records without failing closed on a single store.
 	 *
-	 * @return array{plugins: ?int, themes: ?int, managed: list<array{0:'plugin'|'theme',1:Package}>}
+	 * @return array{plugins: ?int, themes: ?int, managed: list<array{0:'plugin'|'theme',1:Package}>, unavailable: array<'plugin'|'theme', non-empty-list<UnavailableManagedRecord>>}
 	 */
 	private function load_managed_inventory( ?PluginRepository $plugins, ?ThemeRepository $themes ): array {
 		$plugin_count = null;
 		$theme_count  = null;
 		$managed      = array();
+		$unavailable  = array();
 		if ( null !== $plugins ) {
 			try {
 				$managed_plugins = $plugins->all_booster_plugins();
@@ -248,11 +251,25 @@ final readonly class OnboardingPresenter {
 				$theme_count = null;
 			}
 		}
+		foreach ( array( array( 'plugin', $plugins ), array( 'theme', $themes ) ) as list( $type, $repository ) ) {
+			if ( null === $repository ) {
+				continue;
+			}
+			try {
+				$records = $repository->unavailable_managed_records();
+				if ( array() !== $records ) {
+					$unavailable[ $type ] = $records;
+				}
+			} catch ( Throwable ) {
+				continue;
+			}
+		}
 
 		return array(
-			'plugins' => $plugin_count,
-			'themes'  => $theme_count,
-			'managed' => $managed,
+			'plugins'     => $plugin_count,
+			'themes'      => $theme_count,
+			'managed'     => $managed,
+			'unavailable' => $unavailable,
 		);
 	}
 
@@ -309,13 +326,15 @@ final readonly class OnboardingPresenter {
 	 *
 	 * @param array{status?:string,reason_code?:string}|null $storage_summary
 	 * @param array{status:string,total:?int,items:list<array{provider?:string,provider_label:string,label:string,badge_label:string,stage:string,url:string,effective_expires_at?:?string}>}|null $credential_expiry
+	 * @param array<'plugin'|'theme', non-empty-list<UnavailableManagedRecord>> $unavailable
 	 * @return list<DashboardWidgetAlert>
 	 */
 	private function dashboard_widget_alerts(
 		?array $storage_summary,
 		?array $credential_expiry,
 		?WebhookStateStore $webhook_state,
-		string $overview_url
+		string $overview_url,
+		array $unavailable
 	): array {
 		$alerts         = array();
 		$storage_status = is_string( $storage_summary['status'] ?? null ) ? $storage_summary['status'] : '';
@@ -374,6 +393,18 @@ final readonly class OnboardingPresenter {
 		$webhook_alert = $this->dashboard_webhook_rejection_alert( $webhook_state );
 		if ( null !== $webhook_alert ) {
 			$alerts[] = $webhook_alert;
+		}
+		foreach ( $unavailable as $type => $records ) {
+			$count    = count( $records );
+			$alerts[] = array(
+				'id'             => 'unavailable_' . $type . 's',
+				'severity'       => 'warning',
+				/* translators: %d: number of missing or unreadable managed plugins or themes. */
+				'message'        => sprintf( 'plugin' === $type ? _n( '%d managed plugin is missing or unreadable.', '%d managed plugins are missing or unreadable.', $count, 'ran-booster' ) : _n( '%d managed theme is missing or unreadable.', '%d managed themes are missing or unreadable.', $count, 'ran-booster' ), $count ),
+				'action_label'   => __( 'Review', 'ran-booster' ),
+				'action_context' => 'plugin' === $type ? __( 'unavailable managed plugins', 'ran-booster' ) : __( 'unavailable managed themes', 'ran-booster' ),
+				'url'            => self::unavailable_package_url( $type, $records ),
+			);
 		}
 
 		return $alerts;
@@ -846,8 +877,8 @@ final readonly class OnboardingPresenter {
 
 	/**
 	 * Needs attention: grouped failed or uncertain Core updates per package type,
-	 * lapsed source switches, repository identity items, stateless webhook readiness
-	 * items for Automatic Branch repositories, and credential expiry reminders.
+	 * missing or unreadable managed packages, lapsed source switches, repository identity items,
+	 * stateless webhook readiness items for Automatic Branch repositories, and credential expiry reminders.
 	 * Critical tiles sort first; all tiles are returned so the scrollable Needs attention
 	 * list keeps every item directly actionable.
 	 *
@@ -857,9 +888,10 @@ final readonly class OnboardingPresenter {
 	 * @param list<array{code:string,label:string,url:string,admitted?:?bool}> $providers
 	 * @param array<string, ReadinessProjection> $readiness_by_provider
 	 * @param array<string, array{admitted:bool,message?:?string,source_kind?:?string,source_name?:?string}> $provider_facts
+	 * @param array<'plugin'|'theme', non-empty-list<UnavailableManagedRecord>> $unavailable
 	 * @return array{updates_available:bool,items:list<array{label:string,url:string,badge:string,critical:bool,type:string,time:?string,time_datetime:?string}>,total:int}
 	 */
-	private function attention( array $managed, ?ActivityStore $activity, array $credentials, string $activity_url, array $paused, array $providers = array(), array $readiness_by_provider = array(), array $provider_facts = array(), string $troubleshooting_url = '' ): array {
+	private function attention( array $managed, ?ActivityStore $activity, array $credentials, string $activity_url, array $paused, array $providers = array(), array $readiness_by_provider = array(), array $provider_facts = array(), string $troubleshooting_url = '', array $unavailable = array() ): array {
 		$packages = array();
 		$names    = array();
 		$types    = array();
@@ -935,6 +967,25 @@ final readonly class OnboardingPresenter {
 					'time_datetime' => $formatted_time['datetime'],
 				);
 			}
+		}
+		foreach ( $unavailable as $type => $records ) {
+			$count = count( $records );
+			if ( 'plugin' === $type ) {
+				/* translators: %d: number of recorded managed plugins. */
+				$label = sprintf( _n( '%d managed plugin', '%d managed plugins', $count, 'ran-booster' ), $count );
+			} else {
+				/* translators: %d: number of recorded managed themes. */
+				$label = sprintf( _n( '%d managed theme', '%d managed themes', $count, 'ran-booster' ), $count );
+			}
+			$items[] = array(
+				'label'         => $label,
+				'url'           => self::unavailable_package_url( $type, $records ),
+				'badge'         => __( 'Missing or unreadable', 'ran-booster' ),
+				'critical'      => false,
+				'type'          => $type,
+				'time'          => null,
+				'time_datetime' => null,
+			);
 		}
 		foreach ( array_filter( $paused, static fn ( array $line ): bool => $line['lapsed'] ) as $line ) {
 			$items[] = array(
@@ -1074,6 +1125,25 @@ final readonly class OnboardingPresenter {
 		}
 
 		return $activity_url . '&activity_package=' . rawurlencode( (string) wp_json_encode( array( $record['provider'] ?? '', $record['subject_type'] ?? '', $record['subject_identity'] ?? '' ) ) );
+	}
+
+	/**
+	 * Resolve the recovery screen URL for a single unavailable package when the operator can update that package type,
+	 * falling back to the matching managed packages list otherwise.
+	 *
+	 * @param 'plugin'|'theme'             $type
+	 * @param list<UnavailableManagedRecord> $records
+	 */
+	private static function unavailable_package_url( string $type, array $records ): string {
+		$args = array( 'page' => 'ran-booster-' . $type . 's' );
+		if ( 1 === count( $records ) && current_user_can( 'update_' . $type . 's' ) ) {
+			$identifier = trim( $records[0]['identifier'] );
+			if ( '' !== $identifier ) {
+				$args['package'] = rawurlencode( $identifier );
+			}
+		}
+
+		return add_query_arg( $args, AdminRoutes::admin_url() );
 	}
 
 	/**

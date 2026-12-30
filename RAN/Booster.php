@@ -825,24 +825,34 @@ class Booster {
 	}
 
 	/**
-	 * Register Booster's single direct Site Health check only when credential storage belongs to another site address.
+	 * Register Booster's exception-only direct Site Health checks independently.
 	 *
-	 * Strictly read-only: inspects storage via the shared SecretsStorageProvisioner check and registers
-	 * nothing when storage matches, has no recorded site address, or is unavailable.
+	 * Strictly read-only: registers credential storage site-origin mismatch and unavailable managed package
+	 * checks only when their respective conditions are active so healthy sites see zero Site Health noise.
 	 *
 	 * @param mixed $tests WordPress Site Health test registry.
 	 * @return mixed
 	 */
 	public function register_site_health_tests( mixed $tests ): mixed {
-		$provisioner = $this->optional_service( \RAN\Secrets\SecretsStorageProvisioner::class );
-		if ( ! is_array( $tests ) || ! $provisioner instanceof \RAN\Secrets\SecretsStorageProvisioner || ! $provisioner->has_site_origin_mismatch() ) {
+		if ( ! is_array( $tests ) ) {
 			return $tests;
 		}
-		$tests['direct']                                    = is_array( $tests['direct'] ?? null ) ? $tests['direct'] : array();
-		$tests['direct']['ran_booster_storage_site_origin'] = array(
-			'label' => __( 'RAN Booster credential storage', 'ran-booster' ),
-			'test'  => array( $this, 'site_health_storage_site_origin_test' ),
-		);
+		$provisioner = $this->optional_service( \RAN\Secrets\SecretsStorageProvisioner::class );
+		if ( $provisioner instanceof \RAN\Secrets\SecretsStorageProvisioner && $provisioner->has_site_origin_mismatch() ) {
+			$tests['direct']                                    = is_array( $tests['direct'] ?? null ) ? $tests['direct'] : array();
+			$tests['direct']['ran_booster_storage_site_origin'] = array(
+				'label' => __( 'RAN Booster credential storage', 'ran-booster' ),
+				'test'  => array( $this, 'site_health_storage_site_origin_test' ),
+			);
+		}
+		$unavailable = $this->unavailable_managed_package_counts();
+		if ( $unavailable['plugins'] > 0 || $unavailable['themes'] > 0 ) {
+			$tests['direct']                                     = is_array( $tests['direct'] ?? null ) ? $tests['direct'] : array();
+			$tests['direct']['ran_booster_unavailable_packages'] = array(
+				'label' => __( 'RAN Booster managed packages', 'ran-booster' ),
+				'test'  => array( $this, 'site_health_unavailable_packages_test' ),
+			);
+		}
 
 		return $tests;
 	}
@@ -871,6 +881,80 @@ class Booster {
 			'actions'     => $actions,
 			'test'        => 'ran_booster_storage_site_origin',
 		);
+	}
+
+	/**
+	 * Run Booster's direct Site Health check for managed plugins or themes that WordPress cannot load.
+	 *
+	 * @return array{label: string, status: 'good'|'recommended', badge: array{label: string, color: string}, description: string, actions: string, test: string}
+	 */
+	public function site_health_unavailable_packages_test(): array {
+		$counts      = $this->unavailable_managed_package_counts();
+		$has_plugins = $counts['plugins'] > 0;
+		$has_themes  = $counts['themes'] > 0;
+		$has_issues  = $has_plugins || $has_themes;
+		$links       = array();
+		if ( current_user_can( 'manage_options' ) ) {
+			if ( $has_plugins && current_user_can( 'update_plugins' ) ) {
+				$links[] = '<p><a href="' . esc_url( \RAN\Admin\AdminRoutes::admin_url( 'admin.php?page=ran-booster-plugins' ) ) . '">' . esc_html__( 'Review managed plugins in RAN Booster', 'ran-booster' ) . '</a></p>';
+			}
+			if ( $has_themes && current_user_can( 'update_themes' ) ) {
+				$links[] = '<p><a href="' . esc_url( \RAN\Admin\AdminRoutes::admin_url( 'admin.php?page=ran-booster-themes' ) ) . '">' . esc_html__( 'Review managed themes in RAN Booster', 'ran-booster' ) . '</a></p>';
+			}
+		}
+		if ( $has_plugins && $has_themes ) {
+			/* translators: %d: number of recorded managed plugins. */
+			$plugin_phrase = sprintf( _n( '%d managed plugin', '%d managed plugins', $counts['plugins'], 'ran-booster' ), $counts['plugins'] );
+			/* translators: %d: number of recorded managed themes. */
+			$theme_phrase = sprintf( _n( '%d managed theme', '%d managed themes', $counts['themes'], 'ran-booster' ), $counts['themes'] );
+			/* translators: 1: unavailable plugin count phrase, 2: unavailable theme count phrase. */
+			$label = sprintf( __( 'RAN Booster cannot load %1$s and %2$s', 'ran-booster' ), $plugin_phrase, $theme_phrase );
+		} elseif ( $has_plugins ) {
+			/* translators: %d: number of missing or unreadable managed plugins. */
+			$label = sprintf( _n( '%d RAN Booster managed plugin is missing or unreadable', '%d RAN Booster managed plugins are missing or unreadable', $counts['plugins'], 'ran-booster' ), $counts['plugins'] );
+		} elseif ( $has_themes ) {
+			/* translators: %d: number of missing or unreadable managed themes. */
+			$label = sprintf( _n( '%d RAN Booster managed theme is missing or unreadable', '%d RAN Booster managed themes are missing or unreadable', $counts['themes'], 'ran-booster' ), $counts['themes'] );
+		} else {
+			$label = __( 'All RAN Booster managed packages are readable', 'ran-booster' );
+		}
+
+		return array(
+			'label'       => $label,
+			'status'      => $has_issues ? 'recommended' : 'good',
+			'badge'       => array(
+				'label' => __( 'Security', 'ran-booster' ),
+				'color' => 'blue',
+			),
+			'description' => '<p>' . esc_html( $has_issues ? __( 'One or more managed packages tracked by RAN Booster are missing or unreadable and cannot receive updates until reviewed or recovered.', 'ran-booster' ) : __( 'All managed plugins and themes tracked by RAN Booster are present and readable by WordPress.', 'ran-booster' ) ) . '</p>',
+			'actions'     => implode( '', $links ),
+			'test'        => 'ran_booster_unavailable_packages',
+		);
+	}
+
+	/**
+	 * Count managed plugin and theme records whose WordPress targets are missing or unreadable.
+	 *
+	 * @return array{plugins: int, themes: int}
+	 */
+	private function unavailable_managed_package_counts(): array {
+		$counts = array(
+			'plugins' => 0,
+			'themes'  => 0,
+		);
+		foreach ( array( array( 'plugins', \RAN\Storage\PluginRepository::class ), array( 'themes', \RAN\Storage\ThemeRepository::class ) ) as list( $key, $service_class ) ) {
+			$repo = $this->optional_service( $service_class );
+			if ( ! $repo instanceof \RAN\Storage\AbstractPackageRepository ) {
+				continue;
+			}
+			try {
+				$counts[ $key ] = count( $repo->unavailable_managed_records() );
+			} catch ( \Throwable ) {
+				$counts[ $key ] = 0;
+			}
+		}
+
+		return $counts;
 	}
 
 	/**

@@ -9,6 +9,7 @@ declare(strict_types=1);
 
 namespace RAN\Tests\Admin;
 
+use InvalidArgumentException;
 use LogicException;
 use PHPUnit\Framework\Attributes\After;
 use PHPUnit\Framework\Attributes\Before;
@@ -36,6 +37,7 @@ use RAN\RepositoryProvider\ProviderRegistry;
 use RAN\RepositoryProvider\RepositoryProvider;
 use RAN\Secrets\SecretsStorageProvisioner;
 use RAN\Secrets\SecretsStorageProvisioningResult;
+use RAN\Storage\PackageStorageFailure;
 use RAN\Storage\PluginRepository;
 use RAN\Storage\ThemeRepository;
 use RAN\Tests\Activity\ActivityConnection;
@@ -286,6 +288,71 @@ final class DashboardWidgetTest extends TestCase {
 		self::assertStringNotContainsString( 'tab=bb', $html );
 	}
 
+	public function test_unavailable_managed_packages_surface_exception_only_widget_alerts_with_capability_gating_and_storage_resilience(): void {
+		$presenter = new OnboardingPresenter();
+		$record    = static fn ( string $id ): array => array(
+			'identifier' => $id,
+			'repository' => 'org/broken',
+			'provider'   => 'gh',
+			'source'     => 'release_asset',
+		);
+
+		$GLOBALS['ran_booster_test_capabilities'] = array(
+			'manage_options' => true,
+			'update_plugins' => true,
+			'update_themes'  => true,
+		);
+		$payload                                  = $presenter->build_dashboard_widget(
+			$this->plugins_repo( array(), array( $record( 'broken/plugin.php' ) ) ),
+			$this->themes_repo( array(), array( $record( 'theme-a' ), $record( 'theme-b' ) ) ),
+			null,
+			array( 'status' => SecretsStorageProvisioningResult::STORAGE_HEALTHY )
+		);
+		$html                                     = $this->render( $presenter, $payload );
+
+		self::assertSame( 'warning', $payload['alert_tone'] );
+		self::assertSame( array( 'unavailable_plugins', 'unavailable_themes' ), array_column( $payload['alerts'], 'id' ) );
+		self::assertSame( '1 managed plugin is missing or unreadable.', $payload['alerts'][0]['message'] );
+		self::assertStringEndsWith( 'page=ran-booster-plugins&package=broken%2Fplugin.php', $payload['alerts'][0]['url'] );
+		self::assertSame( '2 managed themes are missing or unreadable.', $payload['alerts'][1]['message'] );
+		self::assertStringEndsWith( 'page=ran-booster-themes', $payload['alerts'][1]['url'] );
+		self::assert_contains_all( $html, array( 'ran-booster-dash__alert', '1 managed plugin is missing or unreadable.', '2 managed themes are missing or unreadable.', 'unavailable managed plugins', 'unavailable managed themes', 'page=ran-booster-plugins&amp;package=broken%2Fplugin.php', 'page=ran-booster-themes' ) );
+
+		$single_theme = $presenter->build_dashboard_widget(
+			$this->plugins_repo( array() ),
+			$this->themes_repo( array(), array( $record( 'broken-theme' ) ) ),
+			null,
+			array( 'status' => SecretsStorageProvisioningResult::STORAGE_HEALTHY )
+		);
+		self::assertStringEndsWith( 'page=ran-booster-themes&package=broken-theme', $single_theme['alerts'][0]['url'] );
+
+		$GLOBALS['ran_booster_test_capabilities'] = array(
+			'manage_options' => true,
+			'update_plugins' => false,
+			'update_themes'  => false,
+		);
+		$gated                                    = $presenter->build_dashboard_widget(
+			$this->plugins_repo( array(), array( $record( 'broken/plugin.php' ) ) ),
+			$this->themes_repo( array(), array( $record( 'broken-theme' ) ) ),
+			null,
+			array( 'status' => SecretsStorageProvisioningResult::STORAGE_HEALTHY )
+		);
+		self::assertStringEndsWith( 'page=ran-booster-plugins', $gated['alerts'][0]['url'] );
+		self::assertStringEndsWith( 'page=ran-booster-themes', $gated['alerts'][1]['url'] );
+
+		// Storage failures on unavailable_managed_records() never fatal the widget and omit unavailable alerts.
+		$resilient = $presenter->build_dashboard_widget(
+			$this->plugins_repo( array(), PackageStorageFailure::query_failed() ),
+			$this->themes_repo( array(), new InvalidArgumentException( 'Malformed record' ) ),
+			null,
+			array( 'status' => SecretsStorageProvisioningResult::STORAGE_HEALTHY )
+		);
+		self::assertSame( array(), $resilient['alerts'] );
+		self::assertNull( $resilient['alert_tone'] );
+		self::assertSame( 0, $resilient['inventory']['plugins'] );
+		self::assertSame( 0, $resilient['inventory']['themes'] );
+	}
+
 	/**
 	 * @param array{status: string, total: int|null, items: list<array{provider?: string, provider_label: string, label: string, badge_label: string, stage: string, url: string, effective_expires_at?: string|null}>}|null $expiry
 	 * @return array<string, mixed>
@@ -338,10 +405,17 @@ final class DashboardWidgetTest extends TestCase {
 		return (string) ob_get_clean();
 	}
 
-	/** @param list<Plugin>|null $items */
-	private function plugins_repo( ?array $items ): PluginRepository {
+	/**
+	 * @param list<Plugin>|null                                                                       $items
+	 * @param list<array{identifier:string,repository:string,provider:string,source:string}>|\Throwable $unavailable
+	 */
+	private function plugins_repo( ?array $items, array|\Throwable $unavailable = array() ): PluginRepository {
 		$repo = $this->createStub( PluginRepository::class );
-		$repo->method( 'unavailable_managed_records' )->willThrowException( new LogicException( 'The dashboard widget must not read unavailable records.' ) );
+		if ( $unavailable instanceof \Throwable ) {
+			$repo->method( 'unavailable_managed_records' )->willThrowException( $unavailable );
+		} else {
+			$repo->method( 'unavailable_managed_records' )->willReturn( $unavailable );
+		}
 		foreach ( array( 'unavailable_managed_adoption_records', 'all_deployment_plugins', 'support_snapshot', 'recovery_record', 'native_recovery_record', 'has_management_record', 'has_managed_folder' ) as $unused_method ) {
 			$repo->method( $unused_method )->willThrowException( new LogicException( 'The dashboard widget must not call ' . $unused_method . '().' ) );
 		}
@@ -353,10 +427,17 @@ final class DashboardWidgetTest extends TestCase {
 		return $repo;
 	}
 
-	/** @param array<string, Theme>|null $items */
-	private function themes_repo( ?array $items ): ThemeRepository {
+	/**
+	 * @param array<string, Theme>|null                                                               $items
+	 * @param list<array{identifier:string,repository:string,provider:string,source:string}>|\Throwable $unavailable
+	 */
+	private function themes_repo( ?array $items, array|\Throwable $unavailable = array() ): ThemeRepository {
 		$repo = $this->createStub( ThemeRepository::class );
-		$repo->method( 'unavailable_managed_records' )->willThrowException( new LogicException( 'The dashboard widget must not read unavailable records.' ) );
+		if ( $unavailable instanceof \Throwable ) {
+			$repo->method( 'unavailable_managed_records' )->willThrowException( $unavailable );
+		} else {
+			$repo->method( 'unavailable_managed_records' )->willReturn( $unavailable );
+		}
 		foreach ( array( 'unavailable_managed_adoption_records', 'all_deployment_themes', 'support_snapshot', 'recovery_record', 'native_recovery_record', 'has_management_record', 'has_managed_folder' ) as $unused_method ) {
 			$repo->method( $unused_method )->willThrowException( new LogicException( 'The dashboard widget must not call ' . $unused_method . '().' ) );
 		}

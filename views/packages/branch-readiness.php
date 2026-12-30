@@ -363,11 +363,13 @@ $webhook_action_label = __( 'Manage webhooks', 'ran-booster' );
 	?>
 			<div class="ran-booster-readiness-actions">
 				<?php
-				$is_standalone_branch_check = empty( $is_save_landing )
+				$is_standalone_branch_check          = empty( $is_save_landing )
 					&& null !== $repository_branch_check_outcome
 					&& empty( $repository_branch_check_replayed )
 					&& ! $replay_superseded;
-				if ( $is_standalone_branch_check && in_array( $repository_branch_check_outcome, array( 'verified', 'subdirectory_deferred' ), true ) ) {
+				$is_standalone_branch_check_verified = $is_standalone_branch_check
+					&& in_array( $repository_branch_check_outcome, array( 'verified', 'subdirectory_deferred' ), true );
+				if ( $is_standalone_branch_check_verified ) {
 					$branch_check_flash_html = \RAN\Admin\Feedback\FeedbackFlash::container(
 						\RAN\Admin\Feedback\FeedbackFlash::item(
 							'package_branch_check_verified',
@@ -396,6 +398,17 @@ $webhook_action_label = __( 'Manage webhooks', 'ran-booster' );
 					)
 				);
 				if ( null !== $repository_confirm_notice ) {
+					$confirm_notice_attrs = array(
+						'role'     => 'error' === $repository_confirm_notice['intent'] ? 'alert' : 'status',
+						'tabindex' => '-1',
+					);
+					if ( $is_standalone_branch_check
+						&& ! $is_standalone_branch_check_verified
+						&& null === $repository_branch_check_message
+						&& in_array( $repository_confirm_notice['intent'], array( 'warning', 'error' ), true ) ) {
+						$confirm_notice_attrs['data-feedback-key']     = 'package_branch_check';
+						$confirm_notice_attrs['data-feedback-summary'] = __( 'Branch check needs attention.', 'ran-booster' );
+					}
 					\RAN\Admin\Component\AdminNotice::print(
 						$repository_confirm_notice['intent'],
 						'<p>' . wp_kses_post( $repository_confirm_notice['html'] ) . '</p>',
@@ -404,16 +417,13 @@ $webhook_action_label = __( 'Manage webhooks', 'ran-booster' );
 							'actions'    => null !== $readopt_url
 								? '<a class="' . esc_attr( \RAN\Admin\Component\ButtonClasses::for( 'neutral', 'outline', true, true ) . ' ran-wp-ui-notice__action-button' ) . '" href="' . esc_url( $readopt_url ) . '" data-ran-booster-readopt-shortcut>' . esc_html__( 'Stop managing and connect again', 'ran-booster' ) . '</a>'
 								: '',
-							'attributes' => array(
-								'role'     => 'status',
-								'tabindex' => '-1',
-							),
+							'attributes' => $confirm_notice_attrs,
 						)
 					);
 				}
 				?>
 				<?php if ( $is_package_edit && is_array( $repository_branch_check_args ?? null ) ) { ?>
-					<form method="get" action="<?php echo esc_url( $package_view->get_admin_url() . '#ran-booster-branch-readiness' ); ?>" class="ran-booster-branch-readiness-check-form" data-ran-booster-submit-busy>
+					<form method="get" action="<?php echo esc_url( $package_view->get_admin_url() . '#ran-booster-branch-readiness' ); ?>" class="ran-booster-branch-readiness-check-form" data-ran-booster-enhanced-mutation data-ran-booster-error-target="#ran-booster-package-mutation-error" hx-get="<?php echo esc_url( wp_make_link_relative( $package_view->get_admin_url() ) ); ?>" hx-target="#wpbody-content" hx-select="#wpbody-content" hx-swap="outerHTML show:none" hx-sync="this:drop">
 						<?php
 						foreach ( array(
 							'page'        => $package_view->get_page_slug(),

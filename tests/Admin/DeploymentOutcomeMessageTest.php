@@ -353,6 +353,7 @@ final class DeploymentOutcomeMessageTest extends TestCase {
 			array( 'installed_version_mismatch', array( 'version' ), array() ),
 			array( 'activation_state_changed', array( 'activation state' ), array() ),
 			array( 'persistence_uncertain', array( 'activity', 'existing package settings', 'before retrying' ), array() ),
+			array( 'deployment_destination_exists', array( 'Connect the installed plugin or theme in Booster if it is valid', 'not listed under Connect', 'valid WordPress plugin or theme header', 'inspect or remove it manually', 'Activity' ), array() ),
 			array( 'already_managed', array( 'already manages' ), array( 'requested package bytes' ) ),
 		) as [ $code, $required, $omitted ] ) {
 			$copy = DeploymentOutcome::message_for_code( $code );
@@ -407,6 +408,9 @@ final class DeploymentOutcomeMessageTest extends TestCase {
 		// Opt-in Activity links stay plain in plain-text copy.
 		self::assertStringContainsString( 'check <a href="' . self::ADMIN_BASE . 'page=ran-booster&amp;tab=troubleshooting&amp;panel=activity">Activity</a> for a pending recovery', DeploymentOutcomeMessage::for_code_html( 'lock_unavailable', link_activity: true ) );
 		self::assertStringContainsString( 'Review the <a href="' . self::ADMIN_BASE . 'page=ran-booster&amp;tab=troubleshooting&amp;panel=activity">deployment activity</a>', DeploymentOutcomeMessage::for_code_html( 'persistence_uncertain', link_activity: true ) );
+		self::assertStringContainsString( 'check <a href="' . self::ADMIN_BASE . 'page=ran-booster&amp;tab=troubleshooting&amp;panel=activity">Activity</a> before retrying.', DeploymentOutcomeMessage::for_code_html( 'deployment_destination_exists', link_activity: true ) );
+		self::assertStringNotContainsString( '<a ', DeploymentOutcomeMessage::for_code_html( 'deployment_destination_exists' ) );
+		self::assertStringNotContainsString( '<a ', DeploymentOutcome::message_for_code( 'deployment_destination_exists' ) );
 		self::assertStringNotContainsString( '<a ', DeploymentOutcome::message_for_code( 'lock_unavailable' ) );
 
 		self::with_capabilities(

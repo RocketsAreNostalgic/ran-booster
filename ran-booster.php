@@ -5,7 +5,7 @@
  * Plugin URI: https://github.com/RocketsAreNostalgic/ran-booster
  * Description: Repository deployment management for WordPress themes and plugins.
  * x-release-please-start-version
- * Version: 1.0.0-beta.60
+ * Version: 1.0.0-beta.61
  * x-release-please-end
  * Requires at least: 7.0
  * Requires PHP: 8.3
@@ -53,7 +53,7 @@ if ( version_compare( PHP_VERSION, '8.3.0', '<' ) ) {
 }
 
 if ( ! defined( 'RAN_BOOSTER_VERSION' ) ) {
-	define( 'RAN_BOOSTER_VERSION', '1.0.0-beta.60' ); // Release Please: x-release-please-version.
+	define( 'RAN_BOOSTER_VERSION', '1.0.0-beta.61' ); // Release Please: x-release-please-version.
 }
 
 if ( ! defined( 'RAN_BOOSTER_PROVIDER_API_VERSION' ) ) {

@@ -1,5 +1,26 @@
 # Changelog
 
+## [1.0.0-beta.61](https://github.com/RocketsAreNostalgic/ran-booster/compare/v1.0.0-beta.60...v1.0.0-beta.61) (2026-12-30)
+
+
+### Features
+
+* **admin-ui:** adopt F2 compact colophon footer in Admin Shell ([#2542](https://github.com/RocketsAreNostalgic/ran-booster/issues/2542)) ([d42fd2c](https://github.com/RocketsAreNostalgic/ran-booster/commit/d42fd2cd958bf21a0d64c528162f7170f42d8945))
+* **admin-ui:** adopt Series 0100 icons and remove short_label ([#2558](https://github.com/RocketsAreNostalgic/ran-booster/issues/2558)) ([cd871d2](https://github.com/RocketsAreNostalgic/ran-booster/commit/cd871d2cf5d78b03820099aa76b103c8e1c4913f))
+* **runtime:** expose RAN_BOOSTER_VERSION constant ([#2427](https://github.com/RocketsAreNostalgic/ran-booster/issues/2427)) ([e2a3f89](https://github.com/RocketsAreNostalgic/ran-booster/commit/e2a3f890c5defa22a5641f41f3986f975e50607f))
+
+
+### Bug Fixes
+
+* **admin:** tighten onboarding welcome copy ([#2523](https://github.com/RocketsAreNostalgic/ran-booster/issues/2523)) ([c185c8e](https://github.com/RocketsAreNostalgic/ran-booster/commit/c185c8e1c6ca82c319f1f590719cf51ff300670a))
+* **credentials:** collapse replace token into edit flow ([#2744](https://github.com/RocketsAreNostalgic/ran-booster/issues/2744)) ([97ffd0a](https://github.com/RocketsAreNostalgic/ran-booster/commit/97ffd0ac6018192ab8758db82a145c9710a1c6ea))
+* **php:** avoid PHP 8.5 int-overflow at remaining sites ([#2464](https://github.com/RocketsAreNostalgic/ran-booster/issues/2464)) ([85df786](https://github.com/RocketsAreNostalgic/ran-booster/commit/85df786fb935ebf3cce5f0ebfe9aabd1bf955b5d))
+* **php:** avoid PHP 8.5 int-overflow cast warnings ([#2455](https://github.com/RocketsAreNostalgic/ran-booster/issues/2455)) ([c0da6d9](https://github.com/RocketsAreNostalgic/ran-booster/commit/c0da6d9e649f8aacd792297c895006f2ad29e3a0))
+* **php:** avoid PHP 8.5 int-overflow in revision checks ([#2467](https://github.com/RocketsAreNostalgic/ran-booster/issues/2467)) ([8709b81](https://github.com/RocketsAreNostalgic/ran-booster/commit/8709b81bdac1dfb2cd40b00f9225bac2a88c3add))
+* **portability:** separate credential drift from storage outage ([#2696](https://github.com/RocketsAreNostalgic/ran-booster/issues/2696)) ([9d217de](https://github.com/RocketsAreNostalgic/ran-booster/commit/9d217def504f2b8a305d9b0001be02f131999ebb))
+* **releases:** adopt updater beta.40 redirects and fault causes ([#2490](https://github.com/RocketsAreNostalgic/ran-booster/issues/2490)) ([4bfbdc8](https://github.com/RocketsAreNostalgic/ran-booster/commit/4bfbdc897ada7b71ca86ad797c16fa3976107ee9))
+* **releases:** stop branch POST error replay and source flip ([#2729](https://github.com/RocketsAreNostalgic/ran-booster/issues/2729)) ([2b4d732](https://github.com/RocketsAreNostalgic/ran-booster/commit/2b4d73234e7da53c8594bb9b4132805af26cc6bc))
+
 ## [1.0.0-beta.60](https://github.com/RocketsAreNostalgic/ran-booster/compare/v1.0.0-beta.59...v1.0.0-beta.60) (2026-12-28)
 
 

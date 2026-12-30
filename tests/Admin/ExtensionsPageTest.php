@@ -299,23 +299,25 @@ final class ExtensionsPageTest extends TestCase {
 		);
 		self::assertStringContainsString( 'Compatible with your version of Booster', $this->node_text( $uninstalled, '//*[@data-extension="ran-booster-wp-pusher-migrator"]//*[contains(concat(" ", normalize-space(@class), " "), " column-compatibility ")]' ) );
 
-		// Installed incompatible card shows a single red Incompatible badge, omits the footer sentence, and keeps valid button ARIA.
+		// Installed incompatible cards (inactive and active) show a single red Incompatible badge, omit the footer sentence, and keep valid button ARIA.
 		$GLOBALS['ran_booster_extensions_plugins'][ $bitbucket ] = array( 'Name' => 'Bitbucket' );
-		$GLOBALS['ran_booster_extensions_active_plugins']        = array( $bitbucket );
-		$installed = $this->parse_html( $this->render() );
-		self::assertSame(
-			array(
-				array( 'Free', 'none' ),
-				array( 'Beta', 'none' ),
-				array( 'Incompatible', 'high' ),
-			),
-			$this->card_badges( $installed, 'ran-booster-bitbucket' )
-		);
-		self::assertSame( 0, $this->node_count( $installed, '//*[@data-extension="ran-booster-bitbucket"]//*[contains(concat(" ", normalize-space(@class), " "), " column-compatibility ")]' ) );
-		self::assertStringNotContainsString( $warning, $this->node_text( $installed, '//*[@data-extension="ran-booster-bitbucket"]' ) );
-		self::assertSame( 1, $this->node_count( $installed, '//*[@data-extension="ran-booster-bitbucket"]//button[@disabled and @aria-disabled="true" and not(@aria-describedby) and normalize-space(.)="Incompatible"]' ) );
-		self::assertSame( 0, $this->node_count( $installed, '//*[@aria-describedby]' ) );
-		self::assertStringContainsString( $warning, $this->node_text( $installed, '//*[@id="ran-booster-extension-details-ran-booster-bitbucket"]//*[contains(@class, "ran-booster-extension-details__compatibility--incompatible")]' ) );
+		foreach ( array( array(), array( $bitbucket ) ) as $active_plugins ) {
+			$GLOBALS['ran_booster_extensions_active_plugins'] = $active_plugins;
+			$installed                                        = $this->parse_html( $this->render() );
+			self::assertSame(
+				array(
+					array( 'Free', 'none' ),
+					array( 'Beta', 'none' ),
+					array( 'Incompatible', 'high' ),
+				),
+				$this->card_badges( $installed, 'ran-booster-bitbucket' )
+			);
+			self::assertSame( 0, $this->node_count( $installed, '//*[@data-extension="ran-booster-bitbucket"]//*[contains(concat(" ", normalize-space(@class), " "), " column-compatibility ")]' ) );
+			self::assertStringNotContainsString( $warning, $this->node_text( $installed, '//*[@data-extension="ran-booster-bitbucket"]' ) );
+			self::assertSame( 1, $this->node_count( $installed, '//*[@data-extension="ran-booster-bitbucket"]//button[@disabled and @aria-disabled="true" and not(@aria-describedby) and normalize-space(.)="Incompatible"]' ) );
+			self::assertSame( 0, $this->node_count( $installed, '//*[@aria-describedby]' ) );
+			self::assertStringContainsString( $warning, $this->node_text( $installed, '//*[@id="ran-booster-extension-details-ran-booster-bitbucket"]//*[contains(@class, "ran-booster-extension-details__compatibility--incompatible")]' ) );
+		}
 	}
 
 	public function test_denied_request_renders_nothing_and_inventory_failure_redacts_details(): void {

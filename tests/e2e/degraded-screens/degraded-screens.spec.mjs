@@ -511,26 +511,51 @@ const SCENARIOS = [
 			label: 'E2E Options Only',
 		},
 		section: 'Extensions',
-		async verify(ctx) {
+		setup: (ctx) => ({
+			bitbucketCompatible: ctx.isExtensionCompatible(
+				'ran-booster-bitbucket'
+			),
+		}),
+		async verify(ctx, { bitbucketCompatible }) {
 			const migrator = ctx.loc(
 				'[data-extension="ran-booster-wp-pusher-migrator"]'
 			);
 			const bitbucket = ctx.loc(
 				'[data-extension="ran-booster-bitbucket"]'
 			);
-			const bbIncompatibleBadge = bitbucket
-				.locator('[data-ran-booster-badge-intent="high"]')
-				.filter({ hasText: /^Incompatible$/ });
+			const assertBitbucketCard = async () => {
+				await ctx.text(bitbucket, 'Not installed');
+				if (bitbucketCompatible) {
+					await ctx.text(bitbucket, [
+						'You do not have permission to install plugins.',
+						'Compatible with your version of Booster',
+					]);
+					await ctx.absent(
+						bitbucket.locator(
+							'[data-ran-booster-badge-intent="high"]'
+						)
+					);
+				} else {
+					const bbIncompatibleBadge = bitbucket
+						.locator(
+							'.ran-booster-extension-card__metadata [data-ran-booster-badge-intent="high"]'
+						)
+						.filter({ hasText: /^Incompatible$/ });
+					await expect(bbIncompatibleBadge).toHaveCount(1);
+					await ctx.see(bbIncompatibleBadge);
+					await ctx.absent(
+						bitbucket.getByText(
+							/requires a different version of Booster/i
+						)
+					);
+				}
+			};
 			await ctx.absent(ctx.btn(/^Install\b/));
 			await ctx.text(
 				migrator,
 				'You do not have permission to install plugins.'
 			);
-			await ctx.see(bbIncompatibleBadge);
-			await ctx.text(bitbucket, 'Not installed');
-			await ctx.absent(
-				bitbucket.getByText(/requires a different version of Booster/i)
-			);
+			await assertBitbucketCard();
 			await ctx.assertAxeClean('cat9-extensions-no-install-cap');
 
 			ctx.seedInertExtension('migrator', '0.1.0-beta.15');
@@ -541,12 +566,9 @@ const SCENARIOS = [
 				migrator,
 				'You do not have permission to activate this plugin.'
 			);
-			await ctx.see(bbIncompatibleBadge);
-			await ctx.absent(
-				bitbucket.getByText(/requires a different version of Booster/i)
-			);
+			await assertBitbucketCard();
 		},
-		async afterCapture(ctx) {
+		async afterCapture(ctx, { bitbucketCompatible }) {
 			await ctx
 				.loc('[data-extension="ran-booster-bitbucket"]')
 				.getByRole('link', {
@@ -556,7 +578,9 @@ const SCENARIOS = [
 				.click();
 			await ctx.see(
 				ctx.page.getByRole('dialog'),
-				/requires a different version of Booster/i
+				bitbucketCompatible
+					? /Compatible with your version of Booster/i
+					: /requires a different version of Booster/i
 			);
 		},
 	},

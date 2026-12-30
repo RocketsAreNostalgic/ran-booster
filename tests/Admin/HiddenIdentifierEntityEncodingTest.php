@@ -340,11 +340,10 @@ foreach ( ( new DOMXPath( $document ) )->query( '//form//input[@type="hidden"]' 
 	}
 }
 
-// Simulate WordPress magic quotes; leave confirm_package_removal unchecked so
+// Simulate WordPress magic quotes; omit the removals service so
 // PackageAdminController checks the exact recovery nonce first and stops cleanly.
-$_REQUEST['_wpnonce']                       = addslashes( $nonce );
-$slashed_request                            = array_map( 'addslashes', $form_data );
-$slashed_request['confirm_package_removal'] = '0';
+$_REQUEST['_wpnonce'] = addslashes( $nonce );
+$slashed_request      = array_map( 'addslashes', $form_data );
 
 $failure_codes = array();
 $dashboard     = new class( $failure_codes ) extends \RAN\Dashboard {
@@ -386,7 +385,7 @@ PHP;
 		self::assertSame( 'gh:repo&#65;id' . self::ADOPTION_SUFFIX, $result['parsed_adoption_token'] );
 		self::assertCount( 1, $result['verified_nonce_actions'], 'Recovery POST must pass check_admin_referer() with the verbatim entity-like identifier.' );
 		self::assertFalse( $result['decoded_identifier_valid'], 'Decoding the literal entity must invalidate the recovery nonce.' );
-		self::assertSame( array( 'ran_booster_recovery_failed:Confirm that Booster should stop managing this exact package.' ), $result['failure_codes'] );
+		self::assertSame( array( 'ran_booster_recovery_failed:Recovery is unavailable.' ), $result['failure_codes'] );
 	}
 
 	private static function wp_faithful_bootstrap( bool $with_nonces = false ): string {

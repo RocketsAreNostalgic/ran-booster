@@ -197,11 +197,15 @@ final class PackageInstallGuardViewTest extends TestCase {
 		$recovery_blocker    = null;
 		$recovery_state      = 'unregistered';
 		$base_confirmation   = self::json_row( '{"id":"42","package":"example/example.php","type":1,"source":"release_asset","adoption_token":"lifetime-token","digest":"record-digest"}' );
-		foreach ( array( array( true, 'Its folder is not on disk.' ), array( false, 'Its folder is still on disk.' ) ) as [ $absent, $expected_copy ] ) {
+		foreach ( array( array( true, 'Folder not found — ready to reinstall once removed.' ), array( false, 'Folder still on disk — remove it manually before reinstalling.' ) ) as [ $absent, $expected_copy ] ) {
 			$recovery_confirmation = array_replace( $base_confirmation, array( 'folder_absent' => $absent ) );
 			ob_start();
 			require dirname( __DIR__, 2 ) . '/views/packages/recovery.php';
-			self::assertStringContainsString( $expected_copy, (string) ob_get_clean() );
+			$recovery_html = (string) ob_get_clean();
+			self::assertStringContainsString( $expected_copy, $recovery_html );
+			self::assertStringContainsString( '<dl class="ran-booster-summary-grid">', $recovery_html );
+			self::assertStringContainsString( 'Missing or damaged', $recovery_html );
+			self::assertStringNotContainsString( 'confirm_package_removal', $recovery_html );
 		}
 	}
 

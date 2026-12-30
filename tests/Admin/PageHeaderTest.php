@@ -65,5 +65,14 @@ final class PageHeaderTest extends TestCase {
 		$meta_html = PageHeader::markup( 'blocks', 'Edit Sample', 'ran-booster-package-edit-heading', meta_items: array( '<span><code>acme/sample</code></span>', ' ', '<span>v1.2.3 installed</span>' ) );
 		self::assertStringContainsString( '<div class="ran-booster-identity-header__meta"><span><code>acme/sample</code></span><span class="ran-booster-identity-header__sep" aria-hidden="true">&bull;</span><span>v1.2.3 installed</span></div>', $meta_html );
 		self::assertStringNotContainsString( '&middot;', $meta_html );
+
+		ob_start();
+		PageHeader::print( 'blocks', 'Plain fallback <title>', 'ran-booster-recovery-heading', title_html: 'Booster can’t open settings for <code>example</code>' );
+		$title_html = (string) ob_get_clean();
+		self::assertStringContainsString( '<h2 id="ran-booster-recovery-heading" class="ran-booster-page-heading__title">Booster can’t open settings for <code>example</code></h2>', $title_html );
+		self::assertStringNotContainsString( 'Plain fallback', $title_html );
+
+		$blank_title_html = PageHeader::markup( 'blocks', 'Escaped <fallback>', 'ran-booster-recovery-heading', title_html: '   ' );
+		self::assertStringContainsString( '<h2 id="ran-booster-recovery-heading" class="ran-booster-page-heading__title">Escaped &lt;fallback&gt;</h2>', $blank_title_html );
 	}
 }

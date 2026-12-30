@@ -211,7 +211,7 @@ final class PackageAdminControllerDispatcherTest extends TestCase {
 		$cases = array();
 		foreach ( array( 'registered', 'unregistered' ) as $mode ) {
 			foreach ( array( 'plugin', 'theme' ) as $type ) {
-				foreach ( array( 'non_post', 'capability', 'nonce', 'confirmation', 'allowed' ) as $boundary ) {
+				foreach ( array( 'non_post', 'capability', 'nonce', 'missing_digest', 'allowed' ) as $boundary ) {
 					$cases[ $mode . '-' . $type . '-' . $boundary ] = array( $mode, $type, $boundary );
 				}
 			}
@@ -239,10 +239,9 @@ final class PackageAdminControllerDispatcherTest extends TestCase {
 		);
 
 		$base_request = array(
-			'identifier'              => $identifier,
-			'adoption_token'          => $token,
-			'digest'                  => 'row',
-			'confirm_package_removal' => '1',
+			'identifier'     => $identifier,
+			'adoption_token' => $token,
+			'digest'         => 'row',
 		) + ( $unregistered ? array( 'recovery_mode' => 'unregistered' ) : array( 'installed_digest' => 'files' ) );
 
 		foreach ( $unregistered && $allowed ? array( true, false ) : array( true ) as $folder_absent ) {
@@ -287,8 +286,8 @@ final class PackageAdminControllerDispatcherTest extends TestCase {
 			$controller = new PackageAdminController( removals: new PackageRemovalService( $plugins, $themes, $gateway, $attempts, $lock ) );
 
 			$request = $base_request;
-			if ( 'confirmation' === $boundary ) {
-				unset( $request['confirm_package_removal'] );
+			if ( 'missing_digest' === $boundary ) {
+				unset( $request['digest'] );
 			}
 			$GLOBALS['ran_booster_test_capability_checks']                       = array();
 			$GLOBALS['ran_booster_test_nonce_checks']                            = array();
@@ -296,7 +295,7 @@ final class PackageAdminControllerDispatcherTest extends TestCase {
 			$GLOBALS['ran_booster_test_nonce_valid']                             = 'nonce' !== $boundary;
 
 			$dashboard = $this->createMock( Dashboard::class );
-			$dashboard->expects( in_array( $boundary, array( 'nonce', 'confirmation' ), true ) ? self::once() : self::never() )->method( 'add_failure_message' );
+			$dashboard->expects( in_array( $boundary, array( 'nonce', 'missing_digest' ), true ) ? self::once() : self::never() )->method( 'add_failure_message' );
 
 			$result = null;
 			if ( 'capability' === $boundary ) {
@@ -308,7 +307,7 @@ final class PackageAdminControllerDispatcherTest extends TestCase {
 				}
 			}
 			self::assertSame( $is_post ? array( 'manage_options', 'update_' . $type . 's' ) : array(), $GLOBALS['ran_booster_test_capability_checks'] );
-			self::assertSame( in_array( $boundary, array( 'non_post', 'capability' ), true ) ? array() : array( $nonce_action ), $GLOBALS['ran_booster_test_nonce_checks'] );
+			self::assertSame( in_array( $boundary, array( 'non_post', 'capability', 'missing_digest' ), true ) ? array() : array( $nonce_action ), $GLOBALS['ran_booster_test_nonce_checks'] );
 			self::assertSame( $allowed ? null : $original, $record );
 			if ( $allowed ) {
 				self::assertIsString( $result );
@@ -680,8 +679,8 @@ final class PackageAdminControllerDispatcherTest extends TestCase {
 	/** @return array<string, array{0: string, 1: array<string, mixed>, 2: int, 3?: array<string, bool>, 4?: bool, 5?: bool}> */
 	public static function package_post_error_status_paths(): array {
 		return array(
-			'mutation guard multisite refusal'       => array( 'install-plugin', array(), 403, array(), true ),
-			'credential authority missing'           => array(
+			'mutation guard multisite refusal'   => array( 'install-plugin', array(), 403, array(), true ),
+			'credential authority missing'       => array(
 				'install-plugin',
 				array(
 					'provider'      => 'gh',
@@ -694,18 +693,17 @@ final class PackageAdminControllerDispatcherTest extends TestCase {
 					'activate_plugins' => false,
 				),
 			),
-			'recovery missing fields'                => array( 'recover-plugin', array(), 400 ),
-			'recovery missing confirmation checkbox' => array(
+			'recovery missing fields'            => array( 'recover-plugin', array(), 400 ),
+			'recovery missing installed digest'  => array(
 				'recover-plugin',
 				array(
-					'identifier'       => 'example/example.php',
-					'adoption_token'   => 'gh:1:11111111-1111-4111-8111-111111111111',
-					'digest'           => 'row',
-					'installed_digest' => 'files',
+					'identifier'     => 'example/example.php',
+					'adoption_token' => 'gh:1:11111111-1111-4111-8111-111111111111',
+					'digest'         => 'row',
 				),
 				400,
 			),
-			'unavailable stored provider'            => array(
+			'unavailable stored provider'        => array(
 				'edit-plugin',
 				array(
 					'file'              => 'fixture/fixture.php',
@@ -718,7 +716,7 @@ final class PackageAdminControllerDispatcherTest extends TestCase {
 				false,
 				true,
 			),
-			'unknown provider repository lookup'     => array(
+			'unknown provider repository lookup' => array(
 				'install-plugin',
 				array(
 					'provider'   => 'missing-provider',

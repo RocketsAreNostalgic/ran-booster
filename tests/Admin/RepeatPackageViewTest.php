@@ -136,16 +136,73 @@ final class RepeatPackageViewTest extends TestCase {
 	}
 
 	public function test_recovery_views_enforce_exact_nonces_escaping_and_fail_closed_states(): void {
-		$package_view = PackagePagePresenter::plugin();
-		$identifier   = 'example/example.php';
-		self::assert_html_markers( $this->render_recovery( $package_view, 'damaged', self::json_row( '{"id":"42","package":"example/example.php","type":1,"source":"branch","adoption_token":"lifetime-token","digest":"record-digest","installed_digest":"installed-digest"}' ) ), array( 'Example &lt;package&gt;', 'name="ran_booster[confirm_package_removal]" value="1" required', 'name="_wpnonce" value="' . PackageAdminController::recovery_action( 'plugin', $identifier, 'lifetime-token', 'record-digest', 'installed-digest' ) . '"' ), array( '<package>' ) );
-		self::assert_html_markers( $this->render_recovery( $package_view, 'unregistered', self::json_row( '{"id":"42","package":"example/example.php","type":1,"source":"release_asset","adoption_token":"lifetime-token","digest":"record-digest","folder_absent":true}' ) ), array( 'name="_wpnonce" value="' . PackageAdminController::unregistered_recovery_action( 'plugin', $identifier, 'lifetime-token', 'record-digest' ) . '"' ), array( 'installed_digest' ) );
+		$plugin_view = PackagePagePresenter::plugin();
+		$theme_view  = PackagePagePresenter::theme();
+		$identifier  = 'example/example.php';
+
+		$damaged_confirmation = self::json_row( '{"id":"42","package":"example/example.php","type":1,"source":"branch","adoption_token":"lifetime-token","digest":"record-digest","installed_digest":"installed-digest"}' );
+		$damaged              = $this->render_recovery( $plugin_view, 'damaged', $damaged_confirmation );
+		self::assert_html_markers(
+			$damaged,
+			array(
+				'<code>Example &lt;package&gt;</code>',
+				'data-ran-booster-badge-intent="high">Settings unreadable</span>',
+				'<div class="ran-booster-card__content ran-booster-card__content--footed">',
+				'<dl class="ran-booster-summary-grid">',
+				'<dt>Plugin file</dt>',
+				'<dd><code>example/example.php</code></dd>',
+				'<dt>Problem</dt><dd>A bounded &lt;reason&gt;.</dd>',
+				'<dt>What happens</dt>',
+				'Removes Booster’s record only. Installed files, activation state, credentials, and activity history stay untouched.',
+				'name="_wpnonce" value="' . PackageAdminController::recovery_action( 'plugin', $identifier, 'lifetime-token', 'record-digest', 'installed-digest' ) . '"',
+				'<div class="ran-booster-card-footer"',
+				'is-brand is-solid',
+				'>Stop managing</button>',
+				'is-brand is-outline',
+				'>Back to Plugins</a>',
+			),
+			array( '<package>', '<reason>', 'confirm_package_removal', 'ran-booster-button--danger', 'Stop managing Example' )
+		);
+		self::assert_html_markers(
+			$this->render_recovery( $plugin_view, 'damaged', $damaged_confirmation, null, '   ', '   ' ),
+			array(
+				'Package management settings unavailable',
+				'<dt>Problem</dt><dd>Booster’s saved management settings are invalid and cannot be used for updates.</dd>',
+			),
+			array( '<code></code>', '<code>   </code>' )
+		);
+
+		$unregistered_theme = $this->render_recovery( $theme_view, 'unregistered', self::json_row( '{"id":"42","package":"example/example.php","type":2,"source":"release_asset","adoption_token":"lifetime-token","digest":"record-digest","folder_absent":true}' ) );
+		self::assert_html_markers(
+			$unregistered_theme,
+			array(
+				'<code>Example &lt;package&gt;</code>',
+				'data-ran-booster-badge-intent="medium">Missing or damaged</span>',
+				'<div class="ran-booster-card__content ran-booster-card__content--footed">',
+				'<dl class="ran-booster-summary-grid">',
+				'<dt>Theme</dt>',
+				'<dt>On disk</dt>',
+				'Folder not found — ready to reinstall once removed.',
+				'name="_wpnonce" value="' . PackageAdminController::unregistered_recovery_action( 'theme', $identifier, 'lifetime-token', 'record-digest' ) . '"',
+				'>Stop managing</button>',
+				'>Back to Themes</a>',
+			),
+			array( 'installed_digest', 'confirm_package_removal', 'ran-booster-button--danger' )
+		);
 
 		foreach ( array( 'healthy', 'blocked', 'unknown' ) as $state ) {
-			self::assert_html_markers( $this->render_recovery( $package_view, $state ), 'healthy' === $state ? array() : array( 'A bounded &lt;reason&gt;.' ), array( '<form' ), $state );
+			$blocker = 'blocked' === $state ? 'Queued, running or unresolved deployment work prevents disconnection.' : null;
+			self::assert_html_markers(
+				$this->render_recovery( $plugin_view, $state, null, $blocker ),
+				'healthy' === $state
+					? array( '<code>Example &lt;package&gt;</code>', 'Open package settings' )
+					: array_values( array_filter( array( 'A bounded &lt;reason&gt;.', $blocker ) ) ),
+				array( '<form', 'ran-booster-card-footer', 'ran-booster-card__content--footed' ),
+				$state
+			);
 		}
 
-		self::assert_html_markers( $this->render_index( $package_view, array(), array(), array(), array(), true ), array(), array( 'recovery=1', $identifier ) );
+		self::assert_html_markers( $this->render_index( $plugin_view, array(), array(), array(), array(), true ), array(), array( 'recovery=1', $identifier ) );
 	}
 
 	/** @return array<string, array{'plugin'|'theme', string, string}> */
@@ -288,12 +345,12 @@ final class RepeatPackageViewTest extends TestCase {
 	}
 
 	/** @param ?array<string, mixed> $confirmation */
-	private function render_recovery( PackagePagePresenter $target_view, string $state, ?array $confirmation = null ): string {
+	private function render_recovery( PackagePagePresenter $target_view, string $state, ?array $confirmation = null, ?string $blocker = null, string $reason = 'A bounded <reason>.', string $name = 'Example <package>' ): string {
 		$package_view          = $target_view;
 		$recovery_identifier   = 'example/example.php';
-		$recovery_name         = 'Example <package>';
-		$recovery_reason       = 'A bounded <reason>.';
-		$recovery_blocker      = null;
+		$recovery_name         = $name;
+		$recovery_reason       = $reason;
+		$recovery_blocker      = $blocker;
 		$recovery_state        = $state;
 		$recovery_confirmation = $confirmation;
 		ob_start();

@@ -196,6 +196,72 @@ final class OverviewActivityAndAttentionPresenterTest extends TestCase {
 		self::assertStringContainsString( 'panel=installation', $unadmitted['attention']['items'][0]['url'] );
 	}
 
+	#[RunInSeparateProcess]
+	#[PreserveGlobalState( false )]
+	public function test_native_release_update_attention_links_grouping_and_clearing(): void {
+		$this->reset_activity_globals();
+		$connection                              = new ActivityConnection();
+		$GLOBALS['ran_booster_activity_options'] = array( ActivityStore::VERSION_OPTION => ActivityStore::SCHEMA_VERSION );
+		$GLOBALS['ran_booster_storage_test_options']['date_format'] = 'M j, Y';
+		$GLOBALS['ran_booster_storage_test_options']['time_format'] = 'H:i';
+		$GLOBALS['ran_booster_test_timezone']                       = new \DateTimeZone( 'UTC' );
+
+		$token      = 'gh:repository-2:22222222-2222-4222-8222-222222222222';
+		$old_token  = 'gh:repository-2:33333333-3333-4333-8333-333333333333';
+		$failed_plg = $this->wp_plugin( 'release-failed/release-failed.php', 'Release Failed' );
+		$review_plg = $this->wp_plugin( 'release-review/release-review.php', 'Release Review' );
+		$clear_plg  = $this->wp_plugin( 'release-clear/release-clear.php', 'Release Clear' );
+		$readopt    = $this->wp_plugin( 'release-readopt/release-readopt.php', 'Release Readopt' );
+		foreach ( array( $failed_plg, $review_plg, $clear_plg, $readopt ) as $plugin ) {
+			$plugin->set_adoption_token( $token );
+		}
+		$failed_thm = $this->wp_theme( 'release-theme', 'Release Theme', $token );
+
+		$connection->read_results = array(
+			array(),
+			array(
+				$this->release_update_row( $token, 'plugin', 'release-failed/release-failed.php', 'failed', 'upgrader_failed', '', '2026-12-05 12:15:00' ),
+				$this->release_update_row( $token, 'plugin', 'release-review/release-review.php', 'incomplete', '', 'release_update.unconfirmed', '2026-12-05 12:30:00' ),
+				$this->release_update_row( $token, 'plugin', 'release-clear/release-clear.php', 'succeeded', 'release_updated', '', '2026-12-05 12:45:00' ),
+				$this->release_update_row( $old_token, 'plugin', 'release-readopt/release-readopt.php', 'failed', 'upgrader_failed', '', '2026-12-05 12:00:00' ),
+				$this->release_update_row( $token, 'theme', 'release-theme', 'failed', 'install_failed', '', '2026-12-05 11:00:00' ),
+			),
+		);
+		$attention                = $this->present( array( $failed_plg, $review_plg, $clear_plg, $readopt ), array( $failed_thm ), new ActivityStore( $connection ) )['attention'];
+
+		self::assertTrue( $attention['updates_available'] );
+		self::assertSame( 3, $attention['total'] );
+		self::assertSame( array( 'Release Failed', 'Release Review', 'Release Theme' ), array_column( $attention['items'], 'label' ) );
+		self::assertSame( array( 'Update failed', 'Needs review', 'Update failed' ), array_column( $attention['items'], 'badge' ) );
+		self::assertSame( array( true, true, true ), array_column( $attention['items'], 'critical' ) );
+		self::assertSame( array( '2026-12-05T12:15:00Z', '2026-12-05T12:30:00Z', '2026-12-05T11:00:00Z' ), array_column( $attention['items'], 'time_datetime' ) );
+		self::assertSame(
+			array(
+				'https://example.test/wp-admin/admin.php?page=ran-booster-plugins&package=release-failed/release-failed.php',
+				'https://example.test/wp-admin/admin.php?page=ran-booster-plugins&package=release-review/release-review.php',
+				'https://example.test/wp-admin/admin.php?page=ran-booster-themes&package=release-theme',
+			),
+			array_column( $attention['items'], 'url' )
+		);
+
+		// Mixed branch + release failed plugins collapse into one grouped critical tile with the newest failure time.
+		$branch_plg = $this->wp_plugin( 'branch-failed/branch-failed.php', 'Branch Failed' );
+		$branch_plg->set_adoption_token( $token );
+		$connection->read_results = array(
+			array(),
+			array(
+				$this->deployment_row( $token, 'plugin', 'branch-failed/branch-failed.php', 'failed', '{"deployment_attempt_id":77}', '2026-12-05 10:00:00' ),
+				$this->release_update_row( $token, 'plugin', 'release-failed/release-failed.php', 'failed', 'upgrader_failed', '', '2026-12-05 15:20:00' ),
+			),
+		);
+		$grouped                  = $this->present( array( $branch_plg, $failed_plg ), array(), new ActivityStore( $connection ) )['attention'];
+		self::assertSame( 1, $grouped['total'] );
+		self::assertSame( '2 plugins', $grouped['items'][0]['label'] );
+		self::assertSame( 'Update failed', $grouped['items'][0]['badge'] );
+		self::assertSame( '2026-12-05T15:20:00Z', $grouped['items'][0]['time_datetime'] );
+		self::assertSame( 'https://example.test/wp-admin/admin.php?page=ran-booster-plugins&attention=failed', $grouped['items'][0]['url'] );
+	}
+
 	private function reset_activity_globals(): void {
 		unset(
 			$GLOBALS['ran_booster_activity_options'],
@@ -244,6 +310,42 @@ final class OverviewActivityAndAttentionPresenterTest extends TestCase {
 			'sort_at'          => $sort_at,
 			'facts'            => $facts,
 		);
+	}
+
+	private function release_update_row( string $token, string $type, string $identity, string $status, string $reason, string $stage, string $sort_at ): object {
+		return (object) array(
+			'context_key'           => hash( 'sha256', "$type\0$identity\0$token\0" ),
+			'provider'              => 'gh',
+			'subject_type'          => $type,
+			'subject_identity'      => $identity,
+			'adoption_token'        => $token,
+			'operation'             => 'package.update',
+			'deployment_attempt_id' => null,
+			'correlation'           => 'corr-rel-' . basename( $identity, '.php' ),
+			'status'                => $status,
+			'stage'                 => $stage,
+			'reason'                => $reason,
+			'sort_at'               => $sort_at,
+			'completed_at'          => $sort_at,
+			'facts'                 => '{}',
+		);
+	}
+
+	private function wp_theme( string $slug, string $name, string $token ): Theme {
+		$theme = new class( $slug, $name ) extends Theme {
+			public function __construct(
+				private string $slug = '',
+				private string $display_name = ''
+			) {}
+			public function get_identifier(): string {
+				return $this->slug;
+			}
+			public function get_display_name(): string {
+				return $this->display_name;
+			}
+		};
+		$theme->set_adoption_token( $token );
+		return $theme;
 	}
 
 	private function wp_plugin( string $id, string $name ): Plugin {

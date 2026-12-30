@@ -1278,10 +1278,37 @@ final class ActivityStoreTest extends RANBoosterTestCase {
 				'ORDER BY completed_at DESC, id DESC',
 				"reason NOT IN ('lock_unavailable','policy_blocked','provider_rate_limited','provider_selection_changed','source_paused','stale_event')",
 				"status = 'succeeded' AND reason = 'deployed'",
+				"deployment_attempt_id IS NULL AND provenance = 'core' AND operation = 'package.update'",
+				"status = 'succeeded' AND reason = 'release_updated'",
+				"status = 'incomplete' AND stage = 'release_update.unconfirmed'",
 				'completed_at IS NOT NULL',
 				"deployment_state = 'running' AND deployment_resolved_at IS NULL AND completed_at IS NULL AND sort_at <=",
 			)
 		);
+
+		$release_row                    = static fn ( int $index, string $status, string $reason, string $stage = '' ): object => (object) array(
+			'id'                    => 20 - $index,
+			'context_key'           => hash( 'sha256', $packages[ $index ]['subject_type'] . "\0" . $packages[ $index ]['subject_identity'] . "\0" . $token . "\0" ),
+			'subject_type'          => $packages[ $index ]['subject_type'],
+			'subject_identity'      => $packages[ $index ]['subject_identity'],
+			'adoption_token'        => $token,
+			'operation'             => 'package.update',
+			'deployment_attempt_id' => null,
+			'status'                => $status,
+			'stage'                 => $stage,
+			'reason'                => $reason,
+			'facts'                 => '{}',
+		);
+		$this->connection->read_results = array(
+			array(
+				$release_row( 0, 'incomplete', '', 'release_update.unconfirmed' ),
+				$release_row( 1, 'failed', 'upgrader_failed' ),
+				$release_row( 2, 'succeeded', 'release_updated' ),
+			),
+		);
+		$release_read                   = $this->store->decisive_update_outcomes( $packages );
+		self::assertTrue( $release_read['available'] );
+		self::assertSame( array( 'needs_review', 'failed', 'clear', 'clear' ), array_column( $release_read['outcomes'], 'state' ) );
 
 		$this->connection->read_results = array(
 			array(

@@ -24,8 +24,8 @@ final class DeploymentSettlementPruneTest extends TestCase {
 		$GLOBALS['ran_booster_activity_options'] = array( ActivityStore::VERSION_OPTION => ActivityStore::SCHEMA_VERSION );
 		$database                                = new PDO( 'sqlite::memory:' );
 		$database->setAttribute( PDO::ATTR_ERRMODE, PDO::ERRMODE_EXCEPTION );
-		$database->exec( 'CREATE TABLE activity (id INTEGER PRIMARY KEY, status TEXT, facts TEXT, started_at TEXT, context_key TEXT, purpose TEXT, subject_type TEXT, subject_identity TEXT, adoption_token TEXT, context TEXT, effect TEXT, reason TEXT, completed_at TEXT, deployment_attempt_id INTEGER, deployment_state TEXT, deployment_resolved_at TEXT)' );
-		$insert = $database->prepare( 'INSERT INTO activity VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)' );
+		$database->exec( 'CREATE TABLE activity (id INTEGER PRIMARY KEY, status TEXT, facts TEXT, sort_at TEXT, started_at TEXT, context_key TEXT, purpose TEXT, subject_type TEXT, subject_identity TEXT, adoption_token TEXT, context TEXT, effect TEXT, reason TEXT, completed_at TEXT, deployment_attempt_id INTEGER, deployment_state TEXT, deployment_resolved_at TEXT, provenance TEXT, operation TEXT, stage TEXT)' );
+		$insert = $database->prepare( 'INSERT INTO activity VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)' );
 		self::assertNotFalse( $insert );
 		foreach ( array( 'needs_attention', 'needs_attention', 'failed', 'failed' ) as $index => $state ) {
 			$facts = array(
@@ -36,7 +36,7 @@ final class DeploymentSettlementPruneTest extends TestCase {
 			if ( 1 === $index % 2 ) {
 				$facts['deployment_settled_by'] = 'runner_throw';
 			}
-			$insert->execute( array( $index + 1, 'failed' === $state ? 'failed' : 'incomplete', \RAN\Activity\wp_json_encode( $facts ), '2000-01-01 00:00:00', 'key', 'branch.check', 'plugin', 'example', null, '', 'none', '', null, $index + 1, $state, null ) );
+			$insert->execute( array( $index + 1, 'failed' === $state ? 'failed' : 'incomplete', \RAN\Activity\wp_json_encode( $facts ), '2000-01-01 00:00:00', '2000-01-01 00:00:00', 'key', 'branch.check', 'plugin', 'example', null, '', 'none', '', null, $index + 1, $state, null, 'core', 'update', '' ) );
 		}
 		$connection                = InMemoryWpdb::from_pdo( $database );
 		$connection->handle_insert = static function (): never {
@@ -51,5 +51,33 @@ final class DeploymentSettlementPruneTest extends TestCase {
 		foreach ( $connection->queries as $sql ) {
 			self::assertStringNotContainsString( 'JSON_EXTRACT', $sql );
 		}
+
+		// Real SQL proof for native release update decisive outcomes, refusal exclusion, and success clearing.
+		$token   = 'gh:repo-rel:44444444-4444-4444-8444-444444444444';
+		$key     = hash( 'sha256', "plugin\0rel/rel.php\0{$token}\0" );
+		$package = array(
+			array(
+				'subject_type'     => 'plugin',
+				'subject_identity' => 'rel/rel.php',
+				'adoption_token'   => $token,
+			),
+		);
+		$insert->execute( array( 10, 'failed', '{}', '2026-12-05 10:00:00', '2026-12-05 10:00:00', $key, null, 'plugin', 'rel/rel.php', $token, '', 'none', 'upgrader_failed', '2026-12-05 10:00:00', null, null, null, 'core', 'package.update', '' ) );
+		$insert->execute( array( 11, 'rejected', '{}', '2026-12-05 10:05:00', '2026-12-05 10:05:00', $key, null, 'plugin', 'rel/rel.php', $token, '', 'none', 'working_copy', '2026-12-05 10:05:00', null, null, null, 'core', 'package.update', '' ) );
+		$insert->execute( array( 12, 'failed', '{}', '2026-12-05 10:06:00', '2026-12-05 10:06:00', $key, null, 'plugin', 'rel/rel.php', $token, '', 'none', 'policy_blocked', '2026-12-05 10:06:00', null, null, null, 'core', 'package.update', '' ) );
+		$failed = $store->decisive_update_outcomes( $package );
+		self::assertTrue( $failed['available'] );
+		self::assertSame( 'failed', $failed['outcomes'][0]['state'] );
+		self::assertSame( '10', (string) ( $failed['outcomes'][0]['record']['id'] ?? '' ) );
+
+		$insert->execute( array( 13, 'incomplete', '{}', '2026-12-05 10:10:00', '2026-12-05 10:10:00', $key, null, 'plugin', 'rel/rel.php', $token, '', 'none', '', '2026-12-05 10:10:00', null, null, null, 'core', 'package.update', 'release_update.unconfirmed' ) );
+		$review = $store->decisive_update_outcomes( $package );
+		self::assertSame( 'needs_review', $review['outcomes'][0]['state'] );
+		self::assertSame( '13', (string) ( $review['outcomes'][0]['record']['id'] ?? '' ) );
+
+		$insert->execute( array( 14, 'succeeded', '{}', '2026-12-05 10:15:00', '2026-12-05 10:15:00', $key, null, 'plugin', 'rel/rel.php', $token, '', 'none', 'release_updated', '2026-12-05 10:15:00', null, null, null, 'core', 'package.update', '' ) );
+		$cleared = $store->decisive_update_outcomes( $package );
+		self::assertSame( 'clear', $cleared['outcomes'][0]['state'] );
+		self::assertSame( '14', (string) ( $cleared['outcomes'][0]['record']['id'] ?? '' ) );
 	}
 }

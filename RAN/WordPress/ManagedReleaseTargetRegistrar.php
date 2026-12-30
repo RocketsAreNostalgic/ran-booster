@@ -10,6 +10,7 @@ declare(strict_types=1);
 namespace RAN\WordPress;
 
 use RAN\AddOn\ReleaseTracking\ReleaseTrackingPreflight;
+use RAN\AdoptionIdentity;
 use RAN\Deployment\DeploymentAttemptRepository;
 use RAN\Deployment\DeploymentPolicy;
 use RAN\Deployment\PackageInstalledAction;
@@ -19,6 +20,7 @@ use RAN\Package;
 use RAN\PackageSource;
 use RAN\RepositoryProvider\ProviderFailure;
 use RAN\RepositoryProvider\ProviderRegistry;
+use RAN\RepositoryProvider\RepositoryReference;
 use RAN\RepositoryProvider\RepositoryReleaseNativeTarget;
 use RAN\RepositoryProvider\RepositoryReleaseNativeTargetStatus;
 use RAN\RepositoryProvider\RepositoryReleaseSupport;
@@ -2419,15 +2421,16 @@ final class ManagedReleaseTargetRegistrar {
 		}
 		try {
 			\RAN\RepositoryProvider\ProviderCode::parse( $provider );
-			$actor   = function_exists( 'get_current_user_id' ) ? max( 0, (int) get_current_user_id() ) : 0;
-			$message = self::native_activity_message( $operation, $code );
-			$id      = $this->activity->begin(
+			[ $adoption_token, $repository ] = self::native_activity_adoption( $provider, $authority );
+			$actor                           = function_exists( 'get_current_user_id' ) ? max( 0, (int) get_current_user_id() ) : 0;
+			$message                         = self::native_activity_message( $operation, $code );
+			$id                              = $this->activity->begin(
 				$provider,
-				new \RAN\Activity\ActivityRequest( $operation, null, $type, $identifier ),
+				new \RAN\Activity\ActivityRequest( $operation, $repository, $type, $identifier ),
 				array(
 					'subject_type'     => $type,
 					'subject_identity' => $identifier,
-					'adoption_token'   => null,
+					'adoption_token'   => $adoption_token,
 					'context'          => '',
 					'purpose'          => null,
 					'provenance'       => 'core',
@@ -2446,6 +2449,30 @@ final class ManagedReleaseTargetRegistrar {
 				$this->native_log_context( $type, $identifier, $provider, $operation, 'activity' )
 			);
 		}
+	}
+
+	/**
+	 * Extract the current package adoption token and matching repository reference from an authority snapshot.
+	 *
+	 * @param array<string, int|string>|null $authority
+	 * @return array{0: ?string, 1: ?RepositoryReference<string>}
+	 */
+	private static function native_activity_adoption( string $provider, ?array $authority ): array {
+		$token         = is_string( $authority['adoption_token'] ?? null ) ? $authority['adoption_token'] : '';
+		$repository    = is_string( $authority['repository'] ?? null ) ? $authority['repository'] : '';
+		$repository_id = is_string( $authority['provider_repository_id'] ?? null ) ? $authority['provider_repository_id'] : '';
+		if ( '' === $token || '' === trim( $repository ) || '' === $repository_id || ! AdoptionIdentity::matches( $token, $provider, $repository_id ) ) {
+			return array( null, null );
+		}
+		$credential_id = is_string( $authority['credential_id'] ?? null ) && '' !== trim( $authority['credential_id'] )
+			? $authority['credential_id']
+			: null;
+		$is_private    = 1 === (int) ( $authority['private'] ?? 0 );
+
+		return array(
+			$token,
+			new RepositoryReference( $repository, $repository_id, $is_private, $credential_id ),
+		);
 	}
 
 	private static function native_activity_message( string $operation, string $code ): string {

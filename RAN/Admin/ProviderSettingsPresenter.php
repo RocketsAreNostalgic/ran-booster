@@ -333,11 +333,13 @@ final readonly class ProviderSettingsPresenter {
 			);
 		}
 		foreach ( \RAN\Booster::extension_declarations( false ) as $extension ) {
-			$code           = $extension['provider_code'] ?? null;
-			$file           = $extension['plugin'] ?? null;
-			$implementation = $extension['provider_implementation'] ?? null;
-			$provider       = is_string( $code ) ? ( $this->providers->all()[ $code ] ?? null ) : null;
-			if ( is_string( $code ) && isset( $facts[ $code ] ) && null !== $provider && is_string( $file ) && is_string( $implementation ) && $provider::class === $implementation && defined( 'WP_PLUGIN_DIR' ) && is_file( WP_PLUGIN_DIR . '/' . $file ) && function_exists( 'is_plugin_active' ) && is_plugin_active( $file ) && is_string( $extension['name'] ?? null ) ) {
+			$code              = $extension['provider_code'] ?? null;
+			$file              = $extension['plugin'] ?? null;
+			$implementation    = $extension['provider_implementation'] ?? null;
+			$provider          = is_string( $code ) ? ( $this->providers->all()[ $code ] ?? null ) : null;
+			$supplier          = is_string( $code ) ? $this->providers->provider_supplier( $code ) : null;
+			$supplier_mismatch = null !== $supplier && is_string( $file ) && dirname( $file ) !== $supplier && defined( 'WP_PLUGIN_DIR' ) && ( is_dir( WP_PLUGIN_DIR . '/' . $supplier ) || ( defined( 'WPMU_PLUGIN_DIR' ) && is_dir( WPMU_PLUGIN_DIR . '/' . $supplier ) ) );
+			if ( is_string( $code ) && isset( $facts[ $code ] ) && null !== $provider && is_string( $file ) && is_string( $implementation ) && $provider::class === $implementation && ! $supplier_mismatch && defined( 'WP_PLUGIN_DIR' ) && is_file( WP_PLUGIN_DIR . '/' . $file ) && function_exists( 'is_plugin_active' ) && is_plugin_active( $file ) && is_string( $extension['name'] ?? null ) ) {
 				$facts[ $code ]['source_kind'] = 'extension';
 				$facts[ $code ]['source_name'] = $extension['name'];
 			}
@@ -369,13 +371,13 @@ final readonly class ProviderSettingsPresenter {
 	}
 
 	/**
-	 * The trust notice for a provider not bundled with Booster, or null for the bundled provider.
+	 * The trust notice for third-party providers and external GitHub replacements, or null for bundled and verified first-party catalog extensions.
 	 *
 	 * @param array{admitted:bool,message:?string,source_kind:?string,source_name:?string}|null $fact
 	 */
 	public function provider_trust_notice( string $provider_code, ?string $provider_label = null, ?array $fact = null ): ?string {
 		$fact ??= $this->overview_provider_facts()[ $provider_code ] ?? null;
-		if ( null === $fact || ! $fact['admitted'] || 'bundled' === $fact['source_kind'] ) {
+		if ( null === $fact || ! $fact['admitted'] || in_array( $fact['source_kind'], array( 'bundled', 'extension' ), true ) ) {
 			return null;
 		}
 		$provider_label = is_string( $provider_label ) && '' !== $provider_label
@@ -399,13 +401,15 @@ final readonly class ProviderSettingsPresenter {
 	}
 
 	/**
-	 * Deterministic supplier-bound dismissal token for a non-bundled provider's top-of-page trust banner.
+	 * Deterministic supplier-bound dismissal token for a third-party or GitHub-replacement provider's top-of-page trust banner.
+	 *
+	 * Returns null for bundled providers and verified first-party catalog extensions.
 	 *
 	 * @param array{admitted:bool,message:?string,source_kind:?string,source_name:?string}|null $fact
 	 */
 	public function provider_trust_notice_state( string $provider_code, ?array $fact = null ): ?string {
 		$fact ??= $this->overview_provider_facts()[ $provider_code ] ?? null;
-		if ( null === $fact || ! $fact['admitted'] || 'bundled' === $fact['source_kind'] ) {
+		if ( null === $fact || ! $fact['admitted'] || in_array( $fact['source_kind'], array( 'bundled', 'extension' ), true ) ) {
 			return null;
 		}
 		$provider = $this->providers->all()[ $provider_code ] ?? null;

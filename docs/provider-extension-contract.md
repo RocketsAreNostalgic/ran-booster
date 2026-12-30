@@ -381,7 +381,13 @@ which seam to target:
 - **Core's closed first-party Extensions catalog (`Booster::extension_declarations()`):**
   Core's curated list of official first-party extensions for in-plugin discovery
   and self-update metadata; it is not an open registration surface for
-  third-party plugins.
+  third-party plugins. Core omits the third-party provider trust warning only
+  for the bundled GitHub provider and verified first-party catalog extensions
+  (matched on provider code, active plugin file and claiming plugin directory,
+  and exact registered implementation class); all other external providers and
+  external GitHub replacements display a per-administrator dismissible
+  supplier-bound trust banner on provider pages plus point-of-action reminders
+  in credential, package, and Blueprint review flows.
 
 External plugins must depend only on Booster's public PHP contract namespaces
 and must never extend, instantiate, or bundle unprefixed Core-private

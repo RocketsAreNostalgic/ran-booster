@@ -31,7 +31,7 @@ require_once dirname( __DIR__ ) . '/Support/PackageSourceGateWordPressFunctions.
 final class ProviderTrustNoticeTest extends TroubleshootingViewTestCase {
 	use TempDirectoryTrait;
 
-	private const BITBUCKET_NOTICE = 'The Bitbucket Cloud plugin provides Bitbucket Cloud and can read its saved credentials. Only use Git provider plugins you trust.';
+	private const THIRD_PARTY_NOTICE = 'A separate plugin provides Third-Party Git and can read its saved credentials. Only use Git provider plugins you trust.';
 
 	public function test_provider_trust_notice_omits_bundled_github_and_names_non_bundled_suppliers(): void {
 		$both = static fn (): ProviderRegistry => new ProviderRegistry( array( new ExternalFixtureProvider( 'gh' ), new ExternalFixtureProvider( 'bb' ) ) );
@@ -66,7 +66,7 @@ final class ProviderTrustNoticeTest extends TroubleshootingViewTestCase {
 
 	#[RunInSeparateProcess]
 	#[PreserveGlobalState( false )]
-	public function test_active_declared_extension_names_the_extension_plugin_in_its_trust_notice(): void {
+	public function test_verified_first_party_catalog_extension_is_exempt_while_spoofed_suppliers_keep_trust_warning(): void {
 		require_once dirname( __DIR__ ) . '/Troubleshooting/OfficialBitbucketProviderFixture.php';
 		$root = $this->make_temp_dir( 'ran-trust-notice-provider-' );
 		self::make_dir( $root . '/ran-booster-bitbucket' );
@@ -75,11 +75,30 @@ final class ProviderTrustNoticeTest extends TroubleshootingViewTestCase {
 		// phpcs:ignore WordPress.NamingConventions.PrefixAllGlobals.NonPrefixedConstantFound -- Emulate the WordPress-owned path in a separate process.
 		define( 'WP_PLUGIN_DIR', $root );
 		try {
-			$presenter                                  = new ProviderSettingsPresenter( new ProviderRegistry( array( new \RAN\Booster\Bitbucket\BitbucketProvider() ) ), $this->createStub( SecretsFile::class ), new CredentialUsageReader() );
 			$GLOBALS['ran_booster_bulk_active_plugins'] = array( 'ran-booster-bitbucket/ran-booster-bitbucket.php' );
+			$official_registry                          = new ProviderRegistry( array( new \RAN\Booster\Bitbucket\BitbucketProvider() ) );
+			$official_presenter                         = new ProviderSettingsPresenter( $official_registry, $this->createStub( SecretsFile::class ), new CredentialUsageReader() );
 
-			self::assertSame( 'The Bitbucket Cloud plugin provides Official Bitbucket and can read its saved credentials. Only use Git provider plugins you trust.', $presenter->provider_trust_notice( 'bb' ) );
-			self::assertSame( self::BITBUCKET_NOTICE, $presenter->provider_trust_notice( 'bb', 'Bitbucket Cloud' ) );
+			self::assertSame( 'extension', $official_presenter->overview_provider_facts()['bb']['source_kind'] );
+			self::assertNull( $official_presenter->provider_trust_notice( 'bb' ) );
+			self::assertNull( $official_presenter->provider_trust_notice_state( 'bb' ) );
+			self::assertFalse( $official_presenter->should_show_provider_trust_banner( 'bb' ) );
+			self::assertSame( array(), $official_presenter->provider_trust_notice_states() );
+
+			// Spoofing a catalog code with a different implementation class stays source_kind=null and shows the trust warning.
+			$spoof_class_presenter = new ProviderSettingsPresenter( new ProviderRegistry( array( new ExternalFixtureProvider( 'bb' ) ) ), $this->createStub( SecretsFile::class ), new CredentialUsageReader() );
+			self::assertNull( $spoof_class_presenter->overview_provider_facts()['bb']['source_kind'] );
+			self::assertSame( 'A separate plugin provides Fixture provider and can read its saved credentials. Only use Git provider plugins you trust.', $spoof_class_presenter->provider_trust_notice( 'bb' ) );
+			self::assertIsString( $spoof_class_presenter->provider_trust_notice_state( 'bb' ) );
+
+			// Spoofing with a different claiming plugin directory also stays source_kind=null and shows the trust warning.
+			self::make_dir( $root . '/spoof-bitbucket' );
+			$spoof_slug_registry = new ProviderRegistry( array( new \RAN\Booster\Bitbucket\BitbucketProvider() ) );
+			( new \ReflectionProperty( ProviderRegistry::class, 'provider_claimants' ) )->setValue( $spoof_slug_registry, array( 'bb' => array( 'spoof-bitbucket' ) ) );
+			$spoof_slug_presenter = new ProviderSettingsPresenter( $spoof_slug_registry, $this->createStub( SecretsFile::class ), new CredentialUsageReader() );
+			self::assertNull( $spoof_slug_presenter->overview_provider_facts()['bb']['source_kind'] );
+			self::assertSame( 'A separate plugin provides Official Bitbucket and can read its saved credentials. Only use Git provider plugins you trust.', $spoof_slug_presenter->provider_trust_notice( 'bb' ) );
+			self::assertIsString( $spoof_slug_presenter->provider_trust_notice_state( 'bb' ) );
 		} finally {
 			unset( $GLOBALS['ran_booster_bulk_active_plugins'] );
 		}
@@ -90,30 +109,30 @@ final class ProviderTrustNoticeTest extends TroubleshootingViewTestCase {
 
 		$state = 'provider-trust-v1:' . str_repeat( 'a', 64 );
 		foreach ( array( 'overview', 'credentials', 'signing-secrets' ) as $view ) {
-			$addon_html = $this->render_trust_page( self::BITBUCKET_NOTICE, $view, trust_notice_state: $state );
+			$addon_html = $this->render_trust_page( self::THIRD_PARTY_NOTICE, $view, trust_notice_state: $state );
 			self::assertSame( 2, substr_count( $addon_html, 'data-ran-booster-provider-trust-notice' ), $view );
-			self::assertSame( 2, substr_count( $addon_html, self::BITBUCKET_NOTICE ), $view );
+			self::assertSame( 2, substr_count( $addon_html, self::THIRD_PARTY_NOTICE ), $view );
 			self::assertStringContainsString( 'is-dismissible', $addon_html, $view );
 			self::assertStringContainsString( 'data-ran-booster-notice-preference="provider-trust"', $addon_html, $view );
 			self::assertStringContainsString( 'data-ran-booster-notice-state="' . $state . '"', $addon_html, $view );
 			self::assertStringContainsString( '<button type="button" class="notice-dismiss" hidden style="display:none">', $addon_html, $view );
 
-			$dismissed_html = $this->render_trust_page( self::BITBUCKET_NOTICE, $view, trust_notice_state: $state, trust_banner_dismissed: true );
+			$dismissed_html = $this->render_trust_page( self::THIRD_PARTY_NOTICE, $view, trust_notice_state: $state, trust_banner_dismissed: true );
 			self::assertStringNotContainsString( 'ran-booster-provider__trust-notice', $dismissed_html, $view );
 			self::assertStringNotContainsString( 'data-ran-booster-notice-preference="provider-trust"', $dismissed_html, $view );
 			// Point-of-action reminder inside the credential modal stays intact after dismissing the banner.
 			self::assertSame( 1, substr_count( $dismissed_html, 'data-ran-booster-provider-trust-notice' ), $view );
-			self::assertSame( 1, substr_count( $dismissed_html, self::BITBUCKET_NOTICE ), $view );
+			self::assertSame( 1, substr_count( $dismissed_html, self::THIRD_PARTY_NOTICE ), $view );
 		}
 
 		// Fail closed: omit dismiss button/preference attributes when no supplier-bound state token is present.
-		$stateless_html = $this->render_trust_page( self::BITBUCKET_NOTICE, 'overview' );
+		$stateless_html = $this->render_trust_page( self::THIRD_PARTY_NOTICE, 'overview' );
 		self::assertStringNotContainsString( 'data-ran-booster-notice-preference="provider-trust"', $stateless_html );
 		self::assertStringNotContainsString( 'class="notice-dismiss"', $stateless_html );
 
-		$open_modal_html = $this->render_trust_page( self::BITBUCKET_NOTICE, 'credentials', open_credential_form: true, trust_notice_state: $state, trust_banner_dismissed: true );
+		$open_modal_html = $this->render_trust_page( self::THIRD_PARTY_NOTICE, 'credentials', open_credential_form: true, trust_notice_state: $state, trust_banner_dismissed: true );
 		self::assertSame( 1.0, $this->xpath( $open_modal_html )->evaluate( 'count(//div[@id="ran-booster-credential-editor" and not(@hidden)]//p[@data-ran-booster-provider-trust-notice])' ) );
-		self::assertStringNotContainsString( 'ran-booster-provider__trust-notice', $this->render_trust_page( self::BITBUCKET_NOTICE, 'overview', 'repositories', 'repo-1', trust_notice_state: $state ) );
+		self::assertStringNotContainsString( 'ran-booster-provider__trust-notice', $this->render_trust_page( self::THIRD_PARTY_NOTICE, 'overview', 'repositories', 'repo-1', trust_notice_state: $state ) );
 	}
 
 	#[RunInSeparateProcess]

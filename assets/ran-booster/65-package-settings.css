@@ -5,23 +5,6 @@
  * form and notice spacing locally while preserving switch/badge target sizes.
  */
 
-.ran-booster-admin .ran-booster-package-settings__heading {
-	margin-block: 0;
-}
-
-.ran-booster-admin div.ran-booster-package-settings__heading {
-	display: flex;
-	align-items: center;
-	flex-wrap: wrap;
-	gap: var(--ran-booster-space-8);
-}
-
-.ran-booster-admin
-	.ran-booster-package-settings__heading
-	+ .ran-booster-package-settings {
-	margin-block-start: var(--ran-booster-card-gap);
-}
-
 .ran-booster-admin .ran-booster-package-recovery {
 	min-inline-size: 0;
 	max-inline-size: 790px;
@@ -1891,12 +1874,6 @@ body.js:not(.ran-booster-settings-ready)
 	> .ran-booster-release-notices
 	.notice {
 	margin: 0;
-}
-
-.ran-booster-admin
-	.ran-booster-package-settings__heading
-	+ .ran-booster-package-confirm-card {
-	margin-block-start: var(--ran-booster-card-gap);
 }
 
 .ran-booster-admin

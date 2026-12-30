@@ -40,21 +40,16 @@ $package_create_title  = 'theme' === $package_view->get_type()
 	: __( 'Install new plugin', 'ran-booster' );
 $provider_options      = $package_provider_settings['providers'];
 $default_provider_code = $package_provider_settings['default_provider'];
+?>
+<section class="ran-booster-page-shell ran-booster-package-create" aria-labelledby="ran-booster-package-create-heading">
+	<?php \RAN\Admin\Component\PageHeader::print( $package_type_icon, $package_create_title, 'ran-booster-package-create-heading', __( 'Install a plugin or theme directly from a Git repository.', 'ran-booster' ) ); ?>
+<?php
 if ( array() === $provider_options ) {
 	$empty_provider_notice = is_string( $package_provider_settings['unavailable_notice_html'] ?? null ) && '' !== $package_provider_settings['unavailable_notice_html']
 		? $package_provider_settings['unavailable_notice_html']
 		: \RAN\Admin\GitHubSupplierNotice::active_recovery_html(
 			__( "No Git provider is available because Booster's GitHub module could not load.", 'ran-booster' )
 		);
-	?>
-<header class="ran-booster-package-settings__heading ran-booster-identity-header">
-	<?php \RAN\Admin\Component\AdminIcon::print_identity_mark( $package_type_icon ); ?>
-	<div class="ran-booster-identity-header__title-row">
-		<h2 id="ran-booster-package-create-heading" class="ran-booster-page-heading__title"><?php echo esc_html( $package_create_title ); ?></h2>
-	</div>
-	<p class="ran-booster-page-heading__description ran-booster-identity-header__meta"><?php esc_html_e( 'Install a plugin or theme directly from a Git repository.', 'ran-booster' ); ?></p>
-</header>
-	<?php
 	if ( null === $empty_provider_notice ) {
 		// Nothing can be installed without a Git provider; the link goes to where one is restored.
 		$extensions_link       = current_user_can( 'manage_options' ) ? '<a href="' . esc_url( add_query_arg( $package_provider_settings['restore_args'] ?? array( 'page' => 'ran-booster-extensions' ), $package_view->get_admin_url() ) ) . '">' : '';
@@ -66,8 +61,7 @@ if ( array() === $provider_options ) {
 		);
 	}
 	\RAN\Admin\Component\AdminNotice::print( 'warning', '<p>' . wp_kses_post( $empty_provider_notice ) . '</p>' );
-	?>
-	<?php
+	echo '</section>';
 	return;
 }
 // phpcs:ignore WordPress.Security.NonceVerification.Missing -- Read-only form repopulation; output is escaped in the field and the action handler owns nonce verification.
@@ -364,13 +358,6 @@ $create_form_action_url = add_query_arg(
 );
 
 ?>
-<header class="ran-booster-package-settings__heading ran-booster-identity-header">
-	<?php \RAN\Admin\Component\AdminIcon::print_identity_mark( $package_type_icon ); ?>
-	<div class="ran-booster-identity-header__title-row">
-		<h2 id="ran-booster-package-create-heading" class="ran-booster-page-heading__title"><?php echo esc_html( $package_create_title ); ?></h2>
-	</div>
-	<p class="ran-booster-page-heading__description ran-booster-identity-header__meta"><?php esc_html_e( 'Install a plugin or theme directly from a Git repository.', 'ran-booster' ); ?></p>
-</header>
 
 <div class="ran-booster-package-settings ran-booster-package-settings--create">
 	<div class="ran-booster-package-settings__main">
@@ -641,5 +628,6 @@ $create_form_action_url = add_query_arg(
 		</div>
 	</aside>
 </div>
+</section>
 
 <?php // End of package template. ?>

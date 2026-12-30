@@ -514,13 +514,14 @@ requiring `>= 3.0:1`):
    it holds `>= 3.0:1` against WordPress's `#f0f0f1` admin canvas (else
    `currentColor`), and `'secondary'` paths use `secondary_color` if it holds
    `>= 3.0:1` against `#f0f0f1` (else inherit the resolved primary color or
-   `currentColor`). Framed `40x40` `.ran-booster-identity-mark` tiles always
+   `currentColor`). Framed `.ran-booster-identity-mark` tiles (`48x48` desktop,
+   `40x40` narrow) always
    stay on neutral `#ffffff` stock so secondary paths never blend into a
    matching background. When branded rendering is off, all paths render in
    `currentColor`.
 2. **Case 2 — Monochrome custom `icon_paths` (no `'secondary'` entries):**
    Inline `14px`–`16px` marks use `primary_color` when `>= 3.0:1` against
-   `#f0f0f1` (else `currentColor`). Framed `40x40` `.ran-booster-identity-mark`
+   `#f0f0f1` (else `currentColor`). Framed `.ran-booster-identity-mark`
    tiles use `secondary_color` flat stock with `primary_color` ink when both are
    declared and `contrast_ratio( $primary, $secondary ) >= 3.0`; otherwise they
    stay on neutral `#ffffff` stock with contrast-guarded `primary_color` ink
@@ -534,24 +535,24 @@ requiring `>= 3.0:1`):
    Core migrator surfaces, while non-provider `AdminAddOnTab` surfaces
    automatically receive the `extensions` fallback):
    - On `git-host` when `secondary_color` holds `>= 3.0:1` against `#f0f0f1`:
-     inline and framed `40x40` marks render two-tone (contrast-guarded
+     inline and framed marks render two-tone (contrast-guarded
      `primary_color` or `currentColor` on primary, `secondary_color` on
      secondary) on neutral `#ffffff` framed stock.
    - Else on `git-host` when `primary_color` and `secondary_color` are both
      set, `secondary_color` is `< 3.0:1` against `#f0f0f1`, and
      `contrast_ratio( $primary, $secondary ) >= 3.0`: inline marks render
      single-tone contrast-guarded `primary_color` (else `currentColor`), while
-     framed `40x40` marks render single-tone `primary_color` ink on
+     framed marks render single-tone `primary_color` ink on
      `secondary_color` flat stock.
    - Else on `git-host` (no `secondary_color` or neither contrast check holds):
      inline marks render contrast-guarded `primary_color` (else
-     `currentColor`), and framed `40x40` marks stay on `#ffffff` stock with
+     `currentColor`), and framed marks stay on `#ffffff` stock with
      contrast-guarded `primary_color` (else `currentColor`).
    - Non-provider add-on surfaces (`AdminAddOnContext::identity_mark_html()`,
      Documentation chapters, and no-artwork Extensions tiles) receive the
      `extensions` category fallback, which applies contrast-guarded
      `primary_color` inline (else `currentColor`) and applies `secondary_color`
-     stock + `primary_color` ink on framed `40x40` marks when
+     stock + `primary_color` ink on framed marks when
      `contrast_ratio( $primary, $secondary ) >= 3.0` (else neutral `#ffffff`
      stock + contrast-guarded `primary_color` / `currentColor`).
 
@@ -577,8 +578,8 @@ requiring `>= 3.0:1`):
 
 | Extension kind | Allowed surfaces | Pixel size | Notes |
 |---|---|---|---|
-| **Git provider** (`ProviderMetadata::$extension`) | Provider overview identity header (`views/provider.php`), Repository & Package Row 2 metadata, provider buttons/links, Documentation sidebar & chapter headings, no-artwork Extensions fallback tile | `40x40` frame (`22px` glyph), `16px` headings, `15px` CTAs, `14px` inline/sidebar, `128x128` fallback tile (no custom `icon_paths`) | Top-level Admin Shell navigation tabs remain text-only. |
-| **Non-provider add-on** (`AdminAddOnTab::extension()`) — **3-surface cap** | 1. Add-on's own tab header via `$context->identity_mark_html()`; 2. Documentation chapter sidebar (`14px`) & chapter `<h3>` (`16px`, matched by optional `add_on_slug` or chapter `id === add_on_slug`); 3. No-artwork Extensions fallback tile (`128x128`, no custom `icon_paths`) | `40x40` frame (`22px` glyph), `14px` / `16px` Documentation chapter icons, `128x128` fallback tile | Top-level Admin Shell navigation tabs remain text-only, and Core injects no unsolicited banner into add-on tabs. |
+| **Git provider** (`ProviderMetadata::$extension`) | Provider overview identity header (`views/provider.php`), Repository & Package Row 2 metadata, provider buttons/links, Documentation sidebar & chapter headings, no-artwork Extensions fallback tile | `48x48` desktop / `40x40` narrow frame (`22px` glyph), `16px` headings, `15px` CTAs, `14px` inline/sidebar, `128x128` fallback tile (no custom `icon_paths`) | Top-level Admin Shell navigation tabs remain text-only. |
+| **Non-provider add-on** (`AdminAddOnTab::extension()`) — **3-surface cap** | 1. Add-on's own tab header via `$context->identity_mark_html()`; 2. Documentation chapter sidebar (`14px`) & chapter `<h3>` (`16px`, matched by optional `add_on_slug` or chapter `id === add_on_slug`); 3. No-artwork Extensions fallback tile (`128x128`, no custom `icon_paths`) | `48x48` desktop / `40x40` narrow frame (`22px` glyph), `14px` / `16px` Documentation chapter icons, `128x128` fallback tile | Top-level Admin Shell navigation tabs remain text-only, and Core injects no unsolicited banner into add-on tabs. |
 
 **Feature detection:**
 

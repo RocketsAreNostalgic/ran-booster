@@ -122,24 +122,25 @@ $render_storage_site_origin_warning    = static function () use ( $overview_stor
 ?>
 <section class="ran-booster-page-shell ran-booster-onboarding<?php echo 'onboarding' === $overview_view ? ' ran-booster-onboarding--setup' : ''; ?>" aria-labelledby="ran-booster-onboarding-heading">
 	<?php if ( 'dashboard' === $overview_view ) { ?>
-		<header class="ran-booster-page-shell__header ran-booster-onboarding__header ran-booster-identity-header">
-			<?php \RAN\Admin\Component\AdminIcon::print_identity_mark( 'home' ); ?>
-			<div class="ran-booster-identity-header__title-row">
-				<h2 id="ran-booster-onboarding-heading" class="ran-booster-page-heading__title"><?php esc_html_e( 'Overview', 'ran-booster' ); ?></h2>
-				<?php if ( current_user_can( 'manage_options' ) ) { ?>
-					<form method="post" action="<?php echo esc_url( $overview_url ); ?>">
-						<?php \RAN\Admin\Component\NonceField::print( 'ran-booster-overview-presentation' ); ?>
-						<input type="hidden" name="ran_booster[action]" value="overview-presentation">
-						<input type="hidden" name="ran_booster[presentation]" value="onboarding">
-						<span data-ran-booster-ui-button="overview-presentation">
-							<button type="submit" class="<?php echo esc_attr( \RAN\Admin\Component\ButtonClasses::secondary() ); ?>" data-ran-booster-ui-button-fallback><?php esc_html_e( 'Return to onboarding', 'ran-booster' ); ?></button>
-							<span data-ran-booster-ui-button-mount></span>
-						</span>
-					</form>
-				<?php } ?>
-			</div>
-			<p class="ran-booster-page-heading__description ran-booster-identity-header__meta"><?php esc_html_e( 'Review recent activity, managed packages and your site’s configuration.', 'ran-booster' ); ?></p>
-		</header>
+		<?php
+		$overview_actions_html = '';
+		if ( current_user_can( 'manage_options' ) ) {
+			ob_start();
+			?>
+			<form method="post" action="<?php echo esc_url( $overview_url ); ?>">
+				<?php \RAN\Admin\Component\NonceField::print( 'ran-booster-overview-presentation' ); ?>
+				<input type="hidden" name="ran_booster[action]" value="overview-presentation">
+				<input type="hidden" name="ran_booster[presentation]" value="onboarding">
+				<span data-ran-booster-ui-button="overview-presentation">
+					<button type="submit" class="<?php echo esc_attr( \RAN\Admin\Component\ButtonClasses::secondary() ); ?>" data-ran-booster-ui-button-fallback><?php esc_html_e( 'Return to onboarding', 'ran-booster' ); ?></button>
+					<span data-ran-booster-ui-button-mount></span>
+				</span>
+			</form>
+			<?php
+			$overview_actions_html = (string) ob_get_clean();
+		}
+		\RAN\Admin\Component\PageHeader::print( 'home', __( 'Overview', 'ran-booster' ), 'ran-booster-onboarding-heading', __( 'Review recent activity, managed packages and your site’s configuration.', 'ran-booster' ), actions_html: $overview_actions_html, classes: array( 'ran-booster-onboarding__header' ) );
+		?>
 		<?php $render_security_advisories(); ?>
 		<?php $render_storage_site_origin_warning(); ?>
 	<?php } ?>

@@ -22,7 +22,6 @@
  *     hidden_fields: array<string, string>
  * } $confirm_action
  * @var array<string, string> $package_type_labels
- * @var bool $is_repository_detail
  * @var bool $provider_is_card
  */
 
@@ -31,7 +30,7 @@ if ( ! defined( 'WPINC' ) ) {
 	die;
 }
 
-$confirm_heading_id      = $is_repository_detail ? 'ran-booster-provider-heading' : 'ran-booster-confirm-action-heading';
+$confirm_heading_id      = 'ran-booster-confirm-action-heading';
 $replacement_options     = is_array( $confirm_action['replacement_options'] ?? null ) ? $confirm_action['replacement_options'] : array();
 $replacement_error       = is_string( $confirm_action['replacement_error'] ?? null ) ? $confirm_action['replacement_error'] : '';
 $replacement_label       = is_string( $confirm_action['replacement_label'] ?? null ) && '' !== $confirm_action['replacement_label']
@@ -56,11 +55,7 @@ $replacement_describedby = '' !== $replacement_error
 	<div class="ran-booster-card"><div class="ran-wp-ui-card ran-wp-ui-box-sizing ran-booster-card__surface"><div class="ran-booster-card__content">
 <?php } ?>
 <section class="ran-booster-confirm-action" data-ran-booster-confirm-action="<?php echo esc_attr( $confirm_action['kind'] ); ?>" aria-labelledby="<?php echo esc_attr( $confirm_heading_id ); ?>">
-	<?php if ( $is_repository_detail ) { ?>
-		<h2 id="<?php echo esc_attr( $confirm_heading_id ); ?>" class="ran-booster-dialog__title"><?php echo esc_html( $confirm_action['heading'] ); ?></h2>
-	<?php } else { ?>
-		<h3 id="<?php echo esc_attr( $confirm_heading_id ); ?>" class="ran-booster-dialog__title"><?php echo esc_html( $confirm_action['heading'] ); ?></h3>
-	<?php } ?>
+	<h3 id="<?php echo esc_attr( $confirm_heading_id ); ?>" class="ran-booster-dialog__title" data-ran-booster-provider-profile-focus tabindex="-1"><?php echo esc_html( $confirm_action['heading'] ); ?></h3>
 	<form method="post" action="<?php echo esc_url( $confirm_action['form_action'] ); ?>" class="ran-booster-credential-modal__form"<?php echo array() !== $replacement_options ? ' novalidate' : ''; ?>>
 		<?php
 		if ( is_string( $confirm_action['nonce_action'] ) && '' !== $confirm_action['nonce_action'] ) {

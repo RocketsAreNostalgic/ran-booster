@@ -243,13 +243,7 @@ $portability_ajax_url = wp_make_link_relative( admin_url( 'admin-ajax.php' ) );
 
 ?>
 <section class="ran-booster-page-shell ran-booster-portability" aria-labelledby="ran-booster-portability-heading">
-	<header class="ran-booster-page-shell__header ran-booster-portability__header ran-booster-identity-header">
-		<?php \RAN\Admin\Component\AdminIcon::print_identity_mark( 'transporter' ); ?>
-		<div class="ran-booster-identity-header__title-row">
-			<h2 id="ran-booster-portability-heading" class="ran-booster-page-heading__title"><?php esc_html_e( 'Transporter: Booster migration tools', 'ran-booster' ); ?></h2>
-		</div>
-		<p class="ran-booster-page-heading__description ran-booster-identity-header__meta"><?php esc_html_e( 'Create a Blueprint here or open one from another site.', 'ran-booster' ); ?></p>
-	</header>
+	<?php \RAN\Admin\Component\PageHeader::print( 'transporter', __( 'Transporter: Booster migration tools', 'ran-booster' ), 'ran-booster-portability-heading', __( 'Create a Blueprint here or open one from another site.', 'ran-booster' ) ); ?>
 
 	<?php
 	$portability_http_notice = \RAN\Admin\ProviderSettingsPresenter::insecure_transport_notice( 'transporter' );

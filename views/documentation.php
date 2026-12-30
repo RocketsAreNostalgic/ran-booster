@@ -310,13 +310,7 @@ unset( $chapter );
 
 ?>
 <section class="ran-booster-page-shell ran-booster-documentation" data-ran-booster-ui-documentation aria-labelledby="ran-booster-documentation-heading">
-	<header class="ran-booster-page-shell__header ran-booster-documentation__header ran-booster-identity-header">
-		<?php \RAN\Admin\Component\AdminIcon::print_identity_mark( 'book' ); ?>
-		<div class="ran-booster-identity-header__title-row">
-			<h2 id="ran-booster-documentation-heading" class="ran-booster-page-heading__title"><?php esc_html_e( 'Documentation', 'ran-booster' ); ?></h2>
-		</div>
-		<p class="ran-booster-page-heading__description ran-booster-identity-header__meta"><?php esc_html_e( 'Install from a public repository first. Add private access and Push-to-Deploy only when you need them.', 'ran-booster' ); ?></p>
-	</header>
+	<?php \RAN\Admin\Component\PageHeader::print( 'book', __( 'Documentation', 'ran-booster' ), 'ran-booster-documentation-heading', __( 'Install from a public repository first. Add private access and Push-to-Deploy only when you need them.', 'ran-booster' ) ); ?>
 <div class="ran-booster-documentation__layout" data-ran-booster-documentation-layout>
 <div class="ran-booster-documentation__index" data-ran-booster-documentation-index>
 <div class="ran-booster-card" data-ran-booster-card="documentation"><div class="ran-wp-ui-card ran-wp-ui-box-sizing ran-booster-card__surface"><div class="ran-booster-card__content">

@@ -10,10 +10,6 @@
  * readable at the same 1100px boundary used by other dense Booster tables.
  */
 @media screen and (max-width: 1100px) {
-	.ran-booster-admin .ran-booster-provider-management__header {
-		flex-wrap: wrap;
-	}
-
 	.ran-booster-admin .ran-booster-provider-list-controls {
 		align-items: stretch;
 	}
@@ -231,7 +227,6 @@
 
 	.ran-booster-admin .ran-booster-status-summary,
 	.ran-booster-admin .ran-booster-status-summary__actions,
-	.ran-booster-admin .ran-booster-provider-management__header,
 	.ran-booster-admin .ran-booster-provider-list-controls,
 	.ran-booster-admin .ran-booster-provider-list-controls > div,
 	.ran-booster-admin .ran-booster-provider-table-navigation,
@@ -296,7 +291,6 @@
 			.ran-booster-provider-task-panel__heading,
 			.ran-booster-provider-repository-tools,
 			.ran-booster-repository-record__action-group,
-			.ran-booster-provider-management__header,
 			.ran-booster-public-lookup-profile__controls
 		) {
 		align-items: flex-start;

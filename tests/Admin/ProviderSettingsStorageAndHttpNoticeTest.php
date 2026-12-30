@@ -129,6 +129,66 @@ final class ProviderSettingsStorageAndHttpNoticeTest extends TestCase {
 		self::assertStringContainsString( 'data-ran-booster-webhook-http-endpoint-notice', $this->render_provider_page( 'signing-secrets', self::HTTP_WEBHOOK_URL ) );
 	}
 
+	#[RunInSeparateProcess]
+	#[PreserveGlobalState( false )]
+	public function test_all_provider_views_place_page_header_inside_section_before_notices_outside_cards_and_avoid_confirm_id_collision(): void {
+		require_once __DIR__ . '/ProviderSettingsPresenterWordPressFunctions.php';
+		require_once dirname( __DIR__ ) . '/Support/WordPressPluginApi.php';
+		require_once dirname( __DIR__ ) . '/Support/WordPressTestStubs.php';
+
+		$GLOBALS['ran_booster_test_is_ssl']       = false;
+		$GLOBALS['ran_booster_test_admin_url']    = 'http://example.test/wp-admin/';
+		$GLOBALS['ran_booster_test_capabilities'] = array( 'manage_options' => true );
+
+		$rotation = array( 'sections' => array( array_combine( array( 'message', 'repositories' ), array( 'Rotation pending.', array() ) ) ) );
+		$repo_row = array_combine( array( 'repository', 'repository_id', 'source_key', 'has_branch_consumer', 'package_summaries', 'details' ), array( 'acme/example', 'repo-1', 'branch', true, array(), array() ) );
+		$cases    = array(
+			'overview'                 => array( 'overview', '', array() ),
+			'credentials'              => array( 'credentials', '', array() ),
+			'signing-secrets'          => array( 'signing-secrets', '', array() ),
+			'repository-detail'        => array( 'overview', 'repo-1', array( $repo_row ) ),
+			'repository-detail-absent' => array( 'overview', 'missing-repo', array() ),
+		);
+
+		foreach ( $cases as $label => [ $view, $repo_id, $rows ] ) {
+			$html    = $this->render_provider_page( $view, self::HTTP_WEBHOOK_URL, requested_repository_id: $repo_id, data_overrides: array( 'provider_repositories' => array_combine( array( 'available', 'repositories' ), array( true, $rows ) ) ), view_overrides: array( 'webhook_rotation_notice' => $rotation ) );
+			$section = strpos( $html, '<section class="ran-booster-page-shell ran-booster-provider' );
+			$header  = strpos( $html, '<header class="ran-booster-identity-header' );
+			$end     = strpos( $html, '</header>' );
+			$rot_pos = strpos( $html, 'data-ran-booster-webhook-rotation-notice' );
+			$http    = strpos( $html, 'data-ran-booster-http-transport-notice="plain_http"' );
+			self::assertGreaterThan( $section, $header, $label );
+			self::assertGreaterThan( $end, $rot_pos, $label );
+			self::assertGreaterThan( $end, $http, $label );
+			if ( in_array( $view, array( 'credentials', 'signing-secrets' ), true ) ) {
+				$card = strpos( $html, 'data-ran-booster-card="provider"' );
+				self::assertGreaterThan( $rot_pos, $card, $label );
+				self::assertGreaterThan( $http, $card, $label );
+			}
+			if ( 'repository-detail-absent' === $label ) {
+				self::assert_contains_all( $html, array( '>Repository unavailable</h2>', 'That managed repository is no longer available.' ) );
+			}
+		}
+
+		$confirm_html = $this->render_provider_page(
+			'overview',
+			self::WEBHOOK_URL,
+			requested_repository_id: 'repo-1',
+			data_overrides: array( 'provider_repositories' => array_combine( array( 'available', 'repositories' ), array( true, array( $repo_row ) ) ) ),
+			view_overrides: array(
+				'webhook_management' => new class() {
+					/** @return array<string, mixed> */
+					public function confirm_remove_action(): array {
+						return array_combine( array( 'kind', 'heading', 'descriptions', 'packages', 'can_confirm', 'confirm_label', 'cancel_url', 'form_action', 'nonce_action', 'hidden_fields' ), array( 'remove-webhook', 'Remove webhook?', array( 'Confirm.' ), array(), true, 'Remove', 'https://example.test/', 'https://example.test/', 'ran-booster-remove-webhook', array() ) );
+					}
+				},
+			)
+		);
+		self::assertSame( 1, substr_count( $confirm_html, 'id="ran-booster-provider-heading"' ) );
+		self::assertSame( 1, substr_count( $confirm_html, 'data-ran-booster-provider-profile-focus' ) );
+		self::assertStringContainsString( '<h3 id="ran-booster-confirm-action-heading" class="ran-booster-dialog__title" data-ran-booster-provider-profile-focus tabindex="-1">Remove webhook?</h3>', $confirm_html );
+	}
+
 	/** @return iterable<string, array{bool, ?bool, string, bool}> */
 	public static function http_site_url_link_cases(): iterable {
 		yield 'single site authorized' => array( false, null, '<a href="https://example.test/wp-admin/options-general.php">HTTPS site URL</a>', true );
@@ -316,8 +376,12 @@ final class ProviderSettingsStorageAndHttpNoticeTest extends TestCase {
 		return new ProviderSettingsPresenter( $registry, $secrets, new CredentialUsageReader(), new InMemoryPublicRepositoryLookupProfileStore(), $observations ?? new InMemoryCredentialExpiryObservationStore(), $reminders, secrets_storage: $provisioner );
 	}
 
-	/** @param array{message: string, settings_url: string}|null $storage_manual_setup */
-	private function render_provider_page( string $provider_view, string $webhook_endpoint, bool $storage_setup_on_save = false, ?array $storage_manual_setup = null, string $requested_repository_id = '', ?bool $storage_unavailable_override = null, ?string $credential_form_error = null ): string {
+	/**
+	 * @param array{message: string, settings_url: string}|null $storage_manual_setup
+	 * @param array<string, mixed>                              $data_overrides
+	 * @param array<string, mixed>                              $view_overrides
+	 */
+	private function render_provider_page( string $provider_view, string $webhook_endpoint, bool $storage_setup_on_save = false, ?array $storage_manual_setup = null, string $requested_repository_id = '', ?bool $storage_unavailable_override = null, ?string $credential_form_error = null, array $data_overrides = array(), array $view_overrides = array() ): string {
 		$presenter                     = $this->presenter( '/configured/ran-booster-store.json' );
 		$data                          = $presenter->build( 'fixture' );
 		$data['storage_setup_on_save'] = $storage_setup_on_save;
@@ -339,11 +403,14 @@ final class ProviderSettingsStorageAndHttpNoticeTest extends TestCase {
 				'description'        => '',
 			),
 		);
-		return $this->render_provider_view( $data, $presenter, $provider_view, $webhook_endpoint, $requested_repository_id );
+		return $this->render_provider_view( array_merge( $data, $data_overrides ), $presenter, $provider_view, $webhook_endpoint, $requested_repository_id, $view_overrides );
 	}
 
-	/** @param array<string, mixed> $provider_data */
-	private function render_provider_view( array $provider_data, ProviderSettingsPresenter $presenter, string $provider_view, string $webhook_endpoint, string $requested_repository_id = '' ): string {
+	/**
+	 * @param array<string, mixed> $provider_data
+	 * @param array<string, mixed> $overrides
+	 */
+	private function render_provider_view( array $provider_data, ProviderSettingsPresenter $presenter, string $provider_view, string $webhook_endpoint, string $requested_repository_id = '', array $overrides = array() ): string {
 		$data = $provider_data + array(
 			'provider_view'           => $provider_view,
 			'provider_task'           => 'repositories',
@@ -364,7 +431,8 @@ final class ProviderSettingsStorageAndHttpNoticeTest extends TestCase {
 				'provider_management_table_renderer' => new ProviderManagementTableRenderer(),
 				'repository_detail_renderer'         => new RepositoryDetailRenderer(),
 				'repository_table_renderer'          => new RepositoryTableRenderer(),
-			)
+			),
+			$overrides
 		);
 
 		return ( static function ( array $template_vars ): string {

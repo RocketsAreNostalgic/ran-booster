@@ -21,13 +21,7 @@ if ( ! defined( 'WPINC' ) ) {
 
 ?>
 <section class="ran-booster-page-shell ran-booster-settings" aria-labelledby="ran-booster-settings-heading">
-	<header class="ran-booster-page-shell__header ran-booster-identity-header">
-		<?php \RAN\Admin\Component\AdminIcon::print_identity_mark( 'gear' ); ?>
-		<div class="ran-booster-identity-header__title-row">
-			<h2 id="ran-booster-settings-heading" class="ran-booster-page-heading__title"><?php esc_html_e( 'Settings', 'ran-booster' ); ?></h2>
-		</div>
-		<p class="ran-booster-page-heading__description ran-booster-identity-header__meta"><?php esc_html_e( 'Site-wide Booster preferences and secure credential storage.', 'ran-booster' ); ?></p>
-	</header>
+	<?php \RAN\Admin\Component\PageHeader::print( 'gear', __( 'Settings', 'ran-booster' ), 'ran-booster-settings-heading', __( 'Site-wide Booster preferences and secure credential storage.', 'ran-booster' ) ); ?>
 		<?php
 		if ( null === $secrets_storage ) {
 			$settings_installation_url = current_user_can( 'manage_options' )

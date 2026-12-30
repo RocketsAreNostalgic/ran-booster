@@ -770,7 +770,7 @@ beta.44. Rows marked **Decision** need an owner choice and are not yet applied. 
 | ---------------------------------------------------- | --------------------------------------------------------------- | -------------------------------------------------------------- | ------------------------------------------------------------------------------ |
 | Admin Shell bottom to page title                     | 24px (`.wrap` offset); real notices add their own height        | WordPress `.wrap`                                              | Matches on all pages                                                           |
 | Left edge of title, description, tabs and first card | The wrap's left edge; no inline inset on a top-level page shell | `.ran-booster-admin > .ran-booster-page-shell` header and body | Applied in `be3ef723`                                                          |
-| Page subtitle (or tabs) to first Card | 24px (`--ran-booster-card-gap`), the same as the Card gap; the first block adds no top margin | `.ran-booster-page-shell__header`, the package intro and heading rules, the Troubleshooting tabs and the provider management header | Applied on every page; was 20px (16px on Credentials and Webhook secrets) |
+| Page subtitle (or tabs) to first Card | 24px (`--ran-booster-card-gap`), the same as the Card gap; the first block adds no top margin | `.ran-booster-identity-header` (`RAN\Admin\Component\PageHeader`) and `.ran-booster-troubleshooting__tabs` | Applied on every page; was 20px (16px on Credentials and Webhook secrets) |
 | Space between consecutive Cards | 24px (`--ran-booster-card-gap`), as in Jetpack | Card margin and stack gap; the provider management block (notice and review disclosure) takes the same gap below it, open or closed | Applied; was 20px |
 | Top margin of a first heading in any container       | 0; the container inset owns the space                           | `:is(h2, h3, h4):first-child`                                  | Applied in `c158dca8`                                                          |
 | Card inline inset                                    | 24px                                                            | Card content layer                                             | Matches, except legacy nested panels                                           |
@@ -778,7 +778,7 @@ beta.44. Rows marked **Decision** need an owner choice and are not yet applied. 
 | Card block-start inset (to first heading) | 24px (`--ran-booster-card-inset-block-start`); with the 1px border the heading sits 25px from the edge | Card content layer | Applied; was 18-25px by page |
 | Card block-end inset (last block to edge) | 32px (`--ran-booster-card-inset-block-end`), 8px heavier than the sides; a trailing block adds no margin at any depth | Card content layer | Applied; was 20-24px plus trailing margins up to 37px |
 | Heading to first content inside a Card | 8px (`--ran-booster-card-heading-gap`); a bare Card heading takes `.ran-booster-section__title`, so the WordPress `h3` margin never applies | `.ran-booster-section__description`, the shared heading-plus-paragraph rule, and the first block after a heading in Settings, Installation, Logging and Transporter | Applied; was 4, 8, 12, 13, 15, 16, 20 or 34px |
-| Page title to description                            | 6px                                                             | `.ran-booster-page-heading__description`                       | 10px on package pages                                                          |
+| Page title to description                            | 3px desktop / 6px narrow (`<= 600px`)                           | `.ran-booster-identity-header` (`row-gap`)                     | Uniform across all pages, with or without header CTA                           |
 | Shell navigation text to content edge                | **Decision D3**                                                 | Generated Shell; coordinate with its owner                     | Nav text 60px, content 58px                                                    |
 
 Jetpack is the reference for rhythm. Measured on its Settings page at the same
@@ -1139,34 +1139,45 @@ rendered server-side by `RAN\Admin\Component\AdminIcon`
 (`RAN/Admin/Component/AdminIcon.php`) with styling in
 `assets/ran-booster/25-admin-primitives.css`, adding zero client bundle bytes:
 
-- **Identity page headers (`.ran-booster-identity-header`, `.ran-booster-identity-mark`):**
-  Every top-level and entity page header uses `<header>` directly on the
-  WordPress admin canvas (`#f0f0f1`) as a 2-row CSS grid
-  (`40px minmax(0, 1fr)` on desktop; Row 2 spans `grid-column: 1 / -1` at
-  `<= 600px`) and owns `margin-block-end: var(--ran-booster-card-gap)` (`24px`)
-  so inline notices never collapse header-to-content spacing. The `40x40`
-  identity mark anchors at the top (`align-self: start; margin-block-start: 2px`
-  on 2-row headers; `margin-block-start: 0` with `min-block-size: 40px` on
-  single-row title rows), and desktop action-bearing headers (`Overview`,
-  `Managed Plugins`, `Managed Themes`) align their title row to `flex-start` so
-  `40px` header buttons never push the `<h2>` downward. Top-level hub screens
-  reuse existing Core glyphs — `Overview` (`views/onboarding.php`, `home`),
-  `Extensions` (`views/extensions.php`, `extensions`), `Settings`
-  (`views/settings.php`, `gear`), `Troubleshooting`
-  (`views/troubleshooting.php`, `tools`), and `Documentation`
-  (`views/documentation.php`, `book`) — alongside the 1-icon-per-layer entity
-  progression: Layer 1 Git Provider (`provider.php`, `40x40` contrast-guarded
-  extension brand mark or Series 0100 `git-host` fallback), Layer 2 Repository
-  (`RepositoryDetailRenderer`, `40x40` MIT Primer Octicons `git-merge` `repo`
-  glyph with the `14px` provider mark in Row 2), Layer 3 Package
-  (`packages/edit.php`, `packages/index.php`, `packages/create.php`, `40x40`
-  `blocks` or `site-frame` with the `14px` provider mark in Row 2), and
-  Transporter (`portability.php`, `40x40` `transporter`).
+- **Identity page headers (`RAN\Admin\Component\PageHeader`, `.ran-booster-identity-header`, `.ran-booster-identity-mark`):**
+  Every top-level and entity page header renders through `PageHeader::print()`
+  as a balanced `<header>` inside an enclosing
+  `<section class="ran-booster-page-shell" aria-labelledby="...">` landmark
+  (preventing misplaced `role="banner"` landmarks) directly on the WordPress
+  admin canvas (`#f0f0f1`). Desktop (`> 600px`) uses a responsive CSS grid
+  (`48px minmax(0, 1fr)`, expanding via `:has(> .ran-booster-identity-header__actions)`
+  to `48px minmax(0, 1fr) auto` with `column-gap: 16px` and `row-gap: 3px`):
+  a `48x48` identity mark in Column 1 (`grid-row: 1 / span 2`), `<h2>` and
+  optional status badges in Column 2 Row 1, prose `<p>` (`max-inline-size: 760px`)
+  or structured `<div>` metadata (heavier `•` `.ran-booster-identity-header__sep`,
+  plain medium-weight monospace `<code>`) in Column 2 Row 2, and optional
+  actions in Column 3 (`grid-row: 1 / span 2; align-self: center`) so CTAs
+  never stretch Row 1. Every header owns `margin-block-end: var(--ran-booster-card-gap)`
+  (`24px`), with `.ran-booster-identity-header + * { margin-block-start: 0 }`
+  preventing stacked margins; provider page-level notices render immediately
+  below `PageHeader`, outside `.ran-booster-card`, at `0px` inline inset. On
+  narrow viewports (`<= 600px`), the identity mark and Column 1 track collapse
+  to `40x40` (`column-gap: 12px`, `row-gap: 6px`), metadata spans full width
+  with structured items stacked vertically and separators hidden, and actions
+  drop cleanly below metadata. Top-level hub screens reuse existing Core glyphs
+  — `Overview` (`views/onboarding.php`, `home`), `Extensions`
+  (`views/extensions.php`, `extensions`), `Settings` (`views/settings.php`,
+  `gear`), `Troubleshooting` (`views/troubleshooting.php`, `tools`), and
+  `Documentation` (`views/documentation.php`, `book`) — alongside the
+  1-icon-per-layer entity progression: Layer 1 Git Provider (`provider.php`,
+  framed contrast-guarded extension brand mark or Series 0100 `git-host`
+  fallback), Layer 2 Repository (`RepositoryDetailRenderer::header_markup()`,
+  framed MIT Primer Octicons `git-merge` `repo` glyph with the `14px` provider
+  mark in Row 2), Layer 3 Package (`packages/edit.php`, `packages/index.php`,
+  `packages/create.php`, `packages/recovery.php`, framed `blocks` or
+  `site-frame` with the `14px` provider mark in Row 2 on Edit), and Transporter
+  (`portability.php`, framed `transporter`).
 - **Canonical 5-step icon scale & single muted tone:** Admin UI icons render
   exclusively through `AdminIcon` or `NoticeIcon` (zero raw inline `<svg>` in
   `views/`) using one muted tone (`.ran-booster-icon--muted`, `#50575e`;
-  `.ran-booster-icon--subtle` is retired) across five sizes: `22px` for `40x40`
-  `.ran-booster-identity-mark` tiles, `18px` for WP Dashboard widget inventory
+  `.ran-booster-icon--subtle` is retired) across five sizes: `22px` for framed
+  `.ran-booster-identity-mark` tiles (`48x48` desktop, `40x40` narrow), `18px`
+  for WP Dashboard widget inventory
   tiles and header mark, `16px` for card `<h3>` headings, `<legend>`,
   Documentation chapter `<h3>` and inline `<h4>`, modal titles, and icon-only
   controls (`copy`, `check`, `eye`, `close`, `chevron-*`), `15px` for CTA
@@ -2344,9 +2355,15 @@ tab key, canonical Booster URL, `site` or `network` administration scope, the
 Add-on API version, `AdminAddOnContext::can_manage(): bool` to report whether
 the current user holds Core's required administrator capability for that scope,
 and `AdminAddOnContext::identity_mark_html(): string` to render the framed
-`40x40` identity mark from `AdminAddOnTab::extension()` inside the add-on's own
-header (falling back to Core's `extensions` glyph when omitted; see
+identity mark (`48x48` desktop, `40x40` on narrow viewports) from
+`AdminAddOnTab::extension()` inside the add-on's own header (falling back to
+Core's `extensions` glyph when omitted; see
 [Extension icons and branding contract](provider-extension-contract.md#extension-icons-and-branding-contract)).
+External `AdminAddOnTab` views rendered inside `views/index.php` that include a
+`<header>` must wrap their surface in a labelled `<section aria-labelledby="...">`
+(for example `<section class="ran-booster-page-shell" aria-labelledby="...">`)
+so `<header>` stays scoped to a sectioning landmark rather than becoming a
+misplaced top-level `banner` inside WordPress's `<div id="wpbody" role="main">`.
 It does not expose the service container, repositories, credentials, secrets or
 arbitrary Core models. Core contains a renderer failure and keeps the remaining
 dashboard usable.

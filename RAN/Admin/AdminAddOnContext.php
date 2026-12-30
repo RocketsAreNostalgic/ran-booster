@@ -91,7 +91,7 @@ final readonly class AdminAddOnContext {
 	}
 
 	/**
-	 * Return the framed 40x40 identity mark HTML for this add-on's own tab header.
+	 * Return the framed entity identity mark HTML (48x48 desktop, 40x40 narrow) for this add-on's own tab header.
 	 *
 	 * Renders contrast-guarded branding from AdminAddOnTab::extension(), falling back to
 	 * Core's add-on category glyph when omitted.

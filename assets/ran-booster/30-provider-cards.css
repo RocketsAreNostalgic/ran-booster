@@ -16,6 +16,11 @@
  * item too, so it takes the same Card gap below it.
  */
 
+.ran-booster-admin .ran-booster-provider > .ran-booster-provider__trust-notice {
+	margin-block: 0 var(--ran-booster-space-20);
+	margin-inline: 0;
+}
+
 .ran-booster-admin
 	.ran-booster-provider--overview
 	> :is(
@@ -27,12 +32,6 @@
 }
 
 .ran-booster-admin
-	.ran-booster-provider.ran-booster-card
-	.ran-booster-provider__trust-notice {
-	margin-block: 0 var(--ran-booster-space-20);
-}
-
-.ran-booster-admin
 	.ran-booster-provider--overview
 	> .ran-booster-provider-section {
 	border: 1px solid var(--wpds-color-stroke-surface-neutral);
@@ -41,7 +40,7 @@
 
 .ran-booster-admin .ran-booster-provider__notice {
 	margin-block: 0 var(--ran-booster-space-20);
-	margin-inline: var(--ran-booster-header-inset-inline);
+	margin-inline: 0;
 }
 
 .ran-booster-admin .ran-booster-webhook-url:where(:not([hidden])) {
@@ -574,25 +573,6 @@
 
 .ran-booster-admin .ran-booster-provider-empty-actions p {
 	margin-block: 0 var(--ran-booster-space-12);
-}
-
-.ran-booster-admin .ran-booster-provider-management__header {
-	align-items: center;
-	justify-content: space-between;
-	gap: var(--ran-booster-space-20);
-	margin-block-end: var(--ran-booster-card-gap);
-}
-
-.ran-booster-admin
-	.ran-booster-provider-management__header
-	> .ran-booster-identity-header__title-row {
-	justify-content: space-between;
-}
-
-.ran-booster-admin
-	.ran-booster-provider-management__header
-	> p.ran-booster-identity-header__meta {
-	display: block;
 }
 
 /* Keep the release-only row's left accent cue without a zebra-like grey fill. */

@@ -9,10 +9,12 @@ declare(strict_types=1);
 
 namespace RAN\Tests\Admin;
 
+use InvalidArgumentException;
 use PHPUnit\Framework\Attributes\PreserveGlobalState;
 use PHPUnit\Framework\Attributes\RunTestsInSeparateProcesses;
 use PHPUnit\Framework\TestCase;
 use RAN\Admin\OnboardingPresenter;
+use RAN\Storage\PackageStorageFailure;
 use RAN\Storage\PluginRepository;
 use RAN\Storage\ThemeRepository;
 use RAN\Tests\Support\AssertsMarkupStrings;
@@ -259,6 +261,102 @@ final class OnboardingViewTest extends TestCase {
 			$mismatch      = self::dom_xpath( $mismatch_html );
 			self::assertSame( 1.0, $mismatch->evaluate( 'count(//div[@id="ran-booster-overview-storage-site-origin-warning" and @data-ran-booster-storage-site-origin-warning="overview" and not(@role)]//a[@href="/settings#ran-booster-storage"])' ), $view );
 			self::assertStringNotContainsString( 'confirm-storage-site-origin', $mismatch_html, $view );
+		}
+	}
+
+	public function test_overview_surfaces_unavailable_managed_packages_with_capability_gated_recovery_links_and_storage_resilience(): void {
+		$tabs         = array_map(
+			static fn ( string $key ): array => array(
+				'key'      => $key,
+				'label'    => $key,
+				'url'      => '/' . $key,
+				'active'   => false,
+				'provider' => false,
+			),
+			array( 'portability', 'documentation', 'troubleshooting' )
+		);
+		$record       = static fn ( string $id ): array => array(
+			'identifier' => $id,
+			'repository' => 'org/broken',
+			'provider'   => 'gh',
+			'source'     => 'release_asset',
+		);
+		$plugins_stub = function ( array|\Throwable $unavailable ): PluginRepository {
+			$repo = $this->createStub( PluginRepository::class );
+			$repo->method( 'all_booster_plugins' )->willReturn( array() );
+			if ( $unavailable instanceof \Throwable ) {
+				$repo->method( 'unavailable_managed_records' )->willThrowException( $unavailable );
+			} else {
+				$repo->method( 'unavailable_managed_records' )->willReturn( $unavailable );
+			}
+			return $repo;
+		};
+		$themes_stub  = function ( array|\Throwable $unavailable ): ThemeRepository {
+			$repo = $this->createStub( ThemeRepository::class );
+			$repo->method( 'all_booster_themes' )->willReturn( array() );
+			if ( $unavailable instanceof \Throwable ) {
+				$repo->method( 'unavailable_managed_records' )->willThrowException( $unavailable );
+			} else {
+				$repo->method( 'unavailable_managed_records' )->willReturn( $unavailable );
+			}
+			return $repo;
+		};
+
+		// Zero healthy packages + 1 unavailable plugin must stay on dashboard (not empty onboarding) and link directly to recovery when permitted.
+		$GLOBALS['ran_booster_storage_test_options'][ OnboardingPresenter::PRESENTATION_OPTION ] = 'automatic';
+		$GLOBALS['ran_booster_test_capabilities'] = array(
+			'manage_options' => true,
+			'update_plugins' => true,
+			'update_themes'  => true,
+		);
+		try {
+			$presenter = new OnboardingPresenter();
+			$single    = $presenter->build_overview( $tabs, '/install-plugin', '/install-theme', $plugins_stub( array( $record( 'broken-plugin/broken-plugin.php' ) ) ), $themes_stub( array() ), null );
+			self::assertSame( 'dashboard', $single['view'] );
+			self::assertSame( 1, $single['attention']['total'] );
+			self::assertSame( '1 managed plugin', $single['attention']['items'][0]['label'] );
+			self::assertSame( 'Missing or unreadable', $single['attention']['items'][0]['badge'] );
+			self::assertFalse( $single['attention']['items'][0]['critical'] );
+			self::assertStringEndsWith( 'page=ran-booster-plugins&package=broken-plugin%2Fbroken-plugin.php', $single['attention']['items'][0]['url'] );
+
+			$rendered = $this->render_view( null, $single );
+			$xpath    = self::dom_xpath( $rendered );
+			self::assertSame( 1.0, $xpath->evaluate( 'count(//li[@data-ran-booster-attention-severity="warning"]//a[@aria-describedby="ran-booster-overview-attention-item-0-title ran-booster-overview-attention-item-0-condition" and contains(@href,"page=ran-booster-plugins&package=broken-plugin%2Fbroken-plugin.php")])' ) );
+			self::assert_contains_all( $rendered, array( '1 managed plugin', 'Missing or unreadable' ) );
+
+			// Without update_plugins / update_themes, single unavailable records fall back to the list view rather than recovery.
+			$GLOBALS['ran_booster_test_capabilities'] = array(
+				'manage_options' => true,
+				'update_plugins' => false,
+				'update_themes'  => false,
+			);
+			$unprivileged                             = $presenter->build_overview( $tabs, '/install-plugin', '/install-theme', $plugins_stub( array( $record( 'broken-plugin/broken-plugin.php' ) ) ), $themes_stub( array( $record( 'broken-theme' ) ) ), null );
+			self::assertSame( 'dashboard', $unprivileged['view'] );
+			self::assertSame( 2, $unprivileged['attention']['total'] );
+			self::assertStringEndsWith( 'page=ran-booster-plugins', $unprivileged['attention']['items'][0]['url'] );
+			self::assertStringEndsWith( 'page=ran-booster-themes', $unprivileged['attention']['items'][1]['url'] );
+
+			// Multiple unavailable themes link to the Themes list while a single unavailable theme with update_themes links to encoded recovery.
+			$GLOBALS['ran_booster_test_capabilities'] = array(
+				'manage_options' => true,
+				'update_plugins' => true,
+				'update_themes'  => true,
+			);
+			$multi_themes                             = $presenter->build_overview( $tabs, '/install-plugin', '/install-theme', $plugins_stub( array() ), $themes_stub( array( $record( 'theme-a' ), $record( 'theme-b' ) ) ), null );
+			self::assertSame( '2 managed themes', $multi_themes['attention']['items'][0]['label'] );
+			self::assertStringEndsWith( 'page=ran-booster-themes', $multi_themes['attention']['items'][0]['url'] );
+
+			$single_theme = $presenter->build_overview( $tabs, '/install-plugin', '/install-theme', $plugins_stub( array() ), $themes_stub( array( $record( 'my theme' ) ) ), null );
+			self::assertStringEndsWith( 'page=ran-booster-themes&package=my%20theme', $single_theme['attention']['items'][0]['url'] );
+
+			// Storage failures on unavailable_managed_records() never fatal Overview and preserve clean fallback.
+			$storage_failure = $presenter->build_overview( $tabs, '/install-plugin', '/install-theme', $plugins_stub( PackageStorageFailure::query_failed() ), $themes_stub( new InvalidArgumentException( 'Malformed record' ) ), null );
+			self::assertSame( 'onboarding', $storage_failure['view'] );
+			self::assertSame( 0, $storage_failure['inventory']['plugins'] );
+			self::assertSame( 0, $storage_failure['inventory']['themes'] );
+			self::assertSame( array(), $storage_failure['attention']['items'] );
+		} finally {
+			unset( $GLOBALS['ran_booster_storage_test_options'][ OnboardingPresenter::PRESENTATION_OPTION ] );
 		}
 	}
 

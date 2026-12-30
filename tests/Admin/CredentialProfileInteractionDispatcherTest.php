@@ -475,6 +475,35 @@ final class CredentialProfileInteractionDispatcherTest extends TestCase {
 		self::assertSame( 'success', $this->dispatch_profile( self::edit_access( label: 'Replaced without check', secret: 'replacement-secret-no-validator', expires_on: '' ) )['kind'] );
 		self::assertSame( array( 'event_generation' => 1 ), $observed->get( 'fixture', 'credential_existing' ) );
 
+		// 5. Native no-JS secret replacement ignores unchanged prefilled expiry (provider, manual, or cleared self-destruct) while keeping explicit new dates.
+		$new_provider_expiry = '2027-11-13T08:30:00Z';
+		$this->use_checking_provider( static fn (): CredentialValidationResult => CredentialValidationResult::valid( CredentialExpiryReport::known( $new_provider_expiry ) ) );
+		$observed_provider = $this->observed_expiry();
+		$this->expiry      = $observed_provider;
+		self::assertSame( 'success', $this->dispatch_profile( self::edit_access( label: 'Renewed provider expiry', secret: 'replacement-secret-provider-expiry', expires_on: '2026-09-10' ) )['kind'] );
+		self::assertArrayNotHasKey( 'manual_expires_on', $observed_provider->get( 'fixture', 'credential_existing' ) );
+		self::assertSame( $new_provider_expiry, $observed_provider->get( 'fixture', 'credential_existing' )['provider_expires_at'] ?? null );
+
+		$observed_manual = new InMemoryCredentialExpiryObservationStore();
+		$observed_manual->set_manual_expiry( 'fixture', 'credential_existing', '2026-09-10' );
+		$this->expiry = $observed_manual;
+		self::assertSame( 'success', $this->dispatch_profile( self::edit_access( label: 'Renewed manual expiry', secret: 'replacement-secret-manual-expiry', expires_on: '2026-09-10' ) )['kind'] );
+		self::assertArrayNotHasKey( 'manual_expires_on', $observed_manual->get( 'fixture', 'credential_existing' ) );
+
+		$observed_explicit = new InMemoryCredentialExpiryObservationStore();
+		$observed_explicit->set_manual_expiry( 'fixture', 'credential_existing', '2026-09-10' );
+		$this->expiry = $observed_explicit;
+		self::assertSame( 'success', $this->dispatch_profile( self::edit_access( label: 'Renewed with new expiry', secret: 'replacement-secret-new-expiry', expires_on: '2027-10-01' ) )['kind'] );
+		self::assertSame( '2027-10-01', $observed_explicit->get( 'fixture', 'credential_existing' )['manual_expires_on'] ?? null );
+
+		$this->use_checking_provider( null );
+		$observed_destruct = new InMemoryCredentialExpiryObservationStore();
+		$this->expiry      = $observed_destruct;
+		self::assertSame( 'success', $this->dispatch_profile( self::edit_access( label: 'Auto-remove enabled', expires_on: $manual, self_destruct: true ) )['kind'] );
+		self::assertSame( 'success', $this->dispatch_profile( self::edit_access( label: 'Auto-remove cleared on rotate', secret: 'replacement-secret-clear-destruct', expires_on: $manual, self_destruct: false ) )['kind'] );
+		self::assertArrayNotHasKey( 'manual_expires_on', $observed_destruct->get( 'fixture', 'credential_existing' ) );
+		self::assertSame( array( false, null ), array( $this->secrets()->credential_profiles( 'fixture' )['credential_existing']['self_destruct'] ?? null, $this->secrets()->credential_profiles( 'fixture' )['credential_existing']['destroy_on'] ?? null ) );
+
 		$manual_expiry = new InMemoryCredentialExpiryObservationStore();
 		$this->expiry  = $manual_expiry;
 		self::assertSame( 'success', $this->dispatch_profile( self::save_access( label: 'Manual temporary', expires_on: $provider, self_destruct: true ) )['kind'] );

@@ -780,8 +780,9 @@ test.describe('J05: Provider Credentials & First-Run Secure Storage', () => {
 		await assertSecretInputEmpty(page, '#ran-booster-access-secret');
 		expect(await page.content()).not.toContain(SYNTHETIC_TOKEN_INITIAL);
 
-		// 2. Native save succeeds via PRG, stages delete confirm, surfaces lock refusal + Release, and deletes cleanly.
+		// 2. Native save with a past expiry shows Expired; replacing via deep link clears stale expiry without JS, then lock refusal + PRG delete succeed.
 		await autoRm.uncheck();
+		await field(ed, 'Expiry / removal date').fill('2025-01-15');
 		await fillSecretInput(
 			ed.locator('#ran-booster-access-secret'),
 			SYNTHETIC_TOKEN_INITIAL
@@ -789,6 +790,38 @@ test.describe('J05: Provider Credentials & First-Run Secure Storage', () => {
 		await btn(ed, 'Save credential').click();
 		const row = page.getByRole('row').filter({ hasText: 'E2E J05 Native' });
 		await expect(row).toHaveCount(1);
+		await expect(row).toContainText('Expired');
+
+		const savedId = inspectEncryptedStorePosture(runtime.scratchDir, [
+			SYNTHETIC_TOKEN_INITIAL,
+			SYNTHETIC_TOKEN_ROTATED,
+		]).profiles[0].id;
+		await open(
+			`page=ran-booster&tab=gh&view=credentials&replace_credential=${encodeURIComponent(savedId)}`
+		);
+		await expect(ed).toBeVisible();
+		await expect(field(ed, 'Expiry / removal date')).toHaveValue(
+			'2025-01-15'
+		);
+		await expect(ed.locator('#ran-booster-access-secret')).toHaveAttribute(
+			'autofocus',
+			''
+		);
+		await fillSecretInput(
+			ed.locator('#ran-booster-access-secret'),
+			SYNTHETIC_TOKEN_ROTATED
+		);
+		await btn(ed, 'Save credential').click();
+		await expect(row).toHaveCount(1);
+		await expect(row).not.toContainText('Expired');
+		await expect(row).not.toContainText('2025');
+		expect(await page.content()).not.toContain(SYNTHETIC_TOKEN_ROTATED);
+		verifyStoredCredentialSecret(
+			savedId,
+			SYNTHETIC_TOKEN_ROTATED,
+			SYNTHETIC_TOKEN_INITIAL
+		);
+
 		const confirm = page.locator(
 			'[data-ran-booster-confirm-action="delete-credential"]'
 		);

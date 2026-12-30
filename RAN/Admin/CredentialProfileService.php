@@ -141,9 +141,13 @@ final readonly class CredentialProfileService {
 		if ( null !== $id ) {
 			try {
 				$observation            = $this->expiry_observations->get( $provider->value, $id );
-				$existing_manual_expiry = is_string( $observation['manual_expires_on'] ?? null ) ? $observation['manual_expires_on'] : null;
+				$existing_manual_expiry = is_string( $observation['manual_expires_on'] ?? null ) && '' !== $observation['manual_expires_on']
+					? $observation['manual_expires_on']
+					: null;
 				$provider_expires_at    = $observation['provider_expires_at'] ?? null;
-				$provider_expiry        = is_string( $provider_expires_at ) ? substr( $provider_expires_at, 0, 10 ) : null;
+				$provider_expiry        = is_string( $provider_expires_at ) && '' !== $provider_expires_at
+					? substr( $provider_expires_at, 0, 10 )
+					: null;
 			} catch ( \RuntimeException ) {
 				$existing_manual_expiry = null;
 				$provider_expiry        = null;
@@ -193,7 +197,7 @@ final readonly class CredentialProfileService {
 		$saved_id = '';
 		$warning  = false;
 		$message  = $this->updater_lock->run(
-			function () use ( $provider, $admin, $kind_metadata, $id, $secret, $label, $kind, $configuration, $self_destruct, $manual_expiry_submitted, $manual_expiry, $manual_expiry_is_provider_fallback, $pre_check, &$saved_id, &$warning ): string {
+			function () use ( $provider, $admin, $kind_metadata, $id, $secret, $label, $kind, $configuration, $self_destruct, $manual_expiry_submitted, $manual_expiry, $existing_manual_expiry, $provider_expiry, $manual_expiry_is_provider_fallback, $pre_check, &$saved_id, &$warning ): string {
 				$existing_profile = null === $id ? null : ( $this->secrets->credential_profiles( $provider )[ $id ] ?? null );
 				if ( null !== $id && ( ! is_array( $existing_profile ) || ! empty( $existing_profile['immutable'] ) || 'file' !== ( $existing_profile['source'] ?? null ) ) ) {
 					// phpcs:ignore WordPress.Security.EscapeOutput.ExceptionNotEscaped -- Fixed translated failure text is escaped by the controller response boundary, not when thrown.
@@ -211,8 +215,20 @@ final readonly class CredentialProfileService {
 					// phpcs:ignore WordPress.Security.EscapeOutput.ExceptionNotEscaped -- Fixed translated failure text is escaped by the controller response boundary, not when thrown.
 					throw new CredentialRequestException( __( 'Enter the credential secret again when changing a host setting.', 'ran-booster' ), field: 'secret' );
 				}
-				$is_replacement = is_array( $existing_profile ) && '' !== $secret;
-				$access_changed = is_array( $existing_profile )
+				$is_replacement            = is_array( $existing_profile ) && '' !== $secret;
+				$existing_destroy_on       = is_array( $existing_profile )
+					&& ! empty( $existing_profile['self_destruct'] )
+					&& is_string( $existing_profile['destroy_on'] ?? null )
+					&& '' !== $existing_profile['destroy_on']
+					? $existing_profile['destroy_on']
+					: null;
+				$existing_displayed_expiry = $existing_destroy_on ?? $existing_manual_expiry ?? $provider_expiry;
+				// Without JavaScript, replacing a secret from the unified Edit form still submits the replaced token's prefilled date; ignore it so stale expiry never carries over.
+				$stale_prefilled_expiry = $is_replacement
+					&& ! $self_destruct
+					&& null !== $manual_expiry
+					&& $manual_expiry === $existing_displayed_expiry;
+				$access_changed         = is_array( $existing_profile )
 					&& ( $is_replacement
 						|| ( $existing_profile['kind'] ?? null ) !== $kind
 						|| ! is_array( $existing_profile['configuration'] ?? null )
@@ -257,7 +273,7 @@ final readonly class CredentialProfileService {
 				if ( $is_replacement ) {
 					$this->expiry_observations->reset_for_replacement( $provider->value, $saved_id );
 				}
-				if ( $manual_expiry_submitted && ! $manual_expiry_is_provider_fallback ) {
+				if ( $manual_expiry_submitted && ! $manual_expiry_is_provider_fallback && ! $stale_prefilled_expiry ) {
 					$this->expiry_observations->set_manual_expiry( $provider->value, $saved_id, $manual_expiry );
 				}
 				if ( null !== $pre_check && null !== $pre_check['result'] && $pre_check['result']->is_valid() && null !== $pre_check['result']->expiry ) {

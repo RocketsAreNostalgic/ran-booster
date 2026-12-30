@@ -288,6 +288,7 @@
 	white-space: nowrap;
 }
 
+/* Match the 40px control height of sibling Activity filter selects and the Filter button. */
 .ran-booster-admin
 	.ran-booster-activity
 	.ran-booster-package-list-filters
@@ -295,7 +296,7 @@
 	flex: 1 1 18rem;
 	min-inline-size: 0;
 	max-inline-size: 100%;
-	min-block-size: 32px;
+	min-block-size: 40px;
 }
 
 .ran-booster-admin .ran-booster-activity__details {
@@ -652,7 +653,6 @@
 		.ran-booster-package-list-filters
 		.ran-booster-activity__id-filter {
 		flex: 1 1 100%;
-		min-block-size: 40px;
 	}
 }
 

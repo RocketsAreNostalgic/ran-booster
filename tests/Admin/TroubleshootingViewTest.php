@@ -32,7 +32,11 @@ final class TroubleshootingViewTest extends TroubleshootingViewTestCase {
 
 	// phpcs:ignore RANOwnedMethods.NamingConventions.ValidMethodName.NotSnakeCase -- PHPUnit requires this exact lifecycle override name.
 	protected function tearDown(): void {
-		unset( $GLOBALS['ran_booster_test_capabilities'], $GLOBALS['ran_booster_storage_test_option_read'] );
+		unset(
+			$GLOBALS['ran_booster_test_capabilities'],
+			$GLOBALS['ran_booster_storage_test_option_read'],
+			$GLOBALS['ran_booster_dashboard_test_multisite']
+		);
 		parent::tearDown();
 	}
 
@@ -220,6 +224,108 @@ final class TroubleshootingViewTest extends TroubleshootingViewTestCase {
 			'activate_plugins' => false,
 		);
 		self::assertStringNotContainsString( 'plugins.php', $this->render_troubleshooting( $zero_payload, 'diagnostics' ) );
+	}
+
+	public function test_installation_links_extensions_to_plugins_and_clarifies_inactive_rows(): void {
+		$components = array(
+			array(
+				'Name'           => 'GitHub',
+				'Provider'       => 'gh',
+				'Supplier'       => 'Included with Booster',
+				'Admission'      => 'Admitted',
+				'Active'         => 'Yes',
+				'Version'        => '1.0.0-beta.42',
+				'Implementation' => 'github-hash',
+				'Archive API'    => '2',
+			),
+			array(
+				'Name'           => 'Bitbucket Cloud',
+				'Plugin Name'    => 'RAN Booster for Bitbucket Cloud',
+				'Provider'       => 'bb',
+				'Installed'      => 'Yes',
+				'Active'         => 'Yes',
+				'Admission'      => 'Admitted',
+				'Version'        => '1.0.0-beta.41',
+				'Implementation' => 'bb-hash',
+				'Archive API'    => '2',
+			),
+			array(
+				'Name'        => 'WP Pusher Migrator',
+				'Plugin Name' => 'RAN Booster Migrator for WP Pusher',
+				'Installed'   => 'Yes',
+				'Active'      => 'Yes',
+				'Version'     => '0.1.0-beta.15',
+			),
+			array(
+				'Name'        => 'Custom Add-on',
+				'Plugin Name' => 'RAN Booster Custom Add-on',
+				'Installed'   => 'Yes',
+				'Active'      => 'Yes',
+				'Add-on'      => 'custom-addon',
+				'Tab'         => 'custom',
+				'Version'     => '1.2.0',
+			),
+			array(
+				'Name'        => 'Inactive Provider',
+				'Plugin Name' => 'RAN Booster Inactive Provider',
+				'Installed'   => 'Yes',
+				'Active'      => 'No',
+				'Version'     => '1.0.0',
+			),
+			array(
+				'Name'      => 'Inactive Migrator "<unsafe>"',
+				'Installed' => 'Yes',
+				'Active'    => 'No',
+				'Version'   => '0.2.0',
+			),
+		);
+
+		foreach ( array(
+			array( false, 'activate_plugins', 'https://example.test/wp-admin/plugins.php' ),
+			array( true, 'manage_network_plugins', 'https://example.test/wp-admin/network/plugins.php' ),
+		) as list( $multisite, $capability, $expected_base ) ) {
+			$GLOBALS['ran_booster_dashboard_test_multisite'] = $multisite;
+			$GLOBALS['ran_booster_test_capabilities']        = array(
+				'manage_options'         => true,
+				'activate_plugins'       => ! $multisite,
+				'manage_network_plugins' => $multisite,
+			);
+
+			$authorized = $this->render_installation( array( 'components' => $components ) );
+			$xpath      = $this->xpath( $authorized );
+
+			// Never nest links inside <summary>; never expose Plugin Name as a technical <dt> row; never link bundled GitHub.
+			self::assertSame( 0.0, $xpath->evaluate( 'count(//summary//a)' ) );
+			self::assertSame( 0.0, $xpath->evaluate( 'count(//dt[text()="Plugin Name"])' ) );
+			self::assertSame( 0.0, $xpath->evaluate( 'count(//*[@id="ran-booster-github-provider-diagnostics"]//a)' ) );
+
+			// Active external provider, migrator, and add-on render Manage plugin links inside the expanded disclosure body.
+			$bb_url       = $expected_base . '?s=' . rawurlencode( 'RAN Booster for Bitbucket Cloud' );
+			$migrator_url = $expected_base . '?s=' . rawurlencode( 'RAN Booster Migrator for WP Pusher' );
+			$addon_url    = $expected_base . '?s=' . rawurlencode( 'RAN Booster Custom Add-on' );
+			self::assertSame( 1.0, $xpath->evaluate( 'count(//div[@data-ran-booster-ui-disclosure-content]//p[contains(@class,"ran-booster-standalone-link-row")]/a[@href="' . $bb_url . '"][normalize-space()="Manage plugin: Bitbucket Cloud"])' ) );
+			self::assertSame( 1.0, $xpath->evaluate( 'count(//div[@data-ran-booster-ui-disclosure-content]//p[contains(@class,"ran-booster-standalone-link-row")]/a[@href="' . $migrator_url . '"][normalize-space()="Manage plugin: WP Pusher Migrator"])' ) );
+			self::assertSame( 1.0, $xpath->evaluate( 'count(//div[@data-ran-booster-ui-disclosure-content]//p[contains(@class,"ran-booster-standalone-link-row")]/a[@href="' . $addon_url . '"][normalize-space()="Manage plugin: Custom Add-on"])' ) );
+
+			// Inactive installed rows render static cards with inline filtered Plugins link and screen-reader context.
+			$inactive_provider_url = $expected_base . '?s=' . rawurlencode( 'RAN Booster Inactive Provider' );
+			$inactive_migrator_url = $expected_base . '?s=' . rawurlencode( 'Inactive Migrator "<unsafe>"' );
+			self::assertSame( 1.0, $xpath->evaluate( 'count(//div[contains(@class,"ran-booster-disclosure-card--static")]//span[contains(@class,"ran-booster-disclosure-card__description")][normalize-space()="Installed extension · Activate in Plugins: Inactive Provider to view details."]/a[@href="' . $inactive_provider_url . '"])' ) );
+			self::assertSame( 1.0, $xpath->evaluate( 'count(//div[contains(@class,"ran-booster-disclosure-card--static")]//span[contains(@class,"ran-booster-disclosure-card__description")]/a[@href="' . $inactive_migrator_url . '"]/span[@class="screen-reader-text"])' ) );
+			self::assertStringNotContainsString( '<unsafe>', $authorized );
+
+			// Unauthorized users (missing the active site/network plugin capability) get no Plugins links and plain inactive copy.
+			$GLOBALS['ran_booster_test_capabilities'] = array(
+				'manage_options' => true,
+				$capability      => false,
+			);
+			$unauthorized                             = $this->render_installation( array( 'components' => $components ) );
+			$denied_xpath                             = $this->xpath( $unauthorized );
+			self::assertSame( 0.0, $denied_xpath->evaluate( 'count(//section[@aria-labelledby="ran-booster-components-heading"]//a)' ) );
+			self::assertSame( 2.0, $denied_xpath->evaluate( 'count(//div[contains(@class,"ran-booster-disclosure-card--static")]//span[contains(@class,"ran-booster-disclosure-card__description")][normalize-space()="Installed extension · Details appear once activated."])' ) );
+			self::assertStringNotContainsString( 'Activate in', $unauthorized );
+			self::assertStringNotContainsString( 'Manage plugin', $unauthorized );
+		}
 	}
 
 	public function test_credential_health_label_escapes_and_toggles_oob_attribute(): void {

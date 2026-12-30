@@ -2,10 +2,12 @@
  * Scoped @axe-core/playwright accessibility scanner for RAN Booster admin UI.
  *
  * Scans only Booster's owned surface (#wpbody-content plus any portaled dialog
- * or alertdialog) against WCAG 2.0/2.1/2.2 A + AA tags. Supports two modes via
+ * or alertdialog) against WCAG 2.0/2.1/2.2 A + AA tags plus heading-order and
+ * landmark-banner-is-top-level structural checks. Supports two modes via
  * RAN_E2E_AXE_MODE:
- * - report (Wave 0 default): writes structured dry-run JSON without blocking.
- * - enforce: writes the same JSON report and fails on critical/serious issues.
+ * - report (default): writes structured dry-run JSON without blocking.
+ * - enforce: writes the same JSON report and fails on critical/serious issues
+ *   plus blocking structural rule IDs (heading-order, landmark-banner-is-top-level).
  */
 
 import AxeBuilder from '@axe-core/playwright';
@@ -15,8 +17,19 @@ import { readRuntimeState } from './wp-env.mjs';
 
 const AXE_INCLUDE_SELECTOR =
 	'#wpbody-content, [role="dialog"], [role="alertdialog"]';
-const AXE_TAGS = ['wcag2a', 'wcag2aa', 'wcag21a', 'wcag21aa', 'wcag22aa'];
+export const AXE_TAGS = [
+	'wcag2a',
+	'wcag2aa',
+	'wcag21a',
+	'wcag21aa',
+	'wcag22aa',
+];
+export const AXE_EXTRA_RULES = Object.freeze({
+	'heading-order': { enabled: true },
+	'landmark-banner-is-top-level': { enabled: true },
+});
 const BLOCKING_IMPACTS = new Set(['critical', 'serious']);
+export const BLOCKING_RULE_IDS = new Set(Object.keys(AXE_EXTRA_RULES));
 
 /**
  * Resolve the configured Axe gate mode.
@@ -25,6 +38,33 @@ const BLOCKING_IMPACTS = new Set(['critical', 'serious']);
  */
 export function getAxeMode() {
 	return process.env.RAN_E2E_AXE_MODE === 'enforce' ? 'enforce' : 'report';
+}
+
+/**
+ * Return whether a normalized Axe violation blocks enforcement.
+ *
+ * @param {{ id: string, impact: string }} violation Normalized violation summary.
+ * @return {boolean} True when impact is critical/serious or rule ID is explicitly blocking.
+ */
+export function isBlockingViolation(violation) {
+	return (
+		BLOCKING_IMPACTS.has(violation.impact) ||
+		BLOCKING_RULE_IDS.has(violation.id)
+	);
+}
+
+/**
+ * Build a scoped AxeBuilder chaining .options() before .withTags() so runOnly
+ * stays intact while best-practice heading/landmark rules remain enabled.
+ *
+ * @param {import('@playwright/test').Page} page Active Playwright page.
+ * @return {AxeBuilder} Configured AxeBuilder instance.
+ */
+export function createBoosterAxeBuilder(page) {
+	return new AxeBuilder({ page })
+		.include(AXE_INCLUDE_SELECTOR)
+		.options({ rules: { ...AXE_EXTRA_RULES } })
+		.withTags(AXE_TAGS);
 }
 
 /**
@@ -42,10 +82,7 @@ export async function scanBoosterAccessibility(
 	page,
 	{ journey, state, media = 'default' }
 ) {
-	const results = await new AxeBuilder({ page })
-		.include(AXE_INCLUDE_SELECTOR)
-		.withTags(AXE_TAGS)
-		.analyze();
+	const results = await createBoosterAxeBuilder(page).analyze();
 
 	const violations = results.violations.map((violation) => ({
 		id: violation.id,
@@ -56,6 +93,7 @@ export async function scanBoosterAccessibility(
 		targets: violation.nodes.slice(0, 5).map((node) => node.target),
 	}));
 
+	const blockingViolations = violations.filter(isBlockingViolation);
 	const entry = {
 		journey,
 		state,
@@ -65,17 +103,14 @@ export async function scanBoosterAccessibility(
 		timestamp: new Date().toISOString(),
 		mode: getAxeMode(),
 		violationCount: violations.length,
-		blockingCount: violations.filter((item) =>
-			BLOCKING_IMPACTS.has(item.impact)
-		).length,
+		blockingCount: blockingViolations.length,
 		violations,
 	};
 
 	appendAxeReport(entry);
 
 	if (entry.mode === 'enforce' && entry.blockingCount > 0) {
-		const summary = violations
-			.filter((item) => BLOCKING_IMPACTS.has(item.impact))
+		const summary = blockingViolations
 			.map(
 				(item) =>
 					`[${item.impact}] ${item.id}: ${item.help} (${item.nodeCount} node(s))`

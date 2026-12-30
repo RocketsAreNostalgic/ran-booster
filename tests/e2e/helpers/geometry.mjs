@@ -1,9 +1,11 @@
 /**
- * Viewport geometry and layout usability helpers for Playwright E2E journeys.
+ * Viewport geometry, heading hierarchy, and computed UI shell parity helpers
+ * for Playwright E2E journeys and degraded-screens suites.
  *
- * Inspects rendered bounding boxes and overflow invariants across desktop
- * (1280x800) and mobile (390x844) viewports without coupling tests to private
- * CSS class names or exact pixel gaps.
+ * Inspects rendered bounding boxes, heading-level monotonicity, overflow,
+ * compact disclosure parity, page-shell header spacing, scrollable table
+ * landmarks, and WCAG 2.5.8 target sizes across desktop (1280x800) and
+ * mobile (390x844) viewports in both JS-enhanced and no-JS modes.
  */
 
 import { expect } from '@playwright/test';
@@ -155,4 +157,260 @@ export async function assertMinimumTargetSize(target, label, minPx = 24) {
 		box.height,
 		`${label}: target height ${box.height}px is below ${minPx}px.`
 	).toBeGreaterThanOrEqual(minPx);
+}
+
+const PARITY_SELECTORS = Object.freeze({
+	dlg: '[role="dialog"],[role="alertdialog"]',
+	h: ':is(h1,h2,h3,h4,h5,h6):not([role]),[role="heading"][aria-level]',
+	tgt: 'button[role="switch"],.ran-booster-copy-value__button',
+	host: '[data-ran-booster-ui-disclosure-density="compact"],[data-ran-booster-working-copy-switch]',
+	trig: '.ran-booster-ui-disclosure__header>[role="button"],:scope>details>summary',
+	h4: 'h4.ran-booster-ui-disclosure__header,:scope>details>summary>[role="heading"][aria-level="4"]',
+	meta: '[data-ran-booster-badge],[data-ran-booster-ui-disclosure-meta]:not([hidden]):not(:empty)',
+	notice: '[data-ran-booster-ui-notice],.ran-wp-ui-notice,.notice',
+	peers: [
+		'.ran-booster-identity-mark',
+		'.ran-booster-identity-header__title-row',
+		'.ran-booster-identity-header__meta',
+	],
+});
+
+function evaluateHeadingHierarchy(S) {
+	const gcs = window.getComputedStyle;
+	const isVis = (el) => {
+		if (el.closest('[hidden],[inert],[aria-hidden="true"]')) {
+			return false;
+		}
+		const d = el.closest('details:not([open])');
+		if (d && el.closest('summary')?.parentElement !== d) {
+			return false;
+		}
+		const cs = gcs(el);
+		return (
+			cs.display !== 'none' &&
+			cs.visibility !== 'hidden' &&
+			el.getClientRects().length > 0
+		);
+	};
+	const body = document.getElementById('wpbody-content');
+	const dlgs = [...document.querySelectorAll(S.dlg)].filter(
+		(d) => isVis(d) && d.getBoundingClientRect().height > 0
+	);
+	const roots = [
+		...(body ? [[body, '#wpbody-content', true]] : []),
+		...dlgs.map((d) => [d, d.getAttribute('role') || 'dialog', false]),
+	];
+	const skips = [];
+	const outlines = roots.map(([node, name, isBody]) => {
+		const headings = [];
+		for (const el of node.querySelectorAll(S.h)) {
+			if ((isBody && el.closest(S.dlg)) || !isVis(el)) {
+				continue;
+			}
+			const isAria = el.getAttribute('role') === 'heading';
+			const lvl = Number.parseInt(
+				(isAria
+					? el.getAttribute('aria-level')
+					: el.tagName.slice(1)) || '',
+				10
+			);
+			if (!(lvl >= 1 && lvl <= 6)) {
+				continue;
+			}
+			const text = (el.textContent || '').replace(/\s+/g, ' ').trim();
+			const prev = headings.at(-1);
+			if (prev && lvl > prev.level + 1) {
+				skips.push(`${name}: h${prev.level}->h${lvl} "${text}"`);
+			}
+			headings.push({ level: lvl, text });
+		}
+		return { root: name, headings };
+	});
+	return { outlines, violations: skips };
+}
+
+function evaluateShellParity(S) {
+	const gcs = window.getComputedStyle;
+	const q = (r, s) => r.querySelector(s);
+	const qa = (r, s) => [...r.querySelectorAll(s)];
+	const attr = (el, k) => el.getAttribute(k) || '';
+	const rect = (el) => el.getBoundingClientRect();
+	const vis = (el) => {
+		if (!el || el.closest('[hidden],[inert]')) {
+			return false;
+		}
+		const cs = gcs(el);
+		const r = rect(el);
+		return (
+			cs.display !== 'none' &&
+			cs.visibility !== 'hidden' &&
+			r.width > 0 &&
+			r.height > 0
+		);
+	};
+	const hit = (a, b) =>
+		Math.min(a.right, b.right) - Math.max(a.left, b.left) > 1 &&
+		Math.min(a.bottom, b.bottom) - Math.max(a.top, b.top) > 1;
+	const issues = [];
+	const seen = new Set();
+	for (const el of qa(document, '[id]')) {
+		if (el.id && seen.has(el.id)) {
+			issues.push(`duplicate id: ${el.id}`);
+		}
+		if (el.id) {
+			seen.add(el.id);
+		}
+	}
+
+	const roots = [
+		document.getElementById('wpbody-content'),
+		...qa(document, S.dlg),
+	].filter(Boolean);
+	for (const root of roots) {
+		for (const el of qa(root, '[aria-labelledby]')) {
+			for (const id of attr(el, 'aria-labelledby').trim().split(/\s+/)) {
+				if (id && !document.getElementById(id)) {
+					issues.push(`dangling aria-labelledby: ${id}`);
+				}
+			}
+		}
+		for (const el of qa(root, S.tgt).filter(vis)) {
+			const r = rect(el);
+			const b =
+				attr(el, 'role') === 'switch' ? gcs(el, '::before') : null;
+			const ok = b?.content && b.content !== 'none';
+			const w = Math.max(r.width, ok ? parseFloat(b.width) || 0 : 0);
+			const h = Math.max(r.height, ok ? parseFloat(b.height) || 0 : 0);
+			if (w < 23.5 || h < 23.5) {
+				issues.push(`target<24px (${Math.round(w)}x${Math.round(h)})`);
+			}
+		}
+	}
+
+	const compactDisclosures = [];
+	const src = q(document, '.ran-booster-update-source-card');
+	for (const host of vis(src) ? qa(src, S.host) : []) {
+		const wc = attr(host, 'data-ran-booster-working-copy-switch');
+		const trig = q(
+			host,
+			wc ? 'button[data-ran-booster-working-copy="1"]' : S.trig
+		);
+		if (!vis(trig)) {
+			continue;
+		}
+		const cs = gcs(
+			q(trig, '[data-ran-booster-ui-disclosure-heading]') ?? trig
+		);
+		compactDisclosures.push({
+			kind: wc
+				? `working-copy-${wc}`
+				: attr(host, 'data-ran-booster-ui-disclosure'),
+			hasH4: Boolean(wc ? trig.closest('h4') : q(host, S.h4)),
+			fontSize: cs.fontSize,
+			fontWeight: cs.fontWeight,
+			height: Math.round(rect(trig).height),
+			hasMeta: !wc && Boolean(q(trig, S.meta)),
+		});
+	}
+
+	for (const shell of qa(document, '.ran-booster-page-shell').filter(vis)) {
+		const hdr = q(shell, ':scope>header.ran-booster-identity-header');
+		if (!vis(hdr)) {
+			continue;
+		}
+		const kids = [...shell.children];
+		if (kids.find(vis) !== hdr) {
+			issues.push('identity-header not first visible child');
+		}
+		const hR = rect(hdr);
+		const nodes = qa(shell, '*');
+		const hIdx = nodes.indexOf(hdr);
+		for (const n of qa(shell, S.notice).filter(vis)) {
+			if (nodes.indexOf(n) <= hIdx || rect(n).top < hR.bottom - 1) {
+				issues.push('shell notice precedes identity-header');
+			}
+		}
+		const next = kids.slice(kids.indexOf(hdr) + 1).find(vis);
+		if (next) {
+			const mb = Math.round(parseFloat(gcs(hdr).marginBottom) || 0);
+			const gap = Math.round(rect(next).top - hR.bottom);
+			if (Math.abs(mb - 24) > 1 || Math.abs(gap - mb) > 1) {
+				issues.push(`header gap drift (mb=${mb}, gap=${gap})`);
+			}
+		}
+		const cta = q(hdr, ':scope>.ran-booster-identity-header__actions');
+		if (vis(cta)) {
+			const aR = rect(cta);
+			for (const s of S.peers) {
+				const peer = q(hdr, `:scope>${s}`);
+				if (vis(peer) && hit(aR, rect(peer))) {
+					issues.push(`CTA overlaps ${s}`);
+				}
+			}
+		}
+	}
+
+	for (const w of qa(document, '.ran-booster-data-table-wrap').filter(vis)) {
+		if (
+			w.scrollWidth > w.clientWidth &&
+			(attr(w, 'role') !== 'region' ||
+				w.tabIndex < 0 ||
+				!attr(w, 'aria-label').trim())
+		) {
+			issues.push('scrollable table wrap missing landmark attrs');
+		}
+	}
+	return { issues, compactDisclosures };
+}
+
+/**
+ * Assert WCAG/axe-core monotonic +1 heading order (`curr <= prev + 1`) across
+ * visible native headings and `[role="heading"][aria-level]` inside
+ * `#wpbody-content` and open `[role="dialog"]` / `[role="alertdialog"]`.
+ *
+ * @param {import('@playwright/test').Page} page    Active Playwright page.
+ * @param {string}                          context Label for failure diagnostics.
+ * @return {Promise<Array<{ root: string, headings: Array<{ level: number, text: string }> }>>} Per-root outlines.
+ */
+export async function assertHeadingHierarchy(page, context) {
+	const { outlines, violations } = await page.evaluate(
+		evaluateHeadingHierarchy,
+		PARITY_SELECTORS
+	);
+	expect(violations, `${context}: heading-level skips`).toEqual([]);
+	return outlines;
+}
+
+/**
+ * Assert computed UI shell parity: Update source compact disclosures (relative
+ * font-size, font-weight, aligned heights), zero dangling aria-labelledby or
+ * duplicate IDs, .ran-booster-page-shell header order/24px gap/CTA non-overlap,
+ * scrollable data-table landmarks, and WCAG 2.5.8 >= 24px switch/copy targets.
+ *
+ * @param {import('@playwright/test').Page} page    Active Playwright page.
+ * @param {string}                          context Label for failure diagnostics.
+ * @return {Promise<Object>} Measured parity report.
+ */
+export async function assertShellComputedParity(page, context) {
+	const report = await page.evaluate(evaluateShellParity, PARITY_SELECTORS);
+	expect(report.issues, `${context}: shell parity`).toEqual([]);
+	const ds = report.compactDisclosures;
+	const spread = (xs) => Math.max(...xs) - Math.min(...xs);
+	if (ds.length > 1) {
+		expect(new Set(ds.map((s) => s.fontSize)).size, context).toBe(1);
+		expect(new Set(ds.map((s) => s.fontWeight)).size, context).toBe(1);
+		for (const g of [
+			ds.filter((s) => !s.hasMeta),
+			ds.filter((s) => s.hasMeta),
+		]) {
+			if (g.length > 1) {
+				expect(
+					spread(g.map((s) => s.height)),
+					context
+				).toBeLessThanOrEqual(2);
+			}
+		}
+		expect(spread(ds.map((s) => s.height)), context).toBeLessThanOrEqual(6);
+	}
+	return report;
 }

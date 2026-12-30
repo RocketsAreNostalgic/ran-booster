@@ -39,9 +39,11 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { getAxeMode, scanBoosterAccessibility } from '../helpers/axe.mjs';
 import {
+	assertHeadingHierarchy,
 	assertInsideContainer,
 	assertNoElementOverlap,
 	assertNoHorizontalOverflow,
+	assertShellComputedParity,
 	VIEWPORTS,
 } from '../helpers/geometry.mjs';
 import {
@@ -1099,6 +1101,8 @@ test.describe('J09: Overview Activity Geometry & Failure Notices', () => {
 				page,
 				'J09 overview after dismissal desktop'
 			);
+			await assertHeadingHierarchy(page, 'J09 overview desktop');
+			await assertShellComputedParity(page, 'J09 overview desktop');
 			await scanBoosterAccessibility(page, {
 				journey: 'J09',
 				state: 'overview-after-failure-notice-dismissal',

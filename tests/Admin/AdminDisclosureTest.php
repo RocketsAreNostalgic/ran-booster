@@ -42,6 +42,7 @@ final class AdminDisclosureTest extends TestCase {
 		self::assertStringContainsString( 'data-ran-booster-readiness-session-key="k&quot;1"', $html );
 		self::assertStringContainsString( '<details id="ran-booster-release-readiness" data-ran-booster-ui-disclosure-fallback class="ran-booster-disclosure" data-ran-booster-package-disclosure open>', $html );
 		self::assertStringContainsString( '<span id="ran-booster-release-management-heading" data-ran-booster-ui-disclosure-heading="h4" role="heading" aria-level="4">Release &lt;readiness&gt;</span>', $html );
+		self::assertDoesNotMatchRegularExpression( '/<summary\b[^>]*>[\s\S]*?<h[1-6]\b/i', $html );
 		self::assertStringContainsString( '<small id="ran-booster-release-readiness-status" data-ran-booster-ui-disclosure-meta><span>Ready</span></small>', $html );
 		self::assertStringNotContainsString( 'ran-booster-section__title', $html );
 		self::assertStringNotContainsString( 'ignored-override', $html );

@@ -20,11 +20,15 @@
  *   sanitized stub journal contract, and zero console/page errors.
  */
 
-import AxeBuilder from '@axe-core/playwright';
 import { expect, test } from '@playwright/test';
 import path from 'node:path';
 import { scanBoosterAccessibility } from '../helpers/axe.mjs';
-import { assertNoHorizontalOverflow, VIEWPORTS } from '../helpers/geometry.mjs';
+import {
+	assertHeadingHierarchy,
+	assertNoHorizontalOverflow,
+	assertShellComputedParity,
+	VIEWPORTS,
+} from '../helpers/geometry.mjs';
 import {
 	assertCrossHostArchiveRedirect,
 	assertSanitizedStubJournal,
@@ -205,91 +209,20 @@ async function assertUpdateSourceDisclosureParity(
 	kinds,
 	{ workingCopyTarget = null } = {}
 ) {
-	const result = await page.evaluate(
-		({ disclosureKinds, disabledTarget }) => {
-			const samples = [];
-			for (const kind of disclosureKinds) {
-				const host = document.querySelector(
-					`[data-ran-booster-ui-disclosure="${kind}"]`
-				);
-				if (!host) {
-					continue;
-				}
-				const trigger =
-					host.querySelector(
-						'.ran-booster-ui-disclosure__header > [role="button"]'
-					) ?? host.querySelector(':scope > details > summary');
-				const heading =
-					host.querySelector(
-						'h4.ran-booster-ui-disclosure__header'
-					) ??
-					host.querySelector(
-						':scope > details > summary > [role="heading"][aria-level="4"]'
-					);
-				const labelEl =
-					trigger?.querySelector(
-						'[data-ran-booster-ui-disclosure-heading]'
-					) ?? trigger;
-				const cs = labelEl ? window.getComputedStyle(labelEl) : null;
-				samples.push({
-					kind,
-					hasH4: Boolean(heading),
-					fontSize: cs?.fontSize ?? null,
-					fontWeight: cs?.fontWeight ?? null,
-					height: trigger
-						? Math.round(trigger.getBoundingClientRect().height)
-						: null,
-				});
-			}
-			if (disabledTarget) {
-				const trigger = document.querySelector(
-					`[data-ran-booster-working-copy-switch="${disabledTarget}"] button[data-ran-booster-working-copy="1"]`
-				);
-				const cs = trigger ? window.getComputedStyle(trigger) : null;
-				samples.push({
-					kind: `working-copy-${disabledTarget}`,
-					hasH4: Boolean(trigger?.closest('h4')),
-					fontSize: cs?.fontSize ?? null,
-					fontWeight: cs?.fontWeight ?? null,
-					height: trigger
-						? Math.round(trigger.getBoundingClientRect().height)
-						: null,
-				});
-			}
-			const dangling = [...document.querySelectorAll('[aria-labelledby]')]
-				.flatMap((el) =>
-					(el.getAttribute('aria-labelledby') || '')
-						.trim()
-						.split(/\s+/)
-						.filter(Boolean)
-				)
-				.filter((id) => !document.getElementById(id));
-			const seen = new Set();
-			const duplicateIds = [];
-			for (const el of document.querySelectorAll('[id]')) {
-				if (seen.has(el.id)) {
-					duplicateIds.push(el.id);
-				} else {
-					seen.add(el.id);
-				}
-			}
-			return { samples, dangling, duplicateIds };
-		},
-		{ disclosureKinds: kinds, disabledTarget: workingCopyTarget }
+	const { compactDisclosures } = await assertShellComputedParity(
+		page,
+		`J01 Update source (${kinds.join(', ')})`
 	);
-	expect(result.dangling).toEqual([]);
-	expect(result.duplicateIds).toEqual([]);
-	expect(result.samples).toHaveLength(
-		kinds.length + (workingCopyTarget ? 1 : 0)
-	);
-	for (const sample of result.samples) {
+	const expected = [
+		...kinds,
+		...(workingCopyTarget ? [`working-copy-${workingCopyTarget}`] : []),
+	];
+	const samples = compactDisclosures.filter((s) => expected.includes(s.kind));
+	expect(samples).toHaveLength(expected.length);
+	for (const sample of samples) {
 		expect(sample.hasH4, sample.kind).toBe(true);
-		expect([sample.fontSize, sample.fontWeight], sample.kind).toEqual([
-			'13px',
-			'500',
-		]);
 	}
-	return result.samples;
+	return samples;
 }
 
 async function expectWorkingCopySwitchDisabled(page, target) {
@@ -344,6 +277,7 @@ test.describe('J01: Switch to Releases (Plugin)', () => {
 			'package-branch-settings',
 		]);
 		await assertNoHorizontalOverflow(page, 'J01 package edit initial');
+		await assertHeadingHierarchy(page, 'J01 package edit initial');
 		await scanBoosterAccessibility(page, {
 			journey: 'J01',
 			state: 'package-edit-initial',
@@ -460,11 +394,7 @@ test.describe('J01: Switch to Releases (Plugin)', () => {
 			state: 'switch-to-releases-confirm',
 			media: 'reduced-motion',
 		});
-		const dialogAxe = await new AxeBuilder({ page })
-			.include('[role="dialog"]')
-			.withRules(['heading-order', 'duplicate-id-aria'])
-			.analyze();
-		expect(dialogAxe.violations).toEqual([]);
+		await assertHeadingHierarchy(page, 'J01 switch-to-releases confirm');
 
 		const confirmButton = confirmDialog.getByRole('button', {
 			name: /Upgrade to 2\.0\.0|Install.*2\.0\.0/i,
@@ -509,6 +439,9 @@ test.describe('J01: Switch to Releases (Plugin)', () => {
 			'package-release-track',
 		]);
 		const allSamples = [...branchSamples, ...releaseSamples];
+		expect(
+			new Set(allSamples.map((s) => `${s.fontSize}/${s.fontWeight}`)).size
+		).toBe(1);
 		const allHeights = allSamples.map((s) => s.height);
 		const unbadgedHeights = allSamples
 			.filter((s) =>
@@ -586,6 +519,7 @@ test.describe('J01: Switch to Releases (Plugin)', () => {
 		}
 		await page.setViewportSize(VIEWPORTS.desktop);
 
+		await assertHeadingHierarchy(page, 'J01 post-switch releases');
 		await scanBoosterAccessibility(page, {
 			journey: 'J01',
 			state: 'post-switch-releases-reloaded',
@@ -669,6 +603,7 @@ test.describe('J01: Switch to Releases (Plugin)', () => {
 			'package-branch-readiness',
 			'package-branch-settings',
 		]);
+		await assertHeadingHierarchy(page, 'J01 no-JS branch');
 
 		// Native <details> starts closed; open and run native PRG Check.
 		const switchDetails = page.locator('#ran-booster-switch-to-releases');
@@ -735,9 +670,13 @@ test.describe('J01: Switch to Releases (Plugin)', () => {
 			'package-release-readiness',
 			'package-release-track',
 		]);
-		const nojsHeights = [...nojsBranch, ...nojsReleases].map(
-			(s) => s.height
-		);
+		await assertHeadingHierarchy(page, 'J01 no-JS releases');
+		const nojsSamples = [...nojsBranch, ...nojsReleases];
+		expect(
+			new Set(nojsSamples.map((s) => `${s.fontSize}/${s.fontWeight}`))
+				.size
+		).toBe(1);
+		const nojsHeights = nojsSamples.map((s) => s.height);
 		expect(
 			Math.max(...nojsHeights) - Math.min(...nojsHeights)
 		).toBeLessThanOrEqual(4);

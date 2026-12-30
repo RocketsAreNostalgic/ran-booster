@@ -680,6 +680,10 @@ test('SwitchRow, ReadinessList, table focus-visible, and colocated confirm-actio
 			/\.ran-booster-admin\s+\.ran-booster-readiness-item__message\s*\{[^}]*color:\s*var\(--ran-booster-text-muted\);/,
 		],
 		[
+			settings,
+			/@media\s+screen\s+and\s+\(max-width:\s*782px\)\s*\{[\s\S]*?\.ran-booster-admin\s+\.ran-booster-settings__switch-row\s+\[data-ran-booster-badge\]\s*\{[^}]*min-block-size:\s*var\(--ran-booster-space-24\);[^}]*--wpds-dimension-padding-xs:\s*var\(--ran-booster-space-4\);/,
+		],
+		[
 			primitives,
 			/\.ran-booster-admin\s+\.ran-booster-confirm-action__form\b/,
 		],

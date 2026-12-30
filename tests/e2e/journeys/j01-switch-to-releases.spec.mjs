@@ -543,6 +543,49 @@ test.describe('J01: Switch to Releases (Plugin)', () => {
 		await expect(
 			page.getByText(/Release check complete\./i).first()
 		).toBeVisible({ timeout: 15_000 });
+
+		// Verify Release Track switch track + adjacent On/Off pill scale together to 24px at <=782px (and stay compact at 1440px).
+		const trackHost = page.locator(
+			'[data-ran-booster-ui-disclosure="package-release-track"]'
+		);
+		const trackTrigger = trackHost
+			.locator('.ran-booster-ui-disclosure__header > [role="button"]')
+			.first();
+		if ((await trackTrigger.getAttribute('aria-expanded')) !== 'true') {
+			await trackTrigger.click();
+		}
+		for (const [vp, trackPx, matchBadge] of [
+			[{ width: 1440, height: 900 }, 16, false],
+			[VIEWPORTS.mobile, 24, true],
+		]) {
+			await page.setViewportSize(vp);
+			const rowBox = await trackHost.evaluate((el) => {
+				const track =
+					el.querySelector(
+						'[data-ran-booster-ui-switch-mount] button[role="switch"]'
+					) ??
+					el.querySelector('.ran-booster-settings__switch-control');
+				const badge = el.querySelector(
+					'.ran-booster-settings__switch-row [data-ran-booster-badge]'
+				);
+				return {
+					track: track
+						? Math.round(track.getBoundingClientRect().height)
+						: 0,
+					badge: badge
+						? Math.round(badge.getBoundingClientRect().height)
+						: 0,
+				};
+			});
+			expect(rowBox.track).toBe(trackPx);
+			if (matchBadge) {
+				expect(rowBox.badge).toBe(trackPx);
+			} else {
+				expect(rowBox.badge).toBeLessThan(24);
+			}
+		}
+		await page.setViewportSize(VIEWPORTS.desktop);
+
 		await scanBoosterAccessibility(page, {
 			journey: 'J01',
 			state: 'post-switch-releases-reloaded',
@@ -715,6 +758,43 @@ test.describe('J01: Switch to Releases (Plugin)', () => {
 				)
 				.first()
 		).toBeVisible();
+
+		// Verify no-JS Release Track switch track + adjacent On/Off pill match 24px at <=782px and stay compact at 1440px.
+		const nojsTrackDetails = page.locator(
+			'#ran-booster-release-track-settings'
+		);
+		if ((await nojsTrackDetails.getAttribute('open')) === null) {
+			await nojsTrackDetails.locator(':scope > summary').click();
+		}
+		for (const [vp, trackPx, matchBadge] of [
+			[{ width: 1440, height: 900 }, 16, false],
+			[VIEWPORTS.mobile, 24, true],
+		]) {
+			await page.setViewportSize(vp);
+			const rowBox = await nojsTrackDetails.evaluate((el) => {
+				const track = el.querySelector(
+					'.ran-booster-settings__switch-control'
+				);
+				const badge = el.querySelector(
+					'.ran-booster-settings__switch-row [data-ran-booster-badge]'
+				);
+				return {
+					track: track
+						? Math.round(track.getBoundingClientRect().height)
+						: 0,
+					badge: badge
+						? Math.round(badge.getBoundingClientRect().height)
+						: 0,
+				};
+			});
+			expect(rowBox.track).toBe(trackPx);
+			if (matchBadge) {
+				expect(rowBox.badge).toBe(trackPx);
+			} else {
+				expect(rowBox.badge).toBeLessThan(24);
+			}
+		}
+		await page.setViewportSize(VIEWPORTS.desktop);
 
 		const durableReadback = readPluginState(SWITCH_SLUG);
 		expect(durableReadback.managedRow?.source).toBe('release_asset');

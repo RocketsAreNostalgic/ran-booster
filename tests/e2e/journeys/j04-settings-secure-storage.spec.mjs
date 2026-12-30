@@ -108,6 +108,40 @@ function restoreGeneralSettingsPreference(snapshot) {
 	});
 }
 
+async function assertSwitchBadgeHeights(page, { trackPx, matchBadge }) {
+	const samples = await page.evaluate(() =>
+		Array.from(
+			document.querySelectorAll('.ran-booster-settings__switch-row')
+		)
+			.map((row) => {
+				const track =
+					row.querySelector(
+						'[data-ran-booster-ui-switch-mount] button[role="switch"]'
+					) ??
+					row.querySelector('.ran-booster-settings__switch-control');
+				const badge = row.querySelector('[data-ran-booster-badge]');
+				return {
+					track: track
+						? Math.round(track.getBoundingClientRect().height)
+						: 0,
+					badge: badge
+						? Math.round(badge.getBoundingClientRect().height)
+						: 0,
+				};
+			})
+			.filter((s) => s.track > 0 && s.badge > 0)
+	);
+	expect(samples.length).toBeGreaterThan(0);
+	for (const sample of samples) {
+		expect(sample.track).toBe(trackPx);
+		if (matchBadge) {
+			expect(sample.badge).toBe(trackPx);
+		} else {
+			expect(sample.badge).toBeLessThan(24);
+		}
+	}
+}
+
 test.describe('J04: General Settings & Secure Storage', () => {
 	let prefSnapshot = null;
 	let storageSnapshot = null;
@@ -409,7 +443,16 @@ test.describe('J04: General Settings & Secure Storage', () => {
 			forcedColors: 'none',
 			reducedMotion: 'no-preference',
 		});
+		await page.setViewportSize({ width: 1440, height: 900 });
+		await assertSwitchBadgeHeights(page, {
+			trackPx: 16,
+			matchBadge: false,
+		});
 		await page.setViewportSize(VIEWPORTS.mobile);
+		await assertSwitchBadgeHeights(page, {
+			trackPx: 24,
+			matchBadge: true,
+		});
 		await assertNoHorizontalOverflow(page, 'J04 Settings mobile');
 
 		assertZeroBlockedOutbound();
@@ -467,7 +510,16 @@ test.describe('J04: General Settings & Secure Storage', () => {
 		expect(savedFlag).toBe('false');
 
 		await assertNoHorizontalOverflow(page, 'J04 no-JS Settings desktop');
+		await page.setViewportSize({ width: 1440, height: 900 });
+		await assertSwitchBadgeHeights(page, {
+			trackPx: 16,
+			matchBadge: false,
+		});
 		await page.setViewportSize(VIEWPORTS.mobile);
+		await assertSwitchBadgeHeights(page, {
+			trackPx: 24,
+			matchBadge: true,
+		});
 		await assertNoHorizontalOverflow(page, 'J04 no-JS Settings mobile');
 
 		// Verify JS-only icon buttons stay hidden under .no-js (Download JSON report & Copy JSON report).

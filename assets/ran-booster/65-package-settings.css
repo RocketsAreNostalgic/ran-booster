@@ -1753,9 +1753,9 @@ body.js:not(.ran-booster-settings-ready)
 
 /*
  * On narrow admin viewports (<= 782px), stack package/settings layouts and
- * scale all switch tracks from 16px to 24px so both mounted @wordpress/ui
- * Switch buttons and their native fallbacks satisfy WCAG 2.2 AA SC 2.5.8
- * (24x24px) directly without relying on neighboring spacing.
+ * scale all switch tracks and adjacent toggle status badges to 24px so both
+ * mounted @wordpress/ui Switch buttons and their native fallbacks satisfy
+ * WCAG 2.2 AA SC 2.5.8 (24x24px) directly with aligned pill geometry.
  */
 @media screen and (max-width: 782px) {
 	.ran-booster-admin .ran-booster-source-choices,
@@ -1837,6 +1837,14 @@ body.js:not(.ran-booster-settings-ready)
 	.ran-booster-admin [data-ran-booster-ui-switch] {
 		/* stylelint-disable-next-line plugin-wpds/no-setting-wpds-custom-properties -- Step all switch size tokens to 24px on narrow viewports so rendered switches meet SC 2.5.8 directly. */
 		--wpds-dimension-size-2xs: var(--ran-booster-space-24);
+	}
+
+	.ran-booster-admin
+		.ran-booster-settings__switch-row
+		[data-ran-booster-badge] {
+		min-block-size: var(--ran-booster-space-24);
+		/* stylelint-disable-next-line plugin-wpds/no-setting-wpds-custom-properties -- Match the 24px narrow-viewport switch track height while keeping vertical growth safe under zoom/wrapping. */
+		--wpds-dimension-padding-xs: var(--ran-booster-space-4);
 	}
 
 	.ran-booster-admin

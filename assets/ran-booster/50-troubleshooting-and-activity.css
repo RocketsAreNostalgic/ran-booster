@@ -407,32 +407,64 @@
 	box-sizing: border-box;
 }
 
-.ran-booster-admin .ran-booster-copy-value {
+/*
+ * Shared inline copyable-value strip (views/copy-displayed-value.php) rendered
+ * inside .ran-booster-admin screens and .ran-booster-ui-dialog-portal modals.
+ * Match the adjacent 32px copy button with border-box min-block-size and
+ * block-container align-content: center (never display: flex on <code>, which
+ * disables text-overflow: ellipsis), while letting text expand at 200% zoom or
+ * wrap across lines in .no-js and remediation notices without clipping.
+ */
+
+:is(.ran-booster-admin, .ran-booster-ui-dialog-portal) .ran-booster-copy-value {
 	display: inline-flex;
 	flex-wrap: wrap;
-	align-items: flex-start;
+	align-items: center;
 	inline-size: 100%;
 	min-inline-size: 0;
 	max-inline-size: 100%;
 	column-gap: var(--ran-booster-space-8);
 }
 
-.ran-booster-admin .ran-booster-copy-value > code[data-copy-value] {
+:is(.ran-booster-admin, .ran-booster-ui-dialog-portal)
+	.ran-booster-copy-value
+	> code[data-copy-value] {
+	box-sizing: border-box;
 	flex: 1 1 0;
 	min-inline-size: 0;
+	min-block-size: var(--wpds-dimension-size-md);
+	margin: 0;
+	padding-block: var(--ran-booster-space-6);
+	padding-inline: var(--ran-booster-space-8);
+	border-radius: var(--ran-booster-radius-control);
+	line-height: var(--ran-booster-line-height-tight);
+	align-content: center;
 	overflow: hidden;
 	text-overflow: ellipsis;
 	white-space: nowrap;
 }
 
-.no-js .ran-booster-admin .ran-booster-copy-value > code[data-copy-value] {
+.no-js
+	:is(.ran-booster-admin, .ran-booster-ui-dialog-portal)
+	.ran-booster-copy-value
+	> code[data-copy-value] {
 	overflow: visible;
 	overflow-wrap: anywhere;
 	white-space: normal;
 }
 
-.ran-booster-admin .ran-booster-copy-value__status {
+:is(.ran-booster-admin, .ran-booster-ui-dialog-portal)
+	.ran-booster-copy-value__status {
 	flex-basis: 100%;
+}
+
+@media (forced-colors: active) {
+	:is(.ran-booster-admin, .ran-booster-ui-dialog-portal)
+		.ran-booster-copy-value
+		> code[data-copy-value] {
+		border: 1px solid CanvasText;
+		border-radius: var(--ran-booster-radius-control);
+	}
 }
 
 /* The Support report disclosure sits 16px under the preview status and 24px above the footer band. */

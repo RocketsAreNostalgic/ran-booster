@@ -261,13 +261,21 @@ a.ran-wp-ui-button[aria-disabled="true"] {
 	gap: var(--ran-booster-space-8);
 }
 
+/*
+ * Match the 32px compact control token and reset margin so wp-admin's <= 782px
+ * .wp-core-ui .button { margin-bottom: 4px; } rule never shifts the button
+ * relative to adjacent copyable code strips or inputs.
+ */
+
 .button.ran-booster-copy-value__button {
+	box-sizing: border-box;
 	display: inline-flex;
 	align-items: center;
 	justify-content: center;
 	flex: none;
-	min-inline-size: 32px;
-	min-block-size: 32px;
+	min-inline-size: var(--wpds-dimension-size-md);
+	min-block-size: var(--wpds-dimension-size-md);
+	margin: 0;
 	padding: 4px;
 	vertical-align: middle;
 }

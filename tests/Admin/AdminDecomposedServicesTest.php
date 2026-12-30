@@ -260,68 +260,14 @@ final class AdminDecomposedServicesTest extends TestCase {
 	}
 
 	public function test_profile_list_presenter_projects_filtered_tables_summaries_and_explicit_query_confirm(): void {
-		$profile = static fn ( string $id, string $label ): array => array(
-			'id'            => $id,
-			'label'         => $label,
-			'kind'          => 'pat',
-			'configured'    => true,
-			'editable'      => true,
-			'source'        => 'file',
-			'configuration' => array(),
-			'expiry_status' => array(
-				'stage'       => 'future',
-				'badge_label' => 'Active',
-				'badge_tone'  => 'neutral',
-			),
-			'usage'         => array(
-				'available' => true,
-				'total'     => 0,
-				'packages'  => array(),
-			),
-		);
-
 		$projection = ( new ProviderProfileListPresenter() )->project(
-			array(
-				'provider'              => array(
-					'code'             => 'gh',
-					'label'            => 'GitHub',
-					'owner_label'      => 'Owner',
-					'credential_kinds' => array(
-						array(
-							'code'        => 'pat',
-							'label'       => 'Personal access token',
-							'short_label' => 'PAT',
-							'fields'      => array(),
-						),
-					),
-					'webhook_scopes'   => array(
-						array(
-							'code'  => 'repository',
-							'label' => 'Repository',
-						),
-					),
-					'capabilities'     => array(
-						'webhooks'          => true,
-						'webhook_lifecycle' => false,
-					),
-				),
-				'provider_view'         => 'credentials',
-				'provider_list_state'   => array(
-					'search'   => 'alpha',
-					'kind'     => '',
-					'scope'    => '',
-					'status'   => '',
-					'orderby'  => 'name',
-					'order'    => 'asc',
-					'paged'    => 1,
-					'per_page' => 20,
-				),
-				'credential_profiles'   => array(
-					$profile( 'cred_alpha', 'Alpha Token' ),
-					$profile( 'cred_beta', 'Beta Token' ),
-				),
-				'webhook_profiles'      => array(),
-				'automaticPackageCount' => 1,
+			self::profile_list_data(
+				'credentials',
+				'alpha',
+				array(
+					self::credential_profile_fixture( 'cred_alpha', 'Alpha Token' ),
+					self::credential_profile_fixture( 'cred_beta', 'Beta Token' ),
+				)
 			),
 			array(
 				'ran_booster_confirm' => 'delete-credential',
@@ -336,6 +282,68 @@ final class AdminDecomposedServicesTest extends TestCase {
 		self::assertIsArray( $projection['provider_confirm_action'] );
 		self::assertSame( 'delete-credential', $projection['provider_confirm_action']['kind'] );
 		self::assertSame( 'Delete Alpha Token?', $projection['provider_confirm_action']['heading'] );
+	}
+
+	public function test_profile_list_presenter_matches_credential_and_webhook_rows_by_profile_id(): void {
+		$credentials = array(
+			self::credential_profile_fixture( 'cred_019a4f8c2b7e', 'Primary Deploy Token' ),
+			self::credential_profile_fixture( 'cred_998z7y6x5w4v', 'Staging Read Token' ),
+		);
+		$webhooks    = array(
+			array(
+				'id'         => 'wh_8f3e2d1c9a0b',
+				'label'      => 'Production Hook',
+				'scope'      => 'repository',
+				'target'     => 'owner/repo-a',
+				'configured' => true,
+				'editable'   => true,
+				'source'     => 'file',
+				'usage'      => array(
+					'available'    => true,
+					'total'        => 1,
+					'repositories' => array( 'owner/repo-a' ),
+				),
+			),
+			array(
+				'id'         => 'wh_776655443322',
+				'label'      => 'Staging Hook',
+				'scope'      => 'repository',
+				'target'     => 'owner/repo-b',
+				'configured' => true,
+				'editable'   => true,
+				'source'     => 'file',
+				'usage'      => array(
+					'available'    => true,
+					'total'        => 1,
+					'repositories' => array( 'owner/repo-b' ),
+				),
+			),
+		);
+		$presenter   = new ProviderProfileListPresenter();
+
+		$credential_cases = array(
+			'cred_019a4f8c2b7e' => array( 'cred_019a4f8c2b7e' ),
+			'CRED_019A4f8C2b7E' => array( 'cred_019a4f8c2b7e' ),
+			'4F8C2B'            => array( 'cred_019a4f8c2b7e' ),
+			'cred_deadbeef0000' => array(),
+		);
+		foreach ( $credential_cases as $query => $expected_ids ) {
+			$list = $presenter->project( self::profile_list_data( 'credentials', $query, $credentials, $webhooks ) )['credential_list'];
+			self::assertSame( count( $expected_ids ), $list['total'], "Credential search total mismatch for {$query}." );
+			self::assertSame( $expected_ids, array_column( $list['rows'], 'id' ), "Credential search rows mismatch for {$query}." );
+		}
+
+		$webhook_cases = array(
+			'wh_8f3e2d1c9a0b' => array( 'wh_8f3e2d1c9a0b' ),
+			'WH_8F3E2D1C9A0B' => array( 'wh_8f3e2d1c9a0b' ),
+			'2D1C9A'          => array( 'wh_8f3e2d1c9a0b' ),
+			'wh_000000000000' => array(),
+		);
+		foreach ( $webhook_cases as $query => $expected_ids ) {
+			$list = $presenter->project( self::profile_list_data( 'signing-secrets', $query, $credentials, $webhooks ) )['webhook_list'];
+			self::assertSame( count( $expected_ids ), $list['total'], "Webhook search total mismatch for {$query}." );
+			self::assertSame( $expected_ids, array_column( $list['rows'], 'id' ), "Webhook search rows mismatch for {$query}." );
+		}
 	}
 
 	public function test_general_settings_admin_service_rejects_malformed_saves_and_projects_storage(): void {
@@ -545,5 +553,75 @@ final class AdminDecomposedServicesTest extends TestCase {
 		$plugin->set_deployment_policy( $policy );
 
 		return $plugin;
+	}
+
+	/** @return array<string, mixed> */
+	private static function credential_profile_fixture( string $id, string $label ): array {
+		return array(
+			'id'            => $id,
+			'label'         => $label,
+			'kind'          => 'pat',
+			'configured'    => true,
+			'editable'      => true,
+			'source'        => 'file',
+			'configuration' => array(),
+			'expiry_status' => array(
+				'stage'       => 'future',
+				'badge_label' => 'Active',
+				'badge_tone'  => 'neutral',
+			),
+			'usage'         => array(
+				'available' => true,
+				'total'     => 0,
+				'packages'  => array(),
+			),
+		);
+	}
+
+	/**
+	 * @param list<array<string, mixed>> $credentials
+	 * @param list<array<string, mixed>> $webhooks
+	 * @return array<string, mixed>
+	 */
+	private static function profile_list_data( string $view, string $search, array $credentials, array $webhooks = array() ): array {
+		return array(
+			'provider'              => array(
+				'code'             => 'gh',
+				'label'            => 'GitHub',
+				'owner_label'      => 'Owner',
+				'credential_kinds' => array(
+					array(
+						'code'        => 'pat',
+						'label'       => 'Personal access token',
+						'short_label' => 'PAT',
+						'fields'      => array(),
+					),
+				),
+				'webhook_scopes'   => array(
+					array(
+						'code'  => 'repository',
+						'label' => 'Repository',
+					),
+				),
+				'capabilities'     => array(
+					'webhooks'          => true,
+					'webhook_lifecycle' => false,
+				),
+			),
+			'provider_view'         => $view,
+			'provider_list_state'   => array(
+				'search'   => $search,
+				'kind'     => '',
+				'scope'    => '',
+				'status'   => '',
+				'orderby'  => 'name',
+				'order'    => 'asc',
+				'paged'    => 1,
+				'per_page' => 20,
+			),
+			'credential_profiles'   => $credentials,
+			'webhook_profiles'      => $webhooks,
+			'automaticPackageCount' => 1,
+		);
 	}
 }

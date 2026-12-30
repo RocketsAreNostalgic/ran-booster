@@ -636,6 +636,7 @@ final readonly class ProviderProfileListPresenter {
 				: __( 'Not configured', 'ran-booster' );
 			$status_key           = ! empty( $profile['configured'] )
 				&& ! in_array( $profile['expiry_status']['badge_tone'] ?? '', array( 'error', 'warning' ), true ) ? 'ready' : 'attention';
+			$id                   = is_string( $profile['id'] ?? null ) ? $profile['id'] : '';
 			$kind                 = is_string( $profile['kind'] ?? null ) ? $profile['kind'] : '';
 			$label                = is_string( $profile['label'] ?? null ) ? $profile['label'] : '';
 			$rows[]               = $profile + array(
@@ -651,7 +652,7 @@ final readonly class ProviderProfileListPresenter {
 				'usage_label'         => $usage_label,
 				'health_label'        => $health_label,
 				'status_key'          => $status_key,
-				'search_value'        => strtolower( implode( ' ', array_merge( array( $label, $kind_labels[ $kind ] ?? $kind, $kind_full[ $kind ] ?? $kind, $scope_label, $health_label ), array_values( array_filter( $configuration, 'is_string' ) ) ) ) ),
+				'search_value'        => strtolower( implode( ' ', array_merge( array( $id, $label, $kind_labels[ $kind ] ?? $kind, $kind_full[ $kind ] ?? $kind, $scope_label, $health_label ), array_values( array_filter( $configuration, 'is_string' ) ) ) ) ),
 			);
 		}
 
@@ -680,6 +681,7 @@ final readonly class ProviderProfileListPresenter {
 			);
 			$usage_total         = ! empty( $usage['available'] ) ? (int) ( $usage['total'] ?? 0 ) : -1;
 			$usage_label         = $this->usage_label( ! empty( $usage['available'] ), $usage_total );
+			$id                  = is_string( $profile['id'] ?? null ) ? $profile['id'] : '';
 			$scope               = is_string( $profile['scope'] ?? null ) ? $profile['scope'] : '';
 			$label               = is_string( $profile['label'] ?? null ) ? $profile['label'] : '';
 			$target              = is_string( $profile['target'] ?? null ) ? $profile['target'] : '';
@@ -697,7 +699,7 @@ final readonly class ProviderProfileListPresenter {
 				'delete_confirmation_title'  => __( 'Delete webhook secret', 'ran-booster' ),
 				'delete_confirmation_action' => __( 'Delete', 'ran-booster' ),
 				'status_key'                 => ! $refused && ! empty( $profile['configured'] ) && ! empty( $usage['available'] ) && empty( $profile['retired'] ) ? 'ready' : 'attention',
-				'search_value'               => strtolower( implode( ' ', array( $label, $scope, $target, $usage_label, $health ) ) ),
+				'search_value'               => strtolower( implode( ' ', array( $id, $label, $scope, $target, $usage_label, $health ) ) ),
 			);
 		}
 

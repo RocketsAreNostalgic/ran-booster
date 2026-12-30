@@ -642,7 +642,11 @@ final class SiteKeyStoreTest extends TestCase {
 		self::assertFalse( $store->delete_exact( $key_b ) );
 		self::assertSame( $canonical_a, $database->current_row()['option_value'] ?? null );
 
-		// 4. Exact bytewise match deletes key_a cleanly.
+		// 4. Exact bytewise match deletes both canonical and legacy plain-base64 rows cleanly.
+		self::assertTrue( $store->delete_exact( $key_a ) );
+		self::assertNull( $database->current_row() );
+
+		$database->seed( $b64_a );
 		self::assertTrue( $store->delete_exact( $key_a ) );
 		self::assertNull( $database->current_row() );
 	}
@@ -749,11 +753,11 @@ final class TestSiteKeyStore extends SiteKeyStore {
 		return 1;
 	}
 
-	protected function delete_stored_value_exact( #[\SensitiveParameter] string $encoded, #[\SensitiveParameter] ?string $legacy_encoded = null ): int|false {
+	protected function delete_stored_value_exact( #[\SensitiveParameter] string $encoded, #[\SensitiveParameter] string $legacy_encoded ): int|false {
 		if ( $this->fail_delete ) {
 			return false;
 		}
-		if ( $encoded !== $this->stored_value && ( null === $legacy_encoded || $legacy_encoded !== $this->stored_value ) ) {
+		if ( $encoded !== $this->stored_value && $legacy_encoded !== $this->stored_value ) {
 			return 0;
 		}
 		$this->stored_value = $this->missing_stored_value();
@@ -895,7 +899,7 @@ final class SyntheticOptionsDatabase {
 			return 1;
 		}
 
-		$binary_delete = $this->match_sql( 'DELETE FROM `wp_options`' . self::OPT_WHERE . ' AND (?|\(' . self::BIN_EQ . ' OR ' . self::BIN_EQ . '\)|' . self::BIN_EQ . ')', $query, $values );
+		$binary_delete = $this->match_sql( 'DELETE FROM `wp_options`' . self::OPT_WHERE . ' AND \(' . self::BIN_EQ . ' OR ' . self::BIN_EQ . '\)', $query, $values );
 		$ci_delete     = ! $binary_delete && $this->match_sql( 'DELETE FROM `wp_options`' . self::OPT_WHERE . ' AND option_value IN \(' . self::SQL_STR . ', ' . self::SQL_STR . '\)', $query, $values );
 		if ( $binary_delete || $ci_delete ) {
 			if ( ! $this->matches_stored_value( $values, $ci_delete ) ) {

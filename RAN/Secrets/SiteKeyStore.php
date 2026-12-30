@@ -232,9 +232,12 @@ class SiteKeyStore {
 		return ! $state['has_error'] && is_int( $state['result'] ) ? $state['result'] : false;
 	}
 
+	/**
+	 * Delete the stored site-key option row only when its raw bytes match the canonical or legacy encoding.
+	 */
 	protected function delete_stored_value_exact(
 		#[\SensitiveParameter] string $encoded,
-		#[\SensitiveParameter] ?string $legacy_encoded = null
+		#[\SensitiveParameter] string $legacy_encoded
 	): int|false {
 		global $wpdb;
 
@@ -242,20 +245,13 @@ class SiteKeyStore {
 			return false;
 		}
 
-		$query = null === $legacy_encoded
-			? $wpdb->prepare(
-				'DELETE FROM %i WHERE option_name = %s AND CAST(option_value AS BINARY) = CAST(%s AS BINARY)',
-				$wpdb->options,
-				self::OPTION_NAME,
-				$encoded
-			)
-			: $wpdb->prepare(
-				'DELETE FROM %i WHERE option_name = %s AND (CAST(option_value AS BINARY) = CAST(%s AS BINARY) OR CAST(option_value AS BINARY) = CAST(%s AS BINARY))',
-				$wpdb->options,
-				self::OPTION_NAME,
-				$encoded,
-				$legacy_encoded
-			);
+		$query = $wpdb->prepare(
+			'DELETE FROM %i WHERE option_name = %s AND (CAST(option_value AS BINARY) = CAST(%s AS BINARY) OR CAST(option_value AS BINARY) = CAST(%s AS BINARY))',
+			$wpdb->options,
+			self::OPTION_NAME,
+			$encoded,
+			$legacy_encoded
+		);
 		$state = $this->run_query( $wpdb, $query );
 
 		return ! $state['has_error'] && is_int( $state['result'] ) ? $state['result'] : false;

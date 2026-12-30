@@ -335,3 +335,99 @@ export class FakeElement {
 
 export const makeEl = (props = {}, attrs = {}) =>
 	new FakeElement('div', props, attrs);
+
+export const stripCssComments = (css) => css.replace(/\/\*[\s\S]*?\*\//g, '');
+
+export function parseTopLevelCssRules(css) {
+	const source = stripCssComments(css);
+	const rules = [];
+	let cursor = 0;
+
+	while (cursor < source.length) {
+		const open = source.indexOf('{', cursor);
+		if (open === -1) {
+			break;
+		}
+		let depth = 1;
+		let close = open + 1;
+		while (close < source.length && depth > 0) {
+			if (source[close] === '{') {
+				depth += 1;
+			} else if (source[close] === '}') {
+				depth -= 1;
+			}
+			close += 1;
+		}
+		const rawPrelude = source.slice(cursor, open);
+		const lastSemi = rawPrelude.lastIndexOf(';');
+		const prelude = (
+			lastSemi === -1 ? rawPrelude : rawPrelude.slice(lastSemi + 1)
+		)
+			.replace(/\s+/g, ' ')
+			.trim();
+		if (prelude && !prelude.startsWith('@')) {
+			rules.push({
+				selector: prelude,
+				body: source.slice(open + 1, close - 1),
+			});
+		}
+		cursor = close;
+	}
+
+	return rules;
+}
+
+export function findCssRule(rules, selector) {
+	const found = rules.find((rule) => rule.selector === selector);
+	assert.ok(found, `Missing CSS rule: ${selector}`);
+	return found.body;
+}
+
+export function resolveColorToken(css, tokenName) {
+	const source = stripCssComments(css);
+	let current = tokenName;
+	for (let depth = 0; depth < 10; depth += 1) {
+		const match = source.match(
+			new RegExp(`(?:^|[^\\w-])${current}:\\s*([^;]+);`)
+		);
+		assert.ok(match, `Missing CSS custom property ${current}`);
+		const value = match[1].trim();
+		if (!value.startsWith('var(')) {
+			return value;
+		}
+		const inner = value.match(/^var\((--[^,)]+)/);
+		assert.ok(inner, `Unparseable var() expression: ${value}`);
+		current = inner[1].trim();
+	}
+	assert.fail(`CSS custom property resolution exceeded depth: ${tokenName}`);
+}
+
+function parseHexChannels(hex) {
+	const clean = hex.replace('#', '');
+	const full =
+		clean.length === 3
+			? clean
+					.split('')
+					.map((char) => char + char)
+					.join('')
+			: clean;
+	return [0, 2, 4].map((offset) =>
+		parseInt(full.slice(offset, offset + 2), 16)
+	);
+}
+
+function relativeLuminance(hex) {
+	const [r, g, b] = parseHexChannels(hex).map((channel) => {
+		const srgb = channel / 255;
+		return srgb <= 0.04045
+			? srgb / 12.92
+			: Math.pow((srgb + 0.055) / 1.055, 2.4);
+	});
+	return 0.2126 * r + 0.7152 * g + 0.0722 * b;
+}
+
+export function contrastRatio(hexA, hexB) {
+	const l1 = relativeLuminance(hexA);
+	const l2 = relativeLuminance(hexB);
+	return (Math.max(l1, l2) + 0.05) / (Math.min(l1, l2) + 0.05);
+}

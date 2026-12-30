@@ -1,6 +1,14 @@
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import test from 'node:test';
+import {
+	contrastRatio,
+	findCssRule,
+	parseTopLevelCssRules,
+	readAsset,
+	resolveColorToken,
+	stripCssComments,
+} from './helpers.mjs';
 
 /*
  * Popover trigger weight, optical anchor alignment, interactive state parity,
@@ -9,15 +17,6 @@ import test from 'node:test';
  * fallback (#2659).
  */
 
-const rootDir = new URL('../../', import.meta.url);
-const readFile = (relativePath) =>
-	fs.readFileSync(new URL(relativePath, rootDir), 'utf8');
-const stripComments = (css) => css.replace(/\/\*[\s\S]*?\*\//g, '');
-const parseRules = (css) =>
-	[...css.matchAll(/([^{}@]+)\{([^{}]*)\}/g)].map((match) => ({
-		selector: match[1].replace(/\s+/g, ' ').trim(),
-		body: match[2],
-	}));
 const mediaRules = (css, query) =>
 	[
 		...css.matchAll(
@@ -26,49 +25,24 @@ const mediaRules = (css, query) =>
 				'g'
 			)
 		),
-	].flatMap((match) => parseRules(match[1]));
-
-const foundations = stripComments(
-	readFile('assets/ran-booster/00-foundations.css')
-);
-const primitivesRaw = readFile('assets/ran-booster/25-admin-primitives.css');
-const primitives = stripComments(primitivesRaw);
-const primitiveRules = parseRules(primitives);
-const popoverPhp = readFile('RAN/Admin/Component/Popover.php');
-
-function extractTokenValue(css, tokenName) {
-	const match = css.match(new RegExp(`${tokenName}:\\s*([^;]+);`));
-	assert.ok(match, `Missing CSS custom property ${tokenName}`);
-	return match[1].trim();
-}
-
-function resolveColorToken(css, tokenName) {
-	let value = extractTokenValue(css, tokenName);
-	while (value.startsWith('var(')) {
-		const inner = value.match(/^var\((--[^,)]+)/);
-		assert.ok(inner, `Unparseable var() expression: ${value}`);
-		value = extractTokenValue(css, inner[1].trim());
-	}
-	return value;
-}
-
-function parseHex(hex) {
-	const clean = hex.replace('#', '');
-	const full =
-		clean.length === 3
-			? clean
-					.split('')
-					.map((char) => char + char)
-					.join('')
-			: clean;
-	return [0, 2, 4].map((offset) =>
-		parseInt(full.slice(offset, offset + 2), 16)
-	);
-}
+	].flatMap((match) => parseTopLevelCssRules(match[1]));
 
 function mixSrgb(hexA, pctA, hexB) {
-	const a = parseHex(hexA);
-	const b = parseHex(hexB);
+	const channels = (hex) => {
+		const clean = hex.replace('#', '');
+		const full =
+			clean.length === 3
+				? clean
+						.split('')
+						.map((char) => char + char)
+						.join('')
+				: clean;
+		return [0, 2, 4].map((offset) =>
+			parseInt(full.slice(offset, offset + 2), 16)
+		);
+	};
+	const a = channels(hexA);
+	const b = channels(hexB);
 	const t = pctA / 100;
 	return (
 		'#' +
@@ -82,30 +56,20 @@ function mixSrgb(hexA, pctA, hexB) {
 	);
 }
 
-function relativeLuminance(hex) {
-	const [r, g, b] = parseHex(hex).map((channel) => {
-		const srgb = channel / 255;
-		return srgb <= 0.04045
-			? srgb / 12.92
-			: Math.pow((srgb + 0.055) / 1.055, 2.4);
-	});
-	return 0.2126 * r + 0.7152 * g + 0.0722 * b;
-}
-
-function contrastRatio(hexA, hexB) {
-	const l1 = relativeLuminance(hexA);
-	const l2 = relativeLuminance(hexB);
-	return (Math.max(l1, l2) + 0.05) / (Math.min(l1, l2) + 0.05);
-}
-
-function findRule(rules, selector) {
-	const found = rules.find((rule) => rule.selector === selector);
-	assert.ok(found, `Missing CSS rule: ${selector}`);
-	return found.body;
-}
+const foundations = stripCssComments(
+	readAsset('ran-booster/00-foundations.css')
+);
+const primitives = stripCssComments(
+	readAsset('ran-booster/25-admin-primitives.css')
+);
+const primitiveRules = parseTopLevelCssRules(primitives);
+const popoverPhp = fs.readFileSync(
+	new URL('../../RAN/Admin/Component/Popover.php', import.meta.url),
+	'utf8'
+);
 
 test('popover anchor aligns triggers optically and resets subject block margins across all five call sites', () => {
-	const anchor = findRule(primitiveRules, '.ran-booster-popover-anchor');
+	const anchor = findCssRule(primitiveRules, '.ran-booster-popover-anchor');
 	assert.match(anchor, /\bdisplay:\s*flex;/);
 	assert.match(anchor, /\bflex-wrap:\s*wrap;/);
 	assert.match(anchor, /\balign-items:\s*center;/);
@@ -113,13 +77,13 @@ test('popover anchor aligns triggers optically and resets subject block margins 
 	assert.match(anchor, /\bcolumn-gap:\s*var\(--ran-booster-space-6\);/);
 	assert.match(anchor, /\brow-gap:\s*var\(--ran-booster-space-4\);/);
 
-	const subjectReset = findRule(
+	const subjectReset = findCssRule(
 		primitiveRules,
 		'.ran-booster-admin .ran-booster-popover-anchor > :is(p.description, h2, h3, h4, h5, h6)'
 	);
 	assert.match(subjectReset, /\bmargin-block:\s*0;/);
 
-	const descMargin = findRule(
+	const descMargin = findCssRule(
 		primitiveRules,
 		'.ran-booster-admin .ran-booster-popover-anchor:has(> p.description)'
 	);
@@ -128,7 +92,7 @@ test('popover anchor aligns triggers optically and resets subject block margins 
 		/\bmargin-block-start:\s*var\(--ran-booster-space-5\);/
 	);
 
-	const titleMargin = findRule(
+	const titleMargin = findCssRule(
 		primitiveRules,
 		'.ran-booster-admin .ran-booster-popover-anchor:has(> .ran-booster-section__title)'
 	);
@@ -139,7 +103,7 @@ test('popover anchor aligns triggers optically and resets subject block margins 
 });
 
 test('closed no-JS details and enhanced host share 24px flex parity while hidden and open states remain authoritative', () => {
-	const inlineHost = findRule(
+	const inlineHost = findCssRule(
 		primitiveRules,
 		'.ran-booster-popover:where(:not([hidden], [open])), .ran-booster-popover__host:where(:not([hidden]))'
 	);
@@ -148,16 +112,28 @@ test('closed no-JS details and enhanced host share 24px flex parity while hidden
 	assert.match(inlineHost, /\balign-items:\s*center;/);
 
 	assert.match(
-		findRule(primitiveRules, '.ran-booster-popover[hidden]'),
+		findCssRule(primitiveRules, '.ran-booster-popover[hidden]'),
 		/\bdisplay:\s*none;/
 	);
-	const openDetails = findRule(primitiveRules, '.ran-booster-popover[open]');
+	const openDetails = findCssRule(
+		primitiveRules,
+		'.ran-booster-popover[open]'
+	);
 	assert.match(openDetails, /\bdisplay:\s*block;/);
 	assert.match(openDetails, /\bflex-basis:\s*100%;/);
 });
 
 test('popover triggers meet WCAG 2.2 AA target size, visual weight, contrast, and distinct rest/hover/open/focus states', () => {
-	const sharedGeometry = findRule(
+	const triggerSelector =
+		'.ran-booster-popover > summary, .ran-booster-popover__trigger';
+	// Top-level rule parsing excludes @media (forced-colors: active) duplicates.
+	assert.equal(
+		primitiveRules.filter((rule) => rule.selector === triggerSelector)
+			.length,
+		1
+	);
+
+	const sharedGeometry = findCssRule(
 		primitiveRules,
 		'.ran-booster-popover > summary, .ran-booster-popover__trigger, .ran-booster-popover__close'
 	);
@@ -170,10 +146,7 @@ test('popover triggers meet WCAG 2.2 AA target size, visual weight, contrast, an
 		/\bmin-block-size:\s*var\(--ran-booster-space-24\);/
 	);
 
-	const rest = findRule(
-		primitiveRules,
-		'.ran-booster-popover > summary, .ran-booster-popover__trigger'
-	);
+	const rest = findCssRule(primitiveRules, triggerSelector);
 	assert.match(
 		rest,
 		/\bborder-radius:\s*var\(--ran-booster-radius-control\);/
@@ -185,7 +158,7 @@ test('popover triggers meet WCAG 2.2 AA target size, visual weight, contrast, an
 	);
 	assert.ok(borderMix, 'Expected rest border color-mix on popover triggers');
 
-	const hover = findRule(
+	const hover = findCssRule(
 		primitiveRules,
 		'.ran-booster-popover > summary:hover, .ran-booster-popover__trigger:hover'
 	);
@@ -199,7 +172,7 @@ test('popover triggers meet WCAG 2.2 AA target size, visual weight, contrast, an
 		'Expected hover background color-mix on popover triggers'
 	);
 
-	const open = findRule(
+	const open = findCssRule(
 		primitiveRules,
 		'.ran-booster-popover[open] > summary, .ran-booster-popover__trigger[data-popup-open]'
 	);
@@ -207,7 +180,7 @@ test('popover triggers meet WCAG 2.2 AA target size, visual weight, contrast, an
 	assert.match(open, /\bbackground:\s*var\(--ran-booster-link\);/);
 	assert.match(open, /\bcolor:\s*var\(--ran-booster-surface\);/);
 
-	const openHover = findRule(
+	const openHover = findCssRule(
 		primitiveRules,
 		'.ran-booster-popover[open] > summary:hover, .ran-booster-popover__trigger[data-popup-open]:hover'
 	);
@@ -221,7 +194,7 @@ test('popover triggers meet WCAG 2.2 AA target size, visual weight, contrast, an
 	);
 	assert.match(openHover, /\bcolor:\s*var\(--ran-booster-surface\);/);
 
-	const focus = findRule(
+	const focus = findCssRule(
 		primitiveRules,
 		'.ran-booster-popover > summary:focus-visible, .ran-booster-popover__trigger:focus-visible'
 	);
@@ -231,7 +204,7 @@ test('popover triggers meet WCAG 2.2 AA target size, visual weight, contrast, an
 	);
 	assert.match(focus, /\boutline-offset:\s*2px;/);
 
-	const icon = findRule(primitiveRules, '.ran-booster-popover__icon');
+	const icon = findCssRule(primitiveRules, '.ran-booster-popover__icon');
 	assert.match(icon, /\bstroke-width:\s*1\.85;/);
 	assert.match(
 		popoverPhp,
@@ -275,13 +248,13 @@ test('popover triggers meet WCAG 2.2 AA target size, visual weight, contrast, an
 });
 
 test('popup close button stays borderless and forced-colors active preserves trigger states', () => {
-	const close = findRule(primitiveRules, '.ran-booster-popover__close');
+	const close = findCssRule(primitiveRules, '.ran-booster-popover__close');
 	assert.match(close, /\bborder:\s*0;/);
 	assert.match(close, /\bbackground:\s*transparent;/);
 	assert.match(close, /\bcolor:\s*var\(--ran-booster-text-muted\);/);
 
 	const forced = mediaRules(primitives, '\\(forced-colors:\\s*active\\)');
-	const forcedRest = findRule(
+	const forcedRest = findCssRule(
 		forced,
 		'.ran-booster-popover > summary, .ran-booster-popover__trigger'
 	);
@@ -289,7 +262,7 @@ test('popup close button stays borderless and forced-colors active preserves tri
 	assert.match(forcedRest, /\bbackground:\s*ButtonFace;/);
 	assert.match(forcedRest, /\bcolor:\s*ButtonText;/);
 
-	const forcedHover = findRule(
+	const forcedHover = findCssRule(
 		forced,
 		'.ran-booster-popover > summary:hover, .ran-booster-popover__trigger:hover'
 	);
@@ -297,7 +270,7 @@ test('popup close button stays borderless and forced-colors active preserves tri
 	assert.match(forcedHover, /\bbackground:\s*ButtonFace;/);
 	assert.match(forcedHover, /\bcolor:\s*ButtonText;/);
 
-	const forcedOpen = findRule(
+	const forcedOpen = findCssRule(
 		forced,
 		'.ran-booster-popover[open] > summary, .ran-booster-popover[open] > summary:hover, .ran-booster-popover__trigger[data-popup-open], .ran-booster-popover__trigger[data-popup-open]:hover'
 	);

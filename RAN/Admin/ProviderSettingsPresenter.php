@@ -408,10 +408,16 @@ final readonly class ProviderSettingsPresenter {
 		if ( null === $fact || ! $fact['admitted'] || 'bundled' === $fact['source_kind'] ) {
 			return null;
 		}
-		$source_kind = is_string( $fact['source_kind'] ) ? trim( $fact['source_kind'] ) : '';
-		$source_name = is_string( $fact['source_name'] ) ? trim( $fact['source_name'] ) : '';
+		$provider = $this->providers->all()[ $provider_code ] ?? null;
+		$parts    = array(
+			$provider_code,
+			is_string( $fact['source_kind'] ) ? trim( $fact['source_kind'] ) : '',
+			is_string( $fact['source_name'] ) ? trim( $fact['source_name'] ) : '',
+			is_object( $provider ) ? $provider::class : '',
+			trim( $this->providers->provider_supplier( $provider_code ) ?? '' ),
+		);
 
-		return 'provider-trust-v1:' . hash( 'sha256', sprintf( '%d:%s|%d:%s|%d:%s', strlen( $provider_code ), $provider_code, strlen( $source_kind ), $source_kind, strlen( $source_name ), $source_name ) );
+		return 'provider-trust-v1:' . hash( 'sha256', implode( '|', array_map( static fn ( string $part ): string => strlen( $part ) . ':' . $part, $parts ) ) );
 	}
 
 	/**

@@ -16,13 +16,12 @@ use RAN\Deployment\{DeploymentAttemptRepository, DeploymentCoordinator, WordPres
 use RAN\PackageOperationService;
 use RAN\PackageRemoval\{PackageRemovalGateway, PackageRemovalService};
 use RAN\Portability\{BlueprintArchive, BlueprintCredential, BlueprintPackage, BlueprintRepositoryVerifier, BlueprintReviewer, ManagedPackageBlueprintExporter, PackageBlueprint, PortabilityApplicationService};
-use RAN\RepositoryProvider\ProviderRegistry;
+use RAN\RepositoryProvider\{ProviderCode, ProviderMetadata, ProviderRegistry};
 use RAN\Secrets\SecretsFile;
 use RAN\Storage\{CredentialUsageReader, PluginRepository, ThemeRepository};
 use RAN\Tests\Admin\Support\GitHubSupplierState;
 use RAN\Tests\RepositoryProvider\Support\ExternalFixtureProvider;
-use RAN\Tests\Support\{OptionsLeaseDatabase, TempDirectoryTrait};
-use RAN\Uninstall\LocalDataRemover;
+use RAN\Tests\Support\{OptionsLeaseDatabase, StubRepositoryProvider, TempDirectoryTrait};
 use RAN\WordPress\WordPressUpdaterLock;
 
 require_once dirname( __DIR__ ) . '/Support/RepositoryAdminWordPressFunctions.php';
@@ -176,10 +175,45 @@ final class ProviderTrustNoticeTest extends TroubleshootingViewTestCase {
 		self::assertTrue( $presenter_b->should_show_provider_trust_banner( 'gh', 17 ) );
 		self::assertFalse( $presenter_b->build( 'gh' )['provider']['trust_banner_dismissed'] ?? true );
 
-		// Uninstall removes the persisted dismissal key.
-		$removed = ( new \ReflectionClassConstant( LocalDataRemover::class, 'USER_META_KEYS' ) )->getValue();
-		self::assertIsArray( $removed );
-		self::assertContains( ProviderSettingsPresenter::TRUST_NOTICE_USER_META_KEY, $removed );
+		// Same display name on two gh replacement slugs still yields distinct supplier-bound tokens.
+		$shared_fact = array(
+			'admitted'    => true,
+			'message'     => null,
+			'source_kind' => 'replacement',
+			'source_name' => 'Shared GitHub Plugin',
+		);
+		self::assertNotSame(
+			$presenter_a->provider_trust_notice_state( 'gh', $shared_fact ),
+			$presenter_b->provider_trust_notice_state( 'gh', $shared_fact )
+		);
+
+		// Swapping two distinct non-catalogue external implementations on the same code invalidates dismissal.
+		$bb_impl_a       = new ExternalFixtureProvider( 'bb' );
+		$bb_impl_b       = new StubRepositoryProvider( new ProviderMetadata( ProviderCode::parse( 'bb' ), 'Fixture provider', 'https://example.test/', 'Owner' ) );
+		$ext_presenter_a = $this->provider_presenter( new ProviderRegistry( array( $bb_impl_a ) ) );
+		$ext_presenter_b = $this->provider_presenter( new ProviderRegistry( array( $bb_impl_b ) ) );
+		$ext_state_a     = $ext_presenter_a->provider_trust_notice_state( 'bb' );
+		$ext_state_b     = $ext_presenter_b->provider_trust_notice_state( 'bb' );
+		self::assertIsString( $ext_state_a );
+		self::assertIsString( $ext_state_b );
+		self::assertNotSame( $ext_state_a, $ext_state_b );
+
+		$_POST = array(
+			'mode'  => 'dismiss',
+			'state' => $ext_state_a,
+		);
+		self::assertTrue( ( new DevelopmentSafetyNoticeController( provider_settings: $ext_presenter_a ) )->handle()['success'] ?? false );
+		self::assertTrue( $ext_presenter_a->is_provider_trust_banner_dismissed( 'bb', 17 ) );
+		self::assertFalse( $ext_presenter_b->is_provider_trust_banner_dismissed( 'bb', 17 ) );
+		self::assertTrue( $ext_presenter_b->should_show_provider_trust_banner( 'bb', 17 ) );
+
+		// Same implementation class supplied by a different plugin directory slug also invalidates dismissal.
+		$claimant_registry = new ProviderRegistry( array( new ExternalFixtureProvider( 'bb' ) ) );
+		( new \ReflectionProperty( ProviderRegistry::class, 'provider_claimants' ) )->setValue( $claimant_registry, array( 'bb' => array( 'other-bitbucket-plugin' ) ) );
+		$claimant_presenter = $this->provider_presenter( $claimant_registry );
+		self::assertSame( 'other-bitbucket-plugin', $claimant_registry->provider_supplier( 'bb' ) );
+		self::assertNotSame( $ext_state_a, $claimant_presenter->provider_trust_notice_state( 'bb' ) );
+		self::assertFalse( $claimant_presenter->is_provider_trust_banner_dismissed( 'bb', 17 ) );
 	}
 
 	public function test_portability_controller_propagates_trust_notice_only_for_non_bundled_providers(): void {

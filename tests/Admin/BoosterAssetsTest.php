@@ -349,6 +349,24 @@ final class BoosterAssetsTest extends TestCase {
 			$booster->load_scripts( 'toplevel_page_ran-booster' );
 			self::assertNotContains( 'ran-booster-notice-preference', $GLOBALS['ran_booster_asset_test_enqueued_scripts'] );
 
+			// Non-repositories overview panels keep the banner even when ?repository= is present; unknown views 404 without enqueuing.
+			$this->set_up();
+			$_GET = array(
+				'tab'        => 'bb',
+				'panel'      => 'push-to-deploy',
+				'repository' => 'owner/repo',
+			);
+			$booster->load_scripts( 'toplevel_page_ran-booster' );
+			self::assertContains( 'ran-booster-notice-preference', $GLOBALS['ran_booster_asset_test_enqueued_scripts'] );
+
+			$this->set_up();
+			$_GET = array(
+				'tab'  => 'bb',
+				'view' => 'unknown',
+			);
+			$booster->load_scripts( 'toplevel_page_ran-booster' );
+			self::assertNotContains( 'ran-booster-notice-preference', $GLOBALS['ran_booster_asset_test_enqueued_scripts'] );
+
 			// Once dismissed for the current admin + supplier, non-bundled tabs stop enqueuing notice-preference.js.
 			$state = $presenter->provider_trust_notice_state( 'bb' );
 			self::assertIsString( $state );

@@ -2011,10 +2011,12 @@ class Booster {
 
 	/** Whether the current provider tab renders a dismissible non-bundled trust banner. */
 	private function should_load_provider_trust_notice_script( string $provider_code ): bool {
+		$route = Dashboard::requested_provider_route();
+		if ( null === $route ) {
+			return false;
+		}
 		// phpcs:ignore WordPress.Security.NonceVerification.Recommended -- Read-only route inspection avoids loading dismissal assets on repository detail views.
-		$provider_view = isset( $_GET['view'] ) && is_string( $_GET['view'] ) ? sanitize_key( wp_unslash( $_GET['view'] ) ) : 'overview';
-		// phpcs:ignore WordPress.Security.NonceVerification.Recommended -- Read-only route inspection avoids loading dismissal assets on repository detail views.
-		if ( 'overview' === $provider_view && isset( $_GET['repository'] ) && is_string( $_GET['repository'] ) && '' !== \RAN\Admin\AdminRoutes::repository_id( wp_unslash( $_GET['repository'] ) ) ) {
+		if ( 'overview' === $route['view'] && 'repositories' === $route['task'] && isset( $_GET['repository'] ) && is_string( $_GET['repository'] ) && '' !== \RAN\Admin\AdminRoutes::repository_id( wp_unslash( $_GET['repository'] ) ) ) {
 			return false;
 		}
 

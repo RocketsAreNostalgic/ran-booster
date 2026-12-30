@@ -1,4 +1,9 @@
 <?php
+/**
+ * Removes verified local plugin state, user metadata, options, and tables during WordPress uninstall.
+ *
+ * @package RAN\Booster
+ */
 
 declare(strict_types=1);
 

@@ -1,26 +1,22 @@
 import assert from 'node:assert/strict';
-import fs from 'node:fs';
 import test from 'node:test';
-import vm from 'node:vm';
+import { makeEl, makeEvent, readAsset, runAsset } from './helpers.mjs';
 
-const source = fs.readFileSync(
-	new URL('../../assets/ran-booster-announce.js', import.meta.url),
-	'utf8'
-);
-const assets = new URL('../../assets/', import.meta.url);
+const source = readAsset('ran-booster-announce.js');
 
 function install() {
 	const spoken = [];
-	const window = {
-		wp: {
-			a11y: {
-				speak: (message, politeness) =>
-					spoken.push({ message, politeness }),
+	const { win } = runAsset(source, {
+		win: {
+			wp: {
+				a11y: {
+					speak: (message, politeness) =>
+						spoken.push({ message, politeness }),
+				},
 			},
 		},
-	};
-	vm.runInNewContext(source, { window });
-	return { announce: window.ranBoosterAnnounce, spoken, window };
+	});
+	return { announce: win.ranBoosterAnnounce, spoken, window: win };
 }
 
 function host(attributes = {}) {
@@ -83,7 +79,7 @@ test('the consolidated scripts announce only through the helper', () => {
 		'ran-booster-extensions.js',
 		'notice-preference.js',
 	]) {
-		const script = fs.readFileSync(new URL(file, assets), 'utf8');
+		const script = readAsset(file);
 		assert.match(script, /window\.ranBoosterAnnounce\(/, file);
 		assert.doesNotMatch(script, /wp\??\.a11y/, file);
 		assert.doesNotMatch(
@@ -94,125 +90,100 @@ test('the consolidated scripts announce only through the helper', () => {
 	}
 });
 
-test('notice-preference.js reveals dismiss button, posts provider-trust state, manages focus, and announces politely', async () => {
-	const script = fs.readFileSync(
-		new URL('notice-preference.js', assets),
-		'utf8'
-	);
-	const listeners = new Map();
+test('notice-preference.js recovers from AJAX errors and dismisses provider-trust notices with focus and polite announcement', async () => {
 	const spoken = [];
 	const requests = [];
-	let focused = null;
-	let removed = false;
 	const state = 'provider-trust-v1:' + 'a'.repeat(64);
-	const heading = {
-		attrs: {},
-		setAttribute(name, value) {
-			this.attrs[name] = value;
-		},
-		focus() {
-			focused = this;
-		},
-	};
-	const button = {
-		hidden: true,
-		disabled: false,
-		style: { display: 'none' },
-		dataset: {},
-		attrs: {},
-		getAttribute(name) {
-			return this.attrs[name] ?? null;
-		},
-		setAttribute(name, value) {
-			this.attrs[name] = value;
-		},
-		removeAttribute(name) {
-			delete this.attrs[name];
-		},
-		closest(selector) {
-			if (selector.includes('.notice-dismiss')) {
-				return this;
-			}
-			return selector ===
-				'[data-ran-booster-notice-preference="provider-trust"]'
-				? notice
-				: null;
-		},
-	};
-	const notice = {
+	const heading = makeEl();
+	const content = makeEl({}, { 'data-ran-booster-ui-notice-content': '' });
+	const button = makeEl({ hidden: true, style: { display: 'none' } });
+	const notice = makeEl({
 		dataset: { ranBoosterNoticeState: state },
-		ownerDocument: { activeElement: button },
-		attrs: {},
-		setAttribute(name, value) {
-			this.attrs[name] = value;
+		matchers: {
+			'.notice-dismiss': (node) => node === button,
+			'[data-ran-booster-notice-preference-mode], .notice-dismiss': (
+				node
+			) => node === button,
+			'[data-ran-booster-ui-notice-content]': (node) => node === content,
+			'[data-ran-booster-notice-preference-error]': (node) =>
+				node.dataset.ranBoosterNoticePreferenceError === 'true',
 		},
-		removeAttribute(name) {
-			delete this.attrs[name];
-		},
-		contains(node) {
-			return node === button;
-		},
-		querySelector(selector) {
-			return selector === '.notice-dismiss' ? button : null;
-		},
-		querySelectorAll(selector) {
-			return selector.includes('.notice-dismiss') ? [button] : [];
-		},
-		remove() {
-			removed = true;
-		},
+	});
+	button._closestMap = {
+		'[data-ran-booster-notice-preference-mode], .notice-dismiss': button,
+		'[data-ran-booster-notice-preference="provider-trust"]': notice,
 	};
-	const document = {
-		getElementById(id) {
-			return id === 'ran-booster-provider-heading' ? heading : null;
+	notice.append(content, button);
+	const doc = makeEl({
+		activeElement: button,
+		getElementById: (id) =>
+			id === 'ran-booster-provider-heading' ? heading : null,
+		createElement: () => makeEl(),
+		matchers: {
+			'[data-ran-booster-notice-preference="provider-trust"]': (node) =>
+				node === notice,
 		},
-		querySelector() {
-			return null;
+	});
+	notice.ownerDocument = doc;
+	doc.append(notice);
+
+	const responses = [
+		{
+			ok: false,
+			json: () =>
+				Promise.resolve({
+					success: false,
+					data: { message: 'Temporary error.' },
+				}),
 		},
-		querySelectorAll(selector) {
-			return selector ===
-				'[data-ran-booster-notice-preference="provider-trust"]'
-				? [notice]
-				: [];
+		{ ok: true, json: () => Promise.resolve({ success: true }) },
+	];
+	runAsset(readAsset('notice-preference.js'), {
+		doc,
+		globals: { URLSearchParams },
+		win: {
+			ranBoosterProviderTrustNotice: {
+				ajaxUrl: '/wp-admin/admin-ajax.php',
+				action: 'ran_booster_dismiss_development_safety_notice',
+				nonce: 'nonce-123',
+				dismissedMessage: 'Notice dismissed.',
+				errorMessage: 'Failed.',
+			},
+			ranBoosterAnnounce: (message, politeness) =>
+				spoken.push({ message, politeness }),
+			fetch: (url, options) => {
+				requests.push({ url, options });
+				return Promise.resolve(responses.shift());
+			},
 		},
-		addEventListener(type, fn) {
-			listeners.set(type, fn);
-		},
-	};
-	const window = {
-		ranBoosterProviderTrustNotice: {
-			ajaxUrl: '/wp-admin/admin-ajax.php',
-			action: 'ran_booster_dismiss_development_safety_notice',
-			nonce: 'nonce-123',
-			dismissedMessage: 'Notice dismissed.',
-			errorMessage: 'Failed.',
-		},
-		ranBoosterAnnounce(message, politeness) {
-			spoken.push({ message, politeness });
-		},
-		fetch(url, options) {
-			requests.push({ url, options });
-			return Promise.resolve({
-				ok: true,
-				json: () => Promise.resolve({ success: true }),
-			});
-		},
-	};
-	vm.runInNewContext(script, { window, document, URLSearchParams });
+	});
 	assert.equal(button.hidden, false);
 	assert.equal(button.style.display, '');
 
-	listeners.get('click')({
-		target: button,
-		preventDefault() {},
-		stopImmediatePropagation() {},
-	});
-	assert.equal(notice.attrs['aria-busy'], 'true');
-	assert.equal(button.attrs['aria-disabled'], 'true');
-	await new Promise((resolve) => setImmediate(resolve));
+	const clickDismiss = () =>
+		doc.fire(
+			'click',
+			makeEvent({ target: button, stopImmediatePropagation() {} })
+		);
 
-	assert.equal(requests.length, 1);
-	const params = new URLSearchParams(requests[0].options.body);
+	// Failure path resets busy/disabled state, renders error text, keeps notice mounted, and announces assertively.
+	clickDismiss();
+	assert.equal(notice.getAttribute('aria-busy'), 'true');
+	assert.equal(button.getAttribute('aria-disabled'), 'true');
+	await new Promise((resolve) => setImmediate(resolve));
+	assert.equal(notice.hasAttribute('aria-busy'), false);
+	assert.equal(button.hasAttribute('aria-disabled'), false);
+	assert.equal(notice.parentElement, doc);
+	assert.equal(content.children[0].textContent, 'Temporary error.');
+	assert.deepEqual(spoken, [
+		{ message: 'Temporary error.', politeness: 'assertive' },
+	]);
+
+	// Retry clears prior error, posts mode=dismiss + state, moves focus to heading, removes notice, and announces politely.
+	clickDismiss();
+	assert.equal(content.children[0].textContent, '');
+	await new Promise((resolve) => setImmediate(resolve));
+	const params = new URLSearchParams(requests[1].options.body);
 	assert.equal(
 		params.get('action'),
 		'ran_booster_dismiss_development_safety_notice'
@@ -220,15 +191,16 @@ test('notice-preference.js reveals dismiss button, posts provider-trust state, m
 	assert.equal(params.get('nonce'), 'nonce-123');
 	assert.equal(params.get('mode'), 'dismiss');
 	assert.equal(params.get('state'), state);
-	assert.equal(removed, true);
-	assert.equal(focused, heading);
-	assert.equal(heading.attrs.tabindex, '-1');
-	assert.deepEqual(spoken, [
-		{ message: 'Notice dismissed.', politeness: 'polite' },
-	]);
+	assert.equal(notice.parentElement, null);
+	assert.equal(heading.focusCount, 1);
+	assert.equal(heading.getAttribute('tabindex'), '-1');
+	assert.deepEqual(spoken[1], {
+		message: 'Notice dismissed.',
+		politeness: 'polite',
+	});
 
 	// Replaying historyRestore removes a restored notice with the same dismissed state.
-	removed = false;
-	listeners.get('htmx:historyRestore')();
-	assert.equal(removed, true);
+	doc.append(notice);
+	doc.fire('htmx:historyRestore');
+	assert.equal(notice.parentElement, null);
 });

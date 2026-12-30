@@ -1449,7 +1449,8 @@ body.js:not(.ran-booster-feedback-ready) .ran-booster-feedback:not([hidden]) {
 }
 
 /*
- * Tinted circular control affordance at rest: >= 3:1 border contrast on both
+ * Compact 16x16 tinted circular ring centered via ::before inside the full
+ * 24x24 WCAG 2.2 AA SC 2.5.8 target: >= 5.9:1 border contrast on both
  * --ran-booster-surface and --ran-booster-surface-subtle and >= 6:1 icon
  * contrast on the info tint, deepening on hover and inverting when open
  * across both the enhanced trigger and the no-JS <summary> fallback.
@@ -1457,57 +1458,78 @@ body.js:not(.ran-booster-feedback-ready) .ran-booster-feedback:not([hidden]) {
 
 .ran-booster-popover > summary,
 .ran-booster-popover__trigger {
-	border: 1px solid
-		color-mix(
-			in srgb,
-			var(--ran-booster-link) 70%,
-			var(--ran-booster-surface)
-		);
+	position: relative;
+	border: 0;
+	border-radius: var(--ran-booster-radius-pill);
+	background: transparent;
+	color: var(--ran-booster-link);
+}
+
+.ran-booster-popover > summary::before,
+.ran-booster-popover__trigger::before {
+	position: absolute;
+	inset: 0;
+	box-sizing: border-box;
+	inline-size: var(--ran-booster-space-16);
+	block-size: var(--ran-booster-space-16);
+	margin: auto;
+	border: 1.5px solid var(--ran-booster-link);
 	border-radius: var(--ran-booster-radius-pill);
 	background: var(--ran-booster-surface-info);
-	color: var(--ran-booster-link);
+	content: "";
+	pointer-events: none;
 }
 
 .ran-booster-popover > summary:hover,
 .ran-booster-popover__trigger:hover {
-	border-color: var(--ran-booster-link);
+	color: var(--ran-booster-text-info-strong);
+}
+
+.ran-booster-popover > summary:hover::before,
+.ran-booster-popover__trigger:hover::before {
+	border-color: var(--ran-booster-text-info-strong);
 	background: color-mix(
 		in srgb,
 		var(--ran-booster-link) 16%,
 		var(--ran-booster-surface)
 	);
-	color: var(--ran-booster-text-info-strong);
 }
 
 .ran-booster-popover[open] > summary,
-.ran-booster-popover__trigger[data-popup-open] {
-	border-color: var(--ran-booster-link);
-	background: var(--ran-booster-link);
+.ran-booster-popover[open] > summary:hover,
+.ran-booster-popover__trigger[data-popup-open],
+.ran-booster-popover__trigger[data-popup-open]:hover {
 	color: var(--ran-booster-surface);
 }
 
-.ran-booster-popover[open] > summary:hover,
-.ran-booster-popover__trigger[data-popup-open]:hover {
+.ran-booster-popover[open] > summary::before,
+.ran-booster-popover__trigger[data-popup-open]::before {
+	border-color: var(--ran-booster-link);
+	background: var(--ran-booster-link);
+}
+
+.ran-booster-popover[open] > summary:hover::before,
+.ran-booster-popover__trigger[data-popup-open]:hover::before {
 	border-color: var(--ran-booster-text-info-strong);
 	background: var(--ran-booster-text-info-strong);
-	color: var(--ran-booster-surface);
 }
 
 .ran-booster-popover > summary:focus-visible,
 .ran-booster-popover__trigger:focus-visible {
 	outline: 2px solid var(--ran-booster-focus-color);
-	outline-offset: 2px;
+	outline-offset: 0;
 }
 
 /*
- * Draw the bare 24x24 "i" glyph inside the circular trigger at 2 SVG units
- * (~1.67px at 20px) so the glyph stays crisp inside the circular button border.
+ * Stack the pixel-aligned 16x16 (14x14 rendered) bare "i" SVG above the
+ * ::before ring; the SVG path owns its exact 1.8 stroke width.
  */
 
 .ran-booster-popover__icon {
+	position: relative;
+	z-index: 1;
 	display: block;
 	flex: none;
-	stroke-width: 2;
 }
 
 .ran-booster-popover__content {
@@ -1583,6 +1605,11 @@ div:has(> .ran-booster-popover__popup) {
 	align-items: center;
 	justify-content: center;
 	line-height: 0;
+}
+
+.ran-booster-popover__icon-slot {
+	position: relative;
+	z-index: 1;
 }
 
 .ran-booster-popover__body > .ran-booster-popover__content {
@@ -2266,26 +2293,39 @@ label + .ran-booster-secret-field {
 	}
 
 	.ran-booster-popover > summary,
-	.ran-booster-popover__trigger {
-		border-color: ButtonBorder;
-		background: ButtonFace;
+	.ran-booster-popover__trigger,
+	.ran-booster-popover > summary:hover,
+	.ran-booster-popover__trigger:hover {
+		background: transparent;
 		color: ButtonText;
 	}
 
-	.ran-booster-popover > summary:hover,
-	.ran-booster-popover__trigger:hover {
+	.ran-booster-popover > summary::before,
+	.ran-booster-popover__trigger::before {
+		border-color: ButtonBorder;
+		background: ButtonFace;
+	}
+
+	.ran-booster-popover > summary:hover::before,
+	.ran-booster-popover__trigger:hover::before {
 		border-color: Highlight;
 		background: ButtonFace;
-		color: ButtonText;
 	}
 
 	.ran-booster-popover[open] > summary,
 	.ran-booster-popover[open] > summary:hover,
 	.ran-booster-popover__trigger[data-popup-open],
 	.ran-booster-popover__trigger[data-popup-open]:hover {
+		background: transparent;
+		color: HighlightText;
+	}
+
+	.ran-booster-popover[open] > summary::before,
+	.ran-booster-popover[open] > summary:hover::before,
+	.ran-booster-popover__trigger[data-popup-open]::before,
+	.ran-booster-popover__trigger[data-popup-open]:hover::before {
 		border-color: Highlight;
 		background: Highlight;
-		color: HighlightText;
 	}
 
 	.ran-booster-popover__close,

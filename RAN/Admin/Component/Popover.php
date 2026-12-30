@@ -22,9 +22,10 @@ final class Popover {
 	/**
 	 * Returns the hint markup.
 	 *
-	 * Renders a decorative bare "i" SVG inside the circular trigger so the
-	 * button border itself forms the ring; assets/ran-booster-popover.js clones
-	 * that SVG into the enhanced trigger button.
+	 * Renders a decorative pixel-aligned 16x16 (14x14 rendered) bare "i" SVG
+	 * with a solid dot and rounded stem inside the 24x24 circular trigger so
+	 * CSS ::before draws the compact 16x16 ring; assets/ran-booster-popover.js
+	 * clones that SVG verbatim into the enhanced trigger button.
 	 *
 	 * @param string $label        Plain-text accessible name of the toggle and the popup title.
 	 * @param string $content_html Escaped HTML of the hint body, usually one or more paragraphs.
@@ -32,7 +33,7 @@ final class Popover {
 	public static function markup( string $label, string $content_html ): string {
 		return '<details class="ran-booster-popover" data-ran-booster-popover data-ran-booster-popover-close-label="' . esc_attr( __( 'Close', 'ran-booster' ) ) . '">'
 			. '<summary class="ran-booster-popover__toggle">'
-			. '<svg class="ran-booster-popover__icon" xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false"><path d="M12 16.5V10.75M12 8.25V7.25"/></svg>'
+			. '<svg class="ran-booster-popover__icon" xmlns="http://www.w3.org/2000/svg" viewBox="0 0 16 16" width="14" height="14" fill="none" aria-hidden="true" focusable="false"><circle cx="8" cy="4.4" r="1.1" fill="currentColor"/><path d="M8 7.5V12" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"/></svg>'
 			. '<span class="screen-reader-text">' . esc_html( $label ) . '</span></summary>'
 			. '<div class="ran-booster-popover__content" data-ran-booster-popover-content>' . $content_html . '</div>'
 			. '</details>';

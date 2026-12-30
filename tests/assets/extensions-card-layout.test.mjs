@@ -9,7 +9,8 @@ import test from 'node:test';
  * reserves border-box height for the top inset, 128px icon tile, and bottom
  * inset, and that .plugin-icon uses consistent logical 24px insets at every
  * card container width (LTR and RTL) so the tile never crosses into
- * .plugin-card-bottom.
+ * .plugin-card-bottom. Also locks the details sidebar icon-link layout,
+ * multi-line wrapping, and 24px minimum target-height contract.
  */
 
 const partialsDir = new URL('../../assets/ran-booster/', import.meta.url);
@@ -178,4 +179,43 @@ test('horizontal text inset clears the 24px-inset 128px icon tile across medium 
 	// Text content begins at padding-inline-start (24px) + margin-inline-start (148px) = 172px.
 	assert.equal(space24 + baseStartMargin - tileInlineEnd, 20);
 	assert.equal(space24 + wideStartMargin - tileInlineEnd, 20);
+});
+
+test('details sidebar links align decorative icons across wrapped text and preserve 24px target height', () => {
+	const linkRule = findRule(topLevel, '.ran-booster-extension-details__link');
+	assert.match(linkRule, /\bbox-sizing:\s*border-box;/);
+	assert.match(linkRule, /\bdisplay:\s*inline-flex;/);
+	assert.match(linkRule, /\balign-items:\s*flex-start;/);
+	assert.match(linkRule, /\bgap:\s*var\(--ran-booster-space-6\);/);
+	assert.match(linkRule, /\bmax-inline-size:\s*100%;/);
+	assert.match(
+		linkRule,
+		/\bmin-block-size:\s*var\(--ran-booster-space-24\);/
+	);
+	assert.match(linkRule, /\bpadding-block:\s*var\(--ran-booster-space-2\);/);
+	assert.ok(
+		resolvePxToken(foundationsCss, '--ran-booster-space-24') >= 24,
+		'Sidebar links must meet WCAG 2.2 AA SC 2.5.8 24px minimum target height'
+	);
+
+	const labelRule = findRule(
+		topLevel,
+		'.ran-booster-extension-details__link > span'
+	);
+	assert.match(labelRule, /\bmin-inline-size:\s*0;/);
+	assert.match(labelRule, /\boverflow-wrap:\s*anywhere;/);
+
+	const iconRule = findRule(
+		topLevel,
+		'.ran-booster-extension-details__link-icon'
+	);
+	assert.match(iconRule, /\bflex-shrink:\s*0;/);
+	assert.match(iconRule, /\binline-size:\s*var\(--ran-booster-space-14\);/);
+	assert.match(iconRule, /\bblock-size:\s*var\(--ran-booster-space-14\);/);
+	assert.match(
+		iconRule,
+		/\bmargin-block-start:\s*var\(--ran-booster-space-3\);/
+	);
+	assert.equal(resolvePxToken(foundationsCss, '--ran-booster-space-14'), 14);
+	assert.equal(resolvePxToken(foundationsCss, '--ran-booster-space-3'), 3);
 });

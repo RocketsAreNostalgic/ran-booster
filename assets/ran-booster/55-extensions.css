@@ -418,6 +418,35 @@
 	margin-block: var(--ran-booster-space-8) 0;
 }
 
+/*
+ * Unscoped so details sidebar links lay out identically inside the
+ * body-portaled @wordpress/ui Dialog and the no-JS :target fallback. Icons
+ * inherit link color via currentColor (including forced-colors: active) and
+ * stay optically aligned with the first line when long owner/repo names wrap.
+ */
+
+.ran-booster-extension-details__link {
+	box-sizing: border-box;
+	display: inline-flex;
+	align-items: flex-start;
+	gap: var(--ran-booster-space-6);
+	max-inline-size: 100%;
+	min-block-size: var(--ran-booster-space-24);
+	padding-block: var(--ran-booster-space-2);
+}
+
+.ran-booster-extension-details__link > span {
+	min-inline-size: 0;
+	overflow-wrap: anywhere;
+}
+
+.ran-booster-extension-details__link-icon {
+	flex-shrink: 0;
+	inline-size: var(--ran-booster-space-14);
+	block-size: var(--ran-booster-space-14);
+	margin-block-start: var(--ran-booster-space-3);
+}
+
 .ran-booster-extension-details__compatibility {
 	display: flex;
 	align-items: flex-start;

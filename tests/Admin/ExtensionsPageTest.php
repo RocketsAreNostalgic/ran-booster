@@ -15,6 +15,7 @@ use PHPUnit\Framework\Attributes\DataProvider;
 use PHPUnit\Framework\Attributes\PreserveGlobalState;
 use PHPUnit\Framework\Attributes\RunInSeparateProcess;
 use PHPUnit\Framework\TestCase;
+use RAN\Admin\Component\AdminIcon;
 use RAN\Admin\ExtensionsController;
 use RAN\Booster;
 use RAN\Extension\ExtensionMetadata;
@@ -463,6 +464,74 @@ final class ExtensionsPageTest extends TestCase {
 			)
 		);
 		self::assert_omits_all( $escaped, array( '<script>alert(', '<img src=x', 'javascript:alert(1)', 'data:text/html', 'full release notes', 'CHANGELOG.md' ) );
+	}
+
+	public function test_extension_details_sidebar_links_render_decorative_admin_icons_and_omit_empty_or_unsafe_urls(): void {
+		$base = array_fill_keys( array( 'details', 'banner_url', 'banner_2x_url' ), '' )
+			+ array_fill_keys( array( 'features', 'requirements' ), array() )
+			+ array(
+				'id'                            => 'ran-booster-bitbucket',
+				'provider_code'                 => 'bb',
+				'name'                          => 'Bitbucket Cloud',
+				'title'                         => 'RAN Booster for Bitbucket Cloud',
+				'description'                   => 'Deploy from Bitbucket Cloud repositories.',
+				'plugin'                        => 'ran-booster-bitbucket/ran-booster-bitbucket.php',
+				'image_url'                     => 'https://example.test/assets/extensions/bitbucket-cloud.svg',
+				'availability'                  => 'Free',
+				'state'                         => 'Not installed',
+				'state_kind'                    => 'neutral',
+				'installed'                     => false,
+				'installed_name'                => 'Bitbucket Cloud',
+				'active'                        => false,
+				'compatible'                    => true,
+				'compatibility_label'           => 'Compatible with your version of Booster',
+				'selected_release_is_installed' => true,
+				'repository'                    => 'RocketsAreNostalgic/ran-booster-bitbucket',
+				'canonical_update_uri'          => 'https://github.com/RocketsAreNostalgic/ran-booster-bitbucket',
+				'docs_url'                      => 'https://github.com/RocketsAreNostalgic/ran-booster-bitbucket#readme',
+				'manual_install_url'            => 'https://github.com/RocketsAreNostalgic/ran-booster-bitbucket/releases/tag/v0.1.0-beta.24',
+				'support_url'                   => 'https://github.com/RocketsAreNostalgic/ran-booster-bitbucket/issues',
+			);
+
+		$html     = $this->render_extensions_view( array( $base ), array( 'bb' => $this->extension_metadata( '#1868DB', '#10364E' ) ) );
+		$xpath    = $this->parse_html( $html );
+		$aside_id = 'ran-booster-extension-details-ran-booster-bitbucket-aside';
+		$expected = array(
+			array( $base['canonical_update_uri'], 'RocketsAreNostalgic/ran-booster-bitbucket', 'repo' ),
+			array( $base['docs_url'], 'Documentation', 'book' ),
+			array( $base['manual_install_url'], 'Release page', 'tag' ),
+			array( $base['support_url'], 'Issues', 'issue-opened' ),
+		);
+
+		self::assertSame( 4, $this->node_count( $xpath, '//*[@id="' . $aside_id . '"]//a[contains(concat(" ", normalize-space(@class), " "), " ran-booster-extension-details__link ")]' ) );
+
+		foreach ( $expected as list( $href, $label, $icon ) ) {
+			$icon_svg = AdminIcon::markup( $icon, 'ran-booster-extension-details__link-icon', 14 );
+			self::assertStringContainsString( '<a class="ran-booster-extension-details__link" href="' . $href . '">' . $icon_svg . '<span>' . $label . '</span></a>', $html );
+
+			$link_xpath = '//*[@id="' . $aside_id . '"]//a[@href="' . $href . '"]';
+			self::assertSame( $label, $this->node_text( $xpath, $link_xpath ) );
+			self::assertSame( 1, $this->node_count( $xpath, $link_xpath . '/*[local-name()="svg" and @aria-hidden="true" and @focusable="false" and @viewbox="0 0 16 16" and @width="14" and @height="14" and @fill="currentColor" and not(@role) and not(.//*[local-name()="title"])]' ) );
+		}
+
+		$unsafe_html = $this->render_extensions_view(
+			array(
+				array_merge(
+					$base,
+					array(
+						'canonical_update_uri' => 'javascript:alert(1)',
+						'docs_url'             => '',
+						'manual_install_url'   => 'data:text/html,unsafe',
+						'support_url'          => 'javascript:alert(2)',
+					)
+				),
+			),
+			array( 'bb' => $this->extension_metadata( '#1868DB', '#10364E' ) )
+		);
+		$unsafe_dom  = $this->parse_html( $unsafe_html );
+		self::assertSame( 0, $this->node_count( $unsafe_dom, '//*[@id="' . $aside_id . '"]//a[contains(concat(" ", normalize-space(@class), " "), " ran-booster-extension-details__link ")]' ) );
+		self::assertSame( 0, $this->node_count( $unsafe_dom, '//*[@id="' . $aside_id . '"]//dt[normalize-space(.)="Source"]' ) );
+		self::assert_omits_all( $this->node_text( $unsafe_dom, '//*[@id="' . $aside_id . '"]' ), array( 'RocketsAreNostalgic/ran-booster-bitbucket', 'Documentation', 'Release page', 'Issues' ) );
 	}
 
 	private function define_apis( int $provider, int $addon, int $portability, int $interaction ): void {

@@ -31,6 +31,7 @@ final class AdminIconTest extends TestCase {
 		'broadcast',
 		'git-branch',
 		'tag',
+		'issue-opened',
 		'beaker',
 		'key',
 		'lock',
@@ -88,6 +89,7 @@ final class AdminIconTest extends TestCase {
 
 		self::assertSame( 2, substr_count( AdminIcon::markup( 'copy' ), '<path d="' ) );
 		self::assertSame( 2, substr_count( AdminIcon::markup( 'download' ), '<path d="' ) );
+		self::assertSame( 2, substr_count( AdminIcon::markup( 'issue-opened' ), '<path d="' ) );
 	}
 
 	public function test_unknown_and_retired_glyph_keys_return_empty_and_class_normalization_avoids_duplicates(): void {

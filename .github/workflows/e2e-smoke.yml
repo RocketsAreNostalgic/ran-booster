@@ -6,14 +6,22 @@ name: Playwright smoke
 #
 # Trigger cadence:
 # - pull_request: always runs the lightweight scope classifier and terminal
-#   "Playwright smoke" gate so branch rulesets never stall on non-UI PRs. When
-#   scoped UI/runtime/E2E paths change, runs chromium-smoke and
-#   chromium-nojs-smoke across two parallel shards (1/2 and 2/2); otherwise
-#   skips the browser shards and succeeds at the terminal gate.
+#   "Playwright smoke" gate so branch rulesets never stall on non-UI PRs. On
+#   verified 4-file metadata-only Release Please PRs (validated with
+#   scripts/validate-release-candidate.sh) or non-UI PRs, skips the browser
+#   shards and succeeds at the terminal gate; on scoped UI/runtime/E2E paths or
+#   any unexpected diff on a Release Please PR, fails closed into
+#   chromium-smoke and chromium-nojs-smoke across two parallel shards (1/2 and
+#   2/2).
+# - workflow_run: when Release Please completes on main, dispatches
+#   workflow_dispatch (suite=smoke) on the canonical bot-owned Release Please
+#   branch so GitHub Actions emits the required "Playwright smoke" check run
+#   directly on the candidate head SHA.
 # - schedule: nightly on main (05:17 UTC) running chromium-full and chromium-nojs
 #   in a single unsharded worker job.
 # - workflow_dispatch: manual on-demand run (defaults to full + no-JS for
-#   pre-release verification; optional suite=smoke override).
+#   pre-release verification; suite=smoke on the canonical Release Please branch
+#   applies the same strict 4-file metadata fast-skip and fail-closed fallback).
 
 on:
   workflow_dispatch:
@@ -29,50 +37,180 @@ on:
   schedule:
     - cron: '17 5 * * *'
   pull_request:
+  workflow_run:
+    workflows: [Release Please]
+    types: [completed]
+    branches:
+      - main
 
 concurrency:
-  group: e2e-smoke-${{ github.event_name == 'pull_request' && github.ref || github.sha }}
+  group: e2e-smoke-${{ github.event_name == 'pull_request' && github.ref || (github.event_name == 'workflow_run' && format('release-dispatch-{0}', github.event.workflow_run.head_sha) || github.sha) }}
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 permissions:
   contents: read
 
 jobs:
+  dispatch-release-candidate:
+    name: Dispatch Release Please Playwright smoke
+    if: >-
+      ${{ github.event_name == 'workflow_run' &&
+          github.event.workflow_run.conclusion == 'success' &&
+          github.event.workflow_run.path == '.github/workflows/release-please.yml' &&
+          github.event.workflow_run.head_branch == 'main' &&
+          github.event.workflow_run.head_repository.full_name == github.repository }}
+    # Must stay on standard GitHub-hosted ubuntu-latest ($0 on public repos; never Blacksmith).
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      actions: write
+      contents: read
+      pull-requests: read
+    steps:
+      - name: Dispatch Playwright smoke for exact Release Please candidate
+        shell: bash
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          set -euo pipefail
+          release_branch='release-please--branches--main--components--ran-booster'
+          owner="${GITHUB_REPOSITORY%%/*}"
+
+          pulls="$(gh api "repos/${GITHUB_REPOSITORY}/pulls?state=open&base=main&head=${owner}%3A${release_branch}")"
+          release_pr="$(jq -c \
+            --arg bot 'github-actions[bot]' \
+            --arg head "$release_branch" \
+            --arg repository "$GITHUB_REPOSITORY" \
+            '[.[] | select(.state == "open" and .merged_at == null and .base.ref == "main" and .head.ref == $head and .head.repo.full_name == $repository and .user.login == $bot)]
+             | if length == 0 then null
+               elif length == 1 then .[0]
+               else error("Expected at most one canonical Release Please candidate.") end' <<< "$pulls")"
+
+          if [[ "$release_pr" == 'null' ]]; then
+            printf 'No open canonical Release Please candidate; skipping Playwright smoke dispatch.\n'
+            exit 0
+          fi
+
+          pr_number="$(jq -er '.number' <<< "$release_pr")"
+          head_sha="$(jq -er '.head.sha' <<< "$release_pr")"
+          [[ "$pr_number" =~ ^[1-9][0-9]*$ ]]
+          [[ "$head_sha" =~ ^[0-9a-f]{40}$ ]]
+
+          # Require exact successful candidate Quality coverage before dispatching Playwright smoke.
+          quality_runs="$(gh api "repos/${GITHUB_REPOSITORY}/actions/workflows/quality.yml/runs?head_sha=${head_sha}&per_page=100")"
+          has_quality="$(jq -r \
+            --arg head "$release_branch" \
+            --arg repository "$GITHUB_REPOSITORY" \
+            --arg sha "$head_sha" \
+            '[.workflow_runs[] | select(
+              .path == ".github/workflows/quality.yml"
+              and (.event == "pull_request" or .event == "workflow_dispatch")
+              and .head_branch == $head
+              and .head_repository.full_name == $repository
+              and .head_sha == $sha
+              and .status == "completed"
+              and .conclusion == "success"
+            )] | length > 0' <<< "$quality_runs")"
+          if [[ "$has_quality" != 'true' ]]; then
+            printf 'Release Please candidate PR #%s at %s lacks successful Quality coverage; skipping dispatch.\n' \
+              "$pr_number" "$head_sha"
+            exit 0
+          fi
+
+          # Skip dispatch if an active or successful Playwright smoke run already covers this exact SHA.
+          e2e_runs="$(gh api "repos/${GITHUB_REPOSITORY}/actions/workflows/e2e-smoke.yml/runs?head_sha=${head_sha}&per_page=100")"
+          e2e_state="$(jq -r \
+            --arg head "$release_branch" \
+            --arg repository "$GITHUB_REPOSITORY" \
+            --arg sha "$head_sha" \
+            '[.workflow_runs[] | select(
+              .path == ".github/workflows/e2e-smoke.yml"
+              and (.event == "pull_request" or .event == "workflow_dispatch")
+              and .head_branch == $head
+              and .head_repository.full_name == $repository
+              and .head_sha == $sha
+              and (.event != "pull_request" or .conclusion != "action_required")
+            )] as $usable
+            | if any($usable[]; .status == "completed" and .conclusion == "success") then "success"
+              elif any($usable[]; .status != "completed") then "active"
+              else "absent" end' <<< "$e2e_runs")"
+          if [[ "$e2e_state" != 'absent' ]]; then
+            printf 'Playwright smoke already %s for Release Please candidate PR #%s at %s.\n' \
+              "$e2e_state" "$pr_number" "$head_sha"
+            exit 0
+          fi
+
+          # Re-bind branch ref immediately before workflow_dispatch (ref-only API).
+          current_ref_sha="$(gh api "repos/${GITHUB_REPOSITORY}/git/ref/heads/${release_branch}" --jq '.object.sha')"
+          test "$current_ref_sha" = "$head_sha"
+
+          jq -nc --arg ref "$release_branch" '{ref: $ref, inputs: {suite: "smoke"}}' |
+            gh api --method POST "repos/${GITHUB_REPOSITORY}/actions/workflows/e2e-smoke.yml/dispatches" --input - >/dev/null
+          printf 'Dispatched Playwright smoke (suite=smoke) for Release Please candidate PR #%s at %s.\n' \
+            "$pr_number" "$head_sha"
+
   changes:
     name: Detect Playwright scope
+    if: ${{ github.event_name != 'workflow_run' }}
     # Must stay on standard GitHub-hosted ubuntu-latest ($0 on public repos; never Blacksmith).
     runs-on: ubuntu-latest
     timeout-minutes: 5
     permissions:
       contents: read
+      pull-requests: read
     outputs:
       mode: ${{ steps.scope.outputs.mode }}
       should-run: ${{ steps.scope.outputs.should-run }}
+      skip-reason: ${{ steps.scope.outputs.skip-reason }}
       source-commit: ${{ steps.scope.outputs.source-commit }}
     steps:
       - name: Check out repository
-        if: ${{ github.event_name == 'pull_request' }}
+        if: >-
+          ${{ github.event_name == 'pull_request' ||
+              (github.event_name == 'workflow_dispatch' &&
+               github.ref_name == 'release-please--branches--main--components--ran-booster' &&
+               inputs.suite == 'smoke') }}
         uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
         with:
           fetch-depth: 0
           persist-credentials: false
-          ref: ${{ github.event.pull_request.head.sha }}
+          ref: ${{ github.event_name == 'pull_request' && github.event.pull_request.head.sha || github.sha }}
 
       - name: Classify Playwright run scope
         id: scope
         shell: bash
         env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           RAN_DISPATCH_SUITE: ${{ inputs.suite }}
+          RAN_PR_BASE_REF: ${{ github.event.pull_request.base.ref }}
           RAN_PR_BASE_SHA: ${{ github.event.pull_request.base.sha }}
+          RAN_PR_HEAD_REF: ${{ github.event.pull_request.head.ref }}
+          RAN_PR_HEAD_REPOSITORY: ${{ github.event.pull_request.head.repo.full_name }}
           RAN_PR_HEAD_SHA: ${{ github.event.pull_request.head.sha }}
+          RAN_PR_USER: ${{ github.event.pull_request.user.login }}
           RAN_SOURCE_SHA: ${{ github.event_name == 'pull_request' && github.event.pull_request.head.sha || github.sha }}
         run: |
           set -euo pipefail
+          release_branch='release-please--branches--main--components--ran-booster'
           source_commit="$RAN_SOURCE_SHA"
           [[ "$source_commit" =~ ^[0-9a-f]{40}$ ]]
 
           should_run='false'
           mode=''
+          skip_reason=''
+
+          validate_release_candidate() {
+            local base_sha="$1"
+            local head_sha="$2"
+            [[ "$base_sha" =~ ^[0-9a-f]{40}$ && "$head_sha" =~ ^[0-9a-f]{40}$ ]] || return 1
+            if ! git cat-file -e "${base_sha}^{commit}" 2>/dev/null; then
+              git fetch --no-tags origin "$base_sha" || return 1
+            fi
+            # Fail closed if the candidate modified the validator or release helper itself.
+            git diff --quiet "$base_sha" "$head_sha" -- scripts/validate-release-candidate.sh scripts/verify-release.sh || return 1
+            git cat-file -e "${base_sha}:scripts/validate-release-candidate.sh" 2>/dev/null || return 1
+            bash scripts/validate-release-candidate.sh "$base_sha" "$head_sha"
+          }
 
           if [[ "$GITHUB_EVENT_NAME" == 'pull_request' ]]; then
             [[ "$RAN_PR_BASE_SHA" =~ ^[0-9a-f]{40}$ ]]
@@ -81,42 +219,78 @@ jobs:
             test "$(git rev-parse HEAD)" = "$RAN_PR_HEAD_SHA"
             mode='smoke'
 
-            if ! git cat-file -e "${RAN_PR_BASE_SHA}^{commit}" 2>/dev/null; then
-              git fetch --no-tags origin "$RAN_PR_BASE_SHA"
-            fi
-            merge_base="$(git merge-base "$RAN_PR_BASE_SHA" "$RAN_PR_HEAD_SHA")"
-            [[ "$merge_base" =~ ^[0-9a-f]{40}$ ]]
+            if [[ "${RAN_PR_USER:-}" == 'github-actions[bot]' \
+              && "${RAN_PR_BASE_REF:-}" == 'main' \
+              && "${RAN_PR_HEAD_REF:-}" == "$release_branch" \
+              && "${RAN_PR_HEAD_REPOSITORY:-}" == "${GITHUB_REPOSITORY:-}" ]]; then
+              if validate_release_candidate "$RAN_PR_BASE_SHA" "$RAN_PR_HEAD_SHA"; then
+                should_run='false'
+                skip_reason='release-metadata'
+              else
+                should_run='true'
+              fi
+            else
+              if ! git cat-file -e "${RAN_PR_BASE_SHA}^{commit}" 2>/dev/null; then
+                git fetch --no-tags origin "$RAN_PR_BASE_SHA"
+              fi
+              merge_base="$(git merge-base "$RAN_PR_BASE_SHA" "$RAN_PR_HEAD_SHA")"
+              [[ "$merge_base" =~ ^[0-9a-f]{40}$ ]]
 
-            changed_file_list="$(mktemp)"
-            trap 'rm -f "$changed_file_list"' EXIT
-            git diff --no-renames --name-only -z "$merge_base" "$RAN_PR_HEAD_SHA" > "$changed_file_list"
+              changed_file_list="$(mktemp)"
+              trap 'rm -f "$changed_file_list"' EXIT
+              git diff --no-renames --name-only -z "$merge_base" "$RAN_PR_HEAD_SHA" > "$changed_file_list"
 
-            while IFS= read -r -d '' changed_path; do
-              case "$changed_path" in
-                composer.json | composer.lock | RAN/Booster.php | RAN/Dashboard.php | RAN/Dispatcher.php | .github/workflows/e2e-smoke.yml)
-                  should_run='true'
-                  break
-                  ;;
-                views/* | assets/* | RAN/Admin/* | RAN/Deployment/* | RAN/Webhook/* | RAN/WordPress/* | tests/e2e/*)
-                  should_run='true'
-                  break
-                  ;;
-                playwright.config.*)
-                  if [[ "$changed_path" != */* ]]; then
+              while IFS= read -r -d '' changed_path; do
+                case "$changed_path" in
+                  ran-booster.php | composer.json | composer.lock | RAN/Booster.php | RAN/Dashboard.php | RAN/Dispatcher.php | .github/workflows/e2e-smoke.yml)
                     should_run='true'
                     break
-                  fi
-                  ;;
-              esac
-            done < "$changed_file_list"
+                    ;;
+                  views/* | assets/* | RAN/Admin/* | RAN/Deployment/* | RAN/Webhook/* | RAN/WordPress/* | tests/e2e/*)
+                    should_run='true'
+                    break
+                    ;;
+                  playwright.config.*)
+                    if [[ "$changed_path" != */* ]]; then
+                      should_run='true'
+                      break
+                    fi
+                    ;;
+                esac
+              done < "$changed_file_list"
+              if [[ "$should_run" == 'false' ]]; then
+                skip_reason='no-ui-paths'
+              fi
+            fi
           elif [[ "$GITHUB_EVENT_NAME" == 'schedule' ]]; then
             should_run='true'
             mode='full'
           elif [[ "$GITHUB_EVENT_NAME" == 'workflow_dispatch' ]]; then
-            should_run='true'
             if [[ "$RAN_DISPATCH_SUITE" == 'smoke' ]]; then
               mode='smoke'
+              should_run='true'
+              if [[ "${GITHUB_REF_NAME:-}" == "$release_branch" ]]; then
+                test "$(git rev-parse HEAD)" = "$source_commit"
+                owner="${GITHUB_REPOSITORY%%/*}"
+                if pulls="$(gh api "repos/${GITHUB_REPOSITORY}/pulls?state=open&base=main&head=${owner}%3A${release_branch}")"; then
+                  release_pr="$(jq -c \
+                    --arg bot 'github-actions[bot]' \
+                    --arg head "$release_branch" \
+                    --arg repository "$GITHUB_REPOSITORY" \
+                    '[.[] | select(.state == "open" and .merged_at == null and .base.ref == "main" and .head.ref == $head and .head.repo.full_name == $repository and .user.login == $bot)]
+                     | if length == 1 then .[0] else null end' <<< "$pulls" || printf 'null')"
+                  if [[ "$release_pr" != 'null' ]]; then
+                    pr_base_sha="$(jq -r '.base.sha // ""' <<< "$release_pr")"
+                    pr_head_sha="$(jq -r '.head.sha // ""' <<< "$release_pr")"
+                    if [[ "$pr_head_sha" == "$source_commit" ]] && validate_release_candidate "$pr_base_sha" "$pr_head_sha"; then
+                      should_run='false'
+                      skip_reason='release-metadata'
+                    fi
+                  fi
+                fi
+              fi
             elif [[ "$RAN_DISPATCH_SUITE" == 'full' || -z "$RAN_DISPATCH_SUITE" ]]; then
+              should_run='true'
               mode='full'
             else
               printf 'Unsupported workflow_dispatch suite: %s\n' "$RAN_DISPATCH_SUITE" >&2
@@ -127,11 +301,12 @@ jobs:
             exit 1
           fi
 
-          printf 'Playwright scope: event=%s should_run=%s mode=%s source_commit=%s\n' \
-            "$GITHUB_EVENT_NAME" "$should_run" "$mode" "$source_commit"
+          printf 'Playwright scope: event=%s should_run=%s mode=%s skip_reason=%s source_commit=%s\n' \
+            "$GITHUB_EVENT_NAME" "$should_run" "$mode" "${skip_reason:-none}" "$source_commit"
           {
             printf 'should-run=%s\n' "$should_run"
             printf 'mode=%s\n' "$mode"
+            printf 'skip-reason=%s\n' "$skip_reason"
             printf 'source-commit=%s\n' "$source_commit"
           } >> "$GITHUB_OUTPUT"
 
@@ -508,7 +683,7 @@ jobs:
 
   playwright-smoke-gate:
     name: Playwright smoke
-    if: ${{ !cancelled() }}
+    if: ${{ !cancelled() && github.event_name != 'workflow_run' }}
     needs:
       - changes
       - playwright-smoke
@@ -527,20 +702,31 @@ jobs:
           PLAYWRIGHT_FULL_RESULT: ${{ needs.playwright-full.result }}
           PLAYWRIGHT_SMOKE_RESULT: ${{ needs.playwright-smoke.result }}
           SHOULD_RUN: ${{ needs.changes.outputs.should-run }}
+          SKIP_REASON: ${{ needs.changes.outputs.skip-reason }}
         run: |
           set -euo pipefail
-          printf 'changes=%s should_run=%s mode=%s smoke=%s full=%s\n' \
-            "$CHANGES_RESULT" "$SHOULD_RUN" "$MODE" "$PLAYWRIGHT_SMOKE_RESULT" "$PLAYWRIGHT_FULL_RESULT"
+          skip_reason="${SKIP_REASON:-}"
+          printf 'changes=%s should_run=%s mode=%s skip_reason=%s smoke=%s full=%s\n' \
+            "$CHANGES_RESULT" "$SHOULD_RUN" "$MODE" "${skip_reason:-none}" "$PLAYWRIGHT_SMOKE_RESULT" "$PLAYWRIGHT_FULL_RESULT"
           test "$CHANGES_RESULT" = success
           if [[ "$SHOULD_RUN" == 'false' ]]; then
             test "$MODE" = smoke
             test "$PLAYWRIGHT_SMOKE_RESULT" = skipped
             test "$PLAYWRIGHT_FULL_RESULT" = skipped
-            printf 'Skipped Playwright smoke: no UI/runtime paths changed.\n'
+            if [[ "$skip_reason" == 'release-metadata' ]]; then
+              printf 'Skipped Playwright smoke: verified Release Please metadata-only candidate.\n'
+            elif [[ "$skip_reason" == 'no-ui-paths' ]]; then
+              printf 'Skipped Playwright smoke: no UI/runtime paths changed.\n'
+            else
+              printf 'Unsupported Playwright skip reason: %s\n' "$skip_reason" >&2
+              exit 1
+            fi
           elif [[ "$SHOULD_RUN" == 'true' && "$MODE" == 'smoke' ]]; then
+            test -z "$skip_reason"
             test "$PLAYWRIGHT_SMOKE_RESULT" = success
             test "$PLAYWRIGHT_FULL_RESULT" = skipped
           elif [[ "$SHOULD_RUN" == 'true' && "$MODE" == 'full' ]]; then
+            test -z "$skip_reason"
             test "$PLAYWRIGHT_FULL_RESULT" = success
             test "$PLAYWRIGHT_SMOKE_RESULT" = skipped
           else

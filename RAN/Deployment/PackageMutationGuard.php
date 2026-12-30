@@ -9,6 +9,7 @@ declare(strict_types=1);
 
 namespace RAN\Deployment;
 
+use RAN\Booster;
 use RAN\Logging\BoosterLogger;
 use RAN\Package;
 use RAN\PackageSource;
@@ -44,7 +45,7 @@ final class PackageMutationGuard {
 	}
 
 	public static function assert_plugin_file_allowed( mixed $identifier ): void {
-		if ( self::is_booster_plugin_file( $identifier ) ) {
+		if ( self::is_booster_plugin_file( $identifier ) || self::is_booster_extension_plugin_file( $identifier ) ) {
 			BoosterLogger::log(
 				'mutation guard blocked deployment',
 				array(
@@ -123,9 +124,21 @@ final class PackageMutationGuard {
 		}
 	}
 
-	/** A plugin install folder that a case-folding filesystem would treat as Booster's own. */
+	/** A plugin install folder that a case-folding filesystem would treat as Booster's own or a listed Booster extension's. */
 	public static function is_booster_folder( string $type, string $folder ): bool {
-		return 'plugin' === $type && PackageDirectory::names_collide( 'ran-booster', $folder );
+		if ( 'plugin' !== $type ) {
+			return false;
+		}
+		if ( PackageDirectory::names_collide( 'ran-booster', $folder ) ) {
+			return true;
+		}
+		foreach ( self::listed_extension_plugin_files() as $plugin_file ) {
+			if ( PackageDirectory::names_collide( PackageDirectory::installed_slug( 'plugin', $plugin_file ), $folder ) ) {
+				return true;
+			}
+		}
+
+		return false;
 	}
 
 	/**
@@ -172,7 +185,7 @@ final class PackageMutationGuard {
 		return match ( true ) {
 			PackageSourceGate::pauses( $source, fresh: true ) => 'source_paused',
 			$check_file_mods && self::file_mods_disabled() => 'file_mods_disabled',
-			self::is_booster_folder( $type, $folder ) || ( null !== $identifier && self::is_booster_plugin_file( $identifier ) ) => 'self_update_blocked',
+			self::is_booster_folder( $type, $folder ) || ( null !== $identifier && ( self::is_booster_plugin_file( $identifier ) || self::is_booster_extension_plugin_file( $identifier ) ) ) => 'self_update_blocked',
 			$check_destination && true === ( null !== $destination_exists ? $destination_exists( $type, $folder ) : self::install_destination_exists( $type, $folder ) ) => 'destination_exists',
 			null !== $unresolved_attempt && null !== $identifier && $unresolved_attempt( $type, $identifier ) => 'unresolved_attempt',
 			$check_maintenance && self::maintenance_active( $maintenance_path ) => 'maintenance_active',
@@ -272,6 +285,29 @@ final class PackageMutationGuard {
 
 	public static function is_booster_plugin_file( mixed $identifier ): bool {
 		return is_string( $identifier ) && self::BOOSTER_PLUGIN_FILE === trim( str_replace( '\\', '/', $identifier ) );
+	}
+
+	/** Whether an identifier names a listed first-party Booster extension plugin file from Core's catalogue. */
+	public static function is_booster_extension_plugin_file( mixed $identifier ): bool {
+		return is_string( $identifier )
+			&& in_array( trim( str_replace( '\\', '/', $identifier ) ), self::listed_extension_plugin_files(), true );
+	}
+
+	/**
+	 * Derive protected first-party extension plugin basenames directly from Core's catalogue.
+	 *
+	 * @return list<string>
+	 */
+	private static function listed_extension_plugin_files(): array {
+		$files = array();
+		foreach ( Booster::extension_declarations( false ) as $extension ) {
+			$plugin = $extension['plugin'] ?? null;
+			if ( is_string( $plugin ) && '' !== trim( $plugin ) ) {
+				$files[] = trim( str_replace( '\\', '/', $plugin ) );
+			}
+		}
+
+		return $files;
 	}
 
 	public static function assert_package_mutation_allowed(): void {

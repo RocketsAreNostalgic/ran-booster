@@ -188,7 +188,8 @@ final readonly class BlueprintReviewer {
 	}
 
 	private static function targets_booster( BlueprintPackage $package ): bool {
-		if ( PackageMutationGuard::is_booster_plugin_file( $package->identifier ) ) {
+		if ( PackageMutationGuard::is_booster_plugin_file( $package->identifier )
+			|| PackageMutationGuard::is_booster_extension_plugin_file( $package->identifier ) ) {
 			return true;
 		}
 		if ( 'plugin' !== $package->type || ! str_contains( $package->identifier, '/' ) ) {

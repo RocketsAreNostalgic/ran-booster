@@ -79,8 +79,8 @@ final class PackageConnectionEligibility {
 	}
 
 	/**
-	 * Installed headers Connect needs, or null when the package is missing, Booster itself, or
-	 * outside its own folder.
+	 * Installed headers Connect needs, or null when the package is missing, Booster or a listed
+	 * Booster extension, or outside its own folder.
 	 *
 	 * @return array{update_uri: string, version: ?string, working_copy: bool}|null
 	 */

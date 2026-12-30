@@ -60,14 +60,27 @@ final class PackageMutationGuardTest extends TestCase {
 	}
 
 	public function test_only_the_exact_booster_plugin_file_is_rejected(): void {
-		foreach ( array( 'ran-booster/ran-booster.php', 'ran-booster\\ran-booster.php' ) as $identifier ) {
+		foreach ( array(
+			'ran-booster/ran-booster.php',
+			'ran-booster\\ran-booster.php',
+			'ran-booster-bitbucket/ran-booster-bitbucket.php',
+			'ran-booster-bitbucket\\ran-booster-bitbucket.php',
+			'ran-booster-wp-pusher-migrator/ran-booster-wp-pusher-migrator.php',
+		) as $identifier ) {
 			$exception = self::assert_throws(
 				RuntimeException::class,
 				static fn () => PackageMutationGuard::assert_admin_action_allowed( 'update-plugin', array( 'file' => $identifier ) ),
-				'Expected Booster to reject its exact plugin file: ' . $identifier
+				'Expected Booster to reject Core and listed extension plugin files: ' . $identifier
 			);
 			self::assertStringContainsString( 'own plugin files', $exception->getMessage() );
 		}
+
+		self::assertTrue( PackageMutationGuard::is_booster_extension_plugin_file( 'ran-booster-bitbucket/ran-booster-bitbucket.php' ) );
+		self::assertTrue( PackageMutationGuard::is_booster_extension_plugin_file( 'ran-booster-bitbucket\\ran-booster-bitbucket.php' ) );
+		self::assertTrue( PackageMutationGuard::is_booster_extension_plugin_file( 'ran-booster-wp-pusher-migrator/ran-booster-wp-pusher-migrator.php' ) );
+		self::assertFalse( PackageMutationGuard::is_booster_extension_plugin_file( 'ran-booster/ran-booster.php' ) );
+		self::assertFalse( PackageMutationGuard::is_booster_extension_plugin_file( 'ran-booster-pro/ran-booster-pro.php' ) );
+		self::assertFalse( PackageMutationGuard::is_booster_extension_plugin_file( null ) );
 	}
 
 	public function test_active_wp_pusher_blocks_package_mutations(): void {
@@ -123,10 +136,15 @@ final class PackageMutationGuardTest extends TestCase {
 	/** @return array<string, array{string, string, bool}> */
 	public static function booster_folder_cases(): array {
 		return array(
-			'exact plugin folder'  => array( 'plugin', 'ran-booster', true ),
-			'mixed-case plugin'    => array( 'plugin', 'RAN-Booster', true ),
-			'similar plugin slug'  => array( 'plugin', 'ran-booster-pro', false ),
-			'theme with same slug' => array( 'theme', 'ran-booster', false ),
+			'exact plugin folder'         => array( 'plugin', 'ran-booster', true ),
+			'mixed-case plugin'           => array( 'plugin', 'RAN-Booster', true ),
+			'listed bitbucket extension'  => array( 'plugin', 'ran-booster-bitbucket', true ),
+			'mixed-case bitbucket folder' => array( 'plugin', 'RAN-Booster-Bitbucket', true ),
+			'listed migrator extension'   => array( 'plugin', 'ran-booster-wp-pusher-migrator', true ),
+			'mixed-case migrator folder'  => array( 'plugin', 'RAN-Booster-WP-Pusher-Migrator', true ),
+			'similar plugin slug'         => array( 'plugin', 'ran-booster-pro', false ),
+			'theme with same slug'        => array( 'theme', 'ran-booster', false ),
+			'theme with extension slug'   => array( 'theme', 'ran-booster-bitbucket', false ),
 		);
 	}
 
@@ -199,6 +217,9 @@ final class PackageMutationGuardTest extends TestCase {
 			array( 'file_mods_disabled', false, 'RAN-Booster', 'ran-booster/ran-booster.php', true, true, $yes, $yes, true, $maintenance ),
 			array( 'self_update_blocked', true, 'RAN-Booster', 'RAN-Booster/other.php', true, true, $yes, $yes, true, $maintenance ),
 			array( 'self_update_blocked', true, 'other', 'ran-booster/ran-booster.php', false, false, null, null, false, null ),
+			array( 'self_update_blocked', true, 'RAN-Booster-Bitbucket', 'RAN-Booster-Bitbucket/other.php', true, true, $yes, $yes, true, $maintenance ),
+			array( 'self_update_blocked', true, 'other', 'ran-booster-bitbucket/ran-booster-bitbucket.php', false, false, null, null, false, null ),
+			array( 'self_update_blocked', true, 'ran-booster-wp-pusher-migrator', 'ran-booster-wp-pusher-migrator/ran-booster-wp-pusher-migrator.php', false, false, null, null, false, null ),
 			array( 'destination_exists', true, 'example', 'example/example.php', false, true, $yes, $yes, true, $maintenance ),
 			array( 'unresolved_attempt', true, 'example', 'example/example.php', false, true, $no, $yes, true, $maintenance ),
 			array( 'maintenance_active', true, 'example', 'example/example.php', false, true, $no, $no, true, $maintenance ),

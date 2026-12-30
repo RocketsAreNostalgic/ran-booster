@@ -170,7 +170,8 @@ final class PortabilityContractTest extends TestCase {
 		sort( $methods );
 
 		self::assertSame( 6, PortabilityFacade::API_VERSION );
-		self::assertSame( array( 'apply', 'is_package_managed', 'nonce_action', 'report_failure', 'review' ), $methods );
+		self::assertSame( array( 'apply', 'available_credentials', 'is_package_managed', 'nonce_action', 'report_failure', 'review' ), $methods );
+		self::assertSame( array(), $facade->available_credentials( 'gh' ) );
 		self::assertFalse( $facade->report_failure( 'wp-pusher-migrator', 'addon.source_tables_missing' ) );
 		self::assertNull( $facade->is_package_managed( 'plugin', 'example/example.php' ) );
 		self::assertFalse( $reflection->hasMethod( 'prepare' ) );

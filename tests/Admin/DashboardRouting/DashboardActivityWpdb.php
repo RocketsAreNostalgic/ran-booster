@@ -91,6 +91,9 @@ final class DashboardActivityWpdb extends \wpdb {
 			if ( preg_match( "/CAST\\(subject_identity AS BINARY\\) = CAST\\('([^']+)' AS BINARY\\)/", $query, $filter ) ) {
 				$rows = array_values( array_filter( $rows, static fn ( array $row ): bool => $row['subject_identity'] === $filter[1] ) );
 			}
+			if ( preg_match( "/CAST\\(correlation AS BINARY\\) = CAST\\('([^']+)' AS BINARY\\)/", $query, $filter ) ) {
+				$rows = array_values( array_filter( $rows, static fn ( array $row ): bool => ( $row['correlation'] ?? null ) === $filter[1] ) );
+			}
 			if ( str_contains( $query, 'SELECT DISTINCT CAST(provider AS BINARY) AS provider, CAST(subject_type AS BINARY) AS subject_type, CAST(subject_identity AS BINARY) AS subject_identity' ) ) {
 				$packages = array();
 				foreach ( $rows as $row ) {

@@ -1,4 +1,9 @@
 <?php
+/**
+ * Resolves Booster Core self-update admission from constants, saved preferences, and installation provenance.
+ *
+ * @package RAN\Booster
+ */
 
 declare(strict_types=1);
 
@@ -31,15 +36,17 @@ final class CoreSelfUpdatePolicy {
 	) {
 	}
 
+	/** Resolve effective Core self-update admission; installation provenance takes precedence over dormant saved preferences. */
 	public static function detect( string $plugin_file, string $plugin_version, bool $fresh_preferences = false ): self {
+		$configured     = defined( self::CONFIGURATION );
 		$requested_mode = self::requested_mode( $fresh_preferences );
 		if ( self::MODE_ENABLED === $requested_mode ) {
 			return new self( $requested_mode, self::MODE_ENABLED, 'configuration_enabled' );
 		}
-		if ( self::MODE_DISABLED === $requested_mode ) {
-			return new self( $requested_mode, self::MODE_DISABLED, defined( self::CONFIGURATION ) ? 'configuration_disabled' : 'preference_disabled' );
+		if ( $configured && self::MODE_DISABLED === $requested_mode ) {
+			return new self( $requested_mode, self::MODE_DISABLED, 'configuration_disabled' );
 		}
-		if ( self::MODE_AUTO !== $requested_mode ) {
+		if ( ! in_array( $requested_mode, array( self::MODE_AUTO, self::MODE_DISABLED ), true ) ) {
 			return new self( 'invalid', self::MODE_DISABLED, 'configuration_invalid' );
 		}
 
@@ -53,6 +60,16 @@ final class CoreSelfUpdatePolicy {
 			return new self( $requested_mode, self::MODE_DISABLED, 'release_marker_missing_or_invalid' );
 		}
 
+		if ( self::MODE_DISABLED === $requested_mode ) {
+			return new self(
+				$requested_mode,
+				self::MODE_DISABLED,
+				'preference_disabled',
+				$marker['version'],
+				$marker['commit']
+			);
+		}
+
 		return new self(
 			$requested_mode,
 			self::MODE_ENABLED,
@@ -60,6 +77,27 @@ final class CoreSelfUpdatePolicy {
 			$marker['version'],
 			$marker['commit']
 		);
+	}
+
+	/**
+	 * Return the provenance reason locking Booster core updates off, or null when the directory is a verified release or governed by a non-auto constant.
+	 *
+	 * @return 'source_checkout'|'release_marker_missing_or_invalid'|null
+	 */
+	public static function provenance_lock_reason( string $plugin_file, string $plugin_version ): ?string {
+		$configured_mode = self::configured_mode();
+		if ( null !== $configured_mode && self::MODE_AUTO !== $configured_mode ) {
+			return null;
+		}
+
+		$plugin_root = dirname( $plugin_file );
+		if ( self::has_source_tree_indicator( $plugin_root ) ) {
+			return 'source_checkout';
+		}
+
+		return null === self::release_marker( $plugin_root, $plugin_version )
+			? 'release_marker_missing_or_invalid'
+			: null;
 	}
 
 	public function allows_native_discovery(): bool {
@@ -88,8 +126,17 @@ final class CoreSelfUpdatePolicy {
 	}
 
 	private static function requested_mode( bool $fresh_preferences = false ): string {
+		$configured_mode = self::configured_mode();
+		if ( null !== $configured_mode ) {
+			return $configured_mode;
+		}
+
+		return false === ( new \RAN\Settings\GeneralPreferenceStore() )->self_update_discovery( $fresh_preferences ) ? self::MODE_DISABLED : self::MODE_AUTO;
+	}
+
+	private static function configured_mode(): ?string {
 		if ( ! defined( self::CONFIGURATION ) ) {
-			return false === ( new \RAN\Settings\GeneralPreferenceStore() )->self_update_discovery( $fresh_preferences ) ? self::MODE_DISABLED : self::MODE_AUTO;
+			return null;
 		}
 
 		$value = constant( self::CONFIGURATION );

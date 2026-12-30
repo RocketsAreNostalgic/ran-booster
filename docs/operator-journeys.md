@@ -248,9 +248,11 @@ With a compatible pair:
    repositories. The bridge does not import WP Pusher credentials. Public
    repositories can use supported public access.
 3. Open **Transporter** → **Migrate from WP Pusher**. For private repositories,
-   enter the existing Booster credential ID (the `cred_...` ID shown on
-   Booster's **Credentials** screen) in **Booster credential ID**; this is a
-   text field, not a credential import or picker. Choose **Check** for one
+   choose a saved Booster credential when supported by your Migrator release, or
+   on Migrator `v0.1.0-beta.15` enter the existing Booster credential ID (the
+   `cred_...` ID shown under the collapsed **Credential details** disclosure on
+   Booster's **Credentials** screen) in **Booster credential ID**; the bridge
+   never imports or reads WP Pusher credentials. Choose **Check** for one
    retained package at a time. Choose **Adopt** only when the installed package
    and stable repository identity match the fresh review. A changed Git provider
    choice requires review again. Adoption keeps existing files and starts

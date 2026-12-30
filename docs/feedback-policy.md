@@ -137,6 +137,16 @@ snackbar. The same message is visible on the page without JavaScript.
 Reinstall, update and remove follow the same pattern as saves. Release,
 webhook and extension successes follow it too.
 
+Manual readiness checks on the package edit screen follow the same contract:
+**Branch readiness → Check now** updates in place via HTMX (with native `GET`
+fallback) and emits `package_branch_check_verified` on verified outcomes or a
+`package_branch_check` pointer on warning/error and changed-repository outcomes;
+**Release readiness → Check now** uses the `Check releases` flash and coded
+notice path above; and **Switch to releases → Check / Recheck** emits
+`release_switch_check_ready` (HTMX fragment item or no-JS flash) when all gates
+pass, or a single `release_switch_check_notice` / `release_switch_check` pointer
+on cooldown, check error, or failed gates without double-announcing.
+
 ## Behaviour
 
 | Aspect | Specification |

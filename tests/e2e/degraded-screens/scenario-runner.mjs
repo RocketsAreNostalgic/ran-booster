@@ -18,7 +18,12 @@ import crypto from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
 import { getAxeMode, scanBoosterAccessibility } from '../helpers/axe.mjs';
-import { assertNoHorizontalOverflow, VIEWPORTS } from '../helpers/geometry.mjs';
+import {
+	assertHeadingHierarchy,
+	assertNoHorizontalOverflow,
+	assertShellComputedParity,
+	VIEWPORTS,
+} from '../helpers/geometry.mjs';
 import {
 	buildOwnedSiteCustodyEnv,
 	cleanupActivityRows,
@@ -711,6 +716,8 @@ async function captureDegradedScenario(
 		await waitForPaintSettle(page);
 		await assertNoPhpErrors(page, { logOffset: phpLogOffset, runtime });
 		await assertNoHorizontalOverflow(page, `${id} (${name})`);
+		await assertHeadingHierarchy(page, `${id} (${name})`);
+		await assertShellComputedParity(page, `${id} (${name})`);
 		const axe = await scanBoosterAccessibility(page, {
 			journey: 'DEGRADED',
 			state: `${id}-${name}`,
@@ -1383,6 +1390,8 @@ class ScenarioContext {
 					`${state} (${label})`
 				);
 			}
+			await assertHeadingHierarchy(this.page, `${state} (${label})`);
+			await assertShellComputedParity(this.page, `${state} (${label})`);
 			const axe = await scanBoosterAccessibility(this.page, {
 				journey: 'DEGRADED',
 				state: multi ? `${state}-${label}` : state,

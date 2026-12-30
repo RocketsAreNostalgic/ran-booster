@@ -44,9 +44,11 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { scanBoosterAccessibility } from '../helpers/axe.mjs';
 import {
+	assertHeadingHierarchy,
 	assertMinimumTargetSize,
 	assertNoElementOverlap,
 	assertNoHorizontalOverflow,
+	assertShellComputedParity,
 	VIEWPORTS,
 } from '../helpers/geometry.mjs';
 import {
@@ -592,6 +594,8 @@ async function assertViewportAndAxeClean(
 	{ includeForcedColors = false } = {}
 ) {
 	await assertNoHorizontalOverflow(page, `J11 ${statePrefix} desktop`);
+	await assertHeadingHierarchy(page, `J11 ${statePrefix} desktop`);
+	await assertShellComputedParity(page, `J11 ${statePrefix} desktop`);
 	await scanBoosterAccessibility(page, {
 		journey: 'J11',
 		state: `${statePrefix}-desktop`,
@@ -621,6 +625,8 @@ async function assertViewportAndAxeClean(
 
 	await page.setViewportSize(VIEWPORTS.mobile);
 	await assertNoHorizontalOverflow(page, `J11 ${statePrefix} mobile`);
+	await assertHeadingHierarchy(page, `J11 ${statePrefix} mobile`);
+	await assertShellComputedParity(page, `J11 ${statePrefix} mobile`);
 	await scanBoosterAccessibility(page, {
 		journey: 'J11',
 		state: `${statePrefix}-mobile`,

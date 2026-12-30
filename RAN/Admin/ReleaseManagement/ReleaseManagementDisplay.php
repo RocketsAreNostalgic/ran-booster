@@ -631,7 +631,10 @@ final class ReleaseManagementDisplay {
 			$eligibility->eligible() && null === $track_nonce_action => __( 'Published releases cannot be selected because source transition controls are temporarily unavailable.', 'ran-booster' ),
 			default => '',
 		};
-		$announce_text = $is_htmx_fragment
+		$emit_ready_flash        = $is_htmx_fragment && $is_ready && '' === $check_notice;
+		$emit_check_notice_toast = $is_htmx_fragment && '' !== $check_notice;
+		$emit_fail_notice_toast  = $is_htmx_fragment && '' === $check_notice && '' !== $fail_line;
+		$announce_text           = $is_htmx_fragment && ! $emit_ready_flash
 			? implode( ' ', array_filter( array( $summary_text, $check_notice, '' === $summary_text ? $fail_line : '' ), static fn ( string $part ): bool => '' !== $part ) )
 			: '';
 		if ( ! $is_htmx_fragment ) {
@@ -662,8 +665,20 @@ final class ReleaseManagementDisplay {
 					</div>
 				<?php } ?>
 				<?php $this->render_warning_notice_html( $switch_blocked_notice_html ); ?>
+				<?php if ( $emit_ready_flash ) { ?>
+					<?php
+					$switch_ready_flash_html = FeedbackFlash::container(
+						FeedbackFlash::item(
+							'release_switch_check_ready',
+							'success',
+							FeedbackFlash::release_switch_check_ready()
+						)
+					);
+					echo $switch_ready_flash_html; // phpcs:ignore WordPress.Security.EscapeOutput.OutputNotEscaped -- FeedbackFlash::container() escapes every dynamic value; the key is a closed code.
+					?>
+				<?php } ?>
 				<?php if ( '' !== $check_notice ) { ?>
-					<div class="notice notice-warning inline ran-wp-ui-notice ran-wp-ui-box-sizing is-warning" data-ran-booster-switch-check-notice data-ran-booster-ui-notice data-ran-booster-ui-notice-intent="warning"><div class="ran-wp-ui-text is-body-md ran-wp-ui-notice__description" data-ran-booster-ui-notice-content><p data-ran-booster-switch-check-notice-message><?php echo esc_html( $check_notice ); ?></p></div><?php \RAN\Admin\Component\NoticeIcon::print_intent( 'warning' ); ?></div>
+					<div class="notice notice-warning inline ran-wp-ui-notice ran-wp-ui-box-sizing is-warning" data-ran-booster-switch-check-notice data-ran-booster-ui-notice data-ran-booster-ui-notice-intent="warning"<?php echo $emit_check_notice_toast ? ' data-feedback-key="release_switch_check_notice"' : ''; ?>><div class="ran-wp-ui-text is-body-md ran-wp-ui-notice__description" data-ran-booster-ui-notice-content><p data-ran-booster-switch-check-notice-message><?php echo esc_html( $check_notice ); ?></p></div><?php \RAN\Admin\Component\NoticeIcon::print_intent( 'warning' ); ?></div>
 				<?php } ?>
 				<?php
 				\RAN\Admin\Component\ReadinessList::print(
@@ -691,7 +706,7 @@ final class ReleaseManagementDisplay {
 				}
 				?>
 				<?php if ( '' !== $fail_line ) { ?>
-					<div class="notice notice-error inline ran-wp-ui-notice ran-wp-ui-box-sizing is-error"<?php echo $is_htmx_fragment ? '' : ' role="alert"'; ?> data-ran-booster-switch-fail-notice data-ran-booster-ui-notice data-ran-booster-ui-notice-intent="error"><div class="ran-wp-ui-text is-body-md ran-wp-ui-notice__description" data-ran-booster-ui-notice-content><p data-ran-booster-switch-fail-notice-message><?php echo esc_html( $fail_line ); ?></p></div><?php \RAN\Admin\Component\NoticeIcon::print_intent( 'error' ); ?></div>
+					<div class="notice notice-error inline ran-wp-ui-notice ran-wp-ui-box-sizing is-error"<?php echo $is_htmx_fragment ? '' : ' role="alert"'; ?> data-ran-booster-switch-fail-notice data-ran-booster-ui-notice data-ran-booster-ui-notice-intent="error"<?php echo $emit_fail_notice_toast ? ' data-feedback-key="release_switch_check"' : ''; ?>><div class="ran-wp-ui-text is-body-md ran-wp-ui-notice__description" data-ran-booster-ui-notice-content><p data-ran-booster-switch-fail-notice-message><?php echo esc_html( $fail_line ); ?></p></div><?php \RAN\Admin\Component\NoticeIcon::print_intent( 'error' ); ?></div>
 				<?php } ?>
 				<div class="ran-booster-readiness-actions ran-booster-switch-releases__check-row">
 					<form action="<?php echo esc_url( admin_url( 'admin-post.php' ) ); ?>" method="post" class="ran-booster-switch-check-form" data-ran-booster-switch-check-form<?php echo $recheck_enabled ? ' hx-post="' . esc_url( wp_make_link_relative( admin_url( 'admin-post.php' ) ) ) . '" hx-target="#ran-booster-switch-to-releases-panel" hx-swap="outerHTML show:none" hx-sync="this:replace"' : ''; ?>>

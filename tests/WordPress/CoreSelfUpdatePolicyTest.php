@@ -92,10 +92,11 @@ final class CoreSelfUpdatePolicyTest extends TestCase {
 
 	#[RunInSeparateProcess]
 	#[PreserveGlobalState( false )]
-	#[TestWith( array( 'enabled', false, true, 'enabled', 'configuration_enabled' ), 'enabled without marker' )]
-	#[TestWith( array( 'disabled', true, false, 'disabled', 'configuration_disabled' ), 'disabled overrides valid marker' )]
-	#[TestWith( array( 'development', false, false, 'invalid', 'configuration_invalid' ), 'invalid fails closed' )]
-	public function test_configuration_constant_overrides( string $mode, bool $seed_marker, bool $allows, string $requested, string $reason ): void {
+	#[TestWith( array( 'enabled', false, true, 'enabled', 'configuration_enabled', null ), 'enabled without marker' )]
+	#[TestWith( array( 'disabled', true, false, 'disabled', 'configuration_disabled', null ), 'disabled overrides valid marker' )]
+	#[TestWith( array( 'development', false, false, 'invalid', 'configuration_invalid', null ), 'invalid fails closed' )]
+	#[TestWith( array( 'auto', false, false, 'auto', 'release_marker_missing_or_invalid', 'release_marker_missing_or_invalid' ), 'auto still enforces provenance' )]
+	public function test_configuration_constant_overrides( string $mode, bool $seed_marker, bool $allows, string $requested, string $reason, ?string $provenance_lock ): void {
 		// phpcs:ignore WordPress.NamingConventions.PrefixAllGlobals.VariableConstantNameFound -- Exercise the exact runtime configuration constant selected by this dataset.
 		define( CoreSelfUpdatePolicy::CONFIGURATION, $mode );
 		if ( $seed_marker ) {
@@ -105,6 +106,60 @@ final class CoreSelfUpdatePolicyTest extends TestCase {
 		$policy      = CoreSelfUpdatePolicy::detect( $this->plugin_file, '1.2.3' );
 		$diagnostics = $policy->diagnostics();
 		self::assertSame( array( $allows, $requested, $allows ? 'enabled' : 'disabled', $reason ), array( $policy->allows_native_discovery(), $diagnostics['requested_mode'], $diagnostics['effective_mode'], $diagnostics['reason'] ) );
+		self::assertSame( $provenance_lock, CoreSelfUpdatePolicy::provenance_lock_reason( $this->plugin_file, '1.2.3' ) );
+	}
+
+	#[RunInSeparateProcess]
+	#[PreserveGlobalState( false )]
+	public function test_provenance_takes_precedence_over_dormant_saved_false_preference(): void {
+		require_once dirname( __DIR__ ) . '/Settings/GeneralPreferenceStoreWordPressFunctions.php';
+
+		$GLOBALS['ran_booster_general_preference_raw'] = 'a:1:{s:21:"self_update_discovery";b:0;}';
+		self::set_wpdb(
+			new class() {
+				public string $options    = 'wp_options';
+				public string $last_error = '';
+				public function prepare( string $query, mixed ...$arguments ): string {
+					unset( $arguments );
+					return $query;
+				}
+				public function get_var( string $query ): mixed {
+					unset( $query );
+					return $GLOBALS['ran_booster_general_preference_raw'];
+				}
+			}
+		);
+
+		// Missing marker takes precedence over dormant saved false.
+		$missing = CoreSelfUpdatePolicy::detect( $this->plugin_file, '1.2.3', true );
+		self::assertFalse( $missing->allows_native_discovery() );
+		self::assertSame( 'release_marker_missing_or_invalid', $missing->diagnostics()['reason'] );
+		self::assertSame( 'release_marker_missing_or_invalid', CoreSelfUpdatePolicy::provenance_lock_reason( $this->plugin_file, '1.2.3' ) );
+
+		// Source checkout takes precedence over dormant saved false even alongside a valid marker.
+		$commit = str_repeat( 'd', 40 );
+		$this->write_marker( '1.2.3', $commit );
+		self::make_dir( $this->directory . '/.git' );
+		$source = CoreSelfUpdatePolicy::detect( $this->plugin_file, '1.2.3', true );
+		self::assertFalse( $source->allows_native_discovery() );
+		self::assertSame( 'source_checkout', $source->diagnostics()['reason'] );
+		self::assertSame( 'source_checkout', CoreSelfUpdatePolicy::provenance_lock_reason( $this->plugin_file, '1.2.3' ) );
+
+		// Once on a verified release (no source indicators, valid marker), saved false reports preference_disabled and unlocks the toggle.
+		self::remove_tree( $this->directory . '/.git' );
+		$pref_disabled = CoreSelfUpdatePolicy::detect( $this->plugin_file, '1.2.3', true );
+		self::assertFalse( $pref_disabled->allows_native_discovery() );
+		self::assertSame(
+			array(
+				'requested_mode' => 'disabled',
+				'effective_mode' => 'disabled',
+				'reason'         => 'preference_disabled',
+				'marker_version' => '1.2.3',
+				'marker_commit'  => $commit,
+			),
+			$pref_disabled->diagnostics()
+		);
+		self::assertNull( CoreSelfUpdatePolicy::provenance_lock_reason( $this->plugin_file, '1.2.3' ) );
 	}
 
 	public function test_bootstrap_policy_follows_the_installed_version_through_a_native_self_update(): void {

@@ -19,6 +19,7 @@ proof="$root/tests/WordPress/bitbucket-coexistence-installed-smoke.php"
 extension="$wordpress/wp-content/plugins/ran-booster-github-provider-extension"
 claimant="$wordpress/wp-content/plugins/ran-booster-github-supersede-failing"
 target="$wordpress/wp-content/plugins/ran-booster-bitbucket"
+smoke_target="$wordpress/wp-content/plugins/ran-booster-bb-smoke-pkg"
 marker="$wordpress/.ran-booster-disposable-test-site"
 for directory in "$wordpress" "$wordpress/wp-content" "$wordpress/wp-content/plugins" "$extension" "$claimant"; do
  [[ -d "$directory" && ! -L "$directory" && "$(cd "$directory" && pwd -P)" == "$directory" ]] || fail 'Exact non-symlinked site and installed claimant roots are required.'
@@ -26,6 +27,7 @@ done
 [[ -f "$marker" && ! -L "$marker" && "$(<"$marker")" == 'RAN Booster disposable test site' ]] || fail 'Exact disposable-site marker required.'
 [[ -f "$proof" ]] || fail 'Bitbucket proof is required.'
 [[ ! -e "$target" && ! -L "$target" ]] || fail 'Refusing an existing Bitbucket target.'
+[[ ! -e "$smoke_target" && ! -L "$smoke_target" ]] || fail 'Refusing an existing Bitbucket smoke fixture target.'
 [[ -f "$archive" && ! -L "$archive" ]] || fail 'Immutable archive must be a regular local file.'
 archive_hash=$(sha256_file "$archive")
 [[ "$archive_hash" == dcf0621e7299d1a05738a01a28fe62830bae877cc0d61b1def9443640ea71626 ]] || fail 'Immutable Bitbucket beta24 ZIP digest mismatch.'
@@ -38,10 +40,10 @@ baseline_active="$(wp option get active_plugins --format=json)"
 jq -e 'all(.[]; (startswith("ran-booster-github-provider-extension/") or startswith("ran-booster-github-supersede-failing/")) | not)' <<< "$baseline_active" >/dev/null || fail 'GitHub claimants must start inactive.'
 temporary="$(mktemp -d "${RUNNER_TEMP:-${TMPDIR:-/tmp}}/ran-bitbucket-coexistence.XXXXXXXX")"
 archive_root="$temporary/fixtures"
+smoke_owned="$archive_root/owned-bb-smoke-pkg"
 mkdir "$archive_root"
 owned_target=0
 claim_changed=0
-lifecycle_started=0
 restore_bundled() {
  local plugin
  for plugin in ran-booster-github-provider-extension ran-booster-github-supersede-failing; do
@@ -70,7 +72,7 @@ cleanup() {
  local status=$?
  trap - EXIT INT TERM
  set +e
- if (( lifecycle_started )); then
+ if [[ -f "$smoke_owned" && ! -L "$smoke_owned" ]]; then
   RAN_BOOSTER_BITBUCKET_EXPECT_GH=bundled \
    RAN_BOOSTER_BITBUCKET_PHASE=cleanup \
    RAN_BOOSTER_BITBUCKET_ARCHIVE_ROOT="$archive_root" \
@@ -108,11 +110,9 @@ check_bitbucket() {
   wp eval-file --use-include "$proof"
 }
 check_bitbucket bundled lookup
-lifecycle_started=1
 check_bitbucket bundled install
 check_bitbucket bundled update
 check_bitbucket bundled cleanup
-lifecycle_started=0
 claim_changed=1
 wp plugin activate ran-booster-github-provider-extension >/dev/null
 check_bitbucket ran-booster-github-provider-extension lookup

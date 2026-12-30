@@ -22,6 +22,7 @@ declare(strict_types=1);
 
 use RAN\AddOn\ReleaseTracking\NativeProspectiveReleaseFacade;
 use RAN\Booster;
+use RAN\Internal\CoreContainer;
 use RAN\Internal\ReleaseManagement\ProspectiveReleaseCandidateReader;
 use RAN\PackageSource;
 use RAN\RepositoryProvider\ProviderRegistry;
@@ -87,11 +88,28 @@ require_once __DIR__ . '/disposable-management-cleanup.php';
 	$pkg_dir        = WP_PLUGIN_DIR . '/' . $pkg_slug;
 	$pkg_repo       = 'rocketsarenostalgic/' . $pkg_slug;
 	$pkg_uuid       = '{b5a14489-3bbb-4914-9568-01ee989751e2}';
+	$owned_marker   = is_string( $archive_root ) ? $archive_root . '/owned-bb-smoke-pkg' : '';
 
 	$container = require __DIR__ . '/core-container-fixture.php';
-	$plugins   = $container->make( PluginRepository::class );
+	if ( ! $container instanceof CoreContainer ) {
+		throw new RuntimeException( 'Core container fixture did not return CoreContainer.' );
+	}
+	$plugins = $container->make( PluginRepository::class );
+	if ( ! $plugins instanceof PluginRepository ) {
+		throw new RuntimeException( 'Core container did not return PluginRepository.' );
+	}
 
 	if ( 'cleanup' === $phase ) {
+		if ( '' === $owned_marker || ! is_file( $owned_marker ) || is_link( $owned_marker ) ) {
+			echo 'Bitbucket smoke fixture ownership marker absent; skipping cleanup.' . PHP_EOL;
+			return;
+		}
+		// phpcs:ignore WordPress.WP.AlternativeFunctions.file_get_contents_file_get_contents -- Read the disposable run-owned marker directly without a filesystem abstraction.
+		$owned_receipt = file_get_contents( $owned_marker );
+		$assert(
+			is_string( $owned_receipt ) && hash_equals( $pkg_identifier, trim( $owned_receipt ) ),
+			'Bitbucket smoke fixture ownership marker does not match.'
+		);
 		ran_booster_cleanup_fixture_management( $plugins, $pkg_identifier );
 		if ( is_plugin_active( $pkg_identifier ) ) {
 			deactivate_plugins( $pkg_identifier, true );
@@ -101,6 +119,7 @@ require_once __DIR__ . '/disposable-management-cleanup.php';
 			$assert( true === $deleted, 'Unable to delete Bitbucket smoke fixture plugin.' );
 		}
 		delete_site_transient( 'update_plugins' );
+		wp_delete_file( $owned_marker );
 		echo 'Bitbucket smoke fixture cleanup passed.' . PHP_EOL;
 		return;
 	}
@@ -151,7 +170,10 @@ require_once __DIR__ . '/disposable-management-cleanup.php';
 		};
 		add_filter( 'pre_http_request', $transport, PHP_INT_MIN, 3 );
 		try {
-			$registry  = $container->make( ProviderRegistry::class );
+			$registry = $container->make( ProviderRegistry::class );
+			if ( ! $registry instanceof ProviderRegistry ) {
+				throw new RuntimeException( 'Core container did not return ProviderRegistry.' );
+			}
 			$github_ok = $expected_gh === $registry->github_supplier()
 				&& ( ProviderRegistry::GITHUB_SUPERSEDE_FAILED !== $expected_gh ) === isset( $registry->all()['gh'] );
 			$assert( $registry->is_sealed() && $github_ok, 'Installed GitHub supplier does not match the explicit proof phase.' );
@@ -214,7 +236,10 @@ require_once __DIR__ . '/disposable-management-cleanup.php';
 		$zip->close();
 	};
 	if ( 'install' === $phase ) {
-		$assert( ! file_exists( $pkg_dir ) && ! is_link( $pkg_dir ), 'Bitbucket smoke fixture plugin already exists.' );
+		$assert(
+			! file_exists( $pkg_dir ) && ! is_link( $pkg_dir ) && ! $plugins->has_management_record( $pkg_identifier ),
+			'Bitbucket smoke fixture plugin or management record already exists.'
+		);
 		$write_zip( $zip_v1, '1.0.0' );
 		$write_zip( $zip_v2, '1.1.0' );
 	}
@@ -390,8 +415,11 @@ require_once __DIR__ . '/disposable-management-cleanup.php';
 	add_filter( 'pre_http_request', $http, PHP_INT_MIN, 3 );
 	try {
 		if ( 'install' === $phase ) {
-			$reader  = $container->make( ProspectiveReleaseCandidateReader::class );
-			$facade  = $container->make( NativeProspectiveReleaseFacade::class );
+			$reader = $container->make( ProspectiveReleaseCandidateReader::class );
+			$facade = $container->make( NativeProspectiveReleaseFacade::class );
+			if ( ! $reader instanceof ProspectiveReleaseCandidateReader || ! $facade instanceof NativeProspectiveReleaseFacade ) {
+				throw new RuntimeException( 'Core container did not return release reader or facade.' );
+			}
 			$request = array(
 				'provider'      => 'bb',
 				'repository'    => $pkg_repo,
@@ -400,7 +428,8 @@ require_once __DIR__ . '/disposable-management-cleanup.php';
 			);
 			$list    = $reader->read( 'plugin', $request, 'stable' );
 			$assert( $list->successful() && 'release_candidates_available' === $list->code(), 'Bitbucket release listing failed: ' . $list->code() );
-			$candidate = $list->data()['candidates'][0] ?? null;
+			$candidates = $list->data()['candidates'] ?? null;
+			$candidate  = is_array( $candidates ) ? ( $candidates[0] ?? null ) : null;
 			$assert(
 				is_array( $candidate )
 				&& 'v1.0.0' === ( $candidate['release_id'] ?? null )
@@ -412,7 +441,14 @@ require_once __DIR__ . '/disposable-management-cleanup.php';
 			$inspect = $facade->inspect( 'plugin', $request, 'v1.0.0', 'v1.0.0', 'stable' );
 			$assert( $inspect->successful() && 'release_ready' === $inspect->code(), 'Bitbucket release inspection failed: ' . $inspect->code() );
 			$fingerprint = $inspect->data()['fingerprint'] ?? null;
-			$assert( is_string( $fingerprint ) && 1 === preg_match( '/\Av2:[a-f0-9]{64}\z/D', $fingerprint ), 'Bitbucket release fingerprint is invalid.' );
+			if ( ! is_string( $fingerprint ) || 1 !== preg_match( '/\Av2:[a-f0-9]{64}\z/D', $fingerprint ) ) {
+				throw new RuntimeException( 'Bitbucket release fingerprint is invalid.' );
+			}
+
+			// Record run-owned fixture custody only after confirming target absence and immediately before install mutates disk/DB.
+			// phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_file_put_contents -- Disposable proof writes its run-owned custody marker directly inside the temp archive root.
+			$wrote_marker = file_put_contents( $owned_marker, $pkg_identifier . "\n" );
+			$assert( false !== $wrote_marker && is_file( $owned_marker ) && ! is_link( $owned_marker ), 'Unable to write Bitbucket smoke ownership marker.' );
 
 			$install = $facade->install( 'plugin', $request, 'v1.0.0', 'v1.0.0', $fingerprint, 'stable' );
 			$assert( $install->successful() && 'installed' === $install->code(), 'Bitbucket release install failed: ' . $install->code() );
@@ -423,7 +459,7 @@ require_once __DIR__ . '/disposable-management-cleanup.php';
 				'1.0.0' === ( $installed_headers['Version'] ?? '' )
 				&& ! is_plugin_active( $pkg_identifier )
 				&& PackageSource::RELEASE_ASSET === $package->get_source()
-				&& 'bb' === $package->get_provider()
+				&& 'bb' === $package->get_provider_code()
 				&& '1.0.0' === $package->get_version()
 				&& 2 === $counts->hop1
 				&& 2 === $counts->hop2,
@@ -435,7 +471,10 @@ require_once __DIR__ . '/disposable-management-cleanup.php';
 
 		// Phase: `update` in a fresh PHP process after v1.0.0 install.
 		$registrar = $container->make( ManagedReleaseTargetRegistrar::class );
-		$target    = $registrar->target( 'plugin', $pkg_identifier );
+		if ( ! $registrar instanceof ManagedReleaseTargetRegistrar ) {
+			throw new RuntimeException( 'Core container did not return ManagedReleaseTargetRegistrar.' );
+		}
+		$target = $registrar->target( 'plugin', $pkg_identifier );
 		$assert( $target instanceof RepositoryReleaseNativeTarget && $target->status()->active, 'ManagedReleaseTargetRegistrar did not activate adopted Bitbucket target.' );
 
 		delete_site_transient( 'update_plugins' );

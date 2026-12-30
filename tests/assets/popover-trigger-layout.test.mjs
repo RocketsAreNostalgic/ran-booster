@@ -147,49 +147,84 @@ test('popover triggers meet WCAG 2.2 AA target size, visual weight, contrast, an
 	);
 
 	const rest = findCssRule(primitiveRules, triggerSelector);
+	assert.match(rest, /\bposition:\s*relative;/);
+	assert.match(rest, /\bborder:\s*0;/);
 	assert.match(rest, /\bborder-radius:\s*var\(--ran-booster-radius-pill\);/);
-	assert.match(rest, /\bbackground:\s*var\(--ran-booster-surface-info\);/);
+	assert.match(rest, /\bbackground:\s*transparent;/);
 	assert.match(rest, /\bcolor:\s*var\(--ran-booster-link\);/);
-	const borderMix = rest.match(
-		/border:\s*1px solid\s*color-mix\(\s*in srgb,\s*var\(--ran-booster-link\)\s+(\d+)%,\s*var\(--ran-booster-surface\)\s*\);/
+
+	const restRing = findCssRule(
+		primitiveRules,
+		'.ran-booster-popover > summary::before, .ran-booster-popover__trigger::before'
 	);
-	assert.ok(borderMix, 'Expected rest border color-mix on popover triggers');
+	assert.match(restRing, /\bcontent:\s*"";/);
+	assert.match(restRing, /\bposition:\s*absolute;/);
+	assert.match(restRing, /\binset:\s*0;/);
+	assert.match(restRing, /\bbox-sizing:\s*border-box;/);
+	assert.match(restRing, /\binline-size:\s*var\(--ran-booster-space-16\);/);
+	assert.match(restRing, /\bblock-size:\s*var\(--ran-booster-space-16\);/);
+	assert.match(restRing, /\bmargin:\s*auto;/);
+	assert.match(
+		restRing,
+		/\bborder:\s*1\.5px solid var\(--ran-booster-link\);/
+	);
+	assert.match(
+		restRing,
+		/\bborder-radius:\s*var\(--ran-booster-radius-pill\);/
+	);
+	assert.match(
+		restRing,
+		/\bbackground:\s*var\(--ran-booster-surface-info\);/
+	);
+	assert.match(restRing, /\bpointer-events:\s*none;/);
 
 	const hover = findCssRule(
 		primitiveRules,
 		'.ran-booster-popover > summary:hover, .ran-booster-popover__trigger:hover'
 	);
-	assert.match(hover, /\bborder-color:\s*var\(--ran-booster-link\);/);
 	assert.match(hover, /\bcolor:\s*var\(--ran-booster-text-info-strong\);/);
-	const hoverMix = hover.match(
+
+	const hoverRing = findCssRule(
+		primitiveRules,
+		'.ran-booster-popover > summary:hover::before, .ran-booster-popover__trigger:hover::before'
+	);
+	assert.match(
+		hoverRing,
+		/\bborder-color:\s*var\(--ran-booster-text-info-strong\);/
+	);
+	const hoverMix = hoverRing.match(
 		/background:\s*color-mix\(\s*in srgb,\s*var\(--ran-booster-link\)\s+(\d+)%,\s*var\(--ran-booster-surface\)\s*\);/
 	);
 	assert.ok(
 		hoverMix,
-		'Expected hover background color-mix on popover triggers'
+		'Expected hover background color-mix on popover trigger rings'
 	);
 
 	const open = findCssRule(
 		primitiveRules,
-		'.ran-booster-popover[open] > summary, .ran-booster-popover__trigger[data-popup-open]'
+		'.ran-booster-popover[open] > summary, .ran-booster-popover[open] > summary:hover, .ran-booster-popover__trigger[data-popup-open], .ran-booster-popover__trigger[data-popup-open]:hover'
 	);
-	assert.match(open, /\bborder-color:\s*var\(--ran-booster-link\);/);
-	assert.match(open, /\bbackground:\s*var\(--ran-booster-link\);/);
 	assert.match(open, /\bcolor:\s*var\(--ran-booster-surface\);/);
 
-	const openHover = findCssRule(
+	const openRing = findCssRule(
 		primitiveRules,
-		'.ran-booster-popover[open] > summary:hover, .ran-booster-popover__trigger[data-popup-open]:hover'
+		'.ran-booster-popover[open] > summary::before, .ran-booster-popover__trigger[data-popup-open]::before'
+	);
+	assert.match(openRing, /\bborder-color:\s*var\(--ran-booster-link\);/);
+	assert.match(openRing, /\bbackground:\s*var\(--ran-booster-link\);/);
+
+	const openHoverRing = findCssRule(
+		primitiveRules,
+		'.ran-booster-popover[open] > summary:hover::before, .ran-booster-popover__trigger[data-popup-open]:hover::before'
 	);
 	assert.match(
-		openHover,
+		openHoverRing,
 		/\bborder-color:\s*var\(--ran-booster-text-info-strong\);/
 	);
 	assert.match(
-		openHover,
+		openHoverRing,
 		/\bbackground:\s*var\(--ran-booster-text-info-strong\);/
 	);
-	assert.match(openHover, /\bcolor:\s*var\(--ran-booster-surface\);/);
 
 	const focus = findCssRule(
 		primitiveRules,
@@ -199,14 +234,26 @@ test('popover triggers meet WCAG 2.2 AA target size, visual weight, contrast, an
 		focus,
 		/\boutline:\s*2px solid var\(--ran-booster-focus-color\);/
 	);
-	assert.match(focus, /\boutline-offset:\s*2px;/);
+	assert.match(focus, /\boutline-offset:\s*0;/);
 
 	const icon = findCssRule(primitiveRules, '.ran-booster-popover__icon');
-	assert.match(icon, /\bstroke-width:\s*2;/);
+	assert.match(icon, /\bposition:\s*relative;/);
+	assert.match(icon, /\bz-index:\s*1;/);
+	assert.match(icon, /\bdisplay:\s*block;/);
+	assert.match(icon, /\bflex:\s*none;/);
+	assert.doesNotMatch(icon, /\bstroke-width:/);
+
+	const iconSlot = findCssRule(
+		primitiveRules,
+		'.ran-booster-popover__icon-slot'
+	);
+	assert.match(iconSlot, /\bposition:\s*relative;/);
+	assert.match(iconSlot, /\bz-index:\s*1;/);
+
 	assert.doesNotMatch(popoverPhp, /NoticeIcon::status_markup\(/);
 	assert.match(
 		popoverPhp,
-		/<svg class="ran-booster-popover__icon" xmlns="http:\/\/www\.w3\.org\/2000\/svg" viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false"><path d="M12 16\.5V10\.75M12 8\.25V7\.25"\/><\/svg>/
+		/<svg class="ran-booster-popover__icon" xmlns="http:\/\/www\.w3\.org\/2000\/svg" viewBox="0 0 16 16" width="14" height="14" fill="none" aria-hidden="true" focusable="false"><circle cx="8" cy="4\.4" r="1\.1" fill="currentColor"\/><path d="M8 7\.5V12" stroke="currentColor" stroke-width="1\.8" stroke-linecap="round"\/><\/svg>/
 	);
 
 	// Verify computed WCAG 2.2 AA contrast ratios from 00-foundations.css tokens.
@@ -224,19 +271,21 @@ test('popover triggers meet WCAG 2.2 AA target size, visual weight, contrast, an
 		foundations,
 		'--ran-booster-text-info-strong'
 	);
-	const restBorder = mixSrgb(link, Number(borderMix[1]), surface);
 	const hoverBg = mixSrgb(link, Number(hoverMix[1]), surface);
 
 	for (const [label, fg, bg, minRatio] of [
 		['rest icon on info tint', link, surfaceInfo, 4.5],
-		['rest border on white surface', restBorder, surface, 3.0],
-		['rest border on subtle surface', restBorder, surfaceSubtle, 3.0],
-		['rest border on info tint', restBorder, surfaceInfo, 3.0],
+		['rest border on white surface', link, surface, 3.0],
+		['rest border on subtle surface', link, surfaceSubtle, 3.0],
+		['rest border on info tint', link, surfaceInfo, 3.0],
 		['hover icon on hover tint', infoStrong, hoverBg, 4.5],
-		['hover border on white surface', link, surface, 3.0],
+		['hover border on white surface', infoStrong, surface, 3.0],
+		['hover border on subtle surface', infoStrong, surfaceSubtle, 3.0],
 		['open icon on link fill', surface, link, 4.5],
+		['open fill on white surface', link, surface, 3.0],
 		['open fill on subtle surface', link, surfaceSubtle, 3.0],
 		['open+hover icon on strong info fill', surface, infoStrong, 4.5],
+		['open+hover fill on subtle surface', infoStrong, surfaceSubtle, 3.0],
 	]) {
 		assert.ok(
 			contrastRatio(fg, bg) >= minRatio,
@@ -253,27 +302,44 @@ test('popup close button stays round and borderless and forced-colors active pre
 	assert.match(close, /\bcolor:\s*var\(--ran-booster-text-muted\);/);
 
 	const forced = mediaRules(primitives, '\\(forced-colors:\\s*active\\)');
-	const forcedRest = findCssRule(
+	const forcedTrigger = findCssRule(
 		forced,
-		'.ran-booster-popover > summary, .ran-booster-popover__trigger'
+		'.ran-booster-popover > summary, .ran-booster-popover__trigger, .ran-booster-popover > summary:hover, .ran-booster-popover__trigger:hover'
 	);
-	assert.match(forcedRest, /\bborder-color:\s*ButtonBorder;/);
-	assert.match(forcedRest, /\bbackground:\s*ButtonFace;/);
-	assert.match(forcedRest, /\bcolor:\s*ButtonText;/);
+	assert.match(forcedTrigger, /\bbackground:\s*transparent;/);
+	assert.match(forcedTrigger, /\bcolor:\s*ButtonText;/);
 
-	const forcedHover = findCssRule(
+	const forcedRestRing = findCssRule(
 		forced,
-		'.ran-booster-popover > summary:hover, .ran-booster-popover__trigger:hover'
+		'.ran-booster-popover > summary::before, .ran-booster-popover__trigger::before'
 	);
-	assert.match(forcedHover, /\bborder-color:\s*Highlight;/);
-	assert.match(forcedHover, /\bbackground:\s*ButtonFace;/);
-	assert.match(forcedHover, /\bcolor:\s*ButtonText;/);
+	assert.match(forcedRestRing, /\bborder-color:\s*ButtonBorder;/);
+	assert.match(forcedRestRing, /\bbackground:\s*ButtonFace;/);
 
-	const forcedOpen = findCssRule(
+	const forcedHoverRing = findCssRule(
+		forced,
+		'.ran-booster-popover > summary:hover::before, .ran-booster-popover__trigger:hover::before'
+	);
+	assert.match(forcedHoverRing, /\bborder-color:\s*Highlight;/);
+	assert.match(forcedHoverRing, /\bbackground:\s*ButtonFace;/);
+
+	const forcedOpenTrigger = findCssRule(
 		forced,
 		'.ran-booster-popover[open] > summary, .ran-booster-popover[open] > summary:hover, .ran-booster-popover__trigger[data-popup-open], .ran-booster-popover__trigger[data-popup-open]:hover'
 	);
-	assert.match(forcedOpen, /\bborder-color:\s*Highlight;/);
-	assert.match(forcedOpen, /\bbackground:\s*Highlight;/);
-	assert.match(forcedOpen, /\bcolor:\s*HighlightText;/);
+	assert.match(forcedOpenTrigger, /\bbackground:\s*transparent;/);
+	assert.match(forcedOpenTrigger, /\bcolor:\s*HighlightText;/);
+
+	const forcedOpenRing = findCssRule(
+		forced,
+		'.ran-booster-popover[open] > summary::before, .ran-booster-popover[open] > summary:hover::before, .ran-booster-popover__trigger[data-popup-open]::before, .ran-booster-popover__trigger[data-popup-open]:hover::before'
+	);
+	assert.match(forcedOpenRing, /\bborder-color:\s*Highlight;/);
+	assert.match(forcedOpenRing, /\bbackground:\s*Highlight;/);
+
+	const forcedFocus = findCssRule(
+		forced,
+		'.ran-booster-popover > summary:focus-visible, .ran-booster-popover__trigger:focus-visible, .ran-booster-popover__close:focus-visible'
+	);
+	assert.match(forcedFocus, /\boutline-color:\s*Highlight;/);
 });

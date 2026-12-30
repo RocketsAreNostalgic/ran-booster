@@ -30,7 +30,7 @@ final class PopoverTest extends TestCase {
 		self::assertSame(
 			'<details class="ran-booster-popover" data-ran-booster-popover data-ran-booster-popover-close-label="Close">'
 			. '<summary class="ran-booster-popover__toggle">'
-			. '<svg class="ran-booster-popover__icon" xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false"><path d="M12 16.5V10.75M12 8.25V7.25"/></svg>'
+			. '<svg class="ran-booster-popover__icon" xmlns="http://www.w3.org/2000/svg" viewBox="0 0 16 16" width="14" height="14" fill="none" aria-hidden="true" focusable="false"><circle cx="8" cy="4.4" r="1.1" fill="currentColor"/><path d="M8 7.5V12" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"/></svg>'
 			. '<span class="screen-reader-text">About captured events</span></summary>'
 			. '<div class="ran-booster-popover__content" data-ran-booster-popover-content><p>Background.</p></div>'
 			. '</details>',

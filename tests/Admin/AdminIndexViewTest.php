@@ -23,7 +23,8 @@ final class AdminIndexViewTest extends TestCase {
 		unset(
 			$GLOBALS['ran_booster_admin_view_year'],
 			$GLOBALS['ran_booster_admin_view_plugin_headers'],
-			$GLOBALS['ran_booster_package_view_multisite']
+			$GLOBALS['ran_booster_package_view_multisite'],
+			$GLOBALS['ran_booster_test_capabilities']
 		);
 	}
 
@@ -108,13 +109,34 @@ final class AdminIndexViewTest extends TestCase {
 		self::assertStringNotContainsString( 'partial-leak', $html );
 		self::assertStringNotContainsString( 'Partial markup before throw', $html );
 		self::assertStringNotContainsString( 'Nested leaked buffer', $html );
-		self::assertStringContainsString( 'This Booster add-on could not render its tab. Check the plugin compatibility and error log.', $html );
+		self::assertStringContainsString( 'This Booster add-on could not render its tab. Check the <a href="https://example.test/wp-admin/plugins.php">plugin compatibility</a> and error log.', $html );
 		self::assertSame(
 			array(
 				'[ran-booster] add-on tab rendering failed {"step":"admin_add_on_render","exception_class":"RuntimeException","exception_code":"0"}',
 			),
 			$this->captured_log_lines()
 		);
+
+		$GLOBALS['ran_booster_test_capabilities'] = array( 'activate_plugins' => false );
+		ob_start();
+		require dirname( __DIR__, 2 ) . '/views/index.php';
+		$denied_html = (string) ob_get_clean();
+		self::assertStringContainsString( 'This Booster add-on could not render its tab. Check the plugin compatibility and error log.', $denied_html );
+		self::assertStringNotContainsString( '<a ', $denied_html );
+
+		$GLOBALS['ran_booster_package_view_multisite'] = true;
+		$GLOBALS['ran_booster_test_capabilities']      = array( 'manage_network_plugins' => true );
+		ob_start();
+		require dirname( __DIR__, 2 ) . '/views/index.php';
+		$multisite_html = (string) ob_get_clean();
+		self::assertStringContainsString( 'Check the <a href="https://example.test/wp-admin/network/plugins.php">plugin compatibility</a> and error log.', $multisite_html );
+
+		$GLOBALS['ran_booster_test_capabilities'] = array( 'manage_network_plugins' => false );
+		ob_start();
+		require dirname( __DIR__, 2 ) . '/views/index.php';
+		$multisite_denied_html = (string) ob_get_clean();
+		self::assertStringContainsString( 'This Booster add-on could not render its tab. Check the plugin compatibility and error log.', $multisite_denied_html );
+		self::assertStringNotContainsString( '<a ', $multisite_denied_html );
 
 		$add_on_tab = new AdminAddOnTab(
 			'ran-booster-fixture',

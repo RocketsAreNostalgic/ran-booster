@@ -189,6 +189,47 @@ final class ExtensionsPageTest extends TestCase {
 		self::assert_omits_all( $this->render(), array( '<script>alert(1)</script>', 'data-feedback-key="extension_result"' ) );
 
 		$_GET['ran_booster_extension_id']     = 'ran-booster-bitbucket';
+		$_GET['ran_booster_extension_result'] = 'failed';
+		$failed_html                          = $this->render();
+		$failed_xpath                         = $this->parse_html( $failed_html );
+		self::assertSame( 1, $this->node_count( $failed_xpath, '//*[@data-feedback-key="extension_result"]//a[@href="https://github.com/RocketsAreNostalgic/ran-booster-bitbucket/releases/tag/v0.1.0-beta.24" and @target="_blank" and @rel="noopener noreferrer"]' ) );
+		self::assertStringContainsString( '<span aria-hidden="true">↗</span><span class="screen-reader-text"> (opens in a new tab)</span></a>', $failed_html );
+
+		foreach ( array( '', 'http://example.test/release', 'javascript:alert(1)' ) as $invalid_release_url ) {
+			$plain_failed = $this->render_extensions_view(
+				array(
+					array_fill_keys( array( 'details', 'banner_url', 'banner_2x_url' ), '' )
+					+ array_fill_keys( array( 'features', 'requirements' ), array() )
+					+ array(
+						'id'                            => 'ran-booster-bitbucket',
+						'provider_code'                 => 'bb',
+						'name'                          => 'Bitbucket Cloud',
+						'title'                         => 'RAN Booster for Bitbucket Cloud',
+						'description'                   => 'Deploy from Bitbucket Cloud repositories.',
+						'plugin'                        => 'ran-booster-bitbucket/ran-booster-bitbucket.php',
+						'image_url'                     => 'https://example.test/assets/extensions/bitbucket-cloud.svg',
+						'availability'                  => 'Free',
+						'state'                         => 'Not installed',
+						'state_kind'                    => 'neutral',
+						'installed'                     => false,
+						'installed_name'                => 'Bitbucket Cloud',
+						'active'                        => false,
+						'compatible'                    => true,
+						'compatibility_label'           => 'Compatible with your version of Booster',
+						'selected_release_is_installed' => true,
+						'manual_install_url'            => $invalid_release_url,
+						'support_url'                   => 'https://example.test/issues',
+						'docs_url'                      => 'https://example.test/docs',
+					),
+				),
+				array( 'bb' => $this->extension_metadata( '#1868DB', '#10364E' ) )
+			);
+			$plain_xpath  = $this->parse_html( $plain_failed );
+			self::assertSame( 0, $this->node_count( $plain_xpath, '//*[@data-feedback-key="extension_result"]//a' ), $invalid_release_url );
+			self::assertStringContainsString( 'The extension could not be installed. Try again or use its release page.', $this->node_text( $plain_xpath, '//*[@data-feedback-key="extension_result"]' ), $invalid_release_url );
+		}
+
+		$_GET['ran_booster_extension_id']     = 'ran-booster-bitbucket';
 		$_GET['ran_booster_extension_result'] = array( 'failed' );
 		self::assertStringNotContainsString( 'The extension could not be installed.', $this->render() );
 	}

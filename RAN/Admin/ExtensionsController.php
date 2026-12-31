@@ -168,12 +168,21 @@ final readonly class ExtensionsController {
 				}
 				BoosterNoticeScope::render(
 					static function (): void {
-						$message = __( 'Native extension updates are unavailable in this Booster build. Update Booster, or download the selected ZIP from More Details for manual replacement.', 'ran-booster' );
+						$is_booster = BoosterNoticeScope::is_booster_screen();
+						$sentence   = $is_booster
+							/* translators: 1: opening link tag to WordPress Updates, or nothing; 2: closing link tag, or nothing. */
+							? __( 'Native extension updates are unavailable in this Booster build. %1$sUpdate Booster%2$s, or download the selected ZIP from More Details for manual replacement.', 'ran-booster' )
+							/* translators: 1: opening link tag to Booster Extensions, or nothing; 2: closing link tag, or nothing. */
+							: __( 'Native extension updates are unavailable in this Booster build. Update Booster, or download the selected ZIP from %1$sBooster Extensions%2$s for manual replacement.', 'ran-booster' );
+						$url  = $is_booster
+							? ( current_user_can( 'update_plugins' ) ? AdminRoutes::admin_url( 'update-core.php' ) : null )
+							: ( current_user_can( 'manage_options' ) ? AdminRoutes::admin_url( 'admin.php?page=ran-booster-extensions' ) : null );
+						$html = wp_kses( WebhookDisplayModel::link_sentence( $sentence, $url, true, false ), array( 'a' => array( 'href' => true ) ) );
 						// The Extensions screen loads static Notice CSS; Plugins uses a native WordPress admin notice.
-						if ( BoosterNoticeScope::is_booster_screen() ) {
-							AdminNotice::print_text( 'warning', $message, array( 'global' => true ) );
+						if ( $is_booster ) {
+							AdminNotice::print( 'warning', '<p>' . $html . '</p>', array( 'global' => true ) );
 						} else {
-							wp_admin_notice( esc_html( $message ), array( 'type' => 'warning' ) );
+							wp_admin_notice( $html, array( 'type' => 'warning' ) );
 						}
 					}
 				);

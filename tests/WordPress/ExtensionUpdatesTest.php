@@ -252,18 +252,51 @@ final class ExtensionUpdatesTest extends TestCase {
 			$this->stop_log_capture();
 		}
 
-		// 6. Dependency notice uses the admin-shell scope and follows translated Extensions submenu hook prefixes.
-		[ $output, $deferred ] = $this->render_unavailable_notice( 'booster_page_ran-booster-extensions' );
-		self::assertSame( array( '', 1 ), array( $output, substr_count( $deferred, 'Native extension updates are unavailable' ) ) );
-		self::assertStringContainsString( 'class="notice notice-warning inline ran-wp-ui-notice ran-wp-ui-box-sizing is-warning"', $deferred );
-		self::assertMatchesRegularExpression( '~<div class="ran-wp-ui-text is-body-md ran-wp-ui-notice__description" data-ran-booster-ui-notice-content><p>[^<]+</p></div><svg class="ran-wp-ui-notice__icon"[^>]*>(?:<path [^>]*></path>)+</svg></div>~', $deferred );
+		// 6. Dependency notice uses the admin-shell scope, capability-gated links, and translated Extensions submenu hook prefixes.
+		$prev_caps      = $GLOBALS['ran_booster_test_capabilities'] ?? null;
+		$prev_multisite = $GLOBALS['ran_booster_dashboard_test_multisite'] ?? null;
+		try {
+			foreach ( array(
+				array( false, 'https://example.test/wp-admin/update-core.php', 'https://example.test/wp-admin/admin.php?page=ran-booster-extensions' ),
+				array( true, 'https://example.test/wp-admin/network/update-core.php', 'https://example.test/wp-admin/network/admin.php?page=ran-booster-extensions' ),
+			) as list( $multisite, $expected_update_url, $expected_extensions_url ) ) {
+				$GLOBALS['ran_booster_dashboard_test_multisite'] = $multisite;
+				$GLOBALS['ran_booster_test_capabilities']        = array(
+					'update_plugins' => true,
+					'manage_options' => true,
+				);
 
-		[ $output, $deferred ] = $this->render_unavailable_notice( 'plugins' );
-		self::assertSame( '', $deferred );
-		self::assertStringContainsString( 'notice notice-warning', $output );
-		self::assertStringContainsString( '<p>Native extension updates are unavailable', $output );
-		foreach ( array( 'notice notice-warning inline', 'ran-wp-ui-notice', 'data-ran-booster-ui-notice' ) as $absent ) {
-			self::assertStringNotContainsString( $absent, $output );
+				[ $output, $deferred ] = $this->render_unavailable_notice( 'booster_page_ran-booster-extensions' );
+				self::assertSame( array( '', 1 ), array( $output, substr_count( $deferred, 'Native extension updates are unavailable' ) ) );
+				self::assertStringContainsString( 'class="notice notice-warning inline ran-wp-ui-notice ran-wp-ui-box-sizing is-warning"', $deferred );
+				self::assertStringContainsString( '<p>Native extension updates are unavailable in this Booster build. <a href="' . $expected_update_url . '">Update Booster</a>, or download the selected ZIP from More Details for manual replacement.</p>', $deferred );
+
+				$GLOBALS['ran_booster_test_capabilities']['update_plugins'] = false;
+				[ , $deferred_denied ]                                      = $this->render_unavailable_notice( 'booster_page_ran-booster-extensions' );
+				self::assertStringContainsString( '<p>Native extension updates are unavailable in this Booster build. Update Booster, or download the selected ZIP from More Details for manual replacement.</p>', $deferred_denied );
+				self::assertStringNotContainsString( '<a ', $deferred_denied );
+
+				[ $output, $deferred ] = $this->render_unavailable_notice( 'plugins' );
+				self::assertSame( '', $deferred );
+				self::assertStringContainsString( 'notice notice-warning', $output );
+				self::assertStringContainsString( '<p>Native extension updates are unavailable in this Booster build. Update Booster, or download the selected ZIP from <a href="' . $expected_extensions_url . '">Booster Extensions</a> for manual replacement.</p>', $output );
+				foreach ( array( 'notice notice-warning inline', 'ran-wp-ui-notice', 'data-ran-booster-ui-notice', 'More Details' ) as $absent ) {
+					self::assertStringNotContainsString( $absent, $output );
+				}
+
+				$GLOBALS['ran_booster_test_capabilities']['manage_options'] = false;
+				[ $plugins_denied, ]                                        = $this->render_unavailable_notice( 'plugins' );
+				self::assertStringContainsString( '<p>Native extension updates are unavailable in this Booster build. Update Booster, or download the selected ZIP from Booster Extensions for manual replacement.</p>', $plugins_denied );
+				self::assertStringNotContainsString( '<a ', $plugins_denied );
+			}
+		} finally {
+			unset( $GLOBALS['ran_booster_test_capabilities'], $GLOBALS['ran_booster_dashboard_test_multisite'] );
+			if ( null !== $prev_caps ) {
+				$GLOBALS['ran_booster_test_capabilities'] = $prev_caps;
+			}
+			if ( null !== $prev_multisite ) {
+				$GLOBALS['ran_booster_dashboard_test_multisite'] = $prev_multisite;
+			}
 		}
 		foreach ( array( 'dashboard', 'ran-booster_page_ran-booster-extensions' ) as $screen_id ) {
 			self::assertSame( array( '', '' ), $this->render_unavailable_notice( $screen_id ) );

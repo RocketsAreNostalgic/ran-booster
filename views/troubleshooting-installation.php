@@ -466,6 +466,12 @@ foreach ( $components as $component ) {
 		: '';
 	ob_start();
 	if ( array() !== $recovery_steps ) {
+		$recovery_links = array_filter(
+			array(
+				$can_manage_plugins ? '<a href="' . esc_url( $wp_plugins_url ) . '">' . esc_html__( 'Open WordPress Plugins', 'ran-booster' ) . '</a>' : '',
+				$can_manage_options ? '<a href="' . esc_url( $diagnostics_url ) . '">' . esc_html__( 'Open Diagnostics', 'ran-booster' ) . '</a>' : '',
+			)
+		);
 		?>
 	<p><strong><?php esc_html_e( 'Steps to fix:', 'ran-booster' ); ?></strong></p>
 	<ol>
@@ -473,7 +479,9 @@ foreach ( $components as $component ) {
 			<li><?php echo esc_html( $recovery_step ); ?></li>
 		<?php } ?>
 	</ol>
-	<p class="ran-booster-standalone-link-row"><a href="<?php echo esc_url( $wp_plugins_url ); ?>"><?php esc_html_e( 'Open WordPress Plugins', 'ran-booster' ); ?></a> · <a href="<?php echo esc_url( $diagnostics_url ); ?>"><?php esc_html_e( 'Open Diagnostics', 'ran-booster' ); ?></a></p>
+		<?php if ( array() !== $recovery_links ) { ?>
+	<p class="ran-booster-standalone-link-row"><?php echo wp_kses( implode( ' · ', $recovery_links ), array( 'a' => array( 'href' => true ) ) ); ?></p>
+		<?php } ?>
 		<?php
 	}
 	if ( array() !== $technical_fields || $has_capabilities ) {

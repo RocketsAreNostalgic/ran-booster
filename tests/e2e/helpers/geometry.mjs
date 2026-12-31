@@ -298,18 +298,26 @@ function evaluateShellParity(S) {
 		if (!vis(trig)) {
 			continue;
 		}
+		const kind = wc
+			? `working-copy-${wc}`
+			: attr(host, 'data-ran-booster-ui-disclosure');
+		const isSwitchCallout =
+			!wc &&
+			(kind === 'package-switch-to-releases' ||
+				kind === 'package-switch-to-branch') &&
+			attr(host, 'data-ran-booster-disclosure-disabled') !== 'true';
 		const cs = gcs(
 			q(trig, '[data-ran-booster-ui-disclosure-heading]') ?? trig
 		);
 		compactDisclosures.push({
-			kind: wc
-				? `working-copy-${wc}`
-				: attr(host, 'data-ran-booster-ui-disclosure'),
+			kind,
 			hasH4: Boolean(wc ? trig.closest('h4') : q(host, S.h4)),
 			fontSize: cs.fontSize,
 			fontWeight: cs.fontWeight,
 			height: Math.round(rect(trig).height),
 			hasMeta: !wc && Boolean(q(trig, S.meta)),
+			isSwitchCallout,
+			backgroundColor: gcs(trig).backgroundColor,
 		});
 	}
 
@@ -363,7 +371,11 @@ function evaluateShellParity(S) {
 			issues.push('scrollable table wrap missing landmark attrs');
 		}
 	}
-	return { issues, compactDisclosures };
+	return {
+		issues,
+		compactDisclosures,
+		forcedColors: window.matchMedia('(forced-colors: active)').matches,
+	};
 }
 
 /**
@@ -401,10 +413,14 @@ export async function assertShellComputedParity(page, context) {
 	const spread = (xs) => Math.max(...xs) - Math.min(...xs);
 	if (ds.length > 1) {
 		expect(new Set(ds.map((s) => s.fontSize)).size, context).toBe(1);
-		expect(new Set(ds.map((s) => s.fontWeight)).size, context).toBe(1);
+	}
+	const routine = ds.filter((s) => !s.isSwitchCallout);
+	const callouts = ds.filter((s) => s.isSwitchCallout);
+	if (routine.length > 1) {
+		expect(new Set(routine.map((s) => s.fontWeight)).size, context).toBe(1);
 		for (const g of [
-			ds.filter((s) => !s.hasMeta),
-			ds.filter((s) => s.hasMeta),
+			routine.filter((s) => !s.hasMeta),
+			routine.filter((s) => s.hasMeta),
 		]) {
 			if (g.length > 1) {
 				expect(
@@ -413,7 +429,24 @@ export async function assertShellComputedParity(page, context) {
 				).toBeLessThanOrEqual(2);
 			}
 		}
-		expect(spread(ds.map((s) => s.height)), context).toBeLessThanOrEqual(6);
+		expect(
+			spread(routine.map((s) => s.height)),
+			context
+		).toBeLessThanOrEqual(6);
+	}
+	for (const callout of callouts) {
+		expect(callout.fontWeight, `${context}: ${callout.kind}`).toBe('600');
+		if (!report.forcedColors) {
+			expect(callout.backgroundColor, `${context}: ${callout.kind}`).toBe(
+				'rgb(240, 240, 241)'
+			);
+		}
+		if (routine.length > 0) {
+			expect(
+				callout.height,
+				`${context}: ${callout.kind} taller than compact`
+			).toBeGreaterThan(Math.min(...routine.map((s) => s.height)));
+		}
 	}
 	return report;
 }

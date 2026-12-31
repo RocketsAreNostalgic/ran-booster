@@ -88,6 +88,7 @@ final class AdminDisclosure {
 	 * Build escaped HTML for an interactive progressive-enhancement disclosure host.
 	 *
 	 * Pre-escaped HTML slots (`$body_html`, `label_html`, `meta_html`) must be escaped by the caller.
+	 * `icon` and `icon_class` require a non-empty `heading_tag` (`h3` or `h4`) to persist across JS `CollapsibleCard` mount.
 	 *
 	 * @param AdminDisclosureArgs $args
 	 */

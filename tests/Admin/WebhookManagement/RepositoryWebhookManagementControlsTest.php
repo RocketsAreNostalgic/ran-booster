@@ -106,6 +106,10 @@ final class RepositoryWebhookManagementControlsTest extends TestCase {
 		self::assertSame( self::HOOKS_URL, $single['webhooks_url'] );
 
 		$xpath = self::dom_xpath( $single['html'] );
+		self::assertStringContainsString(
+			'<h3 id="ran-booster-repository-webhook-heading"><span class="ran-booster-inline-label">' . \RAN\Admin\Component\AdminIcon::markup( 'broadcast', 'ran-booster-icon--muted', 16 ) . '<span>Push-to-Deploy</span></span></h3>',
+			$single['html']
+		);
 		self::assert_xpath_count( 1, $xpath, '//form[@id="repository-webhook-management-form" and @novalidate]' );
 		self::assert_xpath_count( 1, $xpath, '//select[@id="repository-webhook-management-saved-credential" and @aria-describedby="repository-webhook-management-saved-credential-hint"]/option[@value="cred_1" and @selected]' );
 		self::assert_xpath_count( 1, $xpath, '//div[contains(@class,"ran-booster-popover-anchor")]/p[@id="repository-webhook-management-saved-credential-hint"]' );

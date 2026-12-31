@@ -21,8 +21,19 @@ use RAN\Webhook\WebhookStateStore;
 
 final class RepositoryDetailWebhookGuidanceTest extends TestCase {
 	public function test_non_managed_manual_inline_releases_cleanup_last_verified_derivation_and_null_row_fallback(): void {
-		$manual = '<div data-ran-booster-manual-setup-content><p>Manual steps</p></div>';
-		$ready  = $this->render_detail(
+		$manual        = '<div data-ran-booster-manual-setup-content><p>Manual steps</p></div>';
+		$active_secret = array(
+			'id'                 => 'wh_manual_1',
+			'label'              => 'Manual org hook',
+			'scope'              => 'owner',
+			'scope_label'        => 'Owner',
+			'target'             => 'owner',
+			'can_edit'           => true,
+			'file_mods_disabled' => false,
+			'config_managed'     => false,
+			'edit_url'           => 'https://example.test/edit-manual-secret',
+		);
+		$ready         = $this->render_detail(
 			array(
 				'repository'            => 'owner/m',
 				'source_key'            => 'branch',
@@ -32,9 +43,16 @@ final class RepositoryDetailWebhookGuidanceTest extends TestCase {
 			'Forge',
 			true,
 			'',
-			array( 'manual_setup_html' => $manual )
+			array(
+				'manual_setup_html'     => $manual,
+				'active_webhook_secret' => $active_secret,
+			)
 		);
 		self::assertStringContainsString( 'data-ran-booster-manual-setup-inline', $ready );
+		self::assertStringContainsString( 'ran-booster-repository-webhook-management__secret-cue">Active secret</span>', $ready );
+		self::assertStringContainsString( 'ran-booster-repository-webhook-management__secret-name">Manual org hook</span>', $ready );
+		self::assertStringContainsString( 'is-minimal is-compact ran-booster-open-credential-modal ran-booster-repository-webhook-management__secret-action" data-modal="webhook" data-id="wh_manual_1"', $ready );
+		self::assertStringNotContainsString( '<strong>Manual org hook</strong>', $ready );
 
 		$blocked = $this->render_detail(
 			array(
@@ -46,10 +64,16 @@ final class RepositoryDetailWebhookGuidanceTest extends TestCase {
 			'Forge',
 			false,
 			'Needs <a href="https://example.test/wp-admin/options-general.php">HTTPS</a>.',
-			array( 'manual_setup_html' => $manual )
+			array(
+				'manual_setup_html'     => $manual,
+				'active_webhook_secret' => $active_secret,
+			)
 		);
 		self::assertStringContainsString( 'id="ran-booster-repository-webhook-site-notice"', $blocked );
 		self::assertStringNotContainsString( 'data-ran-booster-manual-setup-inline', $blocked );
+		self::assertStringContainsString( 'ran-booster-repository-webhook-management__secret-cue">Active secret</span>', $blocked );
+		self::assertStringContainsString( 'ran-booster-repository-webhook-management__secret-name">Manual org hook</span>', $blocked );
+		self::assertStringContainsString( 'data-modal="webhook" data-id="wh_manual_1"', $blocked );
 
 		$release_pkg = $this->pkg( 'acme/r.php', 'Rel', 'release_asset', 'manual' );
 		$unused      = $this->render_detail(

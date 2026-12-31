@@ -872,7 +872,42 @@ final class WebhookDisplayModel {
 		return $operations;
 	}
 
-	/** @return WebhookPanel */
+	/**
+	 * Resolve the empty-option label for the webhook secret selector so a disabled
+	 * or blocked control reflects any already-resolved active secret instead of
+	 * contradicting it with "Choose a webhook secret".
+	 *
+	 * @param array<string, mixed>|null $active_secret Display-safe resolved webhook secret metadata.
+	 */
+	public static function webhook_profile_placeholder(
+		?array $active_secret,
+		bool $disabled,
+		?string $fallback = null
+	): string {
+		$default = null !== $fallback && '' !== $fallback
+			? $fallback
+			: __( 'Choose a webhook secret', 'ran-booster' );
+		if ( ! $disabled || ! is_array( $active_secret ) ) {
+			return $default;
+		}
+		$label = is_string( $active_secret['label'] ?? null ) ? trim( $active_secret['label'] ) : '';
+		if ( '' === $label ) {
+			return $default;
+		}
+		$scope = is_string( $active_secret['scope_label'] ?? null ) ? trim( $active_secret['scope_label'] ) : '';
+		if ( '' === $scope && is_string( $active_secret['scope'] ?? null ) ) {
+			$scope = trim( $active_secret['scope'] );
+		}
+
+		return '' !== $scope ? sprintf( '%1$s (%2$s)', $label, $scope ) : $label;
+	}
+
+	/**
+	 * Build a disabled panel model when webhook management is blocked or unavailable.
+	 *
+	 * @param array<string, mixed>|null $active_secret Optional resolved active secret metadata for non-contradictory placeholder display.
+	 * @return WebhookPanel
+	 */
 	public function unavailable_panel(
 		string $provider_code,
 		string $provider_label,
@@ -880,14 +915,15 @@ final class WebhookDisplayModel {
 		string $repository,
 		string $return_url,
 		string $reason,
-		?string $webhooks_url = null
+		?string $webhooks_url = null,
+		?array $active_secret = null
 	): array {
 		return array(
 			'disabled'                    => true,
 			'unavailable_reason'          => $reason,
 			'file_mods_disabled'          => PackageMutationGuard::file_mods_disabled(),
 			'webhook_profile_disabled'    => true,
-			'webhook_profile_placeholder' => __( 'Choose a webhook secret', 'ran-booster' ),
+			'webhook_profile_placeholder' => self::webhook_profile_placeholder( $active_secret, true ),
 			'webhook_profile_id'          => null,
 			'management_credential_id'    => null,
 			'credentials_url'             => $this->provider_settings_url( $provider_code, 'credentials' ),

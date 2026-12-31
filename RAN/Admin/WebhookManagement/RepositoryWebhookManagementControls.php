@@ -314,17 +314,17 @@ final class RepositoryWebhookManagementControls {
 		$webhook_profile_error         = '';
 		$provider_has_webhook_settings = $this->provider_has_webhook_settings( $metadata, $has_webhook_settings );
 		if ( is_array( $model ) ) {
-			$resolved_credential_id        = is_string( $model['management_credential_id'] ?? null ) && '' !== $model['management_credential_id']
+			$resolved_credential_id               = is_string( $model['management_credential_id'] ?? null ) && '' !== $model['management_credential_id']
 				? $model['management_credential_id']
 				: $readiness_state['preselected_credential_id'];
-			$model['webhooks_url']         = $this->repository_webhook_settings_url(
+			$model['webhooks_url']                = $this->repository_webhook_settings_url(
 				$provider_code,
 				$model['repository'],
 				$repository_id,
 				$resolved_credential_id
 			);
-			$model['has_webhook_settings'] = $provider_has_webhook_settings;
-			$model['active_secret']        = $credential_authority
+			$model['has_webhook_settings']        = $provider_has_webhook_settings;
+			$model['active_secret']               = $credential_authority
 				? $this->active_repository_webhook_secret(
 					$provider_code,
 					$repository_id,
@@ -335,6 +335,11 @@ final class RepositoryWebhookManagementControls {
 					$provider_has_webhook_settings
 				)
 				: null;
+			$model['webhook_profile_placeholder'] = WebhookDisplayModel::webhook_profile_placeholder(
+				$model['active_secret'],
+				( $model['disabled'] || $model['webhook_profile_disabled'] || $site_blocked ) && null === $model['webhook_profile_id'],
+				$model['webhook_profile_placeholder']
+			);
 			if ( is_array( $model['result'] ?? null ) ) {
 				$result_key = $model['result']['key'] ?? null;
 				if ( 'webhook_management_invalid_token' === $result_key ) {
@@ -842,14 +847,16 @@ final class RepositoryWebhookManagementControls {
 		}
 	}
 
-	/** Enqueue webhook management styles on provider/package screens and the delivery script on provider screens. */
+	/** Enqueue webhook management styles on registered provider/package screens and the delivery script on managed provider screens. */
 	public function enqueue_admin_assets( string $hook_suffix ): void {
-		$query           = wp_unslash( $_GET ); // phpcs:ignore WordPress.Security.NonceVerification.Recommended -- Read-only asset routing.
-		$provider_code   = is_array( $query ) && is_string( $query['tab'] ?? null ) ? trim( $query['tab'] ) : '';
-		$provider_screen = 'toplevel_page_ran-booster' === $hook_suffix
-			&& is_array( $query ) && 'ran-booster' === ( $query['page'] ?? '' )
-			&& null !== $this->controller->provider_metadata( $provider_code );
-		$package_screen  = is_array( $query ) && in_array(
+		$query                   = wp_unslash( $_GET ); // phpcs:ignore WordPress.Security.NonceVerification.Recommended -- Read-only asset routing.
+		$provider_code           = is_array( $query ) && is_string( $query['tab'] ?? null ) ? trim( $query['tab'] ) : '';
+		$booster_tab             = 'toplevel_page_ran-booster' === $hook_suffix
+			&& is_array( $query ) && 'ran-booster' === ( $query['page'] ?? '' );
+		$managed_provider_screen = $booster_tab && null !== $this->controller->provider_metadata( $provider_code );
+		$provider_screen         = $managed_provider_screen
+			|| ( $booster_tab && '' !== $provider_code && isset( $this->providers->metadata()[ $provider_code ] ) );
+		$package_screen          = is_array( $query ) && in_array(
 			$hook_suffix,
 			array(
 				AdminRoutes::submenu_hook( 'ran-booster-plugins' ),
@@ -873,7 +880,7 @@ final class RepositoryWebhookManagementControls {
 			array( 'ran-booster-styles' ),
 			$style_version
 		);
-		if ( $provider_screen ) {
+		if ( $managed_provider_screen ) {
 			$script_path = $this->plugin_path . 'assets/ran-booster-webhook-delivery.js';
 			wp_enqueue_script(
 				self::DELIVERY_SCRIPT_HANDLE,

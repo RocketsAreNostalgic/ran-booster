@@ -31,6 +31,7 @@ use RAN\Secrets\SecretsFile;
 use RAN\Secrets\SecretsStorageProvisioningResult;
 use RAN\Secrets\SecretsStorageUnavailable;
 use RAN\Storage\Database;
+use RAN\Tests\Support\AbsentWebhookManagementCapabilityProvider;
 use RAN\Tests\Support\AssertsMarkupStrings;
 use RAN\Tests\Support\CompleteWebhookManagementCapabilityProvider;
 use RAN\Tests\Support\DomXPathTrait;
@@ -348,6 +349,38 @@ final class RepositoryWebhookManagementControlsTest extends TestCase {
 		self::assertTrue( $GLOBALS['ran_booster_repository_webhook_management_scripts'][0]['in_footer'] ?? false );
 	}
 
+	public function test_enqueue_admin_assets_enqueues_style_only_for_manual_provider_and_skips_non_provider_tabs(): void {
+		$controls = $this->controls(
+			new ProviderRegistry(
+				array(
+					new CompleteWebhookManagementCapabilityProvider( 'gh', 'GitHub' ),
+					new AbsentWebhookManagementCapabilityProvider( 'bb', 'Bitbucket' ),
+				)
+			)
+		);
+		self::assertFalse( $controls->has_management_capability( 'bb' ) );
+
+		$_GET = array(
+			'page' => 'ran-booster',
+			'tab'  => 'bb',
+		);
+		$controls->enqueue_admin_assets( 'toplevel_page_ran-booster' );
+		self::assertSame( 'ran-booster-repository-webhook-management', $GLOBALS['ran_booster_repository_webhook_management_styles'][0]['handle'] ?? null );
+		self::assertSame( array(), $GLOBALS['ran_booster_repository_webhook_management_scripts'] );
+
+		foreach ( array( 'troubleshooting', 'unknown', '' ) as $tab ) {
+			$GLOBALS['ran_booster_repository_webhook_management_styles']  = array();
+			$GLOBALS['ran_booster_repository_webhook_management_scripts'] = array();
+			$_GET = array(
+				'page' => 'ran-booster',
+				'tab'  => $tab,
+			);
+			$controls->enqueue_admin_assets( 'toplevel_page_ran-booster' );
+			self::assertSame( array(), $GLOBALS['ran_booster_repository_webhook_management_styles'], 'Unexpected style for tab ' . $tab );
+			self::assertSame( array(), $GLOBALS['ran_booster_repository_webhook_management_scripts'], 'Unexpected script for tab ' . $tab );
+		}
+	}
+
 	#[RunInSeparateProcess]
 	#[PreserveGlobalState( false )]
 	public function test_enqueue_admin_assets_follows_translated_wordpress_menu_hook_prefix(): void {
@@ -654,11 +687,45 @@ final class RepositoryWebhookManagementControlsTest extends TestCase {
 		);
 		$manual_html  = $this->render_setup( $controls, has_webhook_settings: true );
 		$manual_xpath = self::dom_xpath( $manual_html );
-		self::assertSame( 'Shared org hook', self::xpath_text( $manual_xpath, '//*[@data-ran-booster-repository-webhook-secret]//strong' ) );
+		self::assertSame( 'Active secret', self::xpath_text( $manual_xpath, '//*[@data-ran-booster-repository-webhook-secret]//*[contains(@class,"ran-booster-repository-webhook-management__secret-cue")]' ) );
+		self::assertSame( 'Shared org hook', self::xpath_text( $manual_xpath, '//*[@data-ran-booster-repository-webhook-secret]//*[contains(@class,"ran-booster-repository-webhook-management__secret-name")]' ) );
+		self::assert_xpath_count( 0, $manual_xpath, '//*[@data-ran-booster-repository-webhook-secret]//strong' );
 		self::assertStringContainsString( 'Owner · owner', self::xpath_string( $manual_xpath, '//*[@data-ran-booster-repository-webhook-secret]' ) );
-		self::assert_xpath_count( 1, $manual_xpath, '//*[@data-ran-booster-repository-webhook-secret]//a[@data-modal="webhook" and @data-id="' . $owner_secret_id . '" and @data-scope="owner" and @data-webhook-in-use="1" and normalize-space(.)="Edit secret"]' );
+		self::assert_xpath_count( 1, $manual_xpath, '//*[@data-ran-booster-repository-webhook-secret]//a[@data-modal="webhook" and @data-id="' . $owner_secret_id . '" and @data-scope="owner" and @data-webhook-in-use="1" and contains(@class,"is-minimal") and contains(@class,"is-compact") and not(contains(@class,"is-outline")) and normalize-space(.)="Edit secret"]' );
+		self::assert_xpath_count( 1, $manual_xpath, '//label[@for="repository-webhook-management-webhook-profile"]/following-sibling::*[1][contains(@class,"ran-booster-repository-webhook-management__select-action")]' );
+		self::assert_xpath_count( 1, $manual_xpath, '//label[@for="repository-webhook-management-webhook-profile"]/following-sibling::*[@data-ran-booster-repository-webhook-secret and preceding-sibling::*[contains(@class,"ran-booster-repository-webhook-management__select-action")]]' );
+		self::assertSame( 'Choose a webhook secret', self::xpath_text( $manual_xpath, '//select[@id="repository-webhook-management-webhook-profile"]/option[@value=""]' ) );
 		self::assertStringContainsString( self::RETURN_URL . '&edit_webhook_secret=' . $owner_secret_id . '#ran-booster-webhook-editor', self::xpath_string( $manual_xpath, '//*[@data-ran-booster-repository-webhook-secret]//a[@data-modal="webhook"]/@href' ) );
 		self::assertStringContainsString( 'Manage webhook secrets', $manual_html );
+
+		// 1b. Blocked site reflects the resolved active secret in the disabled select instead of "Choose a webhook secret", while keeping the placeholder when no secret exists.
+		$blocked_with_secret = self::dom_xpath(
+			$this->render_setup(
+				$this->controls(
+					state_rows: self::state_rows( self::VERIFIED_AT, $owner_secret_id ),
+					plugins: $package,
+					credentials: $creds,
+					webhook_profiles: array( $owner_secret_id => $owner_secret ),
+					callback_url: 'http://localhost:10443/wp-json/ran-booster/v1/webhooks/gh'
+				),
+				has_webhook_settings: true
+			)
+		);
+		self::assertSame( 'Shared org hook (Owner)', self::xpath_text( $blocked_with_secret, '//select[@id="repository-webhook-management-webhook-profile" and @disabled]/option[@value="" and @selected]' ) );
+		self::assertStringNotContainsString( 'Choose a webhook secret', self::xpath_string( $blocked_with_secret, '//select[@id="repository-webhook-management-webhook-profile"]' ) );
+		self::assertSame( 'Shared org hook', self::xpath_text( $blocked_with_secret, '//*[@data-ran-booster-repository-webhook-secret]//*[contains(@class,"ran-booster-repository-webhook-management__secret-name")]' ) );
+
+		$blocked_without_secret = self::dom_xpath(
+			$this->render_setup(
+				$this->controls(
+					plugins: $package,
+					credentials: $creds,
+					callback_url: 'http://localhost:10443/wp-json/ran-booster/v1/webhooks/gh'
+				),
+				has_webhook_settings: true
+			)
+		);
+		self::assertSame( 'Choose a webhook secret', self::xpath_text( $blocked_without_secret, '//select[@id="repository-webhook-management-webhook-profile" and @disabled]/option[@value="" and @selected]' ) );
 
 		// 2. Assisted (Booster-created) and constant/immutable secrets omit Edit secret.
 		$assisted_html = $this->render_setup(

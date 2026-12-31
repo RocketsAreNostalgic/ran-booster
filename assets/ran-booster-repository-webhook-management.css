@@ -60,30 +60,6 @@
 	align-items: center;
 }
 
-.ran-booster-admin .ran-booster-repository-webhook-management__secret-identity {
-	display: flex;
-	flex-wrap: wrap;
-	align-items: center;
-	justify-content: space-between;
-	gap: var(--ran-booster-space-10);
-	margin-block-end: var(--ran-booster-space-8);
-}
-
-.ran-booster-admin .ran-booster-repository-webhook-management__secret-meta {
-	display: flex;
-	flex-wrap: wrap;
-	align-items: baseline;
-	gap: var(--ran-booster-space-8);
-	min-inline-size: 0;
-}
-
-.ran-booster-admin
-	.ran-booster-repository-webhook-management__secret-identity
-	.description {
-	display: inline;
-	margin: 0;
-}
-
 .ran-booster-admin
 	.ran-booster-repository-webhook-management__select-action
 	select {
@@ -106,6 +82,76 @@
 	display: block;
 	max-inline-size: none;
 	margin-block: var(--ran-booster-space-8) 0;
+}
+
+/*
+ * Subordinate active-secret summary inset shared by the managed panel and
+ * manual-only Push-to-Deploy card. Uses medium (500) weight so field labels
+ * (600) stay visually dominant, and sits after __field .description so its
+ * inline scope/target detail keeps compact inset spacing inside form fields.
+ */
+
+.ran-booster-admin .ran-booster-repository-webhook-management__secret-identity {
+	display: flex;
+	flex-wrap: wrap;
+	align-items: center;
+	justify-content: space-between;
+	gap: var(--ran-booster-space-8) var(--ran-booster-space-12);
+	margin-block: 0 var(--ran-booster-space-16);
+	padding-block: var(--ran-booster-space-8);
+	padding-inline: var(--ran-booster-space-12);
+	border: 1px solid var(--wpds-color-stroke-surface-neutral);
+	border-radius: var(--ran-booster-radius-inset);
+	background: var(--ran-booster-surface-subtle);
+}
+
+.ran-booster-admin
+	.ran-booster-repository-webhook-management__field
+	.ran-booster-repository-webhook-management__secret-identity {
+	margin-block: var(--ran-booster-space-10) 0;
+}
+
+.ran-booster-admin .ran-booster-repository-webhook-management__secret-meta {
+	display: flex;
+	flex-direction: column;
+	gap: var(--ran-booster-space-2);
+	min-inline-size: 0;
+}
+
+.ran-booster-admin .ran-booster-repository-webhook-management__secret-cue {
+	color: var(--ran-booster-text-muted);
+	font-size: var(--ran-booster-font-size-sm);
+	font-weight: var(--ran-booster-font-weight-medium);
+	line-height: var(--ran-booster-line-height-tight);
+}
+
+.ran-booster-admin .ran-booster-repository-webhook-management__secret-summary {
+	display: flex;
+	flex-wrap: wrap;
+	align-items: baseline;
+	gap: var(--ran-booster-space-4) var(--ran-booster-space-8);
+	min-inline-size: 0;
+}
+
+.ran-booster-admin .ran-booster-repository-webhook-management__secret-name {
+	color: var(--ran-booster-text);
+	font-size: var(--ran-booster-font-size-md);
+	font-weight: var(--ran-booster-font-weight-medium);
+	overflow-wrap: anywhere;
+}
+
+.ran-booster-admin
+	.ran-booster-repository-webhook-management__secret-identity
+	.description {
+	display: inline;
+	margin: 0;
+	color: var(--ran-booster-text-muted);
+	font-size: var(--ran-booster-font-size-sm);
+	overflow-wrap: anywhere;
+}
+
+.ran-booster-admin .ran-booster-repository-webhook-management__secret-action {
+	min-block-size: var(--wp-ui-button-height, var(--ran-booster-space-24));
 }
 
 .ran-booster-admin .ran-booster-repository-webhook-management__action-help,
@@ -322,6 +368,12 @@
 	}
 
 	.ran-booster-admin
+		.ran-booster-repository-webhook-management__secret-identity {
+		align-items: flex-start;
+		flex-direction: column;
+	}
+
+	.ran-booster-admin
 		:is(
 			.ran-booster-repository-webhook-management__actions,
 			.ran-booster-repository-webhook-management__select-action
@@ -329,5 +381,23 @@
 		.ran-wp-ui-button {
 		inline-size: 100%;
 		text-align: center;
+	}
+}
+
+@media (forced-colors: active) {
+	.ran-booster-admin
+		.ran-booster-repository-webhook-management__secret-identity {
+		border-color: CanvasText;
+		background: Canvas;
+		color: CanvasText;
+	}
+
+	.ran-booster-admin
+		.ran-booster-repository-webhook-management__secret-action:not(
+			:disabled,
+			[aria-disabled="true"]
+		) {
+		border-color: LinkText;
+		color: LinkText;
 	}
 }

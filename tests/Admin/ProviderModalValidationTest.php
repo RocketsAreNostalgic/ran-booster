@@ -462,7 +462,8 @@ final class ProviderModalValidationTest extends TroubleshootingViewTestCase {
 			self::assert_xpath_count( 0, $xpath, '//*[@id="ran-booster-credential-editor"]' );
 			self::assert_xpath_count( 1, $xpath, '//*[@id="ran-booster-webhook-profile-error"]' );
 			self::assert_xpath_count( 1, $xpath, '//*[@id="ran-booster-manual-webhook-profile-error"]' );
-			self::assertSame( 'Shared org hook', self::xpath_text( $xpath, '//*[@data-ran-booster-repository-webhook-secret]//strong' ) );
+			self::assertSame( 'Shared org hook', self::xpath_text( $xpath, '//*[@data-ran-booster-repository-webhook-secret]//*[contains(@class,"ran-booster-repository-webhook-management__secret-name")]' ) );
+			self::assert_xpath_count( 0, $xpath, '//*[@data-ran-booster-repository-webhook-secret]//strong' );
 			self::assertStringContainsString( 'Shared org hook (Owner)', self::xpath_string( $xpath, '//*[@data-ran-booster-repository-summary]' ) );
 			self::assertSame( $return_url . '&edit_webhook_secret=wh_owner_1#ran-booster-webhook-editor', self::xpath_string( $xpath, '//*[@data-ran-booster-repository-webhook-secret]//a[@data-modal="webhook"]/@href' ) );
 
@@ -543,7 +544,7 @@ final class ProviderModalValidationTest extends TroubleshootingViewTestCase {
 		self::assertSame( '', $render( null ) );
 		self::assertSame( '', $render( array( 'label' => '' ) ) );
 
-		$editable = array(
+		$editable       = array(
 			'id'                 => 'wh_owner_1',
 			'label'              => 'Shared org hook',
 			'scope'              => 'owner',
@@ -554,10 +555,14 @@ final class ProviderModalValidationTest extends TroubleshootingViewTestCase {
 			'config_managed'     => false,
 			'edit_url'           => 'https://example.test/edit',
 		);
-		self::assert_xpath_count( 1, $this->xpath( $render( $editable ) ), '//a[@href="https://example.test/edit"][@data-modal="webhook"][@data-id="wh_owner_1"][@data-webhook-in-use="1"]' );
+		$editable_xpath = $this->xpath( $render( $editable ) );
+		self::assert_xpath_count( 1, $editable_xpath, '//*[@data-ran-booster-repository-webhook-secret]//*[contains(@class,"ran-booster-repository-webhook-management__secret-cue")][normalize-space(.)="Active secret"]' );
+		self::assert_xpath_count( 1, $editable_xpath, '//*[@data-ran-booster-repository-webhook-secret]//*[contains(@class,"ran-booster-repository-webhook-management__secret-name")][normalize-space(.)="Shared org hook"]' );
+		self::assert_xpath_count( 0, $editable_xpath, '//*[@data-ran-booster-repository-webhook-secret]//strong' );
+		self::assert_xpath_count( 1, $editable_xpath, '//a[@href="https://example.test/edit"][@data-modal="webhook"][@data-id="wh_owner_1"][@data-webhook-in-use="1"][contains(@class,"is-minimal")][contains(@class,"is-compact")][not(contains(@class,"is-outline"))]' );
 
 		$ro_xpath = $this->xpath( $render( $editable, true ) );
-		self::assert_xpath_count( 1, $ro_xpath, '//button[@type="button"][@disabled][@aria-disabled="true"][normalize-space(.)="Edit secret"]' );
+		self::assert_xpath_count( 1, $ro_xpath, '//button[@type="button"][@disabled][@aria-disabled="true"][contains(@class,"is-minimal")][contains(@class,"is-compact")][not(contains(@class,"is-outline"))][normalize-space(.)="Edit secret"]' );
 		self::assert_xpath_count( 0, $ro_xpath, '//a[@data-modal="webhook"]' );
 
 		$cm_xpath = $this->xpath(

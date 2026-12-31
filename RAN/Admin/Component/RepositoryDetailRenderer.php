@@ -302,8 +302,9 @@ final class RepositoryDetailRenderer {
 	}
 
 	/**
-	 * Render the repository's resolved webhook secret identity row and Edit secret
-	 * control shared by the manual-only repository view and managed webhook panel.
+	 * Render the repository's framed active webhook secret summary inset and compact
+	 * inline Edit secret action shared by the manual-only repository view and managed
+	 * webhook panel.
 	 *
 	 * @param array<string, mixed>|null $active_secret Display-safe webhook secret metadata.
 	 */
@@ -343,16 +344,19 @@ final class RepositoryDetailRenderer {
 		?>
 		<div class="ran-booster-repository-webhook-management__secret-identity" data-ran-booster-repository-webhook-secret>
 			<span class="ran-booster-repository-webhook-management__secret-meta">
-				<strong><?php echo esc_html( $label ); ?></strong>
-				<?php if ( '' !== $detail ) { ?>
-					<span class="description"><?php echo esc_html( $detail ); ?></span>
-				<?php } ?>
+				<span class="ran-booster-repository-webhook-management__secret-cue"><?php esc_html_e( 'Active secret', 'ran-booster' ); ?></span>
+				<span class="ran-booster-repository-webhook-management__secret-summary">
+					<span class="ran-booster-repository-webhook-management__secret-name"><?php echo esc_html( $label ); ?></span>
+					<?php if ( '' !== $detail ) { ?>
+						<span class="description"><?php echo esc_html( $detail ); ?></span>
+					<?php } ?>
+				</span>
 			</span>
 			<?php if ( $can_edit ) { ?>
 				<?php if ( $read_only ) { ?>
-					<button type="button" class="<?php echo esc_attr( ButtonClasses::secondary() ); ?>" disabled aria-disabled="true"><?php esc_html_e( 'Edit secret', 'ran-booster' ); ?></button>
+					<button type="button" class="<?php echo esc_attr( ButtonClasses::for( 'brand', 'minimal', true ) . ' ran-booster-repository-webhook-management__secret-action' ); ?>" disabled aria-disabled="true"><?php esc_html_e( 'Edit secret', 'ran-booster' ); ?></button>
 				<?php } else { ?>
-					<a href="<?php echo esc_url( $edit_url ); ?>" class="<?php echo esc_attr( ButtonClasses::secondary( false, true ) . ' ran-booster-open-credential-modal' ); ?>" data-modal="webhook" data-id="<?php echo esc_attr( $secret_id ); ?>" data-label="<?php echo esc_attr( $label ); ?>" data-scope="<?php echo esc_attr( (string) ( $active_secret['scope'] ?? '' ) ); ?>" data-target="<?php echo esc_attr( $target ); ?>" data-webhook-in-use="1"<?php echo '' !== $edit_nonce ? ' data-nonce="' . esc_attr( $edit_nonce ) . '"' : ''; ?>><?php esc_html_e( 'Edit secret', 'ran-booster' ); ?></a>
+					<a href="<?php echo esc_url( $edit_url ); ?>" class="<?php echo esc_attr( ButtonClasses::for( 'brand', 'minimal', true, true ) . ' ran-booster-open-credential-modal ran-booster-repository-webhook-management__secret-action' ); ?>" data-modal="webhook" data-id="<?php echo esc_attr( $secret_id ); ?>" data-label="<?php echo esc_attr( $label ); ?>" data-scope="<?php echo esc_attr( (string) ( $active_secret['scope'] ?? '' ) ); ?>" data-target="<?php echo esc_attr( $target ); ?>" data-webhook-in-use="1"<?php echo '' !== $edit_nonce ? ' data-nonce="' . esc_attr( $edit_nonce ) . '"' : ''; ?>><?php esc_html_e( 'Edit secret', 'ran-booster' ); ?></a>
 				<?php } ?>
 			<?php } elseif ( $config_managed ) { ?>
 				<span class="description"><?php esc_html_e( 'Managed by deployment configuration', 'ran-booster' ); ?></span>

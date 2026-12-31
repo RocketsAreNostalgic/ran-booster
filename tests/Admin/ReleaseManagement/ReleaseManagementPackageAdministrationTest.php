@@ -436,7 +436,7 @@ final class ReleaseManagementPackageAdministrationTest extends TestCase {
 		$html               = ReleaseManagementTestHelpers::render_release_section( $controls, new PackageProjection( 'release_asset' ) );
 
 		self::assertMatchesRegularExpression( '/button[^>]+disabled[^>]*>Check now<\/button>/', $html );
-		self::assert_contains_all( $html, array( 'Booster could not safely read this package&#039;s repository storage. Check package storage and retry.', '<fieldset class="ran-booster-release-track-control is-disabled" disabled="disabled"', 'data-ran-booster-managed-release-browser-disabled="true"' ) );
+		self::assert_contains_all( $html, array( 'Booster could not safely read this package&#039;s repository storage. Check <a href="https://example.test/wp-admin/admin.php?page=ran-booster&amp;tab=troubleshooting&amp;panel=installation">package storage</a> and retry.', '<fieldset class="ran-booster-release-track-control is-disabled" disabled="disabled"', 'data-ran-booster-managed-release-browser-disabled="true"' ) );
 		self::assert_omits_all( $html, array( 'data-ran-booster-save-and-check', 'Conflicting packages', '<ul class="ul-disc">', 'Open WordPress updates' ) );
 	}
 
@@ -1083,7 +1083,7 @@ final class ReleaseManagementPackageAdministrationTest extends TestCase {
 	#[TestWith( array( 'disabled', 'Updates are disabled for this package.' ), 'policy disabled' )]
 	#[TestWith( array( 'status-error', 'Published releases could not be checked.' ), 'status read failed' )]
 	#[TestWith( array( 'forbidden', 'You are not authorized' ), 'permission revoked' )]
-	#[TestWith( array( 'unresolved-attempt', 'Another deployment is still running or needs attention. No package was installed.' ), 'unresolved attempt' )]
+	#[TestWith( array( 'unresolved-attempt', '>Another deployment</a> is still running or needs attention. No package was installed.' ), 'unresolved attempt' )]
 	#[TestWith( array( 'attempt-error', 'Published releases could not be checked.' ), 'attempt read error' )]
 	public function test_native_switch_explains_blockers_before_listing( string $blocker, string $expected ): void {
 		ReleaseManagementTestHelpers::load_release_version();
@@ -1718,7 +1718,7 @@ final class ReleaseManagementPackageAdministrationTest extends TestCase {
 			$_GET                                    = array();
 			self::assert_contains_all( $html, array( 'ran-wp-ui-notice', '<time datetime="' . $iso_time . '" ' . $expected_attr . '>', $expected_text ) );
 			self::assertStringNotContainsString( '<script>', $html );
-			self::assertSame( $expect_suffix, str_contains( $html, 'Or choose a dedicated lookup credential in provider settings.' ) );
+			self::assertSame( $expect_suffix, str_contains( $html, 'Or choose a dedicated lookup credential in <a href="https://example.test/wp-admin/admin.php?page=ran-booster&amp;tab=gh">provider settings</a>.' ) );
 		}
 	}
 }

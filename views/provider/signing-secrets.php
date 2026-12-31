@@ -187,11 +187,44 @@ $render_webhook_cell = static function ( array $profile, string $column ) use ( 
 	)
 );
 $render_secret_toolbar  = static function () use ( $provider, $provider_list_action_url, $provider_list_state ): void {
-	?>
-	<form class="ran-booster-provider-list-controls" method="get" action="<?php echo esc_url( $provider_list_action_url ); ?>"><input type="hidden" name="page" value="ran-booster"><input type="hidden" name="tab" value="<?php echo esc_attr( $provider['code'] ); ?>"><input type="hidden" name="view" value="signing-secrets"><input type="hidden" name="orderby" value="<?php echo esc_attr( $provider_list_state['orderby'] ); ?>"><input type="hidden" name="order" value="<?php echo esc_attr( $provider_list_state['order'] ); ?>"><input type="hidden" name="per_page" value="<?php echo esc_attr( (string) $provider_list_state['per_page'] ); ?>"><div><label class="screen-reader-text" for="ran-booster-secret-scope-filter"><?php esc_html_e( 'Filter by scope', 'ran-booster' ); ?></label><select id="ran-booster-secret-scope-filter" name="scope"><option value=""><?php esc_html_e( 'All scopes', 'ran-booster' ); ?></option>
-		<?php foreach ( $provider['webhook_scopes'] as $scope ) { ?>
-		<option value="<?php echo esc_attr( $scope['code'] ); ?>" <?php selected( $scope['code'], $provider_list_state['scope'] ); ?>><?php echo esc_html( $scope['label'] ); ?></option><?php } ?></select><label class="screen-reader-text" for="ran-booster-secret-status-filter"><?php esc_html_e( 'Filter by status', 'ran-booster' ); ?></label><select id="ran-booster-secret-status-filter" name="status"><option value=""><?php esc_html_e( 'All statuses', 'ran-booster' ); ?></option><option value="ready" <?php selected( 'ready', $provider_list_state['status'] ); ?>><?php esc_html_e( 'Ready locally', 'ran-booster' ); ?></option><option value="attention" <?php selected( 'attention', $provider_list_state['status'] ); ?>><?php esc_html_e( 'Needs attention', 'ran-booster' ); ?></option><option value="not_used" <?php selected( 'not_used', $provider_list_state['status'] ); ?>><?php esc_html_e( 'Not used', 'ran-booster' ); ?></option></select></div><div><label class="screen-reader-text" for="ran-booster-secret-search"><?php esc_html_e( 'Search webhook secrets', 'ran-booster' ); ?></label><input id="ran-booster-secret-search" type="search" name="s" value="<?php echo esc_attr( $provider_list_state['search'] ); ?>" placeholder="<?php esc_attr_e( 'Search secrets…', 'ran-booster' ); ?>"><button class="<?php echo esc_attr( \RAN\Admin\Component\ButtonClasses::for( 'neutral', 'outline' ) ); ?>" type="submit"><?php esc_html_e( 'Search', 'ran-booster' ); ?></button></div></form>
-	<?php
+	$scope_options = array();
+	foreach ( $provider['webhook_scopes'] as $scope ) {
+		$scope_options[ (string) $scope['code'] ] = (string) $scope['label'];
+	}
+	\RAN\Admin\Component\ProviderManagementTableRenderer::print_filter_toolbar(
+		$provider_list_action_url,
+		(string) $provider['code'],
+		'signing-secrets',
+		$provider_list_state,
+		array(
+			array(
+				'id'        => 'ran-booster-secret-scope-filter',
+				'name'      => 'scope',
+				'label'     => __( 'Filter by scope', 'ran-booster' ),
+				'all_label' => __( 'All scopes', 'ran-booster' ),
+				'selected'  => (string) $provider_list_state['scope'],
+				'options'   => $scope_options,
+			),
+			array(
+				'id'        => 'ran-booster-secret-status-filter',
+				'name'      => 'status',
+				'label'     => __( 'Filter by status', 'ran-booster' ),
+				'all_label' => __( 'All statuses', 'ran-booster' ),
+				'selected'  => (string) $provider_list_state['status'],
+				'options'   => array(
+					'ready'     => __( 'Ready locally', 'ran-booster' ),
+					'attention' => __( 'Needs attention', 'ran-booster' ),
+					'not_used'  => __( 'Not used', 'ran-booster' ),
+				),
+			),
+		),
+		array(
+			'id'          => 'ran-booster-secret-search',
+			'label'       => __( 'Search webhook secrets', 'ran-booster' ),
+			'placeholder' => __( 'Search secrets…', 'ran-booster' ),
+			'value'       => (string) $provider_list_state['search'],
+		)
+	);
 };
 $webhook_filters_active = '' !== (string) ( $provider_list_state['scope'] ?? '' )
 	|| '' !== (string) ( $provider_list_state['status'] ?? '' )

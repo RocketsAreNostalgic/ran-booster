@@ -67,20 +67,18 @@ final class ProviderSettingsStorageAndHttpNoticeTest extends TestCase {
 
 	public function test_provider_modals_render_manual_storage_warning_or_auto_setup_note(): void {
 		$reason      = 'wp-config.php is not writable by PHP. Add the checked path manually to wp-config.php.';
-		$manual_html = $this->render_provider_page(
-			'credentials',
-			self::WEBHOOK_URL,
-			false,
-			array(
-				'message'      => $reason,
-				'settings_url' => 'https://example.test/wp-admin/admin.php?page=ran-booster-settings#ran-booster-storage',
-			)
+		$manual_args = array(
+			'message'      => $reason,
+			'settings_url' => 'https://example.test/wp-admin/admin.php?page=ran-booster-settings#ran-booster-storage',
 		);
+		$manual_html = $this->render_provider_page( 'credentials', self::WEBHOOK_URL, false, $manual_args, view_overrides: array( 'provider_modal_fragment' => 'access' ), template: 'provider/modals.php' )
+			. $this->render_provider_page( 'signing-secrets', self::WEBHOOK_URL, false, $manual_args, view_overrides: array( 'provider_modal_fragment' => 'webhook' ), template: 'provider/modals.php' );
 		self::assertSame( 2, substr_count( $manual_html, 'data-ran-booster-storage-manual-setup-notice' ) );
 		self::assertSame( 2, substr_count( $manual_html, $reason ) );
 		self::assertStringNotContainsString( 'data-ran-booster-storage-setup-note', $manual_html );
 
-		$auto_html = $this->render_provider_page( 'credentials', self::WEBHOOK_URL, true );
+		$auto_html = $this->render_provider_page( 'credentials', self::WEBHOOK_URL, true, view_overrides: array( 'provider_modal_fragment' => 'access' ), template: 'provider/modals.php' )
+			. $this->render_provider_page( 'signing-secrets', self::WEBHOOK_URL, true, view_overrides: array( 'provider_modal_fragment' => 'webhook' ), template: 'provider/modals.php' );
 		self::assertSame( 2, substr_count( $auto_html, 'data-ran-booster-storage-setup-note' ) );
 		self::assertStringNotContainsString( 'data-ran-booster-storage-manual-setup-notice', $auto_html );
 	}
@@ -111,7 +109,7 @@ final class ProviderSettingsStorageAndHttpNoticeTest extends TestCase {
 
 		$GLOBALS['ran_booster_test_is_ssl']    = false;
 		$GLOBALS['ran_booster_test_admin_url'] = 'http://example.test/wp-admin/';
-		self::assert_contains_all( $this->render_provider_page( 'credentials', self::WEBHOOK_URL ), array( 'data-ran-booster-http-transport-notice="plain_http"', 'Save credential' ) );
+		self::assert_contains_all( $this->render_provider_page( 'credentials', self::WEBHOOK_URL ), array( 'data-ran-booster-http-transport-notice="plain_http"', 'Add credential' ) );
 		self::assert_contains_all( $this->render_portability_page(), array( 'data-ran-booster-http-transport-notice="plain_http"', 'Download Blueprint' ) );
 
 		$combined = $this->render_provider_page( 'signing-secrets', self::HTTP_WEBHOOK_URL );
@@ -381,7 +379,7 @@ final class ProviderSettingsStorageAndHttpNoticeTest extends TestCase {
 	 * @param array<string, mixed>                              $data_overrides
 	 * @param array<string, mixed>                              $view_overrides
 	 */
-	private function render_provider_page( string $provider_view, string $webhook_endpoint, bool $storage_setup_on_save = false, ?array $storage_manual_setup = null, string $requested_repository_id = '', ?bool $storage_unavailable_override = null, ?string $credential_form_error = null, array $data_overrides = array(), array $view_overrides = array() ): string {
+	private function render_provider_page( string $provider_view, string $webhook_endpoint, bool $storage_setup_on_save = false, ?array $storage_manual_setup = null, string $requested_repository_id = '', ?bool $storage_unavailable_override = null, ?string $credential_form_error = null, array $data_overrides = array(), array $view_overrides = array(), string $template = 'provider.php' ): string {
 		$presenter                     = $this->presenter( '/configured/ran-booster-store.json' );
 		$data                          = $presenter->build( 'fixture' );
 		$data['storage_setup_on_save'] = $storage_setup_on_save;
@@ -403,14 +401,14 @@ final class ProviderSettingsStorageAndHttpNoticeTest extends TestCase {
 				'description'        => '',
 			),
 		);
-		return $this->render_provider_view( array_merge( $data, $data_overrides ), $presenter, $provider_view, $webhook_endpoint, $requested_repository_id, $view_overrides );
+		return $this->render_provider_view( array_merge( $data, $data_overrides ), $presenter, $provider_view, $webhook_endpoint, $requested_repository_id, $view_overrides, $template );
 	}
 
 	/**
 	 * @param array<string, mixed> $provider_data
 	 * @param array<string, mixed> $overrides
 	 */
-	private function render_provider_view( array $provider_data, ProviderSettingsPresenter $presenter, string $provider_view, string $webhook_endpoint, string $requested_repository_id = '', array $overrides = array() ): string {
+	private function render_provider_view( array $provider_data, ProviderSettingsPresenter $presenter, string $provider_view, string $webhook_endpoint, string $requested_repository_id = '', array $overrides = array(), string $template = 'provider.php' ): string {
 		$data = $provider_data + array(
 			'provider_view'           => $provider_view,
 			'provider_task'           => 'repositories',
@@ -435,12 +433,12 @@ final class ProviderSettingsStorageAndHttpNoticeTest extends TestCase {
 			$overrides
 		);
 
-		return ( static function ( array $template_vars ): string {
+		return ( static function ( array $template_vars ) use ( $template ): string {
 			foreach ( $template_vars as $ran_var_name => $ran_var_value ) {
 				${$ran_var_name} = $ran_var_value;
 			}
 			ob_start();
-			require dirname( __DIR__, 2 ) . '/views/provider.php';
+			require dirname( __DIR__, 2 ) . '/views/' . $template;
 			return (string) ob_get_clean();
 		} )( $data );
 	}

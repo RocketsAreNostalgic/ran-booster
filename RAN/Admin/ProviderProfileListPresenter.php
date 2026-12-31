@@ -258,9 +258,153 @@ final readonly class ProviderProfileListPresenter {
 			$form['saved_configuration'] = is_array( $row['configuration'] ?? null ) ? $row['configuration'] : array();
 			$form['open']                = true;
 			$form['provider_max']        = $row['provider_expires_on'];
-			$form['expires_on']          = ! empty( $row['self_destruct'] ) ? ( $row['destroy_on'] ?? '' ) : ( ! empty( $row['expiry']['manual_expires_on'] ) ? $row['expiry']['manual_expires_on'] : $row['provider_expires_on'] );
+			$manual_expiry               = ! empty( $row['expiry']['manual_expires_on'] ) ? $row['expiry']['manual_expires_on'] : $row['provider_expires_on'];
+			$form['expires_on']          = ! empty( $row['self_destruct'] ) && '' !== (string) ( $row['destroy_on'] ?? '' )
+				? (string) $row['destroy_on']
+				: $manual_expiry;
 		}
 		return array_replace( $form, array_intersect_key( $request, array_flip( array( 'label', 'kind', 'configuration', 'expires_on', 'self_destruct' ) ) ) );
+	}
+
+	/**
+	 * Project the server-rendered target payload for an on-demand delete or swap credential modal fragment.
+	 *
+	 * @param list<array<string, mixed>> $credential_rows
+	 * @return array{
+	 *     id: string,
+	 *     label: string,
+	 *     usage_available: bool,
+	 *     usage_total: int,
+	 *     packages: list<array{type: string, identifier: string, display_name: string, installed: bool, edit_url: ?string}>,
+	 *     replacement_options: list<array{id: string, label: string}>,
+	 *     public_lookup_default: bool,
+	 *     dialog_mode: 'alert'|'dialog'
+	 * }|null
+	 */
+	public function credential_action_modal( array $credential_rows, string $modal, string $id ): ?array {
+		if ( '' === $id || ! in_array( $modal, array( 'delete-access', 'swap-access' ), true ) ) {
+			return null;
+		}
+		$row = null;
+		foreach ( $credential_rows as $candidate ) {
+			if ( ( $candidate['id'] ?? null ) === $id ) {
+				$row = $candidate;
+				break;
+			}
+		}
+		if ( null === $row || ( 'delete-access' === $modal && empty( $row['editable'] ) ) ) {
+			return null;
+		}
+		$usage                 = is_array( $row['usage'] ?? null ) ? $row['usage'] : array();
+		$usage_available       = ! empty( $usage['available'] );
+		$usage_total           = $usage_available ? (int) ( $usage['total'] ?? 0 ) : 0;
+		$public_lookup_default = ! empty( $row['public_lookup_default'] );
+		$replacement_options   = $this->other_configured_credentials( $credential_rows, $id );
+		if ( 'swap-access' === $modal && ( ! $usage_available || array() === $replacement_options || ( 0 === $usage_total && ! $public_lookup_default ) ) ) {
+			return null;
+		}
+
+		return array(
+			'id'                    => $id,
+			'label'                 => is_string( $row['label'] ?? null ) && '' !== $row['label'] ? $row['label'] : __( 'this credential', 'ran-booster' ),
+			'usage_available'       => $usage_available,
+			'usage_total'           => $usage_total,
+			'packages'              => $usage_available ? $this->confirm_packages( $usage ) : array(),
+			'replacement_options'   => $replacement_options,
+			'public_lookup_default' => $public_lookup_default,
+			'dialog_mode'           => 'delete-access' === $modal && $usage_available && 0 === $usage_total ? 'alert' : 'dialog',
+		);
+	}
+
+	/**
+	 * Append package type and identifier only when two or more confirmation items share a normalized display name.
+	 *
+	 * @param array<int|string, mixed> $packages
+	 * @param array<string, string>    $package_type_labels
+	 * @return array<int|string, string>
+	 */
+	public static function disambiguate_package_labels( array $packages, array $package_type_labels ): array {
+		$labels = array();
+		$keys   = array();
+		$counts = array();
+		foreach ( $packages as $index => $package_usage ) {
+			if ( ! is_array( $package_usage ) ) {
+				continue;
+			}
+			$identifier = is_string( $package_usage['identifier'] ?? null ) ? $package_usage['identifier'] : '';
+			$raw_label  = is_string( $package_usage['display_name'] ?? null ) ? $package_usage['display_name'] : '';
+			$trimmed    = preg_replace( '/^\s+|\s+$/u', '', $raw_label );
+			$label      = is_string( $trimmed ) ? $trimmed : trim( $raw_label );
+			if ( '' === $label ) {
+				$label = $identifier;
+			}
+			$rendered  = html_entity_decode( esc_html( $label ), ENT_QUOTES | ENT_HTML5, 'UTF-8' );
+			$collapsed = preg_replace( '/\s+/u', ' ', $rendered );
+			$key       = is_string( $collapsed ) ? trim( $collapsed ) : trim( $rendered );
+			if ( class_exists( \Normalizer::class ) ) {
+				$nfc = \Normalizer::normalize( $key, \Normalizer::FORM_C );
+				if ( is_string( $nfc ) ) {
+					$key = $nfc;
+				}
+			}
+			$key              = function_exists( 'mb_strtolower' ) ? mb_strtolower( $key, 'UTF-8' ) : strtolower( $key );
+			$labels[ $index ] = $label;
+			$keys[ $index ]   = $key;
+			$counts[ $key ]   = ( $counts[ $key ] ?? 0 ) + 1;
+		}
+		foreach ( $packages as $index => $package_usage ) {
+			if ( ! is_array( $package_usage ) || ! isset( $keys[ $index ], $labels[ $index ] ) ) {
+				continue;
+			}
+			$identifier = is_string( $package_usage['identifier'] ?? null ) ? $package_usage['identifier'] : '';
+			if ( 1 >= $counts[ $keys[ $index ] ] || '' === $identifier ) {
+				continue;
+			}
+			$type             = is_string( $package_usage['type'] ?? null ) ? trim( $package_usage['type'] ) : '';
+			$type_label       = $package_type_labels[ $type ] ?? ucfirst( $type );
+			$labels[ $index ] = '' !== $type_label
+				? sprintf(
+					/* translators: 1: package display name, 2: package type label (e.g. Plugin or Theme), 3: package identifier. */
+					__( '%1$s (%2$s: %3$s)', 'ran-booster' ),
+					$labels[ $index ],
+					$type_label,
+					$identifier
+				)
+				: $labels[ $index ] . ' (' . $identifier . ')';
+		}
+
+		return $labels;
+	}
+
+	/**
+	 * Print the disambiguated connected-package list shared by delete/swap modals and no-JS confirmation views.
+	 *
+	 * @param array<int|string, mixed> $packages
+	 * @param array<string, string>    $package_type_labels
+	 */
+	public static function print_confirm_package_list( array $packages, array $package_type_labels ): void {
+		$package_labels = self::disambiguate_package_labels( $packages, $package_type_labels );
+		?>
+		<ul class="ran-booster-delete-credential-package-list">
+			<?php foreach ( $packages as $package_index => $package_usage ) { ?>
+				<?php
+				if ( ! is_array( $package_usage ) ) {
+					continue;
+				}
+				$identifier    = is_string( $package_usage['identifier'] ?? null ) ? $package_usage['identifier'] : '';
+				$package_label = $package_labels[ $package_index ] ?? $identifier;
+				$edit_url      = is_string( $package_usage['edit_url'] ?? null ) ? $package_usage['edit_url'] : null;
+				?>
+				<li class="ran-booster-delete-credential-package-list__item">
+					<?php if ( null !== $edit_url ) { ?>
+						<a class="ran-booster-delete-credential-package-link" href="<?php echo esc_url( $edit_url ); ?>"><?php echo esc_html( $package_label ); ?></a>
+					<?php } else { ?>
+						<span class="ran-booster-delete-credential-package-link ran-booster-delete-credential-package-link--unavailable"><?php echo esc_html( $package_label ); ?><?php echo empty( $package_usage['installed'] ) ? ' ' . esc_html__( '(not installed)', 'ran-booster' ) : ''; ?></span>
+					<?php } ?>
+				</li>
+			<?php } ?>
+		</ul>
+		<?php
 	}
 
 	/**

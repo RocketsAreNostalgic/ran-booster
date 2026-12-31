@@ -252,6 +252,41 @@ final class ProviderManagementTableRenderer {
 		<?php
 	}
 
+	/**
+	 * Print the shared GET filter and search toolbar for provider credential and signing-secret tables.
+	 *
+	 * @param array<string, mixed>                                                                                             $list_state
+	 * @param list<array{id: string, name: string, label: string, all_label: string, selected: string, options: array<string, string>}> $selects
+	 * @param array{id: string, label: string, placeholder: string, value: string}                                             $search
+	 */
+	public static function print_filter_toolbar(
+		string $action_url,
+		string $provider_code,
+		string $view,
+		array $list_state,
+		array $selects,
+		array $search
+	): void {
+		?>
+		<form class="ran-booster-provider-list-controls" method="get" action="<?php echo esc_url( $action_url ); ?>">
+			<input type="hidden" name="page" value="ran-booster"><input type="hidden" name="tab" value="<?php echo esc_attr( $provider_code ); ?>"><input type="hidden" name="view" value="<?php echo esc_attr( $view ); ?>">
+			<input type="hidden" name="orderby" value="<?php echo esc_attr( (string) ( $list_state['orderby'] ?? 'name' ) ); ?>"><input type="hidden" name="order" value="<?php echo esc_attr( (string) ( $list_state['order'] ?? 'asc' ) ); ?>"><input type="hidden" name="per_page" value="<?php echo esc_attr( (string) ( $list_state['per_page'] ?? 20 ) ); ?>">
+			<div>
+				<?php foreach ( $selects as $select ) { ?>
+					<label class="screen-reader-text" for="<?php echo esc_attr( $select['id'] ); ?>"><?php echo esc_html( $select['label'] ); ?></label>
+					<select id="<?php echo esc_attr( $select['id'] ); ?>" name="<?php echo esc_attr( $select['name'] ); ?>">
+						<option value=""><?php echo esc_html( $select['all_label'] ); ?></option>
+						<?php foreach ( $select['options'] as $option_value => $option_label ) { ?>
+							<option value="<?php echo esc_attr( (string) $option_value ); ?>" <?php selected( (string) $option_value, $select['selected'] ); ?>><?php echo esc_html( $option_label ); ?></option>
+						<?php } ?>
+					</select>
+				<?php } ?>
+			</div>
+			<div><label class="screen-reader-text" for="<?php echo esc_attr( $search['id'] ); ?>"><?php echo esc_html( $search['label'] ); ?></label><input id="<?php echo esc_attr( $search['id'] ); ?>" type="search" name="s" value="<?php echo esc_attr( $search['value'] ); ?>" placeholder="<?php echo esc_attr( $search['placeholder'] ); ?>"><button class="<?php echo esc_attr( ButtonClasses::for( 'neutral', 'outline' ) ); ?>" type="submit"><?php esc_html_e( 'Search', 'ran-booster' ); ?></button></div>
+		</form>
+		<?php
+	}
+
 	private function render_page_control( bool $previous, ?string $url ): void {
 		if ( null === $url ) {
 			?>

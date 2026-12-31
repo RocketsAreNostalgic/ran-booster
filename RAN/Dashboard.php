@@ -476,6 +476,99 @@ class Dashboard {
 	}
 
 	/**
+	 * Render a single on-demand provider modal HTML fragment with fresh target-bound nonces.
+	 * ProviderProfileAdminController invokes this only after capability, credential-authority, and nonce checks.
+	 */
+	public function render_provider_modal_fragment(
+		string $provider_code,
+		string $modal,
+		string $profile_id = '',
+		string $return_url = '',
+		string $context = ''
+	): ?string {
+		if ( ! CredentialAuthority::held() ) {
+			return null;
+		}
+		$data = $this->provider_settings->build( $provider_code );
+		if ( ! is_array( $data['provider'] ?? null ) || ( $data['provider']['code'] ?? '' ) !== $provider_code ) {
+			return null;
+		}
+		$data['provider_view']           = 'webhook' === $modal ? 'signing-secrets' : 'credentials';
+		$data['provider_task']           = 'repositories';
+		$credential_profile_count        = is_array( $data['credential_profiles'] ?? null ) ? count( $data['credential_profiles'] ) : 0;
+		$data['provider_list_state']     = array(
+			'search'   => '',
+			'kind'     => '',
+			'scope'    => '',
+			'status'   => '',
+			'orderby'  => 'name',
+			'order'    => 'asc',
+			'paged'    => 1,
+			'per_page' => max( 20, $credential_profile_count ),
+		);
+		$data['replace_credential']      = 'access' === $modal ? $profile_id : '';
+		$data['credential_form_request'] = 'access' === $modal
+			? array(
+				'open' => true,
+				'id'   => $profile_id,
+			)
+			: array();
+		$data                            = array_merge( $data, $this->provider_settings->profile_list()->project( $data, array() ) );
+		if ( ! empty( $data['file_mods_disabled'] ) || ! empty( $data['storage_unavailable'] ) ) {
+			return null;
+		}
+
+		if ( 'access' === $modal ) {
+			if ( empty( $data['has_credential_settings'] ) ) {
+				return null;
+			}
+			$form = is_array( $data['credential_form'] ?? null ) ? $data['credential_form'] : array();
+			if ( empty( $form['open'] ) || ( '' !== $profile_id && ( $form['id'] ?? '' ) !== $profile_id ) ) {
+				return null;
+			}
+		} elseif ( 'webhook' === $modal ) {
+			$scopes = is_array( $data['provider']['webhook_scopes'] ?? null ) ? $data['provider']['webhook_scopes'] : array();
+			if ( empty( $data['has_webhook_settings'] ) || array() === $scopes ) {
+				return null;
+			}
+			if ( '' === $profile_id && ( ! empty( $data['webhook_at_capacity'] ) || 'repository' === $context ) ) {
+				return null;
+			}
+			$data['webhook_modal_only']        = 'repository' === $context;
+			$data['provider_modal_webhook_id'] = $profile_id;
+			$data['pending_webhook_failure']   = null;
+		} elseif ( in_array( $modal, array( 'delete-access', 'swap-access' ), true ) ) {
+			if ( empty( $data['has_credential_settings'] ) ) {
+				return null;
+			}
+			$credential_list = is_array( $data['credential_list'] ?? null ) ? $data['credential_list'] : array();
+			$raw_rows        = is_array( $credential_list['rows'] ?? null ) ? $credential_list['rows'] : array();
+			$rows            = array_values( array_filter( $raw_rows, 'is_array' ) );
+			$target          = $this->provider_settings->profile_list()->credential_action_modal( $rows, $modal, $profile_id );
+			if ( null === $target ) {
+				return null;
+			}
+			$data['provider_modal_target'] = $target;
+		} else {
+			return null;
+		}
+
+		$data['provider_modal_fragment']   = $modal;
+		$data['provider_modal_return_url'] = $return_url;
+		if ( '' !== $return_url ) {
+			$data['provider_return_url'] = $return_url;
+		}
+
+		ob_start();
+		// phpcs:ignore WordPress.PHP.DontExtract.extract_extract -- Fixed keys from the internal provider-settings presenter bind this Core-owned modal view; request keys are not extracted.
+		extract( $data );
+		require __DIR__ . '/../views/provider/modals.php';
+		$html = trim( (string) ob_get_clean() );
+
+		return '' !== $html ? $html : null;
+	}
+
+	/**
 	 * Render the one Core-owned logging region affected by an explicit capture start or stop.
 	 */
 	public function render_debug_capture_region( ?string $error = null ): string {

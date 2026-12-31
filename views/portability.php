@@ -465,26 +465,65 @@ $portability_ajax_url = wp_make_link_relative( admin_url( 'admin-ajax.php' ) );
 					<div class="ran-booster-portability__password-fields">
 						<p class="ran-booster-portability__password-primary" data-copy-value-tools>
 							<label for="ran-booster-portability-export-password"><?php esc_html_e( 'Password', 'ran-booster' ); ?></label>
-							<span class="ran-booster-portability__password-control">
-								<span class="wp-pwd ran-booster-secret-field">
-									<input id="ran-booster-portability-export-password" name="password" type="password" minlength="20" maxlength="256" autocomplete="new-password" aria-describedby="ran-booster-portability-password-guidance" data-error-target="ran-booster-portability-password-validation" data-portability-password data-copy-value>
-									<button type="button" class="wp-hide-pw ran-booster-portability__password-visibility" data-portability-password-visibility data-show-label="<?php esc_attr_e( 'Show password', 'ran-booster' ); ?>" data-hide-label="<?php esc_attr_e( 'Hide password', 'ran-booster' ); ?>" aria-controls="ran-booster-portability-export-password" aria-label="<?php esc_attr_e( 'Show password', 'ran-booster' ); ?>" aria-pressed="false" title="<?php esc_attr_e( 'Show password', 'ran-booster' ); ?>"><span class="ran-booster-secret-visibility-icon" data-portability-password-visibility-icon data-icon-state="eye" aria-hidden="true"><?php \RAN\Admin\Component\AdminIcon::print( 'eye', '', 16 ); ?></span></button>
-								</span>
-								<span class="ran-booster-portability__password-actions">
-									<button type="button" class="<?php echo esc_attr( \RAN\Admin\Component\ButtonClasses::secondary() ); ?>" data-portability-password-generate><?php esc_html_e( 'Generate password', 'ran-booster' ); ?></button>
-									<?php
-									$copy_label    = __( 'Copy password', 'ran-booster' );
-									$copy_disabled = true;
-									require __DIR__ . '/copy-button.php';
-									?>
-								</span>
-							</span>
+							<?php
+							$secret_input = array(
+								'id'                   => 'ran-booster-portability-export-password',
+								'name'                 => 'password',
+								'minlength'            => 20,
+								'maxlength'            => 256,
+								'autocomplete'         => 'new-password',
+								'error_target'         => 'ran-booster-portability-password-validation',
+								'describedby'          => 'ran-booster-portability-password-guidance',
+								'input_attributes'     => array(
+									'data-portability-password' => true,
+									'data-copy-value' => true,
+								),
+								'visibility_attr'      => 'data-portability-password-visibility',
+								'visibility_icon_attr' => 'data-portability-password-visibility-icon',
+								'show_label'           => __( 'Show password', 'ran-booster' ),
+								'hide_label'           => __( 'Hide password', 'ran-booster' ),
+								'visibility_hidden_when_empty' => false,
+								'generate_button'      => array(
+									'attr'  => 'data-portability-password-generate',
+									'label' => __( 'Generate password', 'ran-booster' ),
+									'class' => \RAN\Admin\Component\ButtonClasses::secondary(),
+								),
+								'copy_label'           => __( 'Copy password', 'ran-booster' ),
+							);
+							require __DIR__ . '/secret-input.php';
+							unset( $secret_input );
+							?>
 							<span class="ran-booster-portability__password-status" data-copy-value-status data-generated-message="<?php esc_attr_e( 'A secure 32-character password was generated.', 'ran-booster' ); ?>" data-copied-message="<?php esc_attr_e( 'Password copied to the clipboard.', 'ran-booster' ); ?>" data-generation-failed-message="<?php esc_attr_e( 'Booster could not generate a password securely in this browser. Enter one manually.', 'ran-booster' ); ?>" data-copy-failed-message="<?php esc_attr_e( 'Clipboard access failed. The password is selected; use your browser’s copy command.', 'ran-booster' ); ?>" data-copy-masked-failed-message="<?php esc_attr_e( 'Clipboard access failed. Choose Show password, then use your browser’s copy command.', 'ran-booster' ); ?>" role="status" aria-live="polite" aria-atomic="true"></span>
 						</p>
-						<p id="ran-booster-portability-password-validation" class="ran-wp-ui-reset-p ran-wp-ui-validity-indicator is-invalid ran-booster-portability__password-validation" data-portability-password-validation data-ran-booster-field-error="password" data-required-message="<?php esc_attr_e( 'Choose a Blueprint password before exporting credentials.', 'ran-booster' ); ?>" data-weak-message="<?php esc_attr_e( 'Password is too short or too simple.', 'ran-booster' ); ?>" data-mismatch-message="<?php esc_attr_e( 'The passwords do not match. Nothing was exported.', 'ran-booster' ); ?>" hidden><?php echo \RAN\Admin\Component\NoticeIcon::validity_error_markup(); // phpcs:ignore WordPress.Security.EscapeOutput.OutputNotEscaped -- Static SVG markup from @wordpress/icons error path. ?><span data-portability-password-validation-message></span></p>
+						<?php
+						\RAN\Admin\Component\NoticeIcon::print_validity_error(
+							'ran-booster-portability-password-validation',
+							'',
+							'password',
+							true,
+							classes: array( 'ran-booster-portability__password-validation' ),
+							attributes: array(
+								'data-portability-password-validation' => true,
+								'data-required-message' => __( 'Choose a Blueprint password before exporting credentials.', 'ran-booster' ),
+								'data-weak-message'     => __( 'Password is too short or too simple.', 'ran-booster' ),
+								'data-mismatch-message' => __( 'The passwords do not match. Nothing was exported.', 'ran-booster' ),
+							),
+							span_attributes: array( 'data-portability-password-validation-message' => true )
+						);
+						?>
 						<p><span id="ran-booster-portability-password-guidance" class="description ran-booster-portability__password-guidance"><?php esc_html_e( 'Use 20 to 256 characters with at least 10 distinct characters, or generate a password.', 'ran-booster' ); ?></span></p>
 						<p><label for="ran-booster-portability-export-password-confirmation"><?php esc_html_e( 'Confirm password', 'ran-booster' ); ?></label><br><input id="ran-booster-portability-export-password-confirmation" name="password_confirmation" type="password" minlength="20" maxlength="256" autocomplete="new-password" data-error-target="ran-booster-portability-password-confirmation-error" data-portability-password-confirmation></p>
-						<p id="ran-booster-portability-password-confirmation-error" class="ran-wp-ui-reset-p ran-wp-ui-validity-indicator is-invalid ran-booster-portability__password-validation" data-portability-password-confirmation-validation data-ran-booster-field-error="password_confirmation" hidden><?php echo \RAN\Admin\Component\NoticeIcon::validity_error_markup(); // phpcs:ignore WordPress.Security.EscapeOutput.OutputNotEscaped -- Static SVG markup from @wordpress/icons error path. ?><span data-portability-password-confirmation-validation-message></span></p>
+						<?php
+						\RAN\Admin\Component\NoticeIcon::print_validity_error(
+							'ran-booster-portability-password-confirmation-error',
+							'',
+							'password_confirmation',
+							true,
+							classes: array( 'ran-booster-portability__password-validation' ),
+							attributes: array( 'data-portability-password-confirmation-validation' => true ),
+							span_attributes: array( 'data-portability-password-confirmation-validation-message' => true )
+						);
+						?>
 					</div>
 					<div class="ran-booster-portability__credential-guidance">
 						<p><strong><?php esc_html_e( 'Only transfer this Blueprint between sites you control.', 'ran-booster' ); ?></strong><br/><?php esc_html_e( 'It can contain repository credentials; treat it as sensitive.', 'ran-booster' ); ?></p>

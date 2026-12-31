@@ -198,21 +198,27 @@ final class AdminAssetControlsAndFormsContractTest extends AdminAssetContractTes
 		self::assertStringContainsString( 'data-ran-booster-repository-lookup', $picker_script );
 		self::assertStringNotContainsString( 'trapFocus(', $credential_script );
 		self::assertStringNotContainsString( "'ran-booster-repository-picker-open'", $credential_script );
-		self::assertSame( 3, substr_count( $credential_script, 'window.ranBoosterOpenDialog(button, form, {' ) );
 		self::assertStringContainsString( 'window.ranBoosterOpenDialog(trigger, form, {', $credential_script );
-		self::assertStringContainsString( ': () => cancel,', $credential_script );
-		self::assertStringContainsString( 'confirmButton.disabled = (!usageKnown || inUse) && !showReplacement;', $credential_script );
+		self::assertStringContainsString( "addEventListener('pointerdown', prefetchProviderModal)", $credential_script );
+		self::assertStringNotContainsString( 'mouseover', $credential_script );
+		self::assertStringContainsString( 'u.origin !== window.location.origin', $credential_script );
+		self::assertStringContainsString( 'return cancel;', $credential_script );
 	}
 
 	public function test_credential_secret_field_keeps_saved_state_separate_from_the_empty_native_input(): void {
-		$modals = $this->view( 'provider/modals.php' );
-		$script = $this->asset( 'ran-booster-secure-inputs.js' );
-		$styles = $this->asset( 'ran-booster/25-admin-primitives.css' );
-		$dialog = $this->asset( 'ran-booster/30-provider-cards.css' );
+		$modals       = $this->view( 'provider/modals.php' );
+		$secret_input = $this->view( 'secret-input.php' );
+		$script       = $this->asset( 'ran-booster-secure-inputs.js' );
+		$styles       = $this->asset( 'ran-booster/25-admin-primitives.css' );
+		$dialog       = $this->asset( 'ran-booster/30-provider-cards.css' );
 
 		self::assertStringContainsString( 'class="ran-booster-credential-modal__form" autocomplete="off"', $modals );
-		self::assertStringContainsString( 'autocomplete="one-time-code" autocapitalize="none" spellcheck="false"', $this->view( 'provider/secret-field.php' ) );
+		self::assertStringContainsString( "'autocomplete'         => 'one-time-code'", $modals );
+		self::assertStringContainsString( "'autocapitalize'       => 'none'", $modals );
+		self::assertStringContainsString( "'spellcheck'           => 'false'", $modals );
+		self::assertStringContainsString( 'type="password"', $secret_input );
 		self::assertStringNotContainsString( 'value="••••', $modals );
+		self::assertStringNotContainsString( 'value="••••', $secret_input );
 		self::assertStringNotContainsString( 'autocomplete="new-password"', substr( $modals, 0, (int) strpos( $modals, 'data-credential-modal="webhook"' ) ) );
 		self::assertStringNotContainsString( 'Example token format:', $script );
 		self::assertStringContainsString( '.ran-booster-portability__password-visibility[hidden]', $styles );
@@ -224,17 +230,19 @@ final class AdminAssetControlsAndFormsContractTest extends AdminAssetContractTes
 
 	public function test_webhook_secret_field_keeps_managed_suggestions_and_saved_state_separate_from_browser_autofill(): void {
 		$modals       = $this->view( 'provider/modals.php' );
-		$secret_field = $this->view( 'provider/secret-field.php' );
+		$secret_input = $this->view( 'secret-input.php' );
 		$manual_setup = $this->view( 'provider/manual-setup.php' );
+		$portability  = $this->view( 'portability.php' );
 
 		self::assertStringContainsString( 'class="ran-booster-credential-modal__form" autocomplete="off"', substr( $modals, (int) strpos( $modals, 'data-credential-modal="webhook"' ) ) );
 		self::assertStringNotContainsString( '<datalist', $modals );
-		self::assertStringContainsString( "require __DIR__ . '/secret-field.php';", $modals );
-		self::assertStringContainsString( "require __DIR__ . '/secret-field.php';", $manual_setup );
-		self::assertStringContainsString( 'autocomplete="one-time-code" autocapitalize="none" spellcheck="false"', $secret_field );
-		self::assertStringContainsString( 'autocomplete="off" autocapitalize="none" spellcheck="false"', $modals );
+		self::assertStringContainsString( "require dirname( __DIR__ ) . '/secret-input.php';", $modals );
+		self::assertStringContainsString( "require dirname( __DIR__ ) . '/secret-input.php';", $manual_setup );
+		self::assertStringContainsString( "require __DIR__ . '/secret-input.php';", $portability );
+		self::assertStringContainsString( 'autocomplete="<?php echo esc_attr( $secret_autocomplete ); ?>"', $secret_input );
+		self::assertStringContainsString( "'autocomplete'         => 'off'", $modals );
 		self::assertStringNotContainsString( 'value="••••', $modals );
-		self::assertStringNotContainsString( 'value="••••', $secret_field );
+		self::assertStringNotContainsString( 'value="••••', $secret_input );
 	}
 
 	/**

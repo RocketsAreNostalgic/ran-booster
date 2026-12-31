@@ -335,7 +335,7 @@ final class AdminCapsSearchLogsRegressionTest extends TroubleshootingViewTestCas
 		self::assert_contains_all( $this->render_provider_page( 'overview', $webhook_profiles, requested_repository_id: '101' )['html'], array( 'Repo manual hook (Repository)', 'Save webhook secret', 'saved:' . self::REPO_SECRET_ID ) );
 
 		$secrets_authorized = $this->render_provider_page( 'signing-secrets', $webhook_profiles )['html'];
-		self::assert_contains_all( $secrets_authorized, array( 'Add webhook secret', 'Repo manual hook', 'Shared org hook', 'id="ran-booster-webhook-editor"' ) );
+		self::assert_contains_all( $secrets_authorized, array( 'Add webhook secret', 'Repo manual hook', 'Shared org hook', 'data-ran-booster-provider-modal-url', 'data-modal="webhook"' ) );
 		self::assertStringNotContainsString( 'data-ran-booster-webhook-secrets-restricted', $secrets_authorized );
 
 		$read_only = $this->render_provider_page( 'signing-secrets', $webhook_profiles, file_mods_disabled: true )['html'];

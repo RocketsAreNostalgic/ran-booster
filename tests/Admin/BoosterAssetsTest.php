@@ -240,6 +240,15 @@ final class BoosterAssetsTest extends TestCase {
 		if ( 'booster_page_ran-booster-extensions' === $hook ) {
 			self::assertSame( array( 'ran-booster-dialog', 'ran-booster-announce', 'ran-booster-feedback' ), $reg['ran-booster-extensions']['dependencies'] );
 			self::assertSame( array( 'wp-a11y', 'wp-dom-ready', 'wp-i18n' ), $reg['ran-booster-feedback']['dependencies'] );
+		} else {
+			self::assertContains( 'ran-booster-cards', $reg['ran-booster-js']['dependencies'] );
+			self::assertSame( array( 'ran-booster-js', 'ran-booster-notice', 'wp-dom-ready', 'wp-i18n' ), $reg['ran-booster-secure-inputs']['dependencies'] );
+		}
+		if ( $overlay ) {
+			self::assertContains( 'ran-booster-cards', $reg['ran-booster-dialog']['dependencies'] );
+		}
+		if ( $popover ) {
+			self::assertContains( 'ran-booster-cards', $reg['ran-booster-popover']['dependencies'] );
 		}
 		if ( 'booster_page_ran-booster-transporter' === $hook || ( 'portability' === $tab && 'toplevel_page_ran-booster' === $hook ) ) {
 			self::assertSame( 'https://example.test/wp-admin/admin-ajax.php', $GLOBALS['ran_booster_asset_test_localized_scripts']['ran-booster-portability']['ranBoosterPortability']['ajaxUrl'] );

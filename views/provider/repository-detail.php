@@ -78,8 +78,8 @@ $matched_webhook_profiles    = \RAN\Admin\WebhookManagement\WebhookReadiness::ap
 );
 $manual_profiles             = $matched_webhook_profiles['profiles'];
 $editable_repository_profile = $matched_webhook_profiles['replaceable_repository_profile'];
-$preferred_secret_ids        = array();
-if ( $credential_authority_held && isset( $webhook_assistance_readiness ) && is_array( $webhook_assistance_readiness ) && is_array( $webhook_assistance_readiness['repositories'] ?? null ) ) {
+$matched_readiness_repo      = null;
+if ( isset( $webhook_assistance_readiness ) && is_array( $webhook_assistance_readiness ) && is_array( $webhook_assistance_readiness['repositories'] ?? null ) ) {
 	$selected_repo_key = \RAN\Admin\WebhookManagement\WebhookReadiness::repository_key( $selected_repo_locator );
 	foreach ( $webhook_assistance_readiness['repositories'] as $readiness_repo ) {
 		if ( ! is_array( $readiness_repo ) ) {
@@ -88,15 +88,18 @@ if ( $credential_authority_held && isset( $webhook_assistance_readiness ) && is_
 		$candidate_repo_id = is_string( $readiness_repo['repository_id'] ?? null ) ? $readiness_repo['repository_id'] : '';
 		$matches_readiness = ( '' !== $selected_repo_id && '' !== $candidate_repo_id && hash_equals( $selected_repo_id, $candidate_repo_id ) )
 			|| ( '' !== $selected_repo_key && \RAN\Admin\WebhookManagement\WebhookReadiness::repository_key( (string) ( $readiness_repo['repository'] ?? '' ) ) === $selected_repo_key );
-		if ( ! $matches_readiness ) {
-			continue;
+		if ( $matches_readiness ) {
+			$matched_readiness_repo = $readiness_repo;
+			break;
 		}
-		foreach ( array( 'last_verified_secret_id', 'created_secret_id' ) as $secret_key ) {
-			if ( is_string( $readiness_repo[ $secret_key ] ?? null ) && '' !== $readiness_repo[ $secret_key ] ) {
-				$preferred_secret_ids[] = $readiness_repo[ $secret_key ];
-			}
+	}
+}
+$preferred_secret_ids = array();
+if ( $credential_authority_held && is_array( $matched_readiness_repo ) ) {
+	foreach ( array( 'last_verified_secret_id', 'created_secret_id' ) as $secret_key ) {
+		if ( is_string( $matched_readiness_repo[ $secret_key ] ?? null ) && '' !== $matched_readiness_repo[ $secret_key ] ) {
+			$preferred_secret_ids[] = $matched_readiness_repo[ $secret_key ];
 		}
-		break;
 	}
 }
 $active_repository_secret    = $credential_authority_held
@@ -153,26 +156,12 @@ $active_repository_secret_view = is_array( $active_repository_secret ) && $has_b
 		)
 	)
 	: null;
-$selected_repo_credential_id   = null;
-if ( isset( $webhook_assistance_readiness ) && is_array( $webhook_assistance_readiness ) && is_array( $webhook_assistance_readiness['repositories'] ?? null ) ) {
-	$selected_repo_key_for_cred = \RAN\Admin\WebhookManagement\WebhookReadiness::repository_key( $selected_repo_locator );
-	foreach ( $webhook_assistance_readiness['repositories'] as $readiness_repo ) {
-		if ( ! is_array( $readiness_repo ) ) {
-			continue;
-		}
-		$candidate_repo_id = is_string( $readiness_repo['repository_id'] ?? null ) ? $readiness_repo['repository_id'] : '';
-		$matches_readiness = ( '' !== $selected_repo_id && '' !== $candidate_repo_id && hash_equals( $selected_repo_id, $candidate_repo_id ) )
-			|| ( '' !== $selected_repo_key_for_cred && \RAN\Admin\WebhookManagement\WebhookReadiness::repository_key( (string) ( $readiness_repo['repository'] ?? '' ) ) === $selected_repo_key_for_cred );
-		if ( ! $matches_readiness ) {
-			continue;
-		}
-		if ( is_string( $readiness_repo['preselected_credential_id'] ?? null ) && '' !== $readiness_repo['preselected_credential_id'] ) {
-			$selected_repo_credential_id = $readiness_repo['preselected_credential_id'];
-		}
-		break;
-	}
-}
-$manual_webhooks_url = null;
+$selected_repo_credential_id   = is_array( $matched_readiness_repo )
+	&& is_string( $matched_readiness_repo['preselected_credential_id'] ?? null )
+	&& '' !== $matched_readiness_repo['preselected_credential_id']
+	? $matched_readiness_repo['preselected_credential_id']
+	: null;
+$manual_webhooks_url           = null;
 if ( null !== $webhook_management && method_exists( $webhook_management, 'repository_webhooks_url' ) ) {
 	$manual_webhooks_url = $webhook_management->repository_webhooks_url( $provider['code'], $selected_repo_locator, $selected_repo_id, $selected_repo_credential_id );
 }

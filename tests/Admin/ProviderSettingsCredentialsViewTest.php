@@ -113,7 +113,9 @@ final class ProviderSettingsCredentialsViewTest extends TroubleshootingViewTestC
 
 		self::assert_xpath_count( 0, $xpath, '//table[contains(@class,"ran-booster-provider-management-table--access")]/tbody/tr[1]/td[1]//code[@data-copy-value]' );
 		self::assert_xpath_count( 3, $xpath, '//table[contains(@class,"ran-booster-provider-management-table--access")]//details[summary[normalize-space(.)="Credential details"]]//code[@data-copy-value]' );
-		self::assert_xpath_count( 1, $xpath, '//form[@id="ran-booster-delete-access-profile-form" and @hx-select="#ran-booster-provider-profile-region"]' );
+		self::assert_xpath_count( 0, $xpath, '//form[@id="ran-booster-delete-access-profile-form"]' );
+		self::assert_xpath_count( 1, $xpath, '//*[@id="ran-booster-provider-profile-region"][@data-ran-booster-provider-modal-url]' );
+		self::assert_xpath_count( 1, $xpath, '//*[@id="ran-booster-provider-modal-host"][@hidden]' );
 		self::assert_contains_all(
 			$html,
 			array(
@@ -322,19 +324,49 @@ final class ProviderSettingsCredentialsViewTest extends TroubleshootingViewTestC
 			self::assertContains( '' !== ( $match[1] ?? '' ) ? $match[1] : ( $match[2] ?? '' ), AdminRoutes::PROVIDER_VIEWS );
 		}
 
-		self::assert_xpath_count( 1, $this->xpath( $html ), '//input[@data-webhook-secret-input and @minlength="32" and @maxlength="512"]' );
+		self::assert_xpath_count( 0, $this->xpath( $html ), '//input[@data-webhook-secret-input]' );
 		self::assert_contains_all(
 			$html,
 			array(
 				'Manage the webhook secrets that verify Bitbucket webhook deliveries.',
 				'Repository (no longer offered)',
-				'hx-vals="{&quot;ran_booster_interaction[operation]&quot;:&quot;core:save-webhook-profile&quot;,&quot;ran_booster_interaction[target]&quot;:&quot;core_provider_profiles&quot;}"',
 				'hx-vals="{&quot;ran_booster_interaction[operation]&quot;:&quot;core:delete-webhook-profile&quot;,&quot;ran_booster_interaction[target]&quot;:&quot;core_provider_profiles&quot;}"',
+				'data-ran-booster-provider-modal-url=',
+			)
+		);
+		self::assert_omits_all( $html, array( 'GitHub', '/private/secrets-path-canary' ) );
+
+		// No-JS fallback `?add_webhook_secret=1` still renders the inline webhook secret editor with length bounds and configured targets.
+		$_GET = array( 'add_webhook_secret' => '1' );
+		try {
+			$inline_html = $this->render_provider(
+				$this->provider( 'bb', 'Bitbucket', webhooks: true ),
+				input: array(
+					'webhook_profiles'             => array(
+						self::webhook_profile_fixture( 'workspace-hook', 'Workspace webhooks', 'owner', 'workspace' ),
+					),
+					'managed_webhook_repositories' => array(
+						'available'    => true,
+						'owners'       => array( 'workspace', 'other-workspace' ),
+						'repositories' => array(),
+					),
+					'secrets_path'                 => '/private/secrets-path-canary',
+					'provider_view'                => 'signing-secrets',
+				)
+			);
+		} finally {
+			$_GET = array();
+		}
+		self::assert_xpath_count( 1, $this->xpath( $inline_html ), '//input[@data-webhook-secret-input and @minlength="32" and @maxlength="512"]' );
+		self::assert_contains_all(
+			$inline_html,
+			array(
+				'hx-vals="{&quot;ran_booster_interaction[operation]&quot;:&quot;core:save-webhook-profile&quot;,&quot;ran_booster_interaction[target]&quot;:&quot;core_provider_profiles&quot;}"',
 				'value="workspace" data-webhook-profile-id="workspace-hook" disabled="disabled">workspace — already configured</option>',
 				'<option value="other-workspace">other-workspace</option>',
 			)
 		);
-		self::assert_omits_all( $html, array( 'GitHub', '/private/secrets-path-canary' ) );
+		self::assert_omits_all( $inline_html, array( 'GitHub', '/private/secrets-path-canary' ) );
 	}
 
 	#[DataProvider( 'empty_management_list_case_provider' )]

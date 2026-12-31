@@ -209,9 +209,35 @@ $provider_heading_attributes = is_array( $active_confirm_action )
 		'data-ran-booster-provider-profile-focus' => true,
 		'tabindex'                                => '-1',
 	);
+$provider_modal_endpoint_url = '';
+if ( $credential_authority_held && ! $credentials_read_only && ( $has_credential_settings || $has_webhook_settings ) && is_string( $provider['code'] ?? null ) && '' !== $provider['code'] ) {
+	$raw_modal_uri             = isset( $_SERVER['REQUEST_URI'] ) && is_string( $_SERVER['REQUEST_URI'] )
+		? wp_unslash( $_SERVER['REQUEST_URI'] )
+		: '';
+	$modal_uri_fragment        = strpos( $raw_modal_uri, '#' );
+	$provider_modal_return_uri = trim( esc_url_raw( false === $modal_uri_fragment ? $raw_modal_uri : substr( $raw_modal_uri, 0, $modal_uri_fragment ) ) );
+	if ( ! str_starts_with( $provider_modal_return_uri, '/' ) || str_starts_with( $provider_modal_return_uri, '//' ) || str_starts_with( $provider_modal_return_uri, '/\\' ) ) {
+		$provider_modal_return_uri = '';
+	}
+	$provider_modal_args = array(
+		'action'   => \RAN\Admin\ProviderProfileAdminController::MODAL_AJAX_ACTION,
+		'provider' => (string) $provider['code'],
+		'_wpnonce' => wp_create_nonce( \RAN\Admin\ProviderProfileAdminController::modal_nonce_action( (string) $provider['code'] ) ),
+	);
+	if ( '' !== $provider_modal_return_uri ) {
+		$provider_modal_args['return_url'] = $provider_modal_return_uri;
+	}
+	if ( $is_repository_detail ) {
+		$provider_modal_args['context'] = 'repository';
+	}
+	$provider_modal_endpoint_url = add_query_arg(
+		array_map( 'rawurlencode', $provider_modal_args ),
+		\RAN\Admin\AdminRoutes::admin_url( 'admin-ajax.php' )
+	);
+}
 ?>
 
-<div id="ran-booster-provider-profile-region" data-ran-booster-admin-mutation-region="provider-profiles">
+<div id="ran-booster-provider-profile-region" data-ran-booster-admin-mutation-region="provider-profiles"<?php echo '' !== $provider_modal_endpoint_url ? ' data-ran-booster-provider-modal-url="' . esc_url( $provider_modal_endpoint_url ) . '"' : ''; ?>>
 <section class="ran-booster-page-shell ran-booster-provider<?php echo $is_repository_detail ? ' ran-booster-repository-page' : ( 'overview' === $provider_view ? ' ran-booster-provider--overview' : '' ); ?>" aria-labelledby="ran-booster-provider-heading">
 	<?php
 	if ( 'overview' !== $provider_view ) {
@@ -395,6 +421,12 @@ $provider_heading_attributes = is_array( $active_confirm_action )
 </section>
 
 <?php
+if ( '' !== $provider_modal_endpoint_url ) {
+	?>
+	<div id="ran-booster-provider-modal-host" data-ran-booster-provider-modal-host hidden></div>
+	<?php
+}
+$provider_modal_inline_only = true;
 if ( ! $is_repository_detail ) {
 	require __DIR__ . '/provider/modals.php';
 } elseif ( ! empty( $repository_editable_webhook ) ) {

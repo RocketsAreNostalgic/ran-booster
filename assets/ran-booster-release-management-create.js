@@ -2107,17 +2107,20 @@ function initializeCreateReleaseWorkflow() {
 
 if (!createReleaseDocuments.has(document)) {
 	createReleaseDocuments.add(document);
-	document.addEventListener('htmx:afterSettle', (event) => {
+	const handleCreateSwap = (event) => {
 		const targetId = event.detail?.target?.id || '';
 		const eltId = event.detail?.elt?.id || '';
 		if (
 			targetId === 'wpbody-content' ||
+			eltId === 'wpbody-content' ||
 			targetId === 'ran-booster-package-create-region' ||
 			eltId === 'ran-booster-package-create-region'
 		) {
 			initializeCreateReleaseWorkflow();
 		}
-	});
+	};
+	document.addEventListener('htmx:afterSwap', handleCreateSwap);
+	document.addEventListener('htmx:afterSettle', handleCreateSwap);
 	document.addEventListener(
 		'htmx:historyRestore',
 		initializeCreateReleaseWorkflow

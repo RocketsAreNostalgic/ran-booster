@@ -661,7 +661,7 @@ test.describe('J15: Release Panels HTMX Regression Contracts', () => {
 		await expect(returnDialog).toBeVisible({ timeout: 15_000 });
 		await expect(returnDialog).toHaveAttribute(
 			'data-ran-booster-dialog-tone',
-			/^(mist|amber)$/
+			/^(amber|danger)$/
 		);
 		await expect(
 			returnDialog.locator('[data-ran-booster-transition-card]')
@@ -747,17 +747,24 @@ test.describe('J15: Release Panels HTMX Regression Contracts', () => {
 			.locator('[data-ran-booster-switch-confirm]')
 			.first();
 
-		// No toggle: starts on mist (latest v2.0.0) with mounted empty live region; consent enables CTA cleanly.
+		// No toggle: starts on amber (latest v2.0.0) with mounted empty live region; consent enables CTA cleanly.
 		await expect(releasesDialog).toHaveAttribute(
 			'data-ran-booster-dialog-tone',
-			'mist'
+			'amber'
 		);
 		await expect(transitionCard).toBeVisible();
 		await expect(transitionCard).toHaveAttribute(
 			'data-ran-booster-transition-tone',
-			'mist'
+			'amber'
+		);
+		await expect(releasesConfirm).toHaveClass(
+			/ran-booster-button--caution/
+		);
+		await expect(releasesConfirm).not.toHaveClass(
+			/ran-booster-button--danger/
 		);
 		await expect(noticeSlot).toHaveAttribute('aria-live', 'polite');
+		await expect(noticeSlot.locator('> *')).toHaveCount(0);
 		await expect(radioLatest).toBeChecked();
 		await expect(releasesConfirm).toBeDisabled();
 		await expect(releasesConfirm).not.toHaveAttribute(
@@ -777,18 +784,18 @@ test.describe('J15: Release Panels HTMX Regression Contracts', () => {
 			'true'
 		);
 
-		// Choose older release radio: amber tone, mounted warning notice, swapped hidden fields, and unblocked CTA after consent.
+		// Choose older release radio: danger tone, mounted error notice, swapped hidden fields, and unblocked CTA after consent.
 		await radioOlder.check();
 		await expect(releasesDialog).toHaveAttribute(
 			'data-ran-booster-dialog-tone',
-			'amber'
+			'danger'
 		);
 		await expect(transitionCard).toHaveAttribute(
 			'data-ran-booster-transition-tone',
-			'amber'
+			'danger'
 		);
 		await expect(
-			noticeSlot.locator('[data-ran-booster-ui-notice-intent="warning"]')
+			noticeSlot.locator('[data-ran-booster-ui-notice-intent="error"]')
 		).toBeVisible();
 		await expect(releasesConsent).not.toBeChecked();
 		await expect(releasesConsent).toHaveAttribute(
@@ -808,7 +815,8 @@ test.describe('J15: Release Panels HTMX Regression Contracts', () => {
 		await expect(
 			hiddenHost.locator('input[name="confirmed_release_nonce"]')
 		).not.toHaveValue('');
-		await expect(releasesConfirm).toHaveClass(
+		await expect(releasesConfirm).toHaveClass(/ran-booster-button--danger/);
+		await expect(releasesConfirm).not.toHaveClass(
 			/ran-booster-button--caution/
 		);
 		await expect(releasesConfirm).toBeDisabled();
@@ -823,15 +831,15 @@ test.describe('J15: Release Panels HTMX Regression Contracts', () => {
 			'true'
 		);
 
-		// Toggle older -> back to latest: restores mist, clears notice while keeping live slot mounted, and submits cleanly.
+		// Toggle older -> back to latest: restores amber, clears notice while keeping live slot mounted, and submits cleanly.
 		await radioLatest.check();
 		await expect(releasesDialog).toHaveAttribute(
 			'data-ran-booster-dialog-tone',
-			'mist'
+			'amber'
 		);
 		await expect(transitionCard).toHaveAttribute(
 			'data-ran-booster-transition-tone',
-			'mist'
+			'amber'
 		);
 		await expect(noticeSlot).toHaveCount(1);
 		await expect(noticeSlot.locator('> *')).toHaveCount(0);
@@ -843,8 +851,11 @@ test.describe('J15: Release Panels HTMX Regression Contracts', () => {
 		await expect(
 			hiddenHost.locator('input[name="confirmed_release_older"]')
 		).toHaveValue('0');
-		await expect(releasesConfirm).not.toHaveClass(
+		await expect(releasesConfirm).toHaveClass(
 			/ran-booster-button--caution/
+		);
+		await expect(releasesConfirm).not.toHaveClass(
+			/ran-booster-button--danger/
 		);
 		await expect(releasesConfirm).toBeDisabled();
 		await expect(releasesConfirm).not.toHaveAttribute(

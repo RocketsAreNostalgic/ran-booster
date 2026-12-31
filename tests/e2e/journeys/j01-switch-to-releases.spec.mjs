@@ -400,9 +400,14 @@ test.describe('J01: Switch to Releases (Plugin)', () => {
 			name: /Upgrade to 2\.0\.0|Install.*2\.0\.0/i,
 		});
 		await expect(confirmButton).toBeVisible();
+		await expect(confirmDialog).toHaveAttribute(
+			'data-ran-booster-dialog-tone',
+			'amber'
+		);
+		await expect(confirmButton).toHaveClass(/ran-booster-button--caution/);
 		const consentCheckbox = confirmDialog
 			.getByRole('checkbox', {
-				name: /I understand this will immediately replace/i,
+				name: /I understand this immediately replaces the installed files\./i,
 			})
 			.first();
 		await expect(consentCheckbox).toBeVisible();

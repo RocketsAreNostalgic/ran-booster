@@ -2917,7 +2917,7 @@ const initializeManagedReleaseBrowser = (managedBrowser) => {
 					radio.value ||
 					'0';
 				const label = radio.getAttribute('data-choice-label') || '';
-				const tone = radio.getAttribute('data-choice-tone') || 'mist';
+				const tone = radio.getAttribute('data-choice-tone') || 'amber';
 				const olderField =
 					radio.getAttribute('data-choice-older-field') || '';
 				const consentText =
@@ -2963,6 +2963,10 @@ const initializeManagedReleaseBrowser = (managedBrowser) => {
 						'ran-booster-button--caution',
 						tone === 'amber'
 					);
+					submitBtn.classList?.toggle(
+						'ran-booster-button--danger',
+						tone === 'danger'
+					);
 					submitBtn.disabled = true;
 					submitBtn.removeAttribute?.('aria-disabled');
 				}
@@ -2970,7 +2974,8 @@ const initializeManagedReleaseBrowser = (managedBrowser) => {
 					transitionCard.classList?.remove(
 						'is-tone-mist',
 						'is-tone-sage',
-						'is-tone-amber'
+						'is-tone-amber',
+						'is-tone-danger'
 					);
 					transitionCard.classList?.add(`is-tone-${tone}`);
 					transitionCard.setAttribute(

@@ -368,6 +368,19 @@ final class SecretsStorageSetupPresenterTest extends TestCase {
 		);
 	}
 
+	public function test_status_label_and_intent_cover_all_known_states_and_unknown_fallback(): void {
+		self::assertSame( 'Healthy', SecretsStorageSetupPresenter::status_label( 'storage_healthy' ) );
+		self::assertSame( 'stable', SecretsStorageSetupPresenter::status_intent( 'storage_healthy' ) );
+		self::assertSame( 'Storage needs attention', SecretsStorageSetupPresenter::status_label( 'storage_needs_attention' ) );
+		self::assertSame( 'medium', SecretsStorageSetupPresenter::status_intent( 'storage_needs_attention' ) );
+		self::assertSame( 'Unavailable', SecretsStorageSetupPresenter::status_label( 'unsupported' ) );
+		self::assertSame( 'high', SecretsStorageSetupPresenter::status_intent( 'unsupported' ) );
+		self::assertSame( 'Verification pending', SecretsStorageSetupPresenter::status_label( 'pending_verification' ) );
+		self::assertSame( 'informational', SecretsStorageSetupPresenter::status_intent( 'pending_verification' ) );
+		self::assertSame( 'Status unknown', SecretsStorageSetupPresenter::status_label( 'unrecognized' ) );
+		self::assertSame( 'none', SecretsStorageSetupPresenter::status_intent( 'unrecognized' ) );
+	}
+
 	/**
 	 * @param array<string, mixed>|null $recovery
 	 * @return array<string, mixed>

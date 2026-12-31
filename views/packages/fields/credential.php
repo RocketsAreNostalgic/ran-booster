@@ -163,22 +163,16 @@ $credential_described_by = implode( ' ', $credential_described_by_parts );
 			?>
 		<?php } ?>
 		<?php if ( ! $repository_read_only ) { ?>
-			<p id="ran-booster-credential-id-error" class="ran-wp-ui-reset-p ran-wp-ui-validity-indicator is-invalid" data-ran-booster-field-error="credential"<?php echo $has_credential_error ? '' : ' hidden'; ?>><?php echo \RAN\Admin\Component\NoticeIcon::validity_error_markup(); // phpcs:ignore WordPress.Security.EscapeOutput.OutputNotEscaped -- Static SVG markup from @wordpress/icons error path. ?><span>
 			<?php
-			if ( $has_credential_error ) {
-				$credential_error_html = \RAN\Admin\RepositoryPickerController::render_credential_error_html(
-					$credential_error_reason,
-					$credential_error_message,
-					$credential_replace_url,
-					$credential_error_id,
-					$credential_error_label,
-					$credential_error_expired
-				);
-				// phpcs:ignore WordPress.Security.EscapeOutput.OutputNotEscaped -- RepositoryPickerController::render_credential_error_html() escapes and filters markup via wp_kses_post().
-				echo $credential_error_html;
-			}
+			\RAN\Admin\Component\NoticeIcon::print_validity_error(
+				'ran-booster-credential-id-error',
+				field: 'credential',
+				hidden: ! $has_credential_error,
+				message_html: $has_credential_error
+					? \RAN\Admin\RepositoryPickerController::render_credential_error_html( $credential_error_reason, $credential_error_message, $credential_replace_url, $credential_error_id, $credential_error_label, $credential_error_expired )
+					: ''
+			);
 			?>
-			</span></p>
 		<?php } ?>
 		<p id="ran-booster-credential-id-help" class="description" data-ran-booster-credential-help>
 		<?php

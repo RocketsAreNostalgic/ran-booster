@@ -165,14 +165,14 @@ unset( $package_field_form );
 $package_advanced_body = (string) ob_get_clean();
 if ( ! $is_package_edit ) {
 	?>
-	<section id="ran-booster-advanced-source-settings" class="ran-booster-settings-section ran-booster-package-source-section ran-booster-card" data-ran-booster-card="package-create" aria-labelledby="ran-booster-package-source-heading"><div class="ran-wp-ui-card ran-wp-ui-box-sizing ran-booster-card__surface"><div class="ran-booster-card__content">
+	<?php \RAN\Admin\Component\AdminCard::open( 'package-create', tag: 'section', id: 'ran-booster-advanced-source-settings', classes: array( 'ran-booster-settings-section', 'ran-booster-package-source-section' ), aria_labelledby: 'ran-booster-package-source-heading' ); ?>
 		<header class="ran-booster-settings-section__header">
 			<h3 id="ran-booster-package-source-heading" class="ran-booster-section__title"><span class="ran-booster-inline-label"><?php \RAN\Admin\Component\AdminIcon::print( 'git-branch', 'ran-booster-icon--muted', 16 ); ?><span><?php esc_html_e( 'Update source', 'ran-booster' ); ?></span></span></h3>
 		</header>
 		<div class="ran-booster-settings-section__body">
 			<?php echo $package_advanced_body; // phpcs:ignore WordPress.Security.EscapeOutput.OutputNotEscaped -- Core and bounded registered add-ons rendered this body. ?>
 		</div>
-	</div></div></section>
+	<?php \RAN\Admin\Component\AdminCard::close( 'section' ); ?>
 	<?php
 	return;
 }

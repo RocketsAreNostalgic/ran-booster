@@ -253,26 +253,14 @@ if ( '' !== $source_summary ) {
 			</section>
 		<?php } else { ?>
 			<form id="ran-booster-package-edit-form" action="<?php echo esc_url( $settings_save_url ); ?>" method="POST" data-ran-booster-package-mutation <?php echo $submitted_action === $package_view->get_action( 'edit' ) ? 'data-ran-booster-attempted' : ''; ?><?php echo array() !== $package_summary_errors ? ' aria-describedby="ran-booster-package-error-summary"' : ''; ?><?php echo array() !== $package_field_errors ? ' data-ran-booster-package-form-validation-failed="1"' : ''; ?>>
-						<?php if ( array() !== $package_summary_errors ) { ?>
-							<?php
-							$package_error_items = '';
-							foreach ( $package_summary_errors as $error_target_id => $summary_message ) {
-								$package_error_items .= '<li><a href="#' . esc_attr( $error_target_id ) . '">' . esc_html( $summary_message ) . '</a></li>';
-							}
-							\RAN\Admin\Component\AdminNotice::print(
-								'error',
-								'<p data-ran-booster-ui-notice-primary>' . esc_html__( 'Review the highlighted fields before saving.', 'ran-booster' ) . '</p><ul data-ran-booster-field-error-summary>' . $package_error_items . '</ul>',
-								array(
-									'id'         => 'ran-booster-package-error-summary',
-									'attributes' => array(
-										'role'     => 'alert',
-										'tabindex' => '-1',
-										'data-ran-booster-package-error-summary' => true,
-									),
-								)
-							);
-							?>
-						<?php } ?>
+						<?php
+						\RAN\Admin\Component\AdminNotice::print_field_error_summary(
+							$package_summary_errors,
+							'ran-booster-package-error-summary',
+							__( 'Review the highlighted fields before saving.', 'ran-booster' ),
+							array( 'data-ran-booster-package-error-summary' => true )
+						);
+						?>
 						<?php \RAN\Admin\Component\NonceField::print( \RAN\Admin\PackageAdminController::package_nonce_action( $package_view->get_action( 'edit' ), $identifier_value ) ); ?>
 						<?php if ( $show_branch_operations ) { ?>
 							<input type="hidden" name="_ran_booster_reinstall_nonce" value="<?php echo esc_attr( wp_create_nonce( \RAN\Admin\PackageAdminController::package_nonce_action( $package_view->get_action( 'update' ), $identifier_value ) ) ); ?>">
@@ -298,7 +286,7 @@ if ( '' !== $source_summary ) {
 
 			<?php require __DIR__ . '/source-settings.php'; ?>
 
-			<section class="ran-booster-settings-section ran-booster-package-operation-settings ran-booster-card" data-ran-booster-card="package-edit" aria-labelledby="ran-booster-package-operation-heading"><div class="ran-wp-ui-card ran-wp-ui-box-sizing ran-booster-card__surface"><div class="ran-booster-card__content">
+			<?php \RAN\Admin\Component\AdminCard::open( 'package-edit', tag: 'section', classes: array( 'ran-booster-settings-section', 'ran-booster-package-operation-settings' ), aria_labelledby: 'ran-booster-package-operation-heading' ); ?>
 				<header class="ran-booster-settings-section__header">
 					<h3 id="ran-booster-package-operation-heading" class="ran-booster-section__title"><span class="ran-booster-inline-label"><?php \RAN\Admin\Component\AdminIcon::print( 'sync', 'ran-booster-icon--muted', 16 ); ?><span><?php esc_html_e( 'Updates', 'ran-booster' ); ?></span></span></h3>
 				</header>
@@ -318,9 +306,9 @@ if ( '' !== $source_summary ) {
 					unset( $package_field_form, $package_policy_labelled_by, $package_operation_notice_html );
 					?>
 				</div>
-			</div></div></section>
+			<?php \RAN\Admin\Component\AdminCard::close( 'section' ); ?>
 
-			<div class="ran-booster-card ran-booster-package-settings__save-card" data-ran-booster-card="package-edit"><div class="ran-wp-ui-card ran-wp-ui-box-sizing ran-booster-card__surface"><div class="ran-booster-card__content">
+			<?php \RAN\Admin\Component\AdminCard::open( 'package-edit', classes: array( 'ran-booster-package-settings__save-card' ) ); ?>
 				<div class="ran-booster-package-settings__save-actions" role="group" aria-label="<?php esc_attr_e( 'Package settings actions', 'ran-booster' ); ?>">
 					<button type="submit" class="<?php echo esc_attr( \RAN\Admin\Component\ButtonClasses::primary() ); ?>" form="ran-booster-package-edit-form" id="ran-booster-package-settings-save" data-ran-booster-package-settings-save data-ran-booster-enhanced-mutation data-ran-booster-error-target="#ran-booster-package-mutation-error" data-ran-booster-package-mutation hx-post="<?php echo esc_url( wp_make_link_relative( $settings_save_url ) ); ?>" hx-target="#ran-booster-package-edit-region" hx-select="#ran-booster-package-edit-region" hx-swap="outerHTML show:none" hx-sync="this:drop" hx-request='{"timeout":30000}' hx-include="#ran-booster-package-edit-form, [form=&quot;ran-booster-package-edit-form&quot;]" <?php disabled( ! $can_save_package_settings ); ?><?php echo $can_disable_updates_only ? ' data-ran-booster-disable-updates-only="1"' : ''; ?> data-ran-booster-busy-label="<?php echo esc_attr( __( 'Saving…', 'ran-booster' ) ); ?>" data-ran-booster-busy-message="<?php echo esc_attr( __( 'Saving package settings. This can take a few seconds.', 'ran-booster' ) ); ?>"><?php echo esc_html( $package_settings_save_label ); ?></button>
 					<?php if ( is_string( $word_press_action_url ) && is_string( $word_press_action_label ) ) { ?>
@@ -328,7 +316,7 @@ if ( '' !== $source_summary ) {
 					<?php } ?>
 					<a class="<?php echo esc_attr( \RAN\Admin\Component\ButtonClasses::secondary( false, true ) ); ?>" href="<?php echo esc_url( $install_another_url ); ?>"><?php echo esc_html( sprintf( /* translators: %s is plugin or theme. */ __( 'Install another %s', 'ran-booster' ), $package_view->get_type() ) ); ?></a>
 				</div>
-			</div></div></div>
+			<?php \RAN\Admin\Component\AdminCard::close(); ?>
 		<?php } ?>
 
 		<?php foreach ( $package_extension_panels as $package_extension_panel ) { ?>

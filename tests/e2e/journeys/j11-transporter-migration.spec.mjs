@@ -963,7 +963,7 @@ test.describe('J11: Transporter End-to-End Site-to-Site Migration', () => {
 
 			await expect(
 				page
-					.locator('.components-snackbar')
+					.locator('.ran-booster-snackbar')
 					.filter({ hasText: /Blueprint download started\./ })
 			).toBeVisible({ timeout: 15_000 });
 			await expect(

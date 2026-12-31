@@ -393,26 +393,14 @@ $create_form_action_url = add_query_arg(
 				data-ran-booster-auto-selected-connect="<?php echo htmlspecialchars( $auto_selected_connect, ENT_QUOTES | ENT_SUBSTITUTE, 'UTF-8', true ); // phpcs:ignore WordPress.Security.EscapeOutput.OutputNotEscaped -- Double-encoded with htmlspecialchars() so literal entity-like package identifiers match option values verbatim. ?>"
 			<?php } ?>
 		>
-			<?php if ( array() !== $package_summary_errors ) { ?>
-				<?php
-				$package_error_items = '';
-				foreach ( $package_summary_errors as $error_target_id => $summary_message ) {
-					$package_error_items .= '<li><a href="#' . esc_attr( $error_target_id ) . '">' . esc_html( $summary_message ) . '</a></li>';
-				}
-				\RAN\Admin\Component\AdminNotice::print(
-					'error',
-					'<p data-ran-booster-ui-notice-primary>' . esc_html__( 'Review the highlighted fields before saving.', 'ran-booster' ) . '</p><ul data-ran-booster-field-error-summary>' . $package_error_items . '</ul>',
-					array(
-						'id'         => 'ran-booster-package-error-summary',
-						'attributes' => array(
-							'role'     => 'alert',
-							'tabindex' => '-1',
-							'data-ran-booster-package-error-summary' => true,
-						),
-					)
-				);
-				?>
-			<?php } ?>
+			<?php
+			\RAN\Admin\Component\AdminNotice::print_field_error_summary(
+				$package_summary_errors,
+				'ran-booster-package-error-summary',
+				__( 'Review the highlighted fields before saving.', 'ran-booster' ),
+				array( 'data-ran-booster-package-error-summary' => true )
+			);
+			?>
 			<?php \RAN\Admin\Component\NonceField::print( $package_view->get_action( 'install' ) ); ?>
 			<?php if ( $package_mutation_available && '' === $managed_package_identifier && ! $is_managed_lookup_match ) { ?>
 				<button type="submit" class="screen-reader-text hide-if-js" tabindex="-1" aria-hidden="true" data-ran-booster-default-submit></button>
@@ -427,7 +415,7 @@ $create_form_action_url = add_query_arg(
 
 			<?php require __DIR__ . '/source-settings.php'; ?>
 
-			<section class="ran-booster-settings-section ran-booster-package-operation-settings ran-booster-card" data-ran-booster-card="package-create" aria-labelledby="ran-booster-package-operation-heading"><div class="ran-wp-ui-card ran-wp-ui-box-sizing ran-booster-card__surface"><div class="ran-booster-card__content">
+			<?php \RAN\Admin\Component\AdminCard::open( 'package-create', tag: 'section', classes: array( 'ran-booster-settings-section', 'ran-booster-package-operation-settings' ), aria_labelledby: 'ran-booster-package-operation-heading' ); ?>
 				<header class="ran-booster-settings-section__header">
 					<h3 id="ran-booster-package-operation-heading" class="ran-booster-section__title"><span class="ran-booster-inline-label"><?php \RAN\Admin\Component\AdminIcon::print( 'sync', 'ran-booster-icon--muted', 16 ); ?><span><?php esc_html_e( 'Updates', 'ran-booster' ); ?></span></span></h3>
 				</header>
@@ -524,7 +512,7 @@ $create_form_action_url = add_query_arg(
 											<?php if ( is_string( $connect_older_commit ) && '' !== $connect_older_commit ) { ?>
 												<input type="hidden" name="ran_booster[connect_older_commit]" value="<?php echo esc_attr( $connect_older_commit ); ?>">
 											<?php } ?>
-											<p id="ran-booster-connect-older-error" class="ran-wp-ui-reset-p ran-wp-ui-validity-indicator is-invalid"><?php echo \RAN\Admin\Component\NoticeIcon::validity_error_markup(); // phpcs:ignore WordPress.Security.EscapeOutput.OutputNotEscaped -- Static SVG markup from @wordpress/icons error path. ?><span><?php esc_html_e( 'This branch version is older than what\'s installed. Connecting replaces the code but cannot roll back database changes. Have a recent database backup ready. No files were changed.', 'ran-booster' ); ?></span></p>
+											<?php \RAN\Admin\Component\NoticeIcon::print_validity_error( 'ran-booster-connect-older-error', __( 'This branch version is older than what\'s installed. Connecting replaces the code but cannot roll back database changes. Have a recent database backup ready. No files were changed.', 'ran-booster' ) ); ?>
 											<label>
 												<input type="checkbox" name="ran_booster[confirm_older]" value="1" required aria-describedby="ran-booster-connect-older-error" autofocus>
 												<?php esc_html_e( 'I have a database backup. Install the older version.', 'ran-booster' ); ?>
@@ -562,7 +550,7 @@ $create_form_action_url = add_query_arg(
 						</div>
 					</div>
 				</div>
-			</div></div></section>
+			<?php \RAN\Admin\Component\AdminCard::close( 'section' ); ?>
 		</form>
 		<div hidden data-ran-booster-connect-release-dialog-host></div>
 	</div>

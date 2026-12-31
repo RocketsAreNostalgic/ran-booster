@@ -13,7 +13,6 @@ use RAN\Webhook\WebhookStateStore;
 use RAN\Admin\AdminRoutes;
 use RAN\Admin\Component\AdminIcon;
 use RAN\Admin\Component\AdminNotice;
-use RAN\Admin\Component\RepositoryPublishing;
 use RAN\Admin\Component\StatusBadge;
 use RAN\Secrets\CredentialAuthority;
 use RAN\Admin\Interaction\AdminInteractionFacade;
@@ -226,8 +225,10 @@ final class RepositoryWebhookManagementControls {
 		string $manual_setup_html = '',
 		?bool $has_webhook_settings = null
 	): ?string {
-		$usage            = RepositoryPublishing::usage( $row );
-		$in_use           = is_array( $row['package_summaries'] ?? null ) && array() !== $row['package_summaries'] ? 0 < $usage['branch'] : $has_branch_consumer;
+		$packages         = is_array( $row['package_summaries'] ?? null ) ? array_filter( $row['package_summaries'], 'is_array' ) : array();
+		$in_use           = array() !== $packages
+			? array() !== array_filter( $packages, static fn ( array $package ): bool => 'branch' === ( $package['source'] ?? null ) )
+			: $has_branch_consumer;
 		$record           = $this->state->find( $provider_code, $repository_id );
 		$verified_at      = is_array( $record ) ? $record['last_verified_at'] : null;
 		$claimed_metadata = $this->claimed_provider_metadata( $provider_code );

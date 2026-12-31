@@ -110,4 +110,31 @@ final class AdminNoticeTest extends TestCase {
 	public function test_intent_from_class_maps_known_classes_and_falls_back_safely( string $notice_class, string $expected ): void {
 		self::assertSame( $expected, AdminNotice::intent_from_class( $notice_class ) );
 	}
+
+	public function test_print_field_error_summary_omits_empty_and_escapes_jump_links(): void {
+		ob_start();
+		AdminNotice::print_field_error_summary( array(), 'summary-empty', 'Nothing.' );
+		self::assertSame( '', (string) ob_get_clean() );
+
+		ob_start();
+		AdminNotice::print_field_error_summary(
+			array(
+				'field-a' => 'Bad <branch>',
+				'field-b' => 'Invalid "subdir"',
+			),
+			'ran-booster-package-error-summary',
+			'Review the highlighted fields before saving.',
+			array( 'data-ran-booster-package-error-summary' => true )
+		);
+		$html = (string) ob_get_clean();
+
+		self::assertStringContainsString( 'id="ran-booster-package-error-summary"', $html );
+		self::assertStringContainsString( 'role="alert"', $html );
+		self::assertStringContainsString( 'tabindex="-1"', $html );
+		self::assertStringContainsString( 'data-ran-booster-package-error-summary', $html );
+		self::assertStringContainsString(
+			'<p data-ran-booster-ui-notice-primary>Review the highlighted fields before saving.</p><ul data-ran-booster-field-error-summary><li><a href="#field-a">Bad &lt;branch&gt;</a></li><li><a href="#field-b">Invalid &quot;subdir&quot;</a></li></ul>',
+			$html
+		);
+	}
 }

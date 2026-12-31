@@ -251,8 +251,10 @@ final class AdminAssetSurfacesContractTest extends AdminAssetContractTestCase {
 		self::assertStringContainsString( '.ran-booster-documentation__section.ran-booster-disclosure:not([open])', $documentation );
 		self::assertStringContainsString( '::-webkit-details-marker', $documentation );
 		self::assertStringContainsString( 'break-inside: avoid-page;', $documentation );
-		self::assertStringContainsString( 'ran-booster-documentation__section', $view );
-		self::assertStringContainsString( 'ran-booster-documentation__content', $view );
+		self::assertStringContainsString( 'DocumentationHookRenderer::render_section(', $view );
+		$renderer = $this->source( 'RAN/Admin/DocumentationHookRenderer.php' );
+		self::assertStringContainsString( 'ran-booster-documentation__section', $renderer );
+		self::assertStringContainsString( 'ran-booster-documentation__content', $renderer );
 	}
 
 	public function test_documentation_code_blocks_are_keyboard_reachable_named_regions(): void {

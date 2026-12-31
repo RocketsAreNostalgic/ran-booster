@@ -184,6 +184,35 @@ final readonly class SecretsStorageSetupPresenter {
 	}
 
 	/**
+	 * Display label for a storage provisioning status code.
+	 */
+	public static function status_label( string $status ): string {
+		return match ( $status ) {
+			'path_configured'         => __( 'Path configured', 'ran-booster' ),
+			'storage_healthy'         => __( 'Healthy', 'ran-booster' ),
+			'storage_needs_attention' => __( 'Storage needs attention', 'ran-booster' ),
+			'setup_available'         => __( 'Setup available', 'ran-booster' ),
+			'manual_required'         => __( 'Needs attention', 'ran-booster' ),
+			'unsupported'             => __( 'Unavailable', 'ran-booster' ),
+			'pending_verification'    => __( 'Verification pending', 'ran-booster' ),
+			default                   => __( 'Status unknown', 'ran-booster' ),
+		};
+	}
+
+	/**
+	 * StatusBadge intent for a storage provisioning status code.
+	 */
+	public static function status_intent( string $status ): string {
+		return match ( $status ) {
+			'storage_healthy'                            => 'stable',
+			'storage_needs_attention', 'manual_required' => 'medium',
+			'unsupported'                                => 'high',
+			'pending_verification'                       => 'informational',
+			default                                      => 'none',
+		};
+	}
+
+	/**
 	 * Shared plain-English copy for the site-address mismatch warning across Overview, Settings, and Site Health.
 	 *
 	 * @return array{title: string, body: string}

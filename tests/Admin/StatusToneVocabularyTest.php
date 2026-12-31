@@ -9,9 +9,9 @@ require_once __DIR__ . '/ReleaseManagement/Support/ReleaseManagementWordPressFun
 use LogicException;
 use PHPUnit\Framework\Attributes\DataProvider;
 use PHPUnit\Framework\TestCase;
-use RAN\Admin\Component\RepositoryDetailRenderer;
 use RAN\Admin\Component\RepositoryTableRenderer;
 use RAN\Admin\Component\StatusBadge;
+use RAN\Admin\DeploymentOutcomeMessage;
 use RAN\Admin\PackagePagePresenter;
 use RAN\Admin\ProviderRepositoryRowsNormalizer;
 use ReflectionMethod;
@@ -130,16 +130,15 @@ final class StatusToneVocabularyTest extends TestCase {
 		$expected = StatusBadge::detail_intent( $tone );
 		$marker   = 'data-ran-booster-badge-intent="' . $expected . '"';
 
-		$detail = new RepositoryDetailRenderer();
-		ob_start();
-		( new ReflectionMethod( $detail, 'render_detail_value' ) )->invoke(
-			$detail,
-			array(
-				'value' => 'Value',
-				'tone'  => $tone,
+		self::assertStringContainsString(
+			$marker,
+			RepositoryTableRenderer::detail_value_markup(
+				array(
+					'value' => 'Value',
+					'tone'  => $tone,
+				)
 			)
 		);
-		self::assertStringContainsString( $marker, (string) ob_get_clean() );
 
 		ob_start();
 		( new RepositoryTableRenderer() )->render(
@@ -212,10 +211,10 @@ final class StatusToneVocabularyTest extends TestCase {
 
 	public function test_every_literal_tone_in_the_views_and_historical_status_tones_is_in_the_vocabulary(): void {
 		$checked = 0;
-		foreach ( array( 'views/packages/index.php', 'views/attempts/index.php' ) as $path ) {
+		foreach ( array( 'views/packages/index.php' ) as $path ) {
 			$source       = $this->read( $path );
 			$view_checked = 0;
-			foreach ( array( 'activity_badge_variants', 'state_tones' ) as $name ) {
+			foreach ( array( 'activity_badge_variants' ) as $name ) {
 				if ( 1 !== preg_match( '/\$' . $name . '\s*=\s*array\((.*?)\n\t*\);/s', $source, $block ) ) {
 					continue;
 				}
@@ -233,6 +232,12 @@ final class StatusToneVocabularyTest extends TestCase {
 				self::assertArrayHasKey( $tone, StatusBadge::INTENTS, 'The tone "' . $tone . '" in ' . $path . ' is not in the vocabulary.' );
 			}
 			self::assertGreaterThan( 0, $view_checked, 'Expected at least one literal status tone in ' . $path . '.' );
+		}
+		foreach ( array( DeploymentOutcomeMessage::ACTIVITY_STATE_TONES, DeploymentOutcomeMessage::ACTIVITY_STRIPE_TONES ) as $map ) {
+			foreach ( $map as $state => $tone ) {
+				++$checked;
+				self::assertArrayHasKey( $tone, StatusBadge::INTENTS, 'The activity tone "' . $tone . '" for state "' . $state . '" is not in the vocabulary.' );
+			}
 		}
 		$source          = $this->read( 'RAN/Admin/WebhookManagement/Display/WebhookDisplayModel.php' );
 		$history_checked = 0;

@@ -734,6 +734,22 @@ final class DeploymentOutcomeMessageTest extends TestCase {
 		}
 	}
 
+	public function test_activity_state_stripe_and_origin_helpers_cover_known_values_and_fallbacks(): void {
+		self::assertSame( 'pending', DeploymentOutcomeMessage::activity_state_tone( 'queued' ) );
+		self::assertSame( 'ok', DeploymentOutcomeMessage::activity_state_tone( 'updated' ) );
+		self::assertSame( 'error', DeploymentOutcomeMessage::activity_state_tone( 'needs_attention' ) );
+		self::assertSame( 'neutral', DeploymentOutcomeMessage::activity_state_tone( 'skipped' ) );
+		self::assertSame( 'warning', DeploymentOutcomeMessage::activity_stripe_tone( 'incomplete' ) );
+		self::assertSame( 'warning', DeploymentOutcomeMessage::activity_stripe_tone( 'needs_review' ) );
+		self::assertSame( 'neutral', DeploymentOutcomeMessage::activity_stripe_tone( 'unknown_state' ) );
+		self::assertSame( 'Unconfirmed', DeploymentOutcomeMessage::activity_state_label( 'incomplete' ) );
+		self::assertSame( 'Unknown', DeploymentOutcomeMessage::activity_state_label( 'custom_state' ) );
+		self::assertSame( 'custom_state', DeploymentOutcomeMessage::activity_state_label( 'custom_state', 'custom_state' ) );
+		self::assertSame( 'Manual administrator action', DeploymentOutcomeMessage::activity_origin_label( 'manual' ) );
+		self::assertSame( 'Repository webhook', DeploymentOutcomeMessage::activity_origin_label( 'webhook' ) );
+		self::assertSame( 'cli', DeploymentOutcomeMessage::activity_origin_label( 'cli' ) );
+	}
+
 	/** @param callable(): void $callback */
 	private static function with_multisite( callable $callback ): void {
 		$previous                                      = $GLOBALS['ran_booster_package_view_multisite'] ?? null;

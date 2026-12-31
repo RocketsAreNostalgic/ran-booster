@@ -110,4 +110,31 @@ final class NoticeIconTest extends TestCase {
 		self::assertStringContainsString( NoticeIcon::PATHS['error'][0][0], $svg );
 		self::assertStringEndsWith( '</svg>', $svg );
 	}
+
+	public function test_validity_indicator_markup_escapes_plain_text_and_supports_optional_attributes(): void {
+		$plain = NoticeIcon::validity_indicator_markup( 'field-err', 'Bad <value> "x"', field: 'branch', hidden: true );
+		self::assertSame(
+			'<p id="field-err" class="ran-wp-ui-reset-p ran-wp-ui-validity-indicator is-invalid" data-ran-booster-field-error="branch" hidden>' . NoticeIcon::validity_error_markup() . '<span>Bad &lt;value&gt; &quot;x&quot;</span></p>',
+			$plain
+		);
+
+		ob_start();
+		NoticeIcon::print_validity_error(
+			'linked-err',
+			field: 'credential',
+			message_html: '<a href="https://example.test">Fix</a>',
+			classes: array( 'extra-class' ),
+			attributes: array(
+				'data-extra' => 'yes',
+				'id'         => 'ignored-override',
+				'onclick!'   => 'ignored',
+			),
+			span_attributes: array( 'data-text' => true )
+		);
+		$printed = (string) ob_get_clean();
+		self::assertSame(
+			'<p id="linked-err" class="ran-wp-ui-reset-p ran-wp-ui-validity-indicator is-invalid extra-class" data-ran-booster-field-error="credential" data-extra="yes">' . NoticeIcon::validity_error_markup() . '<span data-text><a href="https://example.test">Fix</a></span></p>',
+			$printed
+		);
+	}
 }

@@ -11,6 +11,9 @@ const primitives = stripCssComments(
 	readAsset('ran-booster/25-admin-primitives.css')
 );
 const rules = parseTopLevelCssRules(primitives);
+const packageSettingsRules = parseTopLevelCssRules(
+	stripCssComments(readAsset('ran-booster/65-package-settings.css'))
+);
 
 test('PageHeader inline code inherits heading scale, uses monospace token, and wraps cleanly', () => {
 	const codeRule = findCssRule(
@@ -44,4 +47,14 @@ test('footed recovery card drops section-body bottom padding and separates its c
 		recoveryFooterRule,
 		/margin-block-start:\s*var\(--ran-booster-space-20\);/
 	);
+});
+
+test('package recovery shell inherits the standard 1050px admin width without a narrower cap', () => {
+	const recoveryRule = findCssRule(
+		packageSettingsRules,
+		'.ran-booster-admin .ran-booster-package-recovery'
+	);
+	assert.match(recoveryRule, /min-inline-size:\s*0;/);
+	assert.match(recoveryRule, /overflow-wrap:\s*anywhere;/);
+	assert.doesNotMatch(recoveryRule, /\bmax-inline-size\s*:/);
 });

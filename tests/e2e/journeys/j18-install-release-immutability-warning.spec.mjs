@@ -70,14 +70,14 @@ function buildInstallFormHtml({
 			<button type="button" data-ran-booster-source-choice="release_asset" aria-pressed="${releasePressed}">
 				<span data-ran-booster-source-heading>Published releases</span>
 				<span data-ran-booster-source-description>Install published releases.</span>
-				<span data-ran-booster-source-badge>${initialSource === 'release_asset' ? 'Selected' : ''}</span>
+				<span data-ran-booster-source-badge hidden></span>
 				<span data-ran-booster-source-meta></span>
 			</button>
 		</div>
 		<div data-ran-booster-source-card>
 			<button type="button" data-ran-booster-source-choice="branch" aria-pressed="${branchPressed}">
 				<span data-ran-booster-source-description>Install from branch.</span>
-				<span data-ran-booster-source-badge>${initialSource === 'branch' ? 'Selected' : ''}</span>
+				<span data-ran-booster-source-badge hidden></span>
 			</button>
 		</div>
 

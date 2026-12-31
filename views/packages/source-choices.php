@@ -48,7 +48,7 @@ $branch_committed_note   = __( 'Installs files as committed (no build steps).', 
 			$is_choice_disabled      = ! $is_waiting && ! empty( $source_choice['disabled'] );
 			$is_navigation_link      = 'edit' === $source_choice_mode && ! $is_choice_disabled && ! $is_selected;
 			$is_current_view         = 'edit' === $source_choice_mode && ! $is_choice_disabled && $is_selected;
-			$classes                 = 'ran-booster-source-choice' . ( 'edit' === $source_choice_mode ? ' ran-booster-source-choice--navigation ' . \RAN\Admin\Component\SectionTabs::TAB_CLASS : '' ) . ( $is_selected ? ' is-selected' : '' ) . ( 'edit' === $source_choice_mode && $is_selected ? ' current' : '' ) . ( $is_choice_disabled ? ' is-disabled' : '' );
+			$classes                 = ( 'create' === $source_choice_mode ? 'ran-booster-choice-card ' : '' ) . 'ran-booster-source-choice' . ( 'edit' === $source_choice_mode ? ' ran-booster-source-choice--navigation ' . \RAN\Admin\Component\SectionTabs::TAB_CLASS : '' ) . ( $is_selected ? ' is-selected' : '' ) . ( 'edit' === $source_choice_mode && $is_selected ? ' current' : '' ) . ( $is_choice_disabled ? ' is-disabled' : '' );
 			$source_heading          = $source_choice['heading'];
 			$source_slug             = preg_replace( '/[^a-z0-9_-]/', '', strtolower( (string) $source_key ) );
 			$tab_id                  = 'ran-booster-source-tab-' . $source_slug;
@@ -58,7 +58,6 @@ $branch_committed_note   = __( 'Installs files as committed (no build steps).', 
 			$disabled_explanation    = 'edit' === $source_choice_mode && $is_choice_disabled ? (string) $source_choice['description'] : '';
 			$has_branch_meta         = 'create' === $source_choice_mode && 'branch' === $source_key;
 			$described_by            = $has_branch_meta ? $description_id . ' ' . $meta_id : $description_id;
-			$show_selected_pill      = 'create' === $source_choice_mode && $is_selected;
 			$source_description_html = 'branch' === $source_key && $source_repository_found && '' !== $source_branch_name
 				? wp_kses(
 					sprintf(
@@ -77,13 +76,12 @@ $branch_committed_note   = __( 'Installs files as committed (no build steps).', 
 	?>
 			<?php if ( 'create' === $source_choice_mode ) { ?>
 				<div class="<?php echo esc_attr( $classes ); ?>" data-ran-booster-source-card="<?php echo esc_attr( $source_key ); ?>">
-					<span class="ran-booster-source-choice__radio" aria-hidden="true"></span>
 					<div class="ran-booster-source-choice__content">
 						<span class="ran-booster-source-choice__header">
 							<button id="<?php echo esc_attr( $tab_id ); ?>" aria-pressed="<?php echo $is_selected ? 'true' : 'false'; ?>" aria-labelledby="<?php echo esc_attr( $tab_id . '-heading' ); ?>" aria-describedby="<?php echo esc_attr( $described_by ); ?>"<?php echo $is_choice_disabled ? ' aria-disabled="true"' : ''; ?><?php disabled( $source_choices_disabled ); ?> type="button" class="ran-booster-source-choice__trigger<?php echo $is_selected ? ' is-selected' : ''; ?><?php echo $is_choice_disabled ? ' is-disabled' : ''; ?>" data-ran-booster-source-choice="<?php echo esc_attr( $source_key ); ?>" data-ran-booster-source-hydratable="<?php echo $source_choice['client_hydratable'] ? '1' : '0'; ?>">
 								<span class="ran-booster-inline-label"><?php \RAN\Admin\Component\AdminIcon::print( $source_choice_icon, 'ran-booster-icon--muted', 16 ); ?><strong id="<?php echo esc_attr( $tab_id . '-heading' ); ?>" data-ran-booster-source-heading><?php echo esc_html( $source_heading ); ?></strong></span>
 							</button>
-							<span class="ran-booster-source-choice__badge" data-ran-booster-source-badge<?php echo $show_selected_pill ? '' : ' hidden'; ?>><?php echo $show_selected_pill ? \RAN\Admin\Component\StatusBadge::for_intent( __( 'Selected', 'ran-booster' ), 'informational' ) : ''; // phpcs:ignore WordPress.Security.EscapeOutput.OutputNotEscaped -- StatusBadge escapes every value. ?></span>
+							<span class="ran-booster-source-choice__badge" data-ran-booster-source-badge hidden></span>
 						</span>
 						<small id="<?php echo esc_attr( $description_id ); ?>" data-ran-booster-source-description><?php echo $source_description_html; // phpcs:ignore WordPress.Security.EscapeOutput.OutputNotEscaped -- Escaped above with wp_kses() or esc_html(). ?></small>
 						<?php if ( $has_branch_meta ) { ?>

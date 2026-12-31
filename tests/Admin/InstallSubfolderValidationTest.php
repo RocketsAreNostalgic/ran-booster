@@ -514,7 +514,7 @@ final class InstallSubfolderValidationTest extends TestCase {
 		);
 		self::assert_omits_all(
 			$html,
-			array( 'aria-pressed="true"', 'is-selected', ' title="', 'open data-ran-booster-force-open' )
+			array( 'aria-pressed="true"', 'is-selected', 'ran-booster-source-choice__radio', ' title="', 'open data-ran-booster-force-open' )
 		);
 
 		// Branch card is ordered before Releases in create mode.
@@ -527,12 +527,30 @@ final class InstallSubfolderValidationTest extends TestCase {
 		$xpath = self::dom_xpath( $html );
 		self::assert_xpath_count( 1, $xpath, '//fieldset[@data-ran-booster-source-controls and contains(@class,"is-disabled") and not(@disabled)]' );
 		self::assert_xpath_count( 1, $xpath, '//fieldset[@data-ran-booster-source-panes and @disabled]' );
+		self::assert_xpath_count( 2, $xpath, '//div[@data-ran-booster-source-card and contains(concat(" ", @class, " "), " ran-booster-choice-card ") and contains(concat(" ", @class, " "), " ran-booster-source-choice ")]' );
+		self::assert_xpath_count( 0, $xpath, '//*[contains(@class,"ran-booster-source-choice__radio")]' );
 		self::assert_xpath_count( 2, $xpath, '//button[contains(@class,"ran-booster-source-choice__trigger") and @disabled]' );
 		self::assert_xpath_count( 1, $xpath, '//div[@data-ran-booster-source-card="branch"]/div[@class="ran-booster-source-choice__content"]/div[contains(@class,"ran-booster-popover-anchor")]/span[@id="ran-booster-source-tab-branch-meta"]' );
 		self::assert_xpath_count( 1, $xpath, '//div[@data-ran-booster-source-card="branch"]/div[@class="ran-booster-source-choice__content"]/div[contains(@class,"ran-booster-popover-anchor")]/details[@data-ran-booster-popover and not(@id)]' );
 		self::assert_xpath_count( 0, $xpath, '//fieldset[@disabled]//details[@data-ran-booster-popover] | //details[@data-ran-booster-popover]//*[@id="ran-booster-source-tab-branch-meta"] | //span//details[@data-ran-booster-popover] | //p//details[@data-ran-booster-popover]' );
 		self::assertSame( 'About branch installs', self::xpath_text( $xpath, '//div[@data-ran-booster-source-card="branch"]//details[@data-ran-booster-popover]/summary' ) );
 		self::assertStringContainsString( 'without running build steps', self::xpath_text( $xpath, '//div[@data-ran-booster-source-card="branch"]//*[@data-ran-booster-popover-content]' ) );
+
+		// Selected create-mode source cards omit both the retired radio ring and the redundant "Selected" pill.
+		$package_view           = self::presenter( 'plugin' );
+		$package_source_mode    = 'create';
+		$package_source_view    = 'branch';
+		$repository_found       = true;
+		$branch_value           = 'main';
+		$package_source_choices = array();
+		ob_start();
+		require dirname( __DIR__, 2 ) . '/views/packages/source-choices.php';
+		$selected_html  = (string) ob_get_clean();
+		$selected_xpath = self::dom_xpath( $selected_html );
+		self::assert_xpath_count( 1, $selected_xpath, '//div[@data-ran-booster-source-card="branch" and contains(concat(" ", @class, " "), " ran-booster-choice-card ") and contains(concat(" ", @class, " "), " is-selected ")]' );
+		self::assert_xpath_count( 0, $selected_xpath, '//*[contains(@class,"ran-booster-source-choice__radio")]' );
+		self::assert_xpath_count( 2, $selected_xpath, '//span[@data-ran-booster-source-badge and @hidden and normalize-space(.)=""]' );
+		self::assertStringNotContainsString( '>Selected<', $selected_html );
 	}
 
 	private static function presenter( string $type ): PackagePagePresenter {

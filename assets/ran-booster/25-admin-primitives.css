@@ -2382,11 +2382,13 @@ label + .ran-booster-secret-field {
 
 /*
  * Shared choice-card primitive (.ran-booster-choice-cards / .ran-booster-choice-card)
- * for equal-weight selection tiles with a 38x38 icon well and an inline-end
- * selected checkmark. Aliases legacy Portability API 6 .ran-booster-portability__mode*
- * classes so external migrators share identical framing. Bounded --ran-booster-choice-*
- * custom properties tint accents/wells; [hidden] stays authoritative, logical
- * properties support RTL, and forced-colors maps to Highlight/CanvasText.
+ * for equal-weight selection tiles with an optional 38x38 icon well and an
+ * inline-end selected checkmark. Aliases legacy Portability API 6
+ * .ran-booster-portability__mode* classes so external migrators share identical
+ * framing. Scoped under .ran-booster-admin to outrank wp-admin common.css
+ * a:focus / a:hover (0,1,1); bounded --ran-booster-choice-* custom properties
+ * tint accents/wells; [hidden] stays authoritative, logical properties support
+ * RTL, and forced-colors maps to Highlight/CanvasText/GrayText.
  */
 
 .ran-booster-choice-cards {
@@ -2395,7 +2397,8 @@ label + .ran-booster-secret-field {
 	gap: var(--ran-booster-space-12);
 }
 
-:is(.ran-booster-choice-card, .ran-booster-portability__mode) {
+.ran-booster-admin
+	:is(.ran-booster-choice-card, .ran-booster-portability__mode) {
 	--_cc-tone: var(
 		--ran-booster-choice-accent,
 		var(--ran-booster-focus-color)
@@ -2415,7 +2418,7 @@ label + .ran-booster-secret-field {
 	inline-size: 100%;
 	margin: 0;
 	padding-block: var(--ran-booster-space-14);
-	padding-inline: var(--ran-booster-space-14) 36px;
+	padding-inline: var(--ran-booster-space-14) var(--_cc-pad-end, 36px);
 	border: 1px solid var(--_cc-border);
 	border-radius: var(--ran-booster-radius-inset);
 	background: var(--_cc-bg);
@@ -2429,21 +2432,23 @@ label + .ran-booster-secret-field {
 	cursor: pointer;
 }
 
-:is(.ran-booster-choice-card, .ran-booster-portability__mode)[hidden] {
+.ran-booster-admin
+	:is(.ran-booster-choice-card, .ran-booster-portability__mode)[hidden] {
 	display: none;
 }
 
-:is(.ran-booster-choice-card, .ran-booster-portability__mode):focus {
-	box-shadow: none;
-}
-
-:is(.ran-booster-choice-card, .ran-booster-portability__mode):focus-visible {
+.ran-booster-admin
+	:is(
+		.ran-booster-choice-card,
+		.ran-booster-portability__mode
+	):focus-visible {
 	outline: 2px solid var(--ran-booster-focus-color);
 	outline-offset: 2px;
 }
 
 /* Upright checkmark anchored to inline-end so LTR/RTL flips position without inverting the glyph. */
-:is(.ran-booster-choice-card, .ran-booster-portability__mode)::after {
+.ran-booster-admin
+	:is(.ran-booster-choice-card, .ran-booster-portability__mode)::after {
 	content: "";
 	display: var(--_cc-check, none);
 	position: absolute;
@@ -2457,9 +2462,12 @@ label + .ran-booster-secret-field {
 	pointer-events: none;
 }
 
-:is(.ran-booster-choice-card, .ran-booster-portability__mode):not(
+.ran-booster-admin
+	:is(.ran-booster-choice-card, .ran-booster-portability__mode):not(
 		:disabled,
-		[aria-disabled="true"]
+		[aria-disabled="true"],
+		.is-disabled,
+		:has(input:disabled)
 	):hover {
 	--_cc-border: var(--_cc-tone);
 	--_cc-bg: var(--ran-booster-surface-info);
@@ -2468,14 +2476,16 @@ label + .ran-booster-secret-field {
 	--_cc-wc: var(--ran-booster-link);
 }
 
-:is(.ran-booster-choice-card, .ran-booster-portability__mode):is(
-	[aria-expanded="true"],
-	[aria-pressed="true"],
-	[aria-checked="true"],
-	.is-active,
-	:checked,
-	:has(input:checked)
-) {
+.ran-booster-admin
+	:is(.ran-booster-choice-card, .ran-booster-portability__mode):is(
+		[aria-expanded="true"],
+		[aria-pressed="true"],
+		[aria-checked="true"],
+		.is-active,
+		.is-selected,
+		:checked,
+		:has(input:checked)
+	) {
 	--_cc-check: block;
 	--_cc-fc-bw: 2px;
 	--_cc-fc-bc: Highlight;
@@ -2501,8 +2511,8 @@ label + .ran-booster-secret-field {
 	color: var(--ran-booster-choice-icon-color, var(--_cc-wc));
 }
 
-:is(.ran-booster-choice-card__icon, .ran-booster-portability__mode-icon):has(
-	.ran-booster-icon--branded
+:is(.ran-booster-choice-card__icon, .ran-booster-portability__mode-icon):where(
+	:has(.ran-booster-icon--branded)
 ) {
 	background: var(--ran-booster-choice-icon-bg, var(--ran-booster-brand-ink));
 }
@@ -2525,20 +2535,29 @@ label + .ran-booster-secret-field {
 	color: var(--ran-booster-text-muted);
 }
 
-.ran-booster-choice-card--quiet {
-	padding-inline-end: var(--ran-booster-space-14);
+.ran-booster-admin .ran-booster-choice-card--quiet {
+	--_cc-pad-end: var(--ran-booster-space-14);
+
 	border-style: dashed;
 }
 
-.ran-booster-choice-card--quiet:hover {
+.ran-booster-admin .ran-booster-choice-card--quiet:hover {
 	border-style: solid;
 }
 
-.ran-booster-choice-card--quiet .ran-booster-choice-card__title {
+.ran-booster-admin
+	.ran-booster-choice-card--quiet
+	.ran-booster-choice-card__title {
 	font-weight: var(--ran-booster-font-weight-medium);
 }
 
-.ran-booster-choice-card:is(:disabled, [aria-disabled="true"]) {
+.ran-booster-admin
+	:is(.ran-booster-choice-card, .ran-booster-portability__mode):is(
+		:disabled,
+		[aria-disabled="true"],
+		.is-disabled,
+		:has(input:disabled)
+	) {
 	--_cc-bg: var(--ran-booster-surface-subtle);
 
 	color: var(--ran-booster-text-subtle);
@@ -2631,10 +2650,11 @@ label + .ran-booster-secret-field {
 		outline-color: Highlight;
 	}
 
-	:is(
-		.ran-booster-choice-card,
-		.ran-booster-portability__mode
-	):focus-visible {
+	.ran-booster-admin
+		:is(
+			.ran-booster-choice-card,
+			.ran-booster-portability__mode
+		):focus-visible {
 		outline-color: Highlight;
 	}
 
@@ -2661,13 +2681,32 @@ label + .ran-booster-secret-field {
 	}
 
 	/* Selected state uses border (not outline) so :focus-visible keeps a distinct outer focus ring. */
-	:is(.ran-booster-choice-card, .ran-booster-portability__mode) {
+	.ran-booster-admin
+		:is(.ran-booster-choice-card, .ran-booster-portability__mode) {
 		--_cc-tick: Highlight;
 
+		padding-block: calc(
+			var(--ran-booster-space-14) + 1px - var(--_cc-fc-bw, 1px)
+		);
+		padding-inline: calc(
+				var(--ran-booster-space-14) + 1px - var(--_cc-fc-bw, 1px)
+			)
+			calc(var(--_cc-pad-end, 36px) + 1px - var(--_cc-fc-bw, 1px));
 		border-width: var(--_cc-fc-bw, 1px);
 		border-color: var(--_cc-fc-bc, ButtonBorder);
 		background: ButtonFace;
 		color: ButtonText;
 		box-shadow: none;
+	}
+
+	.ran-booster-admin
+		:is(.ran-booster-choice-card, .ran-booster-portability__mode):is(
+			:disabled,
+			[aria-disabled="true"],
+			.is-disabled,
+			:has(input:disabled)
+		) {
+		border-color: GrayText;
+		color: GrayText;
 	}
 }

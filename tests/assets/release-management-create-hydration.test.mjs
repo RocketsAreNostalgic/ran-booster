@@ -18,11 +18,8 @@ const NOOP = () => {};
 function bootCreateHydration(attempted, options = {}) {
 	const initialBranchPressed = options.initialBranchPressed ?? 'true';
 	const initialReleasePressed = options.initialReleasePressed ?? 'false';
-	const bBadge = el('span');
-	if (initialBranchPressed === 'true') {
-		bBadge.appendChild(el('span', { textContent: 'Selected' }));
-	}
-	const rBadge = el('span');
+	const bBadge = el('span', { hidden: true });
+	const rBadge = el('span', { hidden: true });
 	const rDesc = el('span', {
 		id: 'ran-booster-release-desc',
 		textContent: 'Install published release ZIPs.',
@@ -244,17 +241,17 @@ function bootCreateHydration(attempted, options = {}) {
 test('attempted create hydration keeps Branch selected until a fresh lookup', async () => {
 	const env = bootCreateHydration(true);
 	await env.flush();
-	assert.equal(env.state(), '1||false|true|false|Selected|Available');
+	assert.equal(env.state(), '1||false|true|false||Available');
 	const detail = { reason: 'lookup', found: true };
 	env.doc.fire('ran-booster:repository-context-changed', { detail });
 	await env.flush();
-	assert.equal(env.state(), '2|release_asset|true|false|true||Selected');
+	assert.equal(env.state(), '2|release_asset|true|false|true||Available');
 });
 
 test('fresh create hydration without data-ran-booster-attempted auto-selects Releases', async () => {
 	const env = bootCreateHydration(false);
 	await env.flush();
-	assert.equal(env.state(), '1|release_asset|true|false|true||Selected');
+	assert.equal(env.state(), '1|release_asset|true|false|true||Available');
 });
 
 test('failed release install restoration checks preview channel, syncs switch and badge, and keeps Branch ready while hydrating Releases', async () => {
@@ -274,7 +271,7 @@ test('failed release install restoration checks preview channel, syncs switch an
 		'ran-wp-ui-text is-body-sm ran-wp-ui-badge is-stable-intent'
 	);
 	assert.deepEqual(env.switchEvents, ['ran-booster:ui-switch-update']);
-	assert.equal(env.state(), '1||false|true|false|Selected|Available');
+	assert.equal(env.state(), '1||false|true|false||Available');
 	assert.ok(
 		env.fetchBodies[0]?.entries.some(
 			([k, v]) => k === 'release_channel' && v === 'prerelease'
@@ -300,7 +297,7 @@ test('unavailable Releases check updates Releases card, hides status pane, and f
 	});
 	await env.flush();
 
-	assert.equal(env.state(), '1|branch|false|true|false|Selected|Unavailable');
+	assert.equal(env.state(), '1|branch|false|true|false||Unavailable');
 	assert.equal(env.rDesc.textContent, cardDescription);
 	assert.equal(
 		env.rBadge.children[0]?.getAttribute('data-ran-booster-badge-intent'),
@@ -357,7 +354,7 @@ test('unavailable Releases check falls back to Branch when neither card is selec
 	});
 	await env.flush();
 
-	assert.equal(env.state(), '1|branch|false|true|false|Selected|Unavailable');
+	assert.equal(env.state(), '1|branch|false|true|false||Unavailable');
 	assert.equal(
 		env.rDesc.textContent,
 		'Published releases could not be checked right now.'

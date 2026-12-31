@@ -32,38 +32,6 @@ $plugin_count_text  = null === $plugin_count ? __( 'Unknown', 'ran-booster' ) : 
 $theme_count_text   = null === $theme_count ? __( 'Unknown', 'ran-booster' ) : (string) $theme_count;
 $plugin_count_class = null === $plugin_count ? ' is-unknown' : ( 0 === $plugin_count ? ' is-muted' : '' );
 $theme_count_class  = null === $theme_count ? ' is-unknown' : ( 0 === $theme_count ? ' is-muted' : '' );
-
-$state_tones  = array(
-	'queued'          => 'pending',
-	'running'         => 'pending',
-	'succeeded'       => 'ok',
-	'updated'         => 'ok',
-	'failed'          => 'error',
-	'needs_attention' => 'error',
-);
-$stripe_tones = array(
-	'queued'          => 'pending',
-	'running'         => 'pending',
-	'incomplete'      => 'warning',
-	'partial'         => 'warning',
-	'needs_review'    => 'warning',
-	'warning'         => 'warning',
-	'succeeded'       => 'ok',
-	'updated'         => 'ok',
-	'failed'          => 'error',
-	'needs_attention' => 'error',
-);
-$state_labels = array(
-	'queued'          => __( 'Queued', 'ran-booster' ),
-	'running'         => __( 'Running', 'ran-booster' ),
-	'incomplete'      => __( 'Unconfirmed', 'ran-booster' ),
-	'succeeded'       => __( 'Succeeded', 'ran-booster' ),
-	'updated'         => __( 'Updated', 'ran-booster' ),
-	'failed'          => __( 'Failed', 'ran-booster' ),
-	'rejected'        => __( 'Rejected', 'ran-booster' ),
-	'skipped'         => __( 'Skipped', 'ran-booster' ),
-	'needs_attention' => __( 'Needs attention', 'ran-booster' ),
-);
 ?>
 <div class="ran-booster-dash">
 	<?php if ( array() !== $alerts ) { ?>
@@ -159,14 +127,14 @@ $state_labels = array(
 					$record_pkg_url        = $record['package_url'] ?? '';
 					$record_operation_icon = \RAN\Admin\Component\AdminIcon::for_operation( $record['operation'] );
 					?>
-					<li data-ran-booster-activity-tone="<?php echo esc_attr( $stripe_tones[ $state ] ?? 'neutral' ); ?>">
+					<li data-ran-booster-activity-tone="<?php echo esc_attr( \RAN\Admin\DeploymentOutcomeMessage::activity_stripe_tone( $state ) ); ?>">
 						<div class="rbd-ah">
 							<?php if ( '' !== $record_time && '' !== $record_datetime ) { ?>
 								<time class="rbd-at" datetime="<?php echo esc_attr( $record_datetime ); ?>"><?php echo esc_html( $record_time ); ?></time>
 							<?php } else { ?>
 								<span class="rbd-at"><?php echo esc_html( $record_time ); ?></span>
 							<?php } ?>
-							<?php echo \RAN\Admin\Component\StatusBadge::markup( $state_labels[ $state ] ?? __( 'Unknown', 'ran-booster' ), $state_tones[ $state ] ?? 'neutral' ); // phpcs:ignore WordPress.Security.EscapeOutput.OutputNotEscaped -- StatusBadge::markup() escapes every value. ?>
+							<?php echo \RAN\Admin\Component\StatusBadge::markup( \RAN\Admin\DeploymentOutcomeMessage::activity_state_label( $state ), \RAN\Admin\DeploymentOutcomeMessage::activity_state_tone( $state ) ); // phpcs:ignore WordPress.Security.EscapeOutput.OutputNotEscaped -- StatusBadge::markup() escapes every value. ?>
 						</div>
 						<div class="rbd-am">
 							<?php if ( '' !== $record_pkg_name ) { ?>

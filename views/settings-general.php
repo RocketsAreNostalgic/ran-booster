@@ -29,7 +29,7 @@ if ( ! defined( 'WPINC' ) ) {
 	die;
 }
 
-$field                    = static function ( string $key ) use ( $general_settings ): array {
+$field                  = static function ( string $key ) use ( $general_settings ): array {
 	return $general_settings[ $key ] ?? array(
 		'value'  => 0,
 		'source' => 'default',
@@ -37,17 +37,17 @@ $field                    = static function ( string $key ) use ( $general_setti
 		'error'  => 'unavailable',
 	);
 };
-$numeric_error_messages   = array(
+$numeric_error_messages = array(
 	'history_rows'       => __( 'Enter a whole number from 200 to 100,000.', 'ran-booster' ),
 	'history_days'       => __( 'Enter a whole number from 1 to 365.', 'ran-booster' ),
 	'max_download_bytes' => __( 'Enter a number from 1 to under 512 MiB.', 'ran-booster' ),
 );
-$numeric_fields           = array(
+$numeric_fields         = array(
 	'history_rows'       => array( 'ran-booster-history-rows', 'ran-booster-history-rows-error', 'ran-booster-history-help', __( 'Maximum records', 'ran-booster' ) ),
 	'history_days'       => array( 'ran-booster-history-days', 'ran-booster-history-days-error', 'ran-booster-history-help', __( 'Retention days', 'ran-booster' ) ),
 	'max_download_bytes' => array( 'ran-booster-max-download-mib', 'ran-booster-max-download-mib-error', 'ran-booster-max-download-mib-help', __( 'Maximum Git ZIP file download (MiB)', 'ran-booster' ) ),
 );
-$field_error              = static function ( string $key ) use ( $general_errors, $field, $numeric_error_messages ): ?string {
+$field_error            = static function ( string $key ) use ( $general_errors, $field, $numeric_error_messages ): ?string {
 	$value = $general_errors[ $key ] ?? $field( $key )['error'];
 	if ( isset( $numeric_error_messages[ $key ] ) && __( 'Enter a valid value within the displayed limits.', 'ran-booster' ) === $value ) {
 		return $numeric_error_messages[ $key ];
@@ -60,13 +60,7 @@ $field_error              = static function ( string $key ) use ( $general_error
 		default => is_string( $value ) && '' !== $value ? $value : null,
 	};
 };
-$render_numeric_indicator = static function ( string $key ) use ( $field_error, $numeric_fields ): void {
-	$error = $field_error( $key );
-	?>
-	<p id="<?php echo esc_attr( $numeric_fields[ $key ][1] ); ?>" class="ran-wp-ui-reset-p ran-wp-ui-validity-indicator is-invalid" data-ran-booster-field-error="<?php echo esc_attr( $key ); ?>"<?php echo null === $error ? ' hidden' : ''; ?>><?php echo \RAN\Admin\Component\NoticeIcon::validity_error_markup(); // phpcs:ignore WordPress.Security.EscapeOutput.OutputNotEscaped -- Static SVG markup from @wordpress/icons error path. ?><span><?php echo esc_html( $error ?? '' ); ?></span></p>
-	<?php
-};
-$render_reason       = static function ( string $id, string $intent, string $message ): void {
+$render_reason          = static function ( string $id, string $intent, string $message ): void {
 	\RAN\Admin\Component\AdminNotice::print_text(
 		$intent,
 		$message,
@@ -76,11 +70,11 @@ $render_reason       = static function ( string $id, string $intent, string $mes
 		)
 	);
 };
-$value               = static function ( string $key ) use ( $general_attempted, $field ): string {
+$value                  = static function ( string $key ) use ( $general_attempted, $field ): string {
 	$attempted = $general_attempted[ $key ] ?? null;
 	return is_string( $attempted ) ? $attempted : (string) $field( $key )['value'];
 };
-$group_icons         = array(
+$group_icons            = array(
 	'hide_github'                  => 'paintbrush',
 	'self_update_discovery'        => 'sync',
 	'security_advisories'          => 'checklist',
@@ -90,7 +84,7 @@ $group_icons         = array(
 	'history'                      => 'history',
 	'download'                     => 'download',
 );
-$group_titles        = array(
+$group_titles           = array(
 	'hide_github'                  => __( 'Appearance', 'ran-booster' ),
 	'self_update_discovery'        => __( 'Booster core updates', 'ran-booster' ),
 	'security_advisories'          => __( 'Security advisories', 'ran-booster' ),
@@ -100,12 +94,12 @@ $group_titles        = array(
 	'history'                      => __( 'Activity log retention', 'ran-booster' ),
 	'download'                     => __( 'Git ZIP file download limits', 'ran-booster' ),
 );
-$source_labels       = array(
+$source_labels          = array(
 	'default' => __( 'Booster default', 'ran-booster' ),
 	'saved'   => __( 'Saved for this site', 'ran-booster' ),
 	'code'    => __( 'Set in configuration', 'ran-booster' ),
 );
-$configuration_value = static function ( bool|int $value ): string {
+$configuration_value    = static function ( bool|int $value ): string {
 	return is_bool( $value ) ? ( $value ? __( 'On', 'ran-booster' ) : __( 'Off', 'ran-booster' ) ) : (string) $value;
 };
 /** @param array<string,string> $constants */
@@ -649,11 +643,11 @@ if ( 'all' === $general_scope ) {
 				<div class="ran-booster-settings__history-fields">
 					<div class="ran-booster-settings-field">
 				<p><label for="ran-booster-history-rows"><?php echo esc_html( $numeric_fields['history_rows'][3] ); ?></label><br><input id="ran-booster-history-rows" type="number" min="200" max="100000" step="1" name="ran_booster[preferences][history_rows]" value="<?php echo esc_attr( $value( 'history_rows' ) ); ?>" data-error-target="ran-booster-history-rows-error" data-error-message="<?php echo esc_attr( $numeric_error_messages['history_rows'] ); ?>" data-field-label="<?php echo esc_attr( $numeric_fields['history_rows'][3] ); ?>" aria-describedby="<?php echo esc_attr( null === $field_error( 'history_rows' ) ? 'ran-booster-history-help' : 'ran-booster-history-rows-error ran-booster-history-help' ); ?>"<?php disabled( $field( 'history_rows' )['locked'] ); ?><?php echo null === $field_error( 'history_rows' ) ? '' : ' aria-invalid="true"'; ?><?php echo 'history_rows' === $first_invalid_numeric ? ' autofocus' : ''; ?>></p>
-						<?php $render_numeric_indicator( 'history_rows' ); ?>
+						<?php \RAN\Admin\Component\NoticeIcon::print_validity_error( $numeric_fields['history_rows'][1], $field_error( 'history_rows' ) ?? '', field: 'history_rows', hidden: null === $field_error( 'history_rows' ) ); ?>
 					</div>
 					<div class="ran-booster-settings-field">
 				<p><label for="ran-booster-history-days"><?php echo esc_html( $numeric_fields['history_days'][3] ); ?></label><br><input id="ran-booster-history-days" type="number" min="1" max="365" step="1" name="ran_booster[preferences][history_days]" value="<?php echo esc_attr( $value( 'history_days' ) ); ?>" data-error-target="ran-booster-history-days-error" data-error-message="<?php echo esc_attr( $numeric_error_messages['history_days'] ); ?>" data-field-label="<?php echo esc_attr( $numeric_fields['history_days'][3] ); ?>" aria-describedby="<?php echo esc_attr( null === $field_error( 'history_days' ) ? 'ran-booster-history-help' : 'ran-booster-history-days-error ran-booster-history-help' ); ?>"<?php disabled( $field( 'history_days' )['locked'] ); ?><?php echo null === $field_error( 'history_days' ) ? '' : ' aria-invalid="true"'; ?><?php echo 'history_days' === $first_invalid_numeric ? ' autofocus' : ''; ?>></p>
-						<?php $render_numeric_indicator( 'history_days' ); ?>
+						<?php \RAN\Admin\Component\NoticeIcon::print_validity_error( $numeric_fields['history_days'][1], $field_error( 'history_days' ) ?? '', field: 'history_days', hidden: null === $field_error( 'history_days' ) ); ?>
 					</div>
 				</div>
 				<p id="ran-booster-history-help" class="description"><?php esc_html_e( 'Applies to Booster’s Activity log only — not plugin or theme backups, checkpoints, or retained ZIP archives. Lowering these values does not immediately delete protected records. Pruned records cannot be recovered.', 'ran-booster' ); ?></p>
@@ -669,7 +663,7 @@ if ( 'all' === $general_scope ) {
 			<fieldset class="ran-booster-settings__group ran-booster-settings-field">
 				<legend><span class="ran-booster-inline-label"><?php \RAN\Admin\Component\AdminIcon::print( $group_icons['download'], 'ran-booster-icon--muted', 16 ); ?><span><?php echo esc_html( $group_titles['download'] ); ?></span></span></legend>
 					<p><label for="ran-booster-max-download-mib"><?php echo esc_html( $numeric_fields['max_download_bytes'][3] ); ?></label><br><input id="ran-booster-max-download-mib" type="number" min="1" max="511.99999904632568359375" step="any" inputmode="decimal" name="ran_booster[preferences][max_download_mib]" value="<?php echo esc_attr( $download_mib_value ); ?>" data-error-target="ran-booster-max-download-mib-error" data-error-message="<?php echo esc_attr( $numeric_error_messages['max_download_bytes'] ); ?>" data-field-label="<?php echo esc_attr( $numeric_fields['max_download_bytes'][3] ); ?>" aria-describedby="<?php echo esc_attr( null === $field_error( 'max_download_bytes' ) ? 'ran-booster-max-download-mib-help' : 'ran-booster-max-download-mib-error ran-booster-max-download-mib-help' ); ?>"<?php disabled( $field( 'max_download_bytes' )['locked'] ); ?><?php echo null === $field_error( 'max_download_bytes' ) ? '' : ' aria-invalid="true"'; ?><?php echo 'max_download_bytes' === $first_invalid_numeric ? ' autofocus' : ''; ?>></p>
-					<?php $render_numeric_indicator( 'max_download_bytes' ); ?>
+					<?php \RAN\Admin\Component\NoticeIcon::print_validity_error( $numeric_fields['max_download_bytes'][1], $field_error( 'max_download_bytes' ) ?? '', field: 'max_download_bytes', hidden: null === $field_error( 'max_download_bytes' ) ); ?>
 					<div class="ran-booster-popover-anchor">
 						<p id="ran-booster-max-download-mib-help" class="description"><?php esc_html_e( 'Limits the maximum compressed Git ZIP archive size downloaded for package installs and updates.', 'ran-booster' ); ?></p>
 						<?php

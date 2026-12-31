@@ -22,24 +22,6 @@ $storage_candidate_path       = null === $secrets_storage ? null : ( $secrets_st
 $storage_directory            = null === $secrets_storage
 	? null
 	: ( $secrets_storage['candidate_directory'] ?? ( is_string( $storage_candidate_path ) ? dirname( $storage_candidate_path ) : null ) );
-$storage_status_labels        = array(
-	'path_configured'         => __( 'Path configured', 'ran-booster' ),
-	'storage_healthy'         => __( 'Healthy', 'ran-booster' ),
-	'storage_needs_attention' => __( 'Storage needs attention', 'ran-booster' ),
-	'setup_available'         => __( 'Setup available', 'ran-booster' ),
-	'manual_required'         => __( 'Needs attention', 'ran-booster' ),
-	'unsupported'             => __( 'Unavailable', 'ran-booster' ),
-	'pending_verification'    => __( 'Verification pending', 'ran-booster' ),
-);
-$storage_status_intents       = array(
-	'path_configured'         => 'none',
-	'storage_healthy'         => 'stable',
-	'storage_needs_attention' => 'medium',
-	'setup_available'         => 'none',
-	'manual_required'         => 'medium',
-	'unsupported'             => 'high',
-	'pending_verification'    => 'informational',
-);
 $storage_path_source          = null === $secrets_storage ? null : ( $secrets_storage['path_source'] ?? null );
 $storage_path_source_labels   = array(
 	'automatic' => __( 'Booster default', 'ran-booster' ),
@@ -145,7 +127,7 @@ $storage_print_automatic_placement = static function () use ( $storage_automatic
 ?>
 	<?php
 	if ( null !== $secrets_storage ) {
-		$storage_status_label = $storage_status_labels[ $storage_status ] ?? __( 'Status unknown', 'ran-booster' );
+		$storage_status_label = \RAN\Admin\SecretsStorageSetupPresenter::status_label( $storage_status );
 		ob_start();
 		?>
 			<?php if ( $has_storage_action_error ) { ?>
@@ -365,7 +347,7 @@ $storage_print_automatic_placement = static function () use ( $storage_automatic
 										?>
 									</label>
 									<input id="ran-booster-reset-confirmation" type="text" name="ran_booster[reset_confirmation]" required autocomplete="off" pattern="<?php echo esc_attr( $storage_reset_phrase ); ?>" data-ran-booster-reset-confirmation="<?php echo esc_attr( $storage_reset_phrase ); ?>" data-error-target="ran-booster-reset-confirmation-error" data-error-message="<?php echo esc_attr( $storage_reset_error_message ); ?>" aria-describedby="<?php echo esc_attr( $storage_reset_describedby ); ?>"<?php echo $storage_reset_has_error ? ' aria-invalid="true" autofocus' : ''; ?>>
-									<p id="ran-booster-reset-confirmation-error" class="ran-wp-ui-reset-p ran-wp-ui-validity-indicator is-invalid" data-ran-booster-field-error="reset_confirmation"<?php echo $storage_reset_has_error ? '' : ' hidden'; ?>><?php echo \RAN\Admin\Component\NoticeIcon::validity_error_markup(); // phpcs:ignore WordPress.Security.EscapeOutput.OutputNotEscaped -- Static SVG markup from @wordpress/icons error path. ?><span><?php echo esc_html( $storage_reset_has_error ? $storage_reset_error_message : '' ); ?></span></p>
+									<?php \RAN\Admin\Component\NoticeIcon::print_validity_error( 'ran-booster-reset-confirmation-error', $storage_reset_has_error ? $storage_reset_error_message : '', field: 'reset_confirmation', hidden: ! $storage_reset_has_error ); ?>
 									<p id="ran-booster-reset-confirmation-help" class="description"><?php esc_html_e( 'Match uppercase letters and spaces exactly.', 'ran-booster' ); ?></p>
 									<button type="submit" class="<?php echo esc_attr( \RAN\Admin\Component\ButtonClasses::secondary() ); ?>"<?php echo ! $storage_is_key_reset ? ' aria-describedby="ran-booster-storage-shared-path-warning"' : ''; ?> data-ran-booster-busy-label="<?php esc_attr_e( 'Resetting…', 'ran-booster' ); ?>" data-ran-booster-busy-message="<?php echo esc_attr( $storage_reset_busy_message ); ?>"><?php echo esc_html( $storage_reset_button_label ); ?></button>
 									<span class="screen-reader-text" role="status" aria-live="polite" data-ran-booster-submit-busy-status></span>
@@ -714,7 +696,7 @@ if ( is_string( $ran_booster_secrets_dir ) && \'\' !== trim( $ran_booster_secret
 				'description_html' => $has_storage_action_error
 					? esc_html__( 'Review the message below to finish setting up secure credential storage.', 'ran-booster' )
 					: esc_html( $secrets_storage['message'] ),
-				'meta_html'        => \RAN\Admin\Component\StatusBadge::for_intent( (string) $storage_status_label, (string) ( $storage_status_intents[ $storage_status ] ?? 'none' ), array( 'data-ran-booster-storage-status' => (string) $storage_status ) ),
+				'meta_html'        => \RAN\Admin\Component\StatusBadge::for_intent( $storage_status_label, \RAN\Admin\SecretsStorageSetupPresenter::status_intent( $storage_status ), array( 'data-ran-booster-storage-status' => (string) $storage_status ) ),
 				'id'               => 'ran-booster-storage',
 				'classes'          => array( 'ran-booster-settings__card', 'ran-booster-settings__card--storage' ),
 				'attributes'       => array( 'data-ran-booster-storage-reason' => $storage_reason_code ),

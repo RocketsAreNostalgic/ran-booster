@@ -346,7 +346,8 @@ final class ProviderSettingsWebhooksAndRepositoriesViewTest extends Troubleshoot
 			if ( 'disabled' === $mode ) {
 				self::assertStringContainsString( 'disabled aria-disabled="true">Legacy action</button>', $html, $provider_code );
 			} elseif ( 'post' === $mode ) {
-				self::assert_contains_all( $html, array( 'name="_wpnonce" value="fixture-nonce"', '>Legacy action</button>' ), $provider_code );
+				self::assertStringContainsString( 'name="_wpnonce" value="fixture-nonce"', $html, $provider_code );
+				self::assertSame( 1.0, $this->xpath( $html )->evaluate( 'count(//button[@type="submit" and normalize-space(.)="Legacy action"])' ), $provider_code );
 			}
 		}
 	}

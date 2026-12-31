@@ -43,7 +43,7 @@ $subdirectory_autofocus  = $has_error
 		<label for="ran-booster-repository-subdirectory"><?php esc_html_e( 'Repository subdirectory', 'ran-booster' ); ?></label>
 		<input id="ran-booster-repository-subdirectory" name="ran_booster[subdirectory]" type="text" class="regular-text ran-booster-subdirectory-input" placeholder="<?php echo esc_attr( 'theme' === $package_view->get_type() ? 'example/theme' : 'example/plugin' ); ?>" value="<?php echo esc_attr( $subdirectory_value ); ?>" aria-describedby="<?php echo esc_attr( $described_by ); ?>"<?php echo $has_error ? ' aria-invalid="true"' : ''; ?><?php echo $subdirectory_autofocus ? ' autofocus' : ''; ?><?php echo '' !== $package_field_form ? ' form="' . esc_attr( $package_field_form ) . '"' : ''; ?> <?php disabled( $branch_read_only ); ?>>
 		<?php if ( $has_error ) { ?>
-			<p id="ran-booster-repository-subdirectory-error" class="ran-wp-ui-reset-p ran-wp-ui-validity-indicator is-invalid" data-ran-booster-field-error="subdirectory"><?php echo \RAN\Admin\Component\NoticeIcon::validity_error_markup(); // phpcs:ignore WordPress.Security.EscapeOutput.OutputNotEscaped -- Static SVG markup from @wordpress/icons error path. ?><span><?php echo esc_html( $subdirectory_error ); ?></span></p>
+			<?php \RAN\Admin\Component\NoticeIcon::print_validity_error( 'ran-booster-repository-subdirectory-error', $subdirectory_error, field: 'subdirectory' ); ?>
 		<?php } ?>
 		<p class="description" id="ran-booster-repository-subdirectory-help"><?php esc_html_e( 'Leave blank for the repository root.', 'ran-booster' ); ?></p>
 	</div>

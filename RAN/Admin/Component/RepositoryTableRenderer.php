@@ -130,23 +130,33 @@ final class RepositoryTableRenderer {
 		<?php
 	}
 
+	/**
+	 * Build escaped HTML for one repository detail value (badge, `<time>`, or plain text span).
+	 *
+	 * @param array<string, mixed> $detail
+	 */
+	public static function detail_value_markup( array $detail ): string {
+		$value    = is_string( $detail['value'] ?? null ) ? $detail['value'] : '';
+		$tone     = is_string( $detail['tone'] ?? null ) ? $detail['tone'] : '';
+		$datetime = is_string( $detail['datetime'] ?? null ) ? $detail['datetime'] : '';
+		if ( '' !== $tone ) {
+			return StatusBadge::for_intent( $value, '' === $value ? 'none' : StatusBadge::detail_intent( $tone ) );
+		}
+		if ( '' !== $datetime ) {
+			return '<time datetime="' . esc_attr( $datetime ) . '">' . esc_html( $value ) . '</time>';
+		}
+
+		return '<span>' . esc_html( $value ) . '</span>';
+	}
+
 	/** @param list<array<string, mixed>> $details */
 	private function render_details( array $details ): void {
 		foreach ( $details as $detail ) {
-			$label    = is_string( $detail['label'] ?? null ) ? $detail['label'] : '';
-			$value    = is_string( $detail['value'] ?? null ) ? $detail['value'] : '';
-			$tone     = is_string( $detail['tone'] ?? null ) ? $detail['tone'] : '';
-			$datetime = is_string( $detail['datetime'] ?? null ) ? $detail['datetime'] : '';
+			$label = is_string( $detail['label'] ?? null ) ? $detail['label'] : '';
 			?>
 			<div>
 				<strong><?php echo esc_html( $label ); ?></strong>
-				<?php if ( '' !== $tone ) { ?>
-					<?php echo StatusBadge::for_intent( $value, '' === $value ? 'none' : StatusBadge::detail_intent( $tone ) ); // phpcs:ignore WordPress.Security.EscapeOutput.OutputNotEscaped -- StatusBadge escapes every value. ?>
-				<?php } elseif ( '' !== $datetime ) { ?>
-					<time datetime="<?php echo esc_attr( $datetime ); ?>"><?php echo esc_html( $value ); ?></time>
-				<?php } else { ?>
-					<span><?php echo esc_html( $value ); ?></span>
-				<?php } ?>
+				<?php echo self::detail_value_markup( $detail ); // phpcs:ignore WordPress.Security.EscapeOutput.OutputNotEscaped -- detail_value_markup() escapes every value and attribute. ?>
 			</div>
 			<?php
 		}

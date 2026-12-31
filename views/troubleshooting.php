@@ -150,7 +150,7 @@ $repository_placeholder = array() === $locator_examples
 			|| 'support-report' === $troubleshooting_panel
 			|| ( 'logging' === $troubleshooting_panel && is_array( $debug_capture ?? null ) && in_array( $debug_capture['state'] ?? null, array( 'inactive', 'active', 'retained' ), true ) );
 		?>
-		<div class="ran-booster-card" data-ran-booster-card="troubleshooting"><div class="ran-wp-ui-card ran-wp-ui-box-sizing ran-booster-card__surface"><div class="ran-booster-card__content<?php echo $troubleshooting_footed ? ' ran-booster-card__content--footed' : ''; ?>">
+		<?php \RAN\Admin\Component\AdminCard::open( 'troubleshooting', footed: $troubleshooting_footed ); ?>
 	<?php if ( 'installation' === $troubleshooting_panel ) { ?>
 		<?php require __DIR__ . '/troubleshooting-installation.php'; ?>
 	<?php } elseif ( 'support-report' === $troubleshooting_panel ) { ?>
@@ -240,7 +240,7 @@ $repository_placeholder = array() === $locator_examples
 						<?php } ?>
 					</select>
 					<?php if ( '' !== $validation_error ) { ?>
-						<p id="ran-booster-troubleshooting-provider-error" class="ran-wp-ui-reset-p ran-wp-ui-validity-indicator is-invalid" data-ran-booster-field-error="provider"><?php echo \RAN\Admin\Component\NoticeIcon::validity_error_markup(); // phpcs:ignore WordPress.Security.EscapeOutput.OutputNotEscaped -- Static SVG markup from @wordpress/icons error path. ?><span><?php echo esc_html( $validation_error ); ?></span></p>
+						<?php \RAN\Admin\Component\NoticeIcon::print_validity_error( 'ran-booster-troubleshooting-provider-error', $validation_error, field: 'provider' ); ?>
 					<?php } ?>
 					<span id="ran-booster-troubleshooting-provider-hint" class="description"><?php esc_html_e( 'Choose a provider to test a saved credential or repository.', 'ran-booster' ); ?></span>
 				</div>
@@ -316,14 +316,14 @@ $repository_placeholder = array() === $locator_examples
 		<?php } ?>
 
 	<?php } ?>
-		</div></div></div>
+		<?php \RAN\Admin\Component\AdminCard::close(); ?>
 
 		<?php if ( 'diagnostics' === $troubleshooting_panel && ! empty( $troubleshooting['ran'] ) ) { ?>
 			<?php
 			$results_provider_label = is_string( $diagnostics_providers[ $selected_provider ] ?? null ) ? $diagnostics_providers[ $selected_provider ] : '';
 			$results_count          = count( $results );
 			?>
-		<div class="ran-booster-card ran-booster-troubleshooting__results-card" data-ran-booster-card="troubleshooting"><div class="ran-wp-ui-card ran-wp-ui-box-sizing ran-booster-card__surface"><div class="ran-booster-card__content">
+			<?php \RAN\Admin\Component\AdminCard::open( 'troubleshooting', classes: array( 'ran-booster-troubleshooting__results-card' ) ); ?>
 			<?php if ( isset( $troubleshooting['retention_available'] ) && ! $troubleshooting['retention_available'] ) { ?>
 				<?php \RAN\Admin\Component\AdminNotice::print_text( 'warning', __( 'These results remain available below, but could not be retained for a later diagnostic report.', 'ran-booster' ) ); ?>
 			<?php } ?>
@@ -541,7 +541,7 @@ $repository_placeholder = array() === $locator_examples
 			</div>
 
 		</div>
-		</div></div></div>
+			<?php \RAN\Admin\Component\AdminCard::close(); ?>
 		<?php } ?>
 	</div>
 </section>

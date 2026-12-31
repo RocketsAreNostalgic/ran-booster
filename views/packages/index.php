@@ -202,7 +202,7 @@ $package_intro_html = trim( (string) ob_get_clean() );
 	?>
 <?php } ?>
 
-<div id="ran-booster-<?php echo esc_attr( $package_view->get_type() ); ?>-collection" class="ran-booster-card ran-booster-package-collection" data-ran-booster-card="<?php echo esc_attr( $package_view->get_type() . 's' ); ?>"><div class="ran-wp-ui-card ran-wp-ui-box-sizing ran-booster-card__surface"><div class="ran-booster-card__content">
+<?php \RAN\Admin\Component\AdminCard::open( $package_view->get_type() . 's', id: 'ran-booster-' . $package_view->get_type() . '-collection', classes: array( 'ran-booster-package-collection' ) ); ?>
 
 <?php if ( $package_list_total > 0 ) { ?>
 	<div class="ran-booster-package-collection__toolbar">
@@ -627,5 +627,5 @@ $package_intro_html = trim( (string) ob_get_clean() );
 </table>
 </div>
 <?php } ?>
-</div></div></div>
+<?php \RAN\Admin\Component\AdminCard::close(); ?>
 </section>

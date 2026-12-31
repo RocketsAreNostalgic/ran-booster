@@ -149,4 +149,41 @@ final class AdminNotice {
 	public static function print_text( string $intent, string $message, array $args = array() ): void {
 		echo self::markup( $intent, '<p>' . esc_html( $message ) . '</p>', $args ); // phpcs:ignore WordPress.Security.EscapeOutput.OutputNotEscaped -- $message is escaped here and markup() delegates wrapper escaping to wp_get_admin_notice().
 	}
+
+	/**
+	 * Print an accessible alert notice summarizing multiple invalid fields as jump links.
+	 *
+	 * @param array<string, string>           $field_errors Map of target input element ID => plain-text error message.
+	 * @param string                          $id           Outer notice element ID.
+	 * @param string                          $lead         Plain-text summary sentence above the field link list.
+	 * @param array<string, string|bool|null> $attributes   Additional outer notice attributes merged with alert/focus defaults.
+	 */
+	public static function print_field_error_summary(
+		array $field_errors,
+		string $id,
+		string $lead,
+		array $attributes = array()
+	): void {
+		if ( array() === $field_errors ) {
+			return;
+		}
+		$items = '';
+		foreach ( $field_errors as $target_id => $message ) {
+			$items .= '<li><a href="#' . esc_attr( $target_id ) . '">' . esc_html( $message ) . '</a></li>';
+		}
+		self::print(
+			'error',
+			'<p data-ran-booster-ui-notice-primary>' . esc_html( $lead ) . '</p><ul data-ran-booster-field-error-summary>' . $items . '</ul>',
+			array(
+				'id'         => $id,
+				'attributes' => array_merge(
+					array(
+						'role'     => 'alert',
+						'tabindex' => '-1',
+					),
+					$attributes
+				),
+			)
+		);
+	}
 }

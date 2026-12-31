@@ -28,7 +28,7 @@ $package_confirm_button_classes = 'danger' === ( $package_confirm_action['confir
 	? \RAN\Admin\Component\ButtonClasses::for( 'danger', 'solid' )
 	: \RAN\Admin\Component\ButtonClasses::primary();
 ?>
-<div class="ran-booster-card ran-booster-package-confirm-card" data-ran-booster-card="package-confirm"><div class="ran-wp-ui-card ran-wp-ui-box-sizing ran-booster-card__surface"><div class="ran-booster-card__content">
+<?php \RAN\Admin\Component\AdminCard::open( 'package-confirm', classes: array( 'ran-booster-package-confirm-card' ) ); ?>
 <section class="ran-booster-confirm-action" data-ran-booster-confirm-action="<?php echo esc_attr( $package_confirm_action['kind'] ); ?>" aria-labelledby="ran-booster-package-confirm-action-heading">
 	<h3 id="ran-booster-package-confirm-action-heading" class="ran-booster-dialog__title"><?php echo esc_html( $package_confirm_action['heading'] ); ?></h3>
 	<form method="post" action="<?php echo esc_url( $package_confirm_action['form_action'] ); ?>" class="ran-booster-confirm-action__form">
@@ -44,4 +44,4 @@ $package_confirm_button_classes = 'danger' === ( $package_confirm_action['confir
 		</div>
 	</form>
 </section>
-</div></div></div>
+<?php \RAN\Admin\Component\AdminCard::close(); ?>

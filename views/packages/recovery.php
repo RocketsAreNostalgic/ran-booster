@@ -63,7 +63,7 @@ $recovery_strapline = match ( true ) {
 <section class="ran-booster-page-shell ran-booster-package-recovery" data-ran-booster-package-failure-state="<?php echo esc_attr( $recovery_state ); ?>" data-ran-booster-package-identifier="<?php echo esc_attr( $recovery_identifier ); ?>" aria-labelledby="ran-booster-package-recovery-heading">
 	<?php \RAN\Admin\Component\PageHeader::print( $recovery_type_icon, __( 'Package management settings unavailable', 'ran-booster' ), 'ran-booster-package-recovery-heading', $recovery_strapline, badges_html: $recovery_badge_html, title_html: $recovery_heading_html ); ?>
 	<?php require dirname( __DIR__ ) . '/notices.php'; ?>
-	<section class="ran-booster-settings-section ran-booster-card" data-ran-booster-card="package-recovery"><div class="ran-wp-ui-card ran-wp-ui-box-sizing ran-booster-card__surface"><div class="ran-booster-card__content<?php echo $recovery_actionable ? ' ran-booster-card__content--footed' : ''; ?>">
+	<?php \RAN\Admin\Component\AdminCard::open( 'package-recovery', tag: 'section', classes: array( 'ran-booster-settings-section' ), footed: $recovery_actionable ); ?>
 		<div class="ran-booster-settings-section__body">
 		<?php if ( ! $recovery_actionable && '' !== $recovery_identifier ) { ?>
 			<p><code><?php echo esc_html( $recovery_identifier ); ?></code></p>
@@ -115,5 +115,5 @@ $recovery_strapline = match ( true ) {
 			<p><a class="<?php echo esc_attr( \RAN\Admin\Component\ButtonClasses::secondary( false, true ) ); ?>" href="<?php echo esc_url( $troubleshooting_url ); ?>"><?php esc_html_e( 'Open Troubleshooting', 'ran-booster' ); ?></a></p>
 		<?php } ?>
 		</div>
-	</div></div></section>
+	<?php \RAN\Admin\Component\AdminCard::close( 'section' ); ?>
 </section>

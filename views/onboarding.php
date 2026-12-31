@@ -64,24 +64,6 @@ $overview_inventory_incomplete = isset( $onboarding['inventory'] ) && empty( $on
 $overview_storage_summary      = $onboarding['storage_summary'] ?? null;
 $overview_storage_url          = $overview_storage_summary['url'] ?? $admin_base . '?page=ran-booster-settings#ran-booster-storage';
 $overview_storage_status       = is_array( $overview_storage_summary ) ? (string) ( $overview_storage_summary['status'] ?? '' ) : '';
-$overview_storage_labels       = array(
-	'path_configured'         => __( 'Path configured', 'ran-booster' ),
-	'storage_healthy'         => __( 'Healthy', 'ran-booster' ),
-	'storage_needs_attention' => __( 'Storage needs attention', 'ran-booster' ),
-	'setup_available'         => __( 'Setup available', 'ran-booster' ),
-	'manual_required'         => __( 'Needs attention', 'ran-booster' ),
-	'unsupported'             => __( 'Unavailable', 'ran-booster' ),
-	'pending_verification'    => __( 'Verification pending', 'ran-booster' ),
-);
-$overview_storage_intents      = array(
-	'path_configured'         => 'none',
-	'storage_healthy'         => 'stable',
-	'storage_needs_attention' => 'medium',
-	'setup_available'         => 'none',
-	'manual_required'         => 'medium',
-	'unsupported'             => 'high',
-	'pending_verification'    => 'informational',
-);
 $overview_storage_unknown      = '' === $overview_storage_status;
 $overview_storage_problem      = in_array( $overview_storage_status, array( 'storage_needs_attention', 'manual_required', 'unsupported' ), true );
 $has_overview_attention        = $overview_inventory_incomplete
@@ -228,7 +210,7 @@ $render_storage_site_origin_warning    = static function () use ( $overview_stor
 		<?php } ?>
 
 		<div class="ran-booster-onboarding__stack">
-			<section class="ran-booster-panel ran-booster-onboarding__storage ran-booster-onboarding__get-started ran-booster-card" data-ran-booster-card="overview" aria-labelledby="ran-booster-onboarding-get-started-heading"><div class="ran-wp-ui-card ran-wp-ui-box-sizing ran-booster-card__surface"><div class="ran-booster-card__content">
+			<?php \RAN\Admin\Component\AdminCard::open( 'overview', tag: 'section', classes: array( 'ran-booster-panel', 'ran-booster-onboarding__storage', 'ran-booster-onboarding__get-started' ), aria_labelledby: 'ran-booster-onboarding-get-started-heading' ); ?>
 				<div class="ran-booster-settings-section__header ran-booster-onboarding__get-started-header">
 					<div class="ran-booster-onboarding__get-started-heading">
 						<h3 id="ran-booster-onboarding-get-started-heading"><?php esc_html_e( 'Get started', 'ran-booster' ); ?></h3>
@@ -323,9 +305,9 @@ $render_storage_site_origin_warning    = static function () use ( $overview_stor
 									<?php if ( $onboarding_storage_optional ) { ?>
 										<?php echo \RAN\Admin\Component\StatusBadge::for_intent( __( 'When you’re ready', 'ran-booster' ), 'none' ); // phpcs:ignore WordPress.Security.EscapeOutput.OutputNotEscaped -- StatusBadge escapes every value. ?>
 									<?php } else { ?>
-										<?php $overview_storage_label = $overview_storage_labels[ $overview_storage_status ] ?? __( 'Status unknown', 'ran-booster' ); ?>
-										<?php $onboarding_storage_badge_intent = 'unsupported' === $overview_storage_status ? 'medium' : (string) ( $overview_storage_intents[ $overview_storage_status ] ?? 'none' ); ?>
-										<?php echo \RAN\Admin\Component\StatusBadge::for_intent( (string) $overview_storage_label, $onboarding_storage_badge_intent, array( 'data-ran-booster-storage-status' => (string) $overview_storage_status ) ); // phpcs:ignore WordPress.Security.EscapeOutput.OutputNotEscaped -- StatusBadge escapes every value. ?>
+										<?php $overview_storage_label = \RAN\Admin\SecretsStorageSetupPresenter::status_label( $overview_storage_status ); ?>
+										<?php $onboarding_storage_badge_intent = 'unsupported' === $overview_storage_status ? 'medium' : \RAN\Admin\SecretsStorageSetupPresenter::status_intent( $overview_storage_status ); ?>
+										<?php echo \RAN\Admin\Component\StatusBadge::for_intent( $overview_storage_label, $onboarding_storage_badge_intent, array( 'data-ran-booster-storage-status' => (string) $overview_storage_status ) ); // phpcs:ignore WordPress.Security.EscapeOutput.OutputNotEscaped -- StatusBadge escapes every value. ?>
 									<?php } ?>
 								</div>
 								<p class="ran-booster-onboarding__step-description">
@@ -364,9 +346,9 @@ $render_storage_site_origin_warning    = static function () use ( $overview_stor
 						</li>
 					</ul>
 				</div>
-			</div></div></section>
+			<?php \RAN\Admin\Component\AdminCard::close( 'section' ); ?>
 
-			<section class="ran-booster-panel ran-booster-onboarding__storage ran-booster-onboarding__extensions ran-booster-card" data-ran-booster-card="overview" aria-labelledby="ran-booster-onboarding-extensions-heading"><div class="ran-wp-ui-card ran-wp-ui-box-sizing ran-booster-card__surface"><div class="ran-booster-card__content">
+			<?php \RAN\Admin\Component\AdminCard::open( 'overview', tag: 'section', classes: array( 'ran-booster-panel', 'ran-booster-onboarding__storage', 'ran-booster-onboarding__extensions' ), aria_labelledby: 'ran-booster-onboarding-extensions-heading' ); ?>
 				<div class="ran-booster-onboarding__extensions-row">
 					<div class="ran-booster-onboarding__extensions-copy">
 						<h3 id="ran-booster-onboarding-extensions-heading" class="ran-booster-onboarding__extensions-title"><?php esc_html_e( 'Do more with extensions', 'ran-booster' ); ?></h3>
@@ -376,7 +358,7 @@ $render_storage_site_origin_warning    = static function () use ( $overview_stor
 						<a class="<?php echo esc_attr( \RAN\Admin\Component\ButtonClasses::secondary( false, true ) ); ?>" href="<?php echo esc_url( $onboarding_extensions_url ); ?>"><?php \RAN\Admin\Component\AdminIcon::print( 'extensions', 'ran-booster-icon--muted', 16 ); ?><span><?php esc_html_e( 'Browse extensions', 'ran-booster' ); ?></span></a>
 					</p>
 				</div>
-			</div></div></section>
+			<?php \RAN\Admin\Component\AdminCard::close( 'section' ); ?>
 		</div>
 	<?php } else { ?>
 		<?php if ( $has_overview_attention ) { ?>
@@ -547,17 +529,16 @@ $render_storage_site_origin_warning    = static function () use ( $overview_stor
 				$overview_dashboard_section = 'providers';
 				require __DIR__ . '/overview-dashboard.php';
 				?>
-				<section class="ran-booster-panel ran-booster-onboarding__storage ran-booster-card" data-ran-booster-card="overview" aria-labelledby="ran-booster-onboarding-storage-heading"><div class="ran-wp-ui-card ran-wp-ui-box-sizing ran-booster-card__surface"><div class="ran-booster-card__content">
+				<?php \RAN\Admin\Component\AdminCard::open( 'overview', tag: 'section', classes: array( 'ran-booster-panel', 'ran-booster-onboarding__storage' ), aria_labelledby: 'ran-booster-onboarding-storage-heading' ); ?>
 					<div class="ran-booster-settings-section__header ran-booster-onboarding__storage-heading">
 						<h3 id="ran-booster-onboarding-storage-heading"><span class="ran-booster-inline-label"><?php \RAN\Admin\Component\AdminIcon::print( 'lock', 'ran-booster-icon--muted', 16 ); ?><span><?php esc_html_e( 'Secure storage', 'ran-booster' ); ?></span></span></h3>
-						<?php $overview_storage_label = $overview_storage_labels[ $overview_storage_status ] ?? __( 'Status unknown', 'ran-booster' ); ?>
-						<?php echo \RAN\Admin\Component\StatusBadge::for_intent( (string) $overview_storage_label, (string) ( $overview_storage_intents[ $overview_storage_status ] ?? 'none' ), array( 'data-ran-booster-storage-status' => (string) $overview_storage_status ) ); // phpcs:ignore WordPress.Security.EscapeOutput.OutputNotEscaped -- StatusBadge escapes every value. ?>
+						<?php echo \RAN\Admin\Component\StatusBadge::for_intent( \RAN\Admin\SecretsStorageSetupPresenter::status_label( $overview_storage_status ), \RAN\Admin\SecretsStorageSetupPresenter::status_intent( $overview_storage_status ), array( 'data-ran-booster-storage-status' => (string) $overview_storage_status ) ); // phpcs:ignore WordPress.Security.EscapeOutput.OutputNotEscaped -- StatusBadge escapes every value. ?>
 					</div>
 					<div class="ran-booster-settings-section__body">
 						<p><?php echo esc_html( $overview_storage_summary['message'] ?? __( 'Storage status is unavailable.', 'ran-booster' ) ); ?></p>
 						<p class="ran-booster-standalone-link-row"><a href="<?php echo esc_url( $overview_storage_url ); ?>"><?php esc_html_e( 'Review secure credential storage', 'ran-booster' ); ?></a></p>
 					</div>
-				</div></div></section>
+				<?php \RAN\Admin\Component\AdminCard::close( 'section' ); ?>
 			</div>
 		</div>
 	<?php } ?>

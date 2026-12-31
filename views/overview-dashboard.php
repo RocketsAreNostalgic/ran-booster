@@ -23,43 +23,12 @@ $overview_installation_url = current_user_can( 'manage_options' ) && '' !== trim
 $overview_inline_link_tags = array( 'a' => array( 'href' => true ) );
 
 if ( 'activity' === $dashboard_section ) {
-	$state_tones  = array(
-		'queued'          => 'pending',
-		'running'         => 'pending',
-		'succeeded'       => 'ok',
-		'updated'         => 'ok',
-		'failed'          => 'error',
-		'needs_attention' => 'error',
-	);
-	$stripe_tones = array(
-		'queued'          => 'pending',
-		'running'         => 'pending',
-		'incomplete'      => 'warning',
-		'partial'         => 'warning',
-		'needs_review'    => 'warning',
-		'warning'         => 'warning',
-		'succeeded'       => 'ok',
-		'updated'         => 'ok',
-		'failed'          => 'error',
-		'needs_attention' => 'error',
-	);
-	$state_labels = array(
-		'queued'          => __( 'Queued', 'ran-booster' ),
-		'running'         => __( 'Running', 'ran-booster' ),
-		'incomplete'      => __( 'Unconfirmed', 'ran-booster' ),
-		'succeeded'       => __( 'Succeeded', 'ran-booster' ),
-		'updated'         => __( 'Updated', 'ran-booster' ),
-		'failed'          => __( 'Failed', 'ran-booster' ),
-		'rejected'        => __( 'Rejected', 'ran-booster' ),
-		'skipped'         => __( 'Skipped', 'ran-booster' ),
-		'needs_attention' => __( 'Needs attention', 'ran-booster' ),
-	);
-	$activity     = $onboarding['activity'] ?? array(
+	$activity = $onboarding['activity'] ?? array(
 		'available' => false,
 		'records'   => array(),
 	);
 	?>
-	<section class="ran-booster-panel ran-booster-onboarding__storage ran-booster-card" data-ran-booster-card="overview" aria-labelledby="ran-booster-overview-activity"><div class="ran-wp-ui-card ran-wp-ui-box-sizing ran-booster-card__surface"><div class="ran-booster-card__content">
+	<?php \RAN\Admin\Component\AdminCard::open( 'overview', tag: 'section', classes: array( 'ran-booster-panel', 'ran-booster-onboarding__storage' ), aria_labelledby: 'ran-booster-overview-activity' ); ?>
 		<div class="ran-booster-settings-section__header">
 			<h3 class="ran-booster-overview-card-title" id="ran-booster-overview-activity"><span class="ran-booster-inline-label"><?php \RAN\Admin\Component\AdminIcon::print( 'history', 'ran-booster-icon--muted', 16 ); ?><span><?php esc_html_e( 'Recent activity', 'ran-booster' ); ?></span></span></h3>
 		</div>
@@ -97,7 +66,7 @@ if ( 'activity' === $dashboard_section ) {
 							: \RAN\Admin\OnboardingPresenter::operation_label( $activity_operation_code );
 						$activity_operation_icon = \RAN\Admin\Component\AdminIcon::for_operation( $activity_operation_code );
 						?>
-						<li class="ran-booster-overview-activity__row" data-ran-booster-activity-tone="<?php echo esc_attr( $stripe_tones[ $state ] ?? 'neutral' ); ?>">
+						<li class="ran-booster-overview-activity__row" data-ran-booster-activity-tone="<?php echo esc_attr( \RAN\Admin\DeploymentOutcomeMessage::activity_stripe_tone( $state ) ); ?>">
 							<div class="ran-booster-overview-activity__header">
 								<?php if ( '' !== $activity_time ) { ?>
 									<?php if ( '' !== $activity_datetime ) { ?>
@@ -108,7 +77,7 @@ if ( 'activity' === $dashboard_section ) {
 								<?php } elseif ( '' !== $activity_raw_sort ) { ?>
 									<?php echo \RAN\Admin\PackageStatusProjection::site_time_html( $activity_raw_sort, 'ran-booster-overview-activity__time' ); // phpcs:ignore WordPress.Security.EscapeOutput.OutputNotEscaped -- PackageStatusProjection::site_time_html() escapes every value. ?>
 								<?php } ?>
-								<?php echo \RAN\Admin\Component\StatusBadge::markup( $state_labels[ $state ] ?? __( 'Unknown', 'ran-booster' ), $state_tones[ $state ] ?? 'neutral' ); // phpcs:ignore WordPress.Security.EscapeOutput.OutputNotEscaped -- StatusBadge escapes every value. ?>
+								<?php echo \RAN\Admin\Component\StatusBadge::markup( \RAN\Admin\DeploymentOutcomeMessage::activity_state_label( $state ), \RAN\Admin\DeploymentOutcomeMessage::activity_state_tone( $state ) ); // phpcs:ignore WordPress.Security.EscapeOutput.OutputNotEscaped -- StatusBadge escapes every value. ?>
 							</div>
 							<div class="ran-booster-overview-activity__summary">
 								<?php if ( '' !== $activity_pkg_name ) { ?>
@@ -135,7 +104,7 @@ if ( 'activity' === $dashboard_section ) {
 			<?php } ?>
 			<p class="ran-booster-overview-card-note"><a href="<?php echo esc_url( $onboarding['activity_url'] ); ?>"><?php esc_html_e( 'View activity', 'ran-booster' ); ?></a></p>
 		</div>
-	</div></div></section>
+	<?php \RAN\Admin\Component\AdminCard::close( 'section' ); ?>
 	<?php
 	return;
 }
@@ -157,7 +126,7 @@ if ( 'packages' === $dashboard_section ) {
 	);
 	$overview_paused_lines = is_array( $onboarding['paused'] ?? null ) ? $onboarding['paused'] : array();
 	?>
-	<section class="ran-booster-panel ran-booster-onboarding__storage ran-booster-card" data-ran-booster-card="overview" aria-labelledby="ran-booster-overview-packages"><div class="ran-wp-ui-card ran-wp-ui-box-sizing ran-booster-card__surface"><div class="ran-booster-card__content">
+	<?php \RAN\Admin\Component\AdminCard::open( 'overview', tag: 'section', classes: array( 'ran-booster-panel', 'ran-booster-onboarding__storage' ), aria_labelledby: 'ran-booster-overview-packages' ); ?>
 		<div class="ran-booster-settings-section__header">
 			<h3 class="ran-booster-overview-card-title" id="ran-booster-overview-packages"><span class="ran-booster-inline-label"><?php \RAN\Admin\Component\AdminIcon::print( 'layers', 'ran-booster-icon--muted', 16 ); ?><span><?php esc_html_e( 'Managed packages', 'ran-booster' ); ?></span></span></h3>
 		</div>
@@ -234,12 +203,12 @@ if ( 'packages' === $dashboard_section ) {
 				</p>
 			<?php } ?>
 		</div>
-	</div></div></section>
+	<?php \RAN\Admin\Component\AdminCard::close( 'section' ); ?>
 	<?php
 	return;
 }
 ?>
-<section class="ran-booster-panel ran-booster-onboarding__storage ran-booster-card" data-ran-booster-card="overview" aria-labelledby="ran-booster-overview-providers"><div class="ran-wp-ui-card ran-wp-ui-box-sizing ran-booster-card__surface"><div class="ran-booster-card__content">
+<?php \RAN\Admin\Component\AdminCard::open( 'overview', tag: 'section', classes: array( 'ran-booster-panel', 'ran-booster-onboarding__storage' ), aria_labelledby: 'ran-booster-overview-providers' ); ?>
 	<div class="ran-booster-settings-section__header">
 		<h3 class="ran-booster-overview-card-title" id="ran-booster-overview-providers"><span class="ran-booster-inline-label"><?php \RAN\Admin\Component\AdminIcon::print( 'git-host', 'ran-booster-icon--muted', 16 ); ?><span><?php esc_html_e( 'Git providers', 'ran-booster' ); ?></span></span></h3>
 	</div>
@@ -313,4 +282,4 @@ if ( 'packages' === $dashboard_section ) {
 			<?php } ?>
 		<?php } ?>
 	</div>
-</div></div></section>
+<?php \RAN\Admin\Component\AdminCard::close( 'section' ); ?>

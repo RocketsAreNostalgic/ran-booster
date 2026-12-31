@@ -22,6 +22,73 @@ use RAN\WordPress\ManagedReleaseTargetRegistrar;
 final class DeploymentOutcomeMessage {
 
 	/**
+	 * Badge tone map for Activity and deployment states across Overview, Dashboard widget, and Activity tables.
+	 *
+	 * @var array<string, 'pending'|'ok'|'error'>
+	 */
+	public const array ACTIVITY_STATE_TONES = array(
+		'queued'          => 'pending',
+		'running'         => 'pending',
+		'succeeded'       => 'ok',
+		'updated'         => 'ok',
+		'failed'          => 'error',
+		'needs_attention' => 'error',
+	);
+
+	/**
+	 * Stripe tone map for compact Recent Activity lists (Overview and Dashboard widget).
+	 *
+	 * @var array<string, 'pending'|'warning'|'ok'|'error'>
+	 */
+	public const array ACTIVITY_STRIPE_TONES = array(
+		'queued'          => 'pending',
+		'running'         => 'pending',
+		'incomplete'      => 'warning',
+		'partial'         => 'warning',
+		'needs_review'    => 'warning',
+		'warning'         => 'warning',
+		'succeeded'       => 'ok',
+		'updated'         => 'ok',
+		'failed'          => 'error',
+		'needs_attention' => 'error',
+	);
+
+	/** StatusBadge tone for an Activity or deployment state, defaulting to `neutral`. */
+	public static function activity_state_tone( string $state ): string {
+		return self::ACTIVITY_STATE_TONES[ $state ] ?? 'neutral';
+	}
+
+	/** Accent stripe tone for compact Activity rows, defaulting to `neutral`. */
+	public static function activity_stripe_tone( string $state ): string {
+		return self::ACTIVITY_STRIPE_TONES[ $state ] ?? 'neutral';
+	}
+
+	/** Display label for an Activity or deployment state, using `$fallback` (or `Unknown`) when unmapped. */
+	public static function activity_state_label( string $state, ?string $fallback = null ): string {
+		return match ( $state ) {
+			'queued'          => __( 'Queued', 'ran-booster' ),
+			'running'         => __( 'Running', 'ran-booster' ),
+			'incomplete'      => __( 'Unconfirmed', 'ran-booster' ),
+			'succeeded'       => __( 'Succeeded', 'ran-booster' ),
+			'updated'         => __( 'Updated', 'ran-booster' ),
+			'failed'          => __( 'Failed', 'ran-booster' ),
+			'rejected'        => __( 'Rejected', 'ran-booster' ),
+			'skipped'         => __( 'Skipped', 'ran-booster' ),
+			'needs_attention' => __( 'Needs attention', 'ran-booster' ),
+			default           => $fallback ?? __( 'Unknown', 'ran-booster' ),
+		};
+	}
+
+	/** Display label for a deployment attempt origin (`manual` or `webhook`). */
+	public static function activity_origin_label( string $origin ): string {
+		return match ( $origin ) {
+			'manual'  => __( 'Manual administrator action', 'ran-booster' ),
+			'webhook' => __( 'Repository webhook', 'ran-booster' ),
+			default   => $origin,
+		};
+	}
+
+	/**
 	 * Closed administrator-facing copy for an Activity status and reason pair, falling back to generic status copy.
 	 */
 	public static function for_activity( string $status, string $reason, string $message = '', mixed $encoded_facts = null ): string {

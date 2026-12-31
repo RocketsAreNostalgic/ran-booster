@@ -44,29 +44,6 @@ $display_names      = is_array( $deployment_activity['package_display_names'] ??
 	: array();
 $next               = is_string( $deployment_activity['next_cursor'] ?? null ) ? $deployment_activity['next_cursor'] : null;
 $has_queued         = count( array_filter( $items, static fn ( array $item ): bool => 'queued' === ( $item['state'] ?? null ) ) ) > 0;
-$state_tones        = array(
-	'queued'          => 'pending',
-	'running'         => 'pending',
-	'succeeded'       => 'ok',
-	'updated'         => 'ok',
-	'failed'          => 'error',
-	'needs_attention' => 'error',
-);
-$state_labels       = array(
-	'queued'          => __( 'Queued', 'ran-booster' ),
-	'running'         => __( 'Running', 'ran-booster' ),
-	'incomplete'      => __( 'Unconfirmed', 'ran-booster' ),
-	'succeeded'       => __( 'Succeeded', 'ran-booster' ),
-	'updated'         => __( 'Updated', 'ran-booster' ),
-	'failed'          => __( 'Failed', 'ran-booster' ),
-	'rejected'        => __( 'Rejected', 'ran-booster' ),
-	'skipped'         => __( 'Skipped', 'ran-booster' ),
-	'needs_attention' => __( 'Needs attention', 'ran-booster' ),
-);
-$origin_labels      = array(
-	'manual'  => __( 'Manual administrator action', 'ran-booster' ),
-	'webhook' => __( 'Repository webhook', 'ran-booster' ),
-);
 ?>
 <section class="ran-booster-activity" aria-labelledby="ran-booster-activity-heading" data-ran-booster-activity data-ran-booster-activity-filter="<?php echo esc_attr( $activity_filter_key ); ?>" data-ran-booster-activity-provider="<?php echo esc_attr( $selected_provider ); ?>" data-ran-booster-activity-package="<?php echo esc_attr( $selected_package ); ?>" data-ran-booster-activity-id="<?php echo esc_attr( $selected_activity_id ); ?>" data-ran-booster-activity-has-cursor="<?php echo $has_cursor ? '1' : '0'; ?>" data-ran-booster-activity-unavailable="<?php echo $unavailable ? '1' : '0'; ?>">
 	<header class="ran-booster-activity__header">
@@ -362,7 +339,7 @@ $origin_labels      = array(
 							<?php echo esc_html( $subject_label ); ?><?php } ?></td>
 						<td class="ran-booster-attempt-row__source" data-label="<?php esc_attr_e( 'Source', 'ran-booster' ); ?>"><?php echo esc_html( $recorded_check ? ( 'site' === $package_type ? __( 'Booster Core', 'ran-booster' ) : $provider_label ) : __( 'Branch deployment', 'ran-booster' ) ); ?></td>
 						<td data-label="<?php esc_attr_e( 'Activity', 'ran-booster' ); ?>"><span class="ran-booster-inline-label ran-booster-inline-label--tight"><?php \RAN\Admin\Component\AdminIcon::print( $activity_icon, 'ran-booster-icon--muted', 14 ); ?><span><?php echo esc_html( $activity_label ); ?></span></span></td>
-						<td data-label="<?php esc_attr_e( 'Outcome', 'ran-booster' ); ?>"><span class="ran-booster-attempt-row__outcome"><?php $outcome_label = $state_labels[ $state ] ?? ( $recorded_check ? __( 'Unknown', 'ran-booster' ) : $state ); ?><?php echo \RAN\Admin\Component\StatusBadge::for_intent( (string) $outcome_label, \RAN\Admin\Component\StatusBadge::intent_for( $state_tones[ $state ] ?? '' ), array( 'class' => 'ran-booster-deployment-state ran-booster-deployment-state--' . (string) $state ) ); // phpcs:ignore WordPress.Security.EscapeOutput.OutputNotEscaped -- StatusBadge escapes every value. ?><?php if ( $recorded_check ) { ?>
+						<td data-label="<?php esc_attr_e( 'Outcome', 'ran-booster' ); ?>"><span class="ran-booster-attempt-row__outcome"><?php $outcome_label = DeploymentOutcomeMessage::activity_state_label( $state, $recorded_check ? null : $state ); ?><?php echo \RAN\Admin\Component\StatusBadge::for_intent( $outcome_label, \RAN\Admin\Component\StatusBadge::intent_for( DeploymentOutcomeMessage::activity_state_tone( $state ) ), array( 'class' => 'ran-booster-deployment-state ran-booster-deployment-state--' . $state ) ); // phpcs:ignore WordPress.Security.EscapeOutput.OutputNotEscaped -- StatusBadge escapes every value. ?><?php if ( $recorded_check ) { ?>
 							<span class="ran-booster-attempt-row__message"><?php echo wp_kses( $summary, array( 'a' => array( 'href' => true ) ) ); ?></span>
 						<?php } elseif ( '' !== $attempt_detail_url ) { ?>
 							<span class="ran-booster-attempt-row__message"><a href="<?php echo esc_url( $attempt_detail_url ); ?>"><?php esc_html_e( 'Review and allow retry', 'ran-booster' ); ?><span class="screen-reader-text"><?php echo esc_html( $review_context ); ?></span></a></span>
@@ -462,7 +439,7 @@ $origin_labels      = array(
 									<?php } ?>
 									<div><dt><?php esc_html_e( 'Activity ID', 'ran-booster' ); ?></dt><dd><code><?php echo esc_html( (string) ( $item['correlation_id'] ?? '' ) ); ?></code></dd></div>
 									<div><dt><?php esc_html_e( 'Package', 'ran-booster' ); ?></dt><dd><?php echo esc_html( $project_label ); ?> (<?php echo esc_html( (string) ( $item['package_type'] ?? '' ) ); ?>)</dd></div>
-									<div><dt><?php esc_html_e( 'Origin', 'ran-booster' ); ?></dt><dd><?php echo esc_html( $origin_labels[ $item['source'] ?? '' ] ?? (string) ( $item['source'] ?? '' ) ); ?></dd></div>
+									<div><dt><?php esc_html_e( 'Origin', 'ran-booster' ); ?></dt><dd><?php echo esc_html( DeploymentOutcomeMessage::activity_origin_label( (string) ( $item['source'] ?? '' ) ) ); ?></dd></div>
 									<div><dt><?php esc_html_e( 'Requested branch or commit', 'ran-booster' ); ?></dt><dd><code><?php echo esc_html( (string) ( $item['requested_ref'] ?? '' ) ); ?></code></dd></div>
 									<div><dt><?php esc_html_e( 'Resolved reference', 'ran-booster' ); ?></dt><dd><code><?php echo esc_html( (string) ( $item['resolved_ref'] ?? __( 'Not resolved', 'ran-booster' ) ) ); ?></code></dd></div>
 									<div><dt><?php esc_html_e( 'Mutation began', 'ran-booster' ); ?></dt><dd><?php echo is_string( $item['mutation_started_at'] ?? null ) && '' !== $item['mutation_started_at'] ? \RAN\Admin\PackageStatusProjection::site_time_html( $item['mutation_started_at'] ) : esc_html__( 'No', 'ran-booster' ); // phpcs:ignore WordPress.Security.EscapeOutput.OutputNotEscaped -- PackageStatusProjection::site_time_html() escapes every value. ?></dd></div>
@@ -476,31 +453,13 @@ $origin_labels      = array(
 								</dl>
 									<?php if ( 'running' === $state ) { ?>
 										<?php
-										if ( $row_reconcile_error && is_array( $deployment_action_error ?? null ) ) {
-											\RAN\Admin\Component\AdminNotice::print_text(
-												'error',
-												(string) $deployment_action_error['message'],
-												array(
-													'id' => 'ran-booster-reconcile-worker-error-' . (int) $item['id'],
-													'attributes' => array(
-														'data-feedback-key' => (string) $deployment_action_error['feedback'],
-														'role'              => 'alert',
-														'tabindex'          => '-1',
-													),
-												)
-											);
-										}
+										$reconcile_attempt_id     = (int) $item['id'];
+										$reconcile_correlation_id = (string) ( $item['correlation_id'] ?? '' );
+										$reconcile_error          = $row_reconcile_error && is_array( $deployment_action_error ?? null ) ? $deployment_action_error : null;
+										$reconcile_error_id       = 'ran-booster-reconcile-worker-error-' . (int) $item['id'];
+										require __DIR__ . '/reconcile-worker-form.php';
 										?>
-									<form method="post" action="" data-ran-booster-submit-busy>
-										<?php \RAN\Admin\Component\NonceField::print( 'ran-booster-reconcile-deployment-worker' ); ?>
-										<input type="hidden" name="ran_booster[action]" value="reconcile-deployment-worker">
-										<input type="hidden" name="ran_booster[attempt_id]" value="<?php echo esc_attr( (string) $item['id'] ); ?>">
-										<input type="hidden" name="ran_booster[correlation_id]" value="<?php echo esc_attr( (string) ( $item['correlation_id'] ?? '' ) ); ?>">
-										<p><label><input type="checkbox" name="ran_booster[confirm_stopped]" value="1" required> <?php esc_html_e( 'I have confirmed that the deployment worker has stopped.', 'ran-booster' ); ?></label></p>
-										<button type="submit" class="<?php echo esc_attr( \RAN\Admin\Component\ButtonClasses::secondary() ); ?>" data-ran-booster-busy-label="<?php esc_attr_e( 'Reconciling…', 'ran-booster' ); ?>" data-ran-booster-busy-message="<?php esc_attr_e( 'Reconciling the stopped deployment worker. This can take a few seconds.', 'ran-booster' ); ?>"><?php esc_html_e( 'Reconcile stopped worker', 'ran-booster' ); ?></button>
-										<span class="screen-reader-text" role="status" aria-live="polite" data-ran-booster-submit-busy-status></span>
-									</form>
-								<?php } ?>
+									<?php } ?>
 								<?php } ?>
 							<?php
 							\RAN\Admin\Component\AdminDisclosure::print(

@@ -90,18 +90,16 @@ $repository_autofocus    = $has_repository_error && ! ( 'repository_not_found_or
 			<?php } ?>
 		</div>
 		<?php if ( ! $repository_read_only ) { ?>
-			<p id="ran-booster-repository-name-error" class="ran-wp-ui-reset-p ran-wp-ui-validity-indicator is-invalid" data-ran-booster-field-error="repository"<?php echo $has_repository_error ? '' : ' hidden'; ?>><?php echo \RAN\Admin\Component\NoticeIcon::validity_error_markup(); // phpcs:ignore WordPress.Security.EscapeOutput.OutputNotEscaped -- Static SVG markup from @wordpress/icons error path. ?><span>
 			<?php
-			if ( $has_repository_error ) {
-				if ( 'repository_not_found_or_no_access' === $repository_error_reason ) {
-					// phpcs:ignore WordPress.Security.EscapeOutput.OutputNotEscaped -- RepositoryPickerController::render_not_found_error_html() escapes and filters markup via wp_kses_post().
-					echo \RAN\Admin\RepositoryPickerController::render_not_found_error_html( $add_credential_url, $repository_update_uri_locked );
-				} else {
-					echo esc_html( $repository_error_text );
-				}
-			}
+			$repository_not_found = $has_repository_error && 'repository_not_found_or_no_access' === $repository_error_reason;
+			\RAN\Admin\Component\NoticeIcon::print_validity_error(
+				'ran-booster-repository-name-error',
+				$has_repository_error && ! $repository_not_found ? $repository_error_text : '',
+				field: 'repository',
+				hidden: ! $has_repository_error,
+				message_html: $repository_not_found ? \RAN\Admin\RepositoryPickerController::render_not_found_error_html( $add_credential_url, $repository_update_uri_locked ) : null
+			);
 			?>
-			</span></p>
 			<p id="ran-booster-repository-name-help" class="description"><?php esc_html_e( 'Enter an owner to list their repositories, or an owner/repository to check it.', 'ran-booster' ); ?></p>
 			<div id="ran-booster-repository-lookup-status" class="ran-booster-repository-lookup__status" data-ran-booster-repository-lookup-status<?php echo $has_status_message ? '' : ' hidden'; ?>>
 				<?php if ( $has_status_message ) { ?>

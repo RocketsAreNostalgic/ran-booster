@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace RAN\Admin;
 
+use RAN\Admin\Component\AdminCard;
 use RAN\Admin\Component\ExternalLinkMarker;
 use RAN\Logging\BoosterLogger;
 use RAN\RepositoryProvider\ProviderMetadata;
@@ -90,20 +91,29 @@ final class DocumentationHookRenderer {
 	}
 
 	/**
+	 * Render one documentation disclosure section inside Booster's documentation card shell.
+	 *
+	 * Callers supply pre-escaped or wp_kses-sanitized HTML for `$content_html`.
+	 */
+	public static function render_section( string $id, string $summary, string $content_html, bool $open = false ): void {
+		AdminCard::open( 'documentation' );
+		?>
+		<details id="<?php echo esc_attr( $id ); ?>" class="ran-booster-documentation__section ran-booster-disclosure" data-ran-booster-documentation-section name="ran-booster-documentation" tabindex="-1"<?php echo $open ? ' open' : ''; ?>>
+			<summary><?php echo esc_html( $summary ); ?></summary>
+			<div class="ran-booster-documentation__content ran-booster-disclosure__body"><?php echo $content_html; // phpcs:ignore WordPress.Security.EscapeOutput.OutputNotEscaped -- Callers supply pre-escaped or wp_kses-sanitized documentation HTML. ?></div>
+		</details>
+		<?php
+		AdminCard::close();
+	}
+
+	/**
 	 * Render previously prepared documentation sections as native disclosure cards.
 	 *
 	 * @param list<array{id: string, summary: string, content: string, open: bool, chapter: ?string}> $sections
 	 */
 	public function render_prepared_sections( array $sections ): void {
 		foreach ( $sections as $section ) {
-			?>
-			<div class="ran-booster-card" data-ran-booster-card="documentation"><div class="ran-wp-ui-card ran-wp-ui-box-sizing ran-booster-card__surface"><div class="ran-booster-card__content">
-			<details id="<?php echo esc_attr( $section['id'] ); ?>" class="ran-booster-documentation__section ran-booster-disclosure" data-ran-booster-documentation-section name="ran-booster-documentation" tabindex="-1"<?php echo $section['open'] ? ' open' : ''; ?>>
-				<summary><?php echo esc_html( $section['summary'] ); ?></summary>
-				<div class="ran-booster-documentation__content ran-booster-disclosure__body"><?php echo wp_kses_post( $section['content'] ); ?></div>
-			</details>
-			</div></div></div>
-			<?php
+			self::render_section( $section['id'], $section['summary'], wp_kses_post( $section['content'] ), $section['open'] );
 		}
 	}
 

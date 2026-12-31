@@ -1060,6 +1060,16 @@ instead of naming a screen, tab, or panel without a link:
   documentation link alongside the control-surface link.
 - **Passive results stay plain:** post-run and informational status messages
   that require no immediate navigation remain plain text.
+- **Visible placement instead of hover text:** tooltips and `title` attributes
+  cannot carry links; where hover text would otherwise be the only explanation
+  of a blocked or disabled state, place the linked sentence visibly in the
+  panel or card.
+- **Continuity clause beside controls:** a paused or unavailable warning placed
+  beside a control includes one short clause stating what still works or what
+  happens to changes made there.
+- **No public issue-form links:** admin warnings and diagnostic surfaces never
+  link to public GitHub issue forms; issue reporting stays in the repository's
+  contributing and security documentation.
 
 ### Static field validity indicator
 

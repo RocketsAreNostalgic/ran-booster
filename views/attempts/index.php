@@ -323,13 +323,31 @@ $origin_labels      = array(
 						$addon_reason
 					)
 					: $activity_label;
-				$details_label = sprintf(
+				$recorded_datetime = \RAN\Admin\PackageStatusProjection::format_site_datetime( (string) ( $item['created_at'] ?? '' ) );
+				$details_label     = sprintf(
 					/* translators: 1: activity subject, 2: activity name, 3: recorded time. Gives each row's disclosure a distinct accessible name. */
 					__( 'View details: %1$s, %2$s, %3$s', 'ran-booster' ),
 					$subject_label,
 					$details_activity,
-					\RAN\Admin\PackageStatusProjection::format_site_datetime( (string) ( $item['created_at'] ?? '' ) )
+					$recorded_datetime
 				);
+				$attempt_detail_url = '';
+				$review_context     = '';
+				if ( ! $recorded_check && 'needs_attention' === $state && '' === trim( (string) ( $item['resolved_at'] ?? '' ) ) && current_user_can( 'manage_options' ) ) {
+					$attempt_id     = is_int( $item['id'] ?? null ) ? $item['id'] : ( is_string( $item['id'] ?? null ) && ctype_digit( $item['id'] ) ? (int) $item['id'] : 0 );
+					$correlation_id = is_string( $item['correlation_id'] ?? null ) ? $item['correlation_id'] : '';
+					if ( $attempt_id > 0 && 1 === preg_match( '/\A[a-f0-9]{32}\z/', $correlation_id ) ) {
+						$attempt_detail_url = FeedbackFlash::activity_url()
+							. '&attempt=' . rawurlencode( (string) $attempt_id )
+							. '&reference=' . rawurlencode( $correlation_id );
+						$review_context     = sprintf(
+							/* translators: 1: activity subject, 2: recorded time. Appended as screen-reader context to "Review and allow retry". */
+							__( ': %1$s, %2$s', 'ran-booster' ),
+							$subject_label,
+							$recorded_datetime
+						);
+					}
+				}
 				?>
 				<tbody class="ran-booster-attempt-row<?php echo $auto_open_details ? ' ran-booster-attempt-row--matched' : ''; ?>" data-ran-booster-activity-row="<?php echo esc_attr( (string) ( $item['activity_record_id'] ?? '' ) ); ?>"<?php echo $auto_open_details ? ' data-ran-booster-activity-matched="1"' : ''; ?>>
 					<tr class="ran-booster-attempt-row__summary">
@@ -347,6 +365,8 @@ $origin_labels      = array(
 						<td data-label="<?php esc_attr_e( 'Activity', 'ran-booster' ); ?>"><span class="ran-booster-inline-label ran-booster-inline-label--tight"><?php \RAN\Admin\Component\AdminIcon::print( $activity_icon, 'ran-booster-icon--muted', 14 ); ?><span><?php echo esc_html( $activity_label ); ?></span></span></td>
 						<td data-label="<?php esc_attr_e( 'Outcome', 'ran-booster' ); ?>"><span class="ran-booster-attempt-row__outcome"><?php $outcome_label = $state_labels[ $state ] ?? ( $recorded_check ? __( 'Unknown', 'ran-booster' ) : $state ); ?><?php echo \RAN\Admin\Component\StatusBadge::for_intent( (string) $outcome_label, \RAN\Admin\Component\StatusBadge::intent_for( $state_tones[ $state ] ?? '' ), array( 'class' => 'ran-booster-deployment-state ran-booster-deployment-state--' . (string) $state ) ); // phpcs:ignore WordPress.Security.EscapeOutput.OutputNotEscaped -- StatusBadge escapes every value. ?><?php if ( $recorded_check ) { ?>
 							<span class="ran-booster-attempt-row__message"><?php echo wp_kses( $summary, array( 'a' => array( 'href' => true ) ) ); ?></span>
+						<?php } elseif ( '' !== $attempt_detail_url ) { ?>
+							<span class="ran-booster-attempt-row__message"><a href="<?php echo esc_url( $attempt_detail_url ); ?>"><?php esc_html_e( 'Review and allow retry', 'ran-booster' ); ?><span class="screen-reader-text"><?php echo esc_html( $review_context ); ?></span></a></span>
 						<?php } ?></span></td>
 					</tr>
 					<?php
@@ -429,20 +449,9 @@ $origin_labels      = array(
 											'data-ran-booster-rate-limit' => true,
 										),
 									);
-									$deployment_summary_html    = wp_kses( $summary, $deployment_summary_allowed );
-									if ( 'needs_attention' === $state && current_user_can( 'manage_options' ) && 1 !== preg_match( '/<a(?:\s|>)/i', $deployment_summary_html ) ) {
-										$attempt_id     = is_int( $item['id'] ?? null ) ? $item['id'] : ( is_string( $item['id'] ?? null ) && ctype_digit( $item['id'] ) ? (int) $item['id'] : 0 );
-										$correlation_id = is_string( $item['correlation_id'] ?? null ) ? $item['correlation_id'] : '';
-										if ( $attempt_id > 0 && 1 === preg_match( '/\A[a-f0-9]{32}\z/', $correlation_id ) ) {
-											$detail_url              = FeedbackFlash::activity_url()
-												. '&attempt=' . rawurlencode( (string) $attempt_id )
-												. '&reference=' . rawurlencode( $correlation_id );
-											$deployment_summary_html = '<a href="' . esc_url( $detail_url ) . '">' . $deployment_summary_html . '</a>';
-										}
-									}
 									?>
 								<dl class="ran-booster-activity__details">
-									<div><dt><?php echo esc_html( in_array( $state, array( 'failed', 'needs_attention' ), true ) ? __( 'Failure reason', 'ran-booster' ) : __( 'Outcome', 'ran-booster' ) ); ?></dt><dd><?php echo wp_kses( $deployment_summary_html, $deployment_summary_allowed ); ?></dd></div>
+									<div><dt><?php echo esc_html( in_array( $state, array( 'failed', 'needs_attention' ), true ) ? __( 'Failure reason', 'ran-booster' ) : __( 'Outcome', 'ran-booster' ) ); ?></dt><dd><?php echo wp_kses( $summary, $deployment_summary_allowed ); ?></dd></div>
 									<?php if ( is_array( $item['cause'] ?? null ) && is_string( $item['cause']['code'] ?? null ) ) { ?>
 										<div><dt><?php esc_html_e( 'Cause', 'ran-booster' ); ?></dt><dd><?php echo 'outcome' === ( $item['cause']['kind'] ?? null ) ? wp_kses_post( DeploymentOutcomeMessage::for_code_html( $item['cause']['code'] ) ) : '<code>' . esc_html( $item['cause']['code'] ) . '</code>'; ?></dd></div>
 									<?php } ?>

@@ -119,6 +119,16 @@ final class DeploymentOutcomeMessage {
 					$url
 				);
 				break;
+			case 'webhook.unmatched.paused':
+				$url       = $can_link ? $admin_url . '?page=ran-booster-settings#ran-booster-general-branch_sources' : null;
+				$has_link  = null !== $url;
+				$unmatched = self::format_linked_sentence(
+					/* translators: 1: opening link tag to Branch sources in Booster Settings, or empty string; 2: closing link tag, or empty string. */
+					__( 'Push received; updates are paused by a %1$ssite setting%2$s.', 'ran-booster' ),
+					$as_html,
+					$url
+				);
+				break;
 			default:
 				$plain_unmatched = match ( $reason ) {
 					'webhook.unmatched.no_candidate' => __( 'Push received; no managed package uses this repository.', 'ran-booster' ),
@@ -127,7 +137,6 @@ final class DeploymentOutcomeMessage {
 					'webhook.unmatched.branch_mismatch' => __( 'Push received; the package follows another branch.', 'ran-booster' ),
 					'webhook.unmatched.repository_id_mismatch' => __( 'Push received; the repository ID does not match the package\'s.', 'ran-booster' ),
 					'webhook.unmatched.repository_renamed' => __( 'Push received; the repository appears to have been renamed or moved. Confirm the current name on the provider, then stop managing the package without deleting it and connect it again under the new repository name.', 'ran-booster' ),
-					'webhook.unmatched.paused' => __( 'Push received; updates are paused by a site setting.', 'ran-booster' ),
 					'webhook.unmatched.working_copy' => __( 'Push received; the package is a version-controlled working copy.', 'ran-booster' ),
 					'webhook.unmatched.file_mods_disabled' => __( 'Push received; WordPress file modifications are disabled for this site.', 'ran-booster' ),
 					default => null,
@@ -471,8 +480,8 @@ final class DeploymentOutcomeMessage {
 
 	/**
 	 * The same copy as DeploymentOutcome::message_for_code() as escaped HTML, linking Troubleshooting
-	 * logging, Download limits, Secure credential storage in Settings, and — when explicitly requested
-	 * by a non-Activity HTML surface — Activity.
+	 * logging, Download limits, Secure credential storage, Branch sources in Settings, Booster
+	 * Extensions, and — when explicitly requested by a non-Activity HTML surface — Activity.
 	 *
 	 * Only HTML surfaces call this. Plain-text surfaces keep DeploymentOutcome::message_for_code(),
 	 * and a reader who lacks authority gets the phrase unlinked.
@@ -488,11 +497,28 @@ final class DeploymentOutcomeMessage {
 		if ( null !== $rate_limit ) {
 			return ProviderFailure::rate_limit_html( $rate_limit, $now );
 		}
+		$can_link  = current_user_can( 'manage_options' );
+		$admin_url = $can_link ? AdminRoutes::admin_url() : '';
+		if ( 'source_paused' === $code ) {
+			return self::format_linked_sentence(
+				/* translators: 1: opening link tag to the setting, or nothing; 2: closing link tag, or nothing. */
+				__( 'Updates are paused by a %1$ssite setting%2$s.', 'ran-booster' ),
+				true,
+				$can_link ? $admin_url . '?page=ran-booster-settings#ran-booster-general-branch_sources' : null
+			);
+		}
+		if ( 'provider_unregistered' === $code ) {
+			return self::format_linked_sentence(
+				/* translators: 1: opening link tag to Booster Extensions, or empty string; 2: closing link tag, or empty string. */
+				__( 'The saved Git provider is not active on this site. Activate the %1$sprovider add-on%2$s and try again.', 'ran-booster' ),
+				true,
+				$can_link ? $admin_url . '?page=ran-booster-extensions' : null
+			);
+		}
 		$text = esc_html( DeploymentOutcome::message_for_code( $code, $encoded_facts, $provider_label, $now ) );
-		if ( ! current_user_can( 'manage_options' ) ) {
+		if ( ! $can_link ) {
 			return $text;
 		}
-		$admin_url    = AdminRoutes::admin_url();
 		$replacements = array(
 			DeploymentOutcome::logging_label()            => '?page=ran-booster&tab=troubleshooting&panel=logging',
 			DeploymentOutcome::download_limits_label()    => '?page=ran-booster-settings#ran-booster-general-numeric',

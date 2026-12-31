@@ -223,6 +223,14 @@ $update_source_revision         = isset( $package ) && $package instanceof \RAN\
 	: 0;
 $working_copy_blocked           = true === ( $package_working_copy ?? false );
 $working_copy_reason_id         = $working_copy_blocked ? 'ran-booster-working-copy-reason' : '';
+$reinstall_needs_attention      = $update_source_show_branch_foot && is_array( $reinstall_eligibility ?? null ) && true === ( $reinstall_eligibility['needs_attention'] ?? false ) && true !== ( $reinstall_eligibility['in_progress'] ?? false );
+$reinstall_needs_attention_url  = null;
+if ( $reinstall_needs_attention && current_user_can( 'manage_options' ) ) {
+	$candidate_activity_url        = is_string( $reinstall_eligibility['activity_url'] ?? null ) ? trim( $reinstall_eligibility['activity_url'] ) : '';
+	$reinstall_needs_attention_url = '' !== $candidate_activity_url
+		? $candidate_activity_url
+		: \RAN\Admin\Feedback\FeedbackFlash::activity_url( is_string( $provider_code ?? null ) ? $provider_code : '', $update_source_type, $update_source_identifier );
+}
 
 ob_start();
 if ( $update_source_show_branch_foot ) {
@@ -263,6 +271,10 @@ if ( $working_copy_blocked ) {
 	?>
 	<p id="<?php echo esc_attr( $working_copy_reason_id ); ?>" class="description ran-booster-working-copy-reason" data-ran-booster-working-copy-reason><?php echo esc_html( \RAN\Admin\PackagePagePresenter::working_copy_disabled_reason() ); ?></p>
 	<?php
+}
+if ( $reinstall_needs_attention ) {
+	/* translators: 1: opening link tag to Activity, or empty string; 2: closing link tag, or empty string. */
+	echo '<p id="ran-booster-reinstall-needs-attention-reason" class="description ran-booster-reinstall-needs-attention-reason" data-ran-booster-reinstall-needs-attention-reason>' . wp_kses( \RAN\Admin\WebhookManagement\Display\WebhookDisplayModel::link_sentence( __( 'Review the prior deployment in %1$sActivity%2$s before reinstalling.', 'ran-booster' ), $reinstall_needs_attention_url, true, false ), array( 'a' => array( 'href' => true ) ) ) . '</p>';
 }
 echo $package_advanced_body; // phpcs:ignore WordPress.Security.EscapeOutput.OutputNotEscaped -- Core and bounded registered add-ons rendered this body.
 if ( '' !== $update_source_footer_html ) {

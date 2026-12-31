@@ -153,10 +153,8 @@ final class PackageStatusProjection {
 			: __( 'Automatic won\'t install this release: the release isn\'t immutable.', 'ran-booster' );
 
 		$is_github  = null === $provider_code || '' === $provider_code || 'gh' === $provider_code;
-		$docs_url   = $is_github ? self::IMMUTABLE_RELEASES_DOCS_URL : self::mutable_release_auto_updates_settings_url();
-		$docs_label = $is_github
-			? __( 'Immutable releases documentation', 'ran-booster' )
-			: __( 'Mutable release auto-update setting', 'ran-booster' );
+		$docs_url   = $is_github ? self::IMMUTABLE_RELEASES_DOCS_URL : ( current_user_can( 'manage_options' ) ? self::mutable_release_auto_updates_settings_url() : '' );
+		$docs_label = $is_github ? __( 'Immutable releases documentation', 'ran-booster' ) : ( '' !== $docs_url ? __( 'Mutable release auto-update setting', 'ran-booster' ) : '' );
 
 		return array(
 			'reason'        => 'not_immutable',
@@ -1036,11 +1034,7 @@ final class PackageStatusProjection {
 			$status_line      = $paused_status_line;
 			$status_line_html = true;
 		} elseif ( ! $release_managed && ! $policy_disabled && $update_needs_attention ) {
-			[ $link_open, $link_close ] = $status_link_tags(
-				$latest_activity_id > 0 && '' !== $latest_activity_ref
-					? $activity_detail_base . '&attempt=' . rawurlencode( (string) $latest_activity_id ) . '&reference=' . rawurlencode( $latest_activity_ref )
-					: $package_activity_url
-			);
+			[ $link_open, $link_close ] = $status_link_tags( self::attempt_or_package_activity_url( $package_admin_url, $provider_code, $package_view->get_type(), $package_identifier, $latest_attempt instanceof DeploymentAttempt ? $latest_attempt : null ) );
 			$status_line                = sprintf(
 				/* translators: 1: opening link tag to the deployment's Activity record, or nothing; 2: closing link tag, or nothing. */
 				esc_html( __( 'A prior branch deployment is awaiting operator review. It is not running. Open %1$sdeployment activity%2$s and record the review before retrying.', 'ran-booster' ) ),
@@ -1580,6 +1574,10 @@ final class PackageStatusProjection {
 		$direct_filesystem_warning = ! $release_managed && ! $package_source_unavailable
 			? self::direct_filesystem_warning( false )
 			: null;
+		$reinstall_eligibility     = self::reinstall_eligibility_from_readiness( $package, $readiness, $latest_attempt, $package_working_copy );
+		if ( $reinstall_eligibility['needs_attention'] && current_user_can( 'manage_options' ) ) {
+			$reinstall_eligibility['activity_url'] = self::attempt_or_package_activity_url( $admin_url, $stored_provider_code, $package_view->get_type(), $identifier_value, $latest_attempt );
+		}
 
 		return array(
 			'provider_options'                    => $provider_options,
@@ -1654,8 +1652,20 @@ final class PackageStatusProjection {
 			'package_repository_detail_url'       => $package_repository_detail_url,
 			'package_provider_settings_url'       => $package_provider_settings_url,
 			'readiness'                           => $readiness,
-			'reinstall_eligibility'               => self::reinstall_eligibility_from_readiness( $package, $readiness, $latest_attempt, $package_working_copy ),
+			'reinstall_eligibility'               => $reinstall_eligibility,
 		) + ( null !== $direct_filesystem_warning ? array( 'direct_filesystem_warning' => $direct_filesystem_warning ) : array() );
+	}
+
+	/** Build the specific attempt review Activity URL when attempt/reference exist, falling back to package Activity. */
+	private static function attempt_or_package_activity_url( string $admin_url, string $provider_code, string $package_type, string $identifier, ?DeploymentAttempt $latest_attempt ): string {
+		$base = $admin_url . '?page=ran-booster&tab=troubleshooting&panel=activity';
+		$safe = $latest_attempt instanceof DeploymentAttempt ? $latest_attempt->safe_data() : null;
+		$id   = is_array( $safe ) && is_int( $safe['id'] ?? null ) ? $safe['id'] : 0;
+		$ref  = is_array( $safe ) && is_string( $safe['correlation_id'] ?? null ) ? $safe['correlation_id'] : '';
+
+		return $id > 0 && '' !== $ref
+			? $base . '&attempt=' . rawurlencode( (string) $id ) . '&reference=' . rawurlencode( $ref )
+			: $base . '&activity_package=' . rawurlencode( (string) wp_json_encode( array( $provider_code, $package_type, $identifier ) ) );
 	}
 
 	/**
@@ -2321,8 +2331,8 @@ final class PackageStatusProjection {
 				'label'     => __( 'Release not immutable', 'ran-booster' ),
 				'state'     => 'is-warning',
 				'message'   => $immutability_warning['message'],
-				'fix_url'   => $immutability_warning['docs_url'],
-				'fix_label' => $immutability_warning['docs_label'],
+				'fix_url'   => '' !== $immutability_warning['docs_url'] ? $immutability_warning['docs_url'] : null,
+				'fix_label' => '' !== $immutability_warning['docs_label'] ? $immutability_warning['docs_label'] : null,
 			);
 		}
 		// Passive constant-only check so opening package Edit settings never triggers filesystem write probes.

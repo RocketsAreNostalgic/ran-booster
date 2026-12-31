@@ -6,7 +6,7 @@
  * @var string $deployment_policy
  * @var bool $package_mutation_available
  * @var string $settings_url
- * @var array{can_run?: bool, in_progress?: bool, needs_attention?: bool, disabled_reason?: string, settled_reason?: string}|null $reinstall_eligibility
+ * @var array{can_run?: bool, in_progress?: bool, needs_attention?: bool, disabled_reason?: string, settled_reason?: string, activity_url?: string}|null $reinstall_eligibility
  */
 
 defined( 'WPINC' ) || die;

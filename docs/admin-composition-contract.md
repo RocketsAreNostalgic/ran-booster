@@ -2517,26 +2517,77 @@ install counts that the catalogue does not hold.
 
 #### Banner artwork
 
-Banners follow the WordPress.org plugin banner sizes. Drop the files in
-`assets/extensions/<extension-id>/`:
+Banners follow the WordPress.org plugin banner sizes and ship inside Core under
+`assets/extensions/<extension-id>/` (external extensions cannot supply one, and
+the Extensions screen does not list external extensions). First-party catalogue
+extensions (`ran-booster-bitbucket` and `ran-booster-wp-pusher-migrator`) ship
+both 1× and 2× PNG banners:
+
+```text
+assets/extensions/ran-booster-bitbucket/banner-772x250.png
+assets/extensions/ran-booster-bitbucket/banner-1544x500.png
+assets/extensions/ran-booster-wp-pusher-migrator/banner-772x250.png
+assets/extensions/ran-booster-wp-pusher-migrator/banner-1544x500.png
+```
 
 | File                               | Size       | Use                           |
 | ---------------------------------- | ---------- | ----------------------------- |
 | `banner-772x250.<webp\|png\|jpg>`  | 772 × 250  | Required for a banner         |
 | `banner-1544x500.<webp\|png\|jpg>` | 1544 × 500 | Optional high-density variant |
 
-Core looks for WebP, then PNG, then JPEG, and uses the high-density file only
-when the 772 × 250 file exists. The image renders with an empty `alt`, because
-the title bar carries the name, and with explicit dimensions so it does not
-shift the layout. The frame keeps the 772:250 ratio, caps its height at 250px
-or a third of the viewport, and crops with `object-fit: cover`, so keep text
-and logos inside the central area and clear of the lower-left title bar and
-the upper-right close button. Phones show at least a 120px-tall slice.
+The folder name is the extension's catalogue ID. Core looks for `.webp`, then
+`.png`, then `.jpg` separately for each size (so remove both old `.webp` files
+when switching formats), and uses the high-density file only when the
+772 × 250 file exists.
 
-Without artwork the banner draws the flat Booster brand surface
-(`--ran-booster-brand-surface`) with the extension icon, which hides on phones.
-No artwork ships in the
-repository until marketing supplies it.
+##### Header presentation modes
+
+| Banner files | What people see |
+| --- | --- |
+| None (Core-catalogued extensions in `Booster::extension_declarations()` without Core-bundled `assets/extensions/<id>/banner-<size>.*` artwork) | Booster draws the fallback header: its flat navy surface (`--ran-booster-brand-surface`), the extension's 128 × 128 icon or tile (hidden on phones `<= 600px`), and the overlaid title bar. The fallback caps height at `min(250px, 32dvh)` and keeps a `120px` floor on `<= 600px` phones. |
+| Present | The shipped graphic banner only. Booster visually hides its overlaid dialog heading (and applies `screen-reader-text` to the no-JS `:target` heading) because the artwork already carries the extension's name. |
+
+A graphic banner is a finished header, so its artwork must include the
+extension's name. The heading stays in the DOM for assistive technology and
+continues to label the dialog via `aria-labelledby`; the image renders with
+`alt=""` and explicit `width="772" height="250"` dimensions so the name is never
+announced twice and layout does not shift. Under `forced-colors: active`
+(High Contrast), the heading becomes visible again in both the JS dialog (as a
+`Canvas`/`CanvasText` bordered pill) and the no-JS `:target` section so users do
+not rely on raster text contrast.
+
+Graphic banners keep their `772 / 250` aspect ratio with no `max-block-size`
+cap or `120px` phone floor (the no-JS `:target` host caps width at `772px`), so
+large dialogs, short desktop windows, and narrow phones scale the banner
+proportionally with zero top, bottom, or side clipping. On very short landscape
+viewports or 400% zoom (`max-height: 480px`), decorative graphic banners
+collapse and Booster restores a compact visible header bar (and visible no-JS
+`:target` heading) so scrolling dialog body content is never starved.
+
+##### First-party banner layout and pre-ship checks
+
+Each first-party banner pairs Booster's navy panel on the left with a parchment
+part panel on the right:
+
+| Area | Position at 772 × 250 | What goes there |
+| --- | --- | --- |
+| Booster panel | Left, 532px wide, `#10364e` | Booster mark and brand name, extension title, role label, and one-line summary |
+| Part panel | Right, 240px wide, `#f2efe5` | Extension symbol in its two colors (minimum 3:1 contrast against `#f2efe5`) |
+| Color band | Bottom 38px of the part panel | Extension part number (such as `0100-02` or `0100-03`) on its `primary_color` |
+| Close button area | Top-right corner, 97 × 58px | Plain parchment only — Booster positions the close button over this corner |
+
+Keep the close button corner empty: the close button preserves at least a
+`24 × 24` CSS px target size and does not shrink proportionally with the banner
+on narrow phones (`<= 600px` tightens its top/inline-end inset to `8px`).
+Because raster banners do not flip in right-to-left languages, Booster pins the
+close button to the physical top-right Parchment safe zone in both LTR and RTL
+while the graphic banner is displayed, and returns it to the inline-end opposite
+the compact title bar when `max-height: 480px` collapses the banner.
+
+Before shipping a banner:
+- Verify exact `772 × 250` and `1544 × 500` dimensions for matching artwork.
+- Verify the PNG bytes contain zero `<?` sequences so PHP scanners never misclassify binary assets.
+- Verify the Details dialog on desktop, short windows (`1366 × 650`), narrow phones (`320px`), RTL, no-JS `:target`, and `forced-colors: active`.
 
 After provider registration, Core may register an installed, active or inactive
 catalogue extension for manual native updates only. The shared updater must first

@@ -864,6 +864,8 @@
  */
 
 .ran-booster-ui-dialog__banner {
+	--_banner-close-inset: var(--ran-booster-space-12);
+
 	position: relative;
 	display: block;
 	flex: none;
@@ -886,10 +888,39 @@
 	line-height: var(--ran-booster-line-height-heading);
 }
 
+/*
+ * Two-mode banner contract: Mode 1 (Core-catalogued extensions without bundled
+ * banner artwork, --fallback) keeps the overlaid title bar above; Mode 2
+ * (graphic banner without --fallback) renders the title in its artwork, so
+ * visually hide the heading while preserving aria-labelledby semantics
+ * (specificity (0,4,0) outranks max-width: 600px's (0,2,0)), and keep the
+ * close button at physical top-right in RTL because raster banners do not flip.
+ */
+
+.ran-booster-ui-dialog__banner:has(
+	.ran-booster-extension-banner:not(.ran-booster-extension-banner--fallback)
+) {
+	& .ran-booster-ui-dialog__banner-title {
+		inline-size: 1px;
+		block-size: 1px;
+		overflow: hidden;
+		clip-path: inset(50%);
+		white-space: nowrap;
+		border: 0;
+		padding: 0;
+		margin: -1px;
+	}
+
+	&:dir(rtl) [data-wp-ui-dialog-close-icon] {
+		inset-inline-start: var(--_banner-close-inset);
+		inset-inline-end: auto;
+	}
+}
+
 .ran-booster-ui-dialog__banner [data-wp-ui-dialog-close-icon] {
 	position: absolute;
-	inset-block-start: var(--ran-booster-space-12);
-	inset-inline-end: var(--ran-booster-space-12);
+	inset-block-start: var(--_banner-close-inset);
+	inset-inline-end: var(--_banner-close-inset);
 	background-color: var(--ran-booster-surface);
 }
 
@@ -2073,6 +2104,10 @@ label + .ran-booster-secret-field {
 }
 
 @media screen and (max-width: 600px) {
+	.ran-booster-ui-dialog__banner {
+		--_banner-close-inset: var(--ran-booster-space-8);
+	}
+
 	.ran-booster-ui-dialog__banner .ran-booster-ui-dialog__banner-title {
 		inset-block-end: var(--ran-booster-space-8);
 		inset-inline-start: var(--ran-booster-space-8);
@@ -2124,6 +2159,50 @@ label + .ran-booster-secret-field {
 		grid-row: auto;
 		align-self: start;
 		justify-content: flex-start;
+	}
+}
+
+/*
+ * Short landscape viewports and 400% zoom (<= 480px tall): collapse decorative
+ * graphic banners into a compact header bar with visible title and inline-end
+ * close button so scrolling dialog body content is never starved.
+ */
+@media screen and (max-height: 480px) {
+	.ran-booster-ui-dialog__banner:has(
+		.ran-booster-extension-banner:not(
+			.ran-booster-extension-banner--fallback
+		)
+	) {
+		display: flex;
+		align-items: center;
+		justify-content: space-between;
+		gap: var(--ran-booster-space-8);
+		padding: var(--ran-booster-space-12) var(--ran-booster-space-16);
+		border-block-end: 1px solid var(--ran-booster-divider);
+		background: var(--ran-booster-surface);
+
+		& .ran-booster-ui-dialog__banner-media {
+			display: none;
+		}
+
+		& .ran-booster-ui-dialog__banner-title {
+			position: static;
+			inline-size: auto;
+			block-size: auto;
+			max-inline-size: none;
+			overflow: visible;
+			clip-path: none;
+			white-space: normal;
+			margin: 0;
+			background: transparent;
+			color: var(--ran-booster-text);
+			font-size: var(--ran-booster-font-size-lg);
+		}
+
+		& [data-wp-ui-dialog-close-icon] {
+			position: static;
+			flex: none;
+		}
 	}
 }
 
@@ -2476,6 +2555,25 @@ label + .ran-booster-secret-field {
 	.ran-wp-ui-badge {
 		border: 1px solid CanvasText;
 		border-radius: var(--wpds-border-radius-sm);
+	}
+
+	.ran-booster-ui-dialog__banner:has(
+			.ran-booster-extension-banner:not(
+				.ran-booster-extension-banner--fallback
+			)
+		)
+		.ran-booster-ui-dialog__banner-title {
+		clip-path: none;
+		inline-size: auto;
+		block-size: auto;
+		overflow: visible;
+		white-space: normal;
+		margin: 0;
+		padding: var(--ran-booster-space-6) var(--ran-booster-space-16);
+		border: 1px solid CanvasText;
+		border-radius: var(--ran-booster-radius-inset);
+		background: Canvas;
+		color: CanvasText;
 	}
 
 	.ran-booster-ui-dialog__tablist > [role="tab"][aria-selected="true"] {

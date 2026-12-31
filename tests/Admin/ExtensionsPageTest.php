@@ -575,6 +575,61 @@ final class ExtensionsPageTest extends TestCase {
 		self::assert_omits_all( $this->node_text( $unsafe_dom, '//*[@id="' . $aside_id . '"]' ), array( 'RocketsAreNostalgic/ran-booster-bitbucket', 'Documentation', 'Release page', 'Issues' ) );
 	}
 
+	#[RunInSeparateProcess]
+	#[PreserveGlobalState( false )]
+	public function test_shipped_extension_banners_resolve_1x_2x_assets_and_toggle_two_mode_headings(): void {
+		$this->define_apis( 17, 18, 6, 3 );
+		$expected = array(
+			'ran-booster-bitbucket',
+			'ran-booster-wp-pusher-migrator',
+		);
+
+		$html  = $this->render();
+		$xpath = $this->parse_html( $html );
+		foreach ( $expected as $extension_id ) {
+			$details_id = 'ran-booster-extension-details-' . $extension_id;
+			$banner_1x  = 'https://example.test/wp-content/plugins/ran-booster/assets/extensions/' . $extension_id . '/banner-772x250.png';
+			$banner_2x  = 'https://example.test/wp-content/plugins/ran-booster/assets/extensions/' . $extension_id . '/banner-1544x500.png';
+
+			self::assertSame( 1, $this->node_count( $xpath, '//*[@id="' . $details_id . '-banner" and @class="ran-booster-extension-banner"]' ), $extension_id );
+			self::assertSame( 1, $this->node_count( $xpath, '//*[@id="' . $details_id . '-banner"]/img[@class="ran-booster-extension-banner__image" and @src="' . $banner_1x . '" and @srcset="' . $banner_1x . ' 1x, ' . $banner_2x . ' 2x" and @width="772" and @height="250" and @alt=""]' ), $extension_id );
+			self::assertSame( 1, $this->node_count( $xpath, '//h2[@id="' . $details_id . '-title" and @class="ran-booster-extension-details-host__title screen-reader-text"]' ), $extension_id );
+		}
+
+		// Mode 1 fallback (Core-catalogued extension without bundled banner artwork) omits screen-reader-text and retains --fallback.
+		$fallback_html  = $this->render_extensions_view(
+			array(
+				array_fill_keys( array( 'details', 'banner_url', 'banner_2x_url', 'manual_install_url' ), '' )
+				+ array_fill_keys( array( 'features', 'requirements' ), array() )
+				+ array(
+					'id'                            => 'ran-booster-sample',
+					'provider_code'                 => '',
+					'name'                          => 'Sample Extension',
+					'title'                         => 'RAN Booster Sample',
+					'description'                   => 'Sample description.',
+					'plugin'                        => 'ran-booster-sample/ran-booster-sample.php',
+					'image_url'                     => '',
+					'availability'                  => 'Free',
+					'state'                         => 'Not installed',
+					'state_kind'                    => 'neutral',
+					'installed'                     => false,
+					'installed_name'                => 'Sample Extension',
+					'active'                        => false,
+					'compatible'                    => true,
+					'compatibility_label'           => 'Compatible with your version of Booster',
+					'selected_release_is_installed' => true,
+					'support_url'                   => 'https://example.test/issues',
+					'docs_url'                      => 'https://example.test/docs',
+				),
+			),
+			array(),
+			array( 'ran-booster-sample' => $this->extension_metadata( '#10364E' ) )
+		);
+		$fallback_xpath = $this->parse_html( $fallback_html );
+		self::assertSame( 1, $this->node_count( $fallback_xpath, '//*[@id="ran-booster-extension-details-ran-booster-sample-banner" and @class="ran-booster-extension-banner ran-booster-extension-banner--fallback"]' ) );
+		self::assertSame( 1, $this->node_count( $fallback_xpath, '//h2[@id="ran-booster-extension-details-ran-booster-sample-title" and @class="ran-booster-extension-details-host__title"]' ) );
+	}
+
 	private function define_apis( int $provider, int $addon, int $portability, int $interaction ): void {
 		define( 'RAN_BOOSTER_PROVIDER_API_VERSION', $provider );
 		define( 'RAN_BOOSTER_ADDON_API_VERSION', $addon );

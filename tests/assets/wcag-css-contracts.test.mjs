@@ -244,6 +244,11 @@ test('every var(--ran-booster-*) read across Booster stylesheets is defined or e
 		'--ran-booster-icon-secondary-color',
 		'--ran-booster-identity-mark-bg',
 		'--ran-booster-identity-mark-color',
+		// Bounded choice-card add-on / consumer tinting seam (with fallbacks):
+		'--ran-booster-choice-accent',
+		'--ran-booster-choice-icon-bg',
+		'--ran-booster-choice-icon-border',
+		'--ran-booster-choice-icon-color',
 		// Documented overridable admin-accent bridge seam (with fallbacks):
 		'--ran-booster-brand-action',
 		'--ran-booster-brand-action-active',
@@ -424,37 +429,64 @@ test('icon brand color outranks muted, subtle icon tone is retired, button icon 
 	);
 });
 
-test('Transporter and onboarding forced-colors and no-JS contracts preserve borders, focus rings, and fallback visibility', () => {
-	const forcedColorsBlocks = [
-		...onboarding.matchAll(
-			/@media\s*\(\s*forced-colors:\s*active\s*\)\s*\{([\s\S]*?)\n\}/g
-		),
-	]
-		.map((match) => match[1])
-		.join('\n');
+test('Transporter choice cards, onboarding forced-colors, and no-JS contracts preserve borders, focus rings, and fallback visibility', () => {
+	const forcedColors = (css) =>
+		[
+			...css.matchAll(
+				/@media\s*\(\s*forced-colors:\s*active\s*\)\s*\{([\s\S]*?)\n\}/g
+			),
+		]
+			.map((match) => match[1])
+			.join('\n');
+	const onboardingForced = forcedColors(onboarding);
+	const primitivesForced = forcedColors(primitives);
+
 	assert.ok(
-		forcedColorsBlocks.length > 0,
-		'Expected a @media (forced-colors: active) block in ran-booster-onboarding.css.'
+		onboardingForced.length > 0 && primitivesForced.length > 0,
+		'Expected @media (forced-colors: active) blocks in onboarding and primitives stylesheets.'
 	);
 
-	const expandedRule = forcedColorsBlocks.match(
-		/\.ran-booster-admin\s+\.ran-booster-portability__mode\[aria-expanded="true"\]\s*\{([^}]*)\}/
+	// Shared choice cards own Transporter's mode buttons, selected checkmark, and forced-colors states.
+	matchAll(primitives, [
+		/\.ran-booster-choice-cards\s*\{[^}]*grid-template-columns:\s*repeat\(3,\s*minmax\(0,\s*1fr\)\);/,
+		/@media\s+screen\s+and\s+\(max-width:\s*782px\)\s*\{[\s\S]*\.ran-booster-choice-cards\s*\{\s*grid-template-columns:\s*minmax\(0,\s*1fr\);/,
+		/:is\(\.ran-booster-choice-card,\s*\.ran-booster-portability__mode\):focus-visible\s*\{[^}]*\boutline:/,
+		/:is\(\.ran-booster-choice-card,\s*\.ran-booster-portability__mode\):is\([\s\S]*?\[aria-expanded="true"\][\s\S]*?\[aria-pressed="true"\][\s\S]*?\[aria-checked="true"\][\s\S]*?\.is-active[\s\S]*?:checked[\s\S]*?\)\s*\{[^}]*--_cc-check:\s*block;[^}]*--_cc-fc-bw:\s*2px;[^}]*--_cc-fc-bc:\s*Highlight;/,
+		/:is\(\.ran-booster-choice-card__icon,\s*\.ran-booster-portability__mode-icon\)\s*\{[^}]*inline-size:\s*38px;[^}]*block-size:\s*38px;/,
+		/:is\(\.ran-booster-choice-card__icon,\s*\.ran-booster-portability__mode-icon\):has\(\s*\.ran-booster-icon--branded\s*\)\s*\{[^}]*background:\s*var\(--ran-booster-choice-icon-bg,\s*var\(--ran-booster-brand-ink\)\);/,
+	]);
+
+	const choiceForcedRule = primitivesForced.match(
+		/:is\(\.ran-booster-choice-card,\s*\.ran-booster-portability__mode\)\s*\{([^}]*)\}/
 	);
 	assert.ok(
-		expandedRule,
-		'Expected forced-colors rule for .ran-booster-portability__mode[aria-expanded="true"].'
+		choiceForcedRule,
+		'Expected forced-colors rule for shared choice cards.'
 	);
-	matchAll(expandedRule[1], [
-		/\bborder-width:\s*2px;/,
-		/\bborder-color:\s*Highlight;/,
+	matchAll(choiceForcedRule[1], [
+		/--_cc-tick:\s*Highlight;/,
+		/\bborder-width:\s*var\(--_cc-fc-bw,\s*1px\);/,
+		/\bborder-color:\s*var\(--_cc-fc-bc,\s*ButtonBorder\);/,
 	]);
-	assert.doesNotMatch(expandedRule[1], /\boutline\s*:/);
-	matchAll(forcedColorsBlocks, [
+	assert.doesNotMatch(choiceForcedRule[1], /\boutline\s*:/);
+	matchAll(primitivesForced, [
+		/:is\(\s*\.ran-booster-choice-card,\s*\.ran-booster-portability__mode\s*\):focus-visible\s*\{[^}]*\boutline-color:\s*Highlight;/,
+		/:is\(\.ran-booster-choice-card__icon,\s*\.ran-booster-portability__mode-icon\),[\s\S]*?border-color:\s*CanvasText;[\s\S]*?background:\s*Canvas;[\s\S]*?color:\s*CanvasText;/,
+	]);
+
+	// Retired asymmetric Transporter mode-button layout stays deleted from ran-booster-onboarding.css.
+	assert.doesNotMatch(
+		onboarding,
+		/\.ran-booster-portability__mode-options--(?:native|migration)\b/,
+		'Retired asymmetric Transporter mode-button layout selectors must not remain in ran-booster-onboarding.css.'
+	);
+	matchAll(onboardingForced, [
+		/\.ran-booster-portability__landing\s*\{[^}]*border-color:\s*CanvasText;[^}]*background:\s*Canvas;[^}]*color:\s*CanvasText;/,
 		/\.ran-booster-onboarding__welcome-skip[\s\S]*?\{[^}]*\bborder-width:\s*2px;[^}]*\bborder-color:\s*ButtonBorder;[^}]*\bbackground-color:\s*ButtonFace;[^}]*\bcolor:\s*ButtonText;/,
 		/\.ran-booster-onboarding__welcome-skip[\s\S]*?:focus-visible\s*\{[^}]*\boutline-color:\s*Highlight;/,
 	]);
 	matchAll(onboarding, [
-		/\.ran-booster-portability__mode[\s\S]*?:focus-visible[^{]*\{[^}]*\boutline:/,
+		/\.ran-booster-portability__mode-group\s*\{\s*display:\s*contents;\s*\}/,
 		/\.no-js[\s\S]*?\.ran-booster-portability__flow\[hidden\][\s\S]*?display:\s*block;/,
 		/\.no-js\s+\.ran-booster-admin\s+\.ran-booster-portability\s+\.hide-if-no-js,\s*\.js\s+\.ran-booster-admin\s+\.ran-booster-portability\s+\.hide-if-js\s*\{\s*display:\s*none;\s*\}/,
 	]);

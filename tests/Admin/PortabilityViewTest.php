@@ -25,6 +25,20 @@ final class PortabilityViewTest extends TestCase {
 		require_once dirname( __DIR__ ) . '/Support/WordPressTestStubs.php';
 	}
 
+	public function test_chooser_uses_shared_choice_cards_and_minimal_neutral_landing_strip(): void {
+		$neutral = $this->render_view();
+		$xpath   = self::dom_xpath( $neutral );
+
+		self::assert_xpath_count( 1, $xpath, '//div[contains(concat(" ", @class, " "), " ran-booster-choice-cards ") and contains(concat(" ", @class, " "), " ran-booster-portability__mode-options ")]' );
+		self::assert_xpath_count( 2, $xpath, '//button[contains(concat(" ", @class, " "), " ran-booster-choice-card ") and @data-portability-mode]' );
+		self::assert_xpath_count( 1, $xpath, '//a[contains(concat(" ", @class, " "), " ran-booster-choice-card--quiet ") and contains(concat(" ", @class, " "), " ran-booster-portability__mode--extensions ")]' );
+		self::assert_xpath_count( 1, $xpath, '//div[@data-portability-landing and contains(concat(" ", @class, " "), " ran-booster-portability__landing ") and contains(concat(" ", @class, " "), " hide-if-no-js ") and not(@hidden)]' );
+		self::assertSame( 'Select an option above to continue.', trim( self::xpath_text( $xpath, '//div[@data-portability-landing]' ) ) );
+
+		$with_native_state = $this->render_view( native_preview_error: 'Choose a valid Blueprint ZIP.' );
+		self::assert_xpath_count( 1, self::dom_xpath( $with_native_state ), '//div[@data-portability-landing and @hidden]' );
+	}
+
 	public function test_export_excludes_unavailable_credentials_redacts_secrets_and_escapes_labels(): void {
 		$html = $this->render_view(
 			export_credential_groups: array(

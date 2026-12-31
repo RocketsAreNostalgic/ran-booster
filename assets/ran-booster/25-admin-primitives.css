@@ -2301,6 +2301,177 @@ label + .ran-booster-secret-field {
 	padding: var(--ran-booster-space-16) var(--ran-booster-header-inset-inline);
 }
 
+/*
+ * Shared choice-card primitive (.ran-booster-choice-cards / .ran-booster-choice-card)
+ * for equal-weight selection tiles with a 38x38 icon well and an inline-end
+ * selected checkmark. Aliases legacy Portability API 6 .ran-booster-portability__mode*
+ * classes so external migrators share identical framing. Bounded --ran-booster-choice-*
+ * custom properties tint accents/wells; [hidden] stays authoritative, logical
+ * properties support RTL, and forced-colors maps to Highlight/CanvasText.
+ */
+
+.ran-booster-choice-cards {
+	display: grid;
+	grid-template-columns: repeat(3, minmax(0, 1fr));
+	gap: var(--ran-booster-space-12);
+}
+
+:is(.ran-booster-choice-card, .ran-booster-portability__mode) {
+	--_cc-tone: var(
+		--ran-booster-choice-accent,
+		var(--ran-booster-focus-color)
+	);
+	--_cc-tick: var(--ran-booster-choice-accent, var(--ran-booster-link));
+	--_cc-border: var(--ran-booster-control-border);
+	--_cc-bg: var(--ran-booster-surface);
+	--_cc-wb: var(--ran-booster-color-neutral-200);
+	--_cc-wbg: var(--ran-booster-surface-subtle);
+	--_cc-wc: var(--ran-booster-text-muted);
+
+	position: relative;
+	box-sizing: border-box;
+	display: flex;
+	align-items: flex-start;
+	gap: var(--ran-booster-space-12);
+	inline-size: 100%;
+	margin: 0;
+	padding-block: var(--ran-booster-space-14);
+	padding-inline: var(--ran-booster-space-14) 36px;
+	border: 1px solid var(--_cc-border);
+	border-radius: var(--ran-booster-radius-inset);
+	background: var(--_cc-bg);
+	color: var(--ran-booster-text);
+	box-shadow: var(--_cc-ring, none);
+	font-family: inherit;
+	font-size: var(--ran-booster-font-size-md);
+	line-height: var(--ran-booster-line-height-base);
+	text-align: start;
+	text-decoration: none;
+	cursor: pointer;
+}
+
+:is(.ran-booster-choice-card, .ran-booster-portability__mode)[hidden] {
+	display: none;
+}
+
+:is(.ran-booster-choice-card, .ran-booster-portability__mode):focus {
+	box-shadow: none;
+}
+
+:is(.ran-booster-choice-card, .ran-booster-portability__mode):focus-visible {
+	outline: 2px solid var(--ran-booster-focus-color);
+	outline-offset: 2px;
+}
+
+/* Upright checkmark anchored to inline-end so LTR/RTL flips position without inverting the glyph. */
+:is(.ran-booster-choice-card, .ran-booster-portability__mode)::after {
+	content: "";
+	display: var(--_cc-check, none);
+	position: absolute;
+	inset-block-start: var(--ran-booster-space-16);
+	inset-inline-end: var(--ran-booster-space-14);
+	width: 11px;
+	height: 6px;
+	border-bottom: 2px solid var(--_cc-tick);
+	border-left: 2px solid var(--_cc-tick);
+	transform: rotate(-45deg);
+	pointer-events: none;
+}
+
+:is(.ran-booster-choice-card, .ran-booster-portability__mode):not(
+		:disabled,
+		[aria-disabled="true"]
+	):hover {
+	--_cc-border: var(--_cc-tone);
+	--_cc-bg: var(--ran-booster-surface-info);
+	--_cc-wb: var(--_cc-tone);
+	--_cc-wbg: var(--ran-booster-surface);
+	--_cc-wc: var(--ran-booster-link);
+}
+
+:is(.ran-booster-choice-card, .ran-booster-portability__mode):is(
+	[aria-expanded="true"],
+	[aria-pressed="true"],
+	[aria-checked="true"],
+	.is-active,
+	:checked,
+	:has(input:checked)
+) {
+	--_cc-check: block;
+	--_cc-fc-bw: 2px;
+	--_cc-fc-bc: Highlight;
+	--_cc-border: var(--_cc-tone);
+	--_cc-bg: var(--ran-booster-surface-info);
+	--_cc-ring: inset 0 0 0 1px var(--_cc-tone);
+	--_cc-wb: var(--_cc-tone);
+	--_cc-wbg: var(--ran-booster-surface);
+	--_cc-wc: var(--ran-booster-link);
+}
+
+:is(.ran-booster-choice-card__icon, .ran-booster-portability__mode-icon) {
+	box-sizing: border-box;
+	flex: 0 0 auto;
+	display: inline-flex;
+	align-items: center;
+	justify-content: center;
+	inline-size: 38px;
+	block-size: 38px;
+	border: 1px solid var(--ran-booster-choice-icon-border, var(--_cc-wb));
+	border-radius: var(--ran-booster-radius-inset);
+	background: var(--ran-booster-choice-icon-bg, var(--_cc-wbg));
+	color: var(--ran-booster-choice-icon-color, var(--_cc-wc));
+}
+
+:is(.ran-booster-choice-card__icon, .ran-booster-portability__mode-icon):has(
+	.ran-booster-icon--branded
+) {
+	background: var(--ran-booster-choice-icon-bg, var(--ran-booster-brand-ink));
+}
+
+:is(.ran-booster-choice-card__body, .ran-booster-portability__mode-text) {
+	display: flex;
+	flex: 1 1 auto;
+	flex-direction: column;
+	gap: var(--ran-booster-space-4);
+	min-inline-size: 0;
+}
+
+:is(.ran-booster-choice-card__title, .ran-booster-portability__mode-title) {
+	font-weight: var(--ran-booster-font-weight-semibold);
+	line-height: var(--ran-booster-line-height-heading);
+}
+
+.ran-booster-choice-card__description,
+.ran-booster-portability__mode-description {
+	color: var(--ran-booster-text-muted);
+}
+
+.ran-booster-choice-card--quiet {
+	padding-inline-end: var(--ran-booster-space-14);
+	border-style: dashed;
+}
+
+.ran-booster-choice-card--quiet:hover {
+	border-style: solid;
+}
+
+.ran-booster-choice-card--quiet .ran-booster-choice-card__title {
+	font-weight: var(--ran-booster-font-weight-medium);
+}
+
+.ran-booster-choice-card:is(:disabled, [aria-disabled="true"]) {
+	--_cc-bg: var(--ran-booster-surface-subtle);
+
+	color: var(--ran-booster-text-subtle);
+	cursor: not-allowed;
+}
+
+@media screen and (max-width: 782px) {
+	.ran-booster-choice-cards {
+		grid-template-columns: minmax(0, 1fr);
+	}
+}
+
 @media (forced-colors: active) {
 	.ran-wp-ui-badge {
 		border: 1px solid CanvasText;
@@ -2362,6 +2533,13 @@ label + .ran-booster-secret-field {
 		outline-color: Highlight;
 	}
 
+	:is(
+		.ran-booster-choice-card,
+		.ran-booster-portability__mode
+	):focus-visible {
+		outline-color: Highlight;
+	}
+
 	.ran-booster-secret-field > button.wp-hide-pw[aria-pressed="true"] {
 		border-color: Highlight;
 	}
@@ -2375,11 +2553,23 @@ label + .ran-booster-secret-field {
 		fill: CanvasText;
 	}
 
+	:is(.ran-booster-choice-card__icon, .ran-booster-portability__mode-icon),
 	.ran-booster-identity-mark,
 	.ran-booster-identity-mark--tinted {
 		border-color: CanvasText;
 		background: Canvas;
 		color: CanvasText;
+		box-shadow: none;
+	}
+
+	/* Selected state uses border (not outline) so :focus-visible keeps a distinct outer focus ring. */
+	:is(.ran-booster-choice-card, .ran-booster-portability__mode) {
+		--_cc-tick: Highlight;
+
+		border-width: var(--_cc-fc-bw, 1px);
+		border-color: var(--_cc-fc-bc, ButtonBorder);
+		background: ButtonFace;
+		color: ButtonText;
 		box-shadow: none;
 	}
 }

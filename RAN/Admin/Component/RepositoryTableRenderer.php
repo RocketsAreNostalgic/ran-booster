@@ -1,4 +1,9 @@
 <?php
+/**
+ * Core-owned managed-repository list and detail-value markup renderer.
+ *
+ * @package RAN\Booster
+ */
 
 declare(strict_types=1);
 

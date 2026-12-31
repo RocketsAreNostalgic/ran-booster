@@ -1,4 +1,9 @@
 <?php
+/**
+ * Shared decorative SVG icon and static ValidityIndicator field-error renderer.
+ *
+ * @package RAN\Booster
+ */
 
 declare(strict_types=1);
 

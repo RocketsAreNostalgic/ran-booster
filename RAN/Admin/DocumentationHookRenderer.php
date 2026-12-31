@@ -1,4 +1,9 @@
 <?php
+/**
+ * Core-owned documentation disclosure section and add-on guide hook renderer.
+ *
+ * @package RAN\Booster
+ */
 
 declare(strict_types=1);
 

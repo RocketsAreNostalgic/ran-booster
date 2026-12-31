@@ -154,8 +154,6 @@ final class AdminNotice {
 	 * Print an accessible alert notice summarizing multiple invalid fields as jump links.
 	 *
 	 * @param array<string, string>           $field_errors Map of target input element ID => plain-text error message.
-	 * @param string                          $id           Outer notice element ID.
-	 * @param string                          $lead         Plain-text summary sentence above the field link list.
 	 * @param array<string, string|bool|null> $attributes   Additional outer notice attributes merged with alert/focus defaults.
 	 */
 	public static function print_field_error_summary(
@@ -169,7 +167,7 @@ final class AdminNotice {
 		}
 		$items = '';
 		foreach ( $field_errors as $target_id => $message ) {
-			$items .= '<li><a href="#' . esc_attr( $target_id ) . '">' . esc_html( $message ) . '</a></li>';
+			$items .= '<li><a href="#' . esc_attr( (string) $target_id ) . '">' . esc_html( $message ) . '</a></li>';
 		}
 		self::print(
 			'error',

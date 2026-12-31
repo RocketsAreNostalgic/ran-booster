@@ -40,7 +40,6 @@ use Throwable;
  * @phpstan-type DashboardWidgetAlert array{id: string, severity: 'warning'|'error', message: string, action_label: string, action_context: string, url: string}
  * @phpstan-type DashboardWidgetPayload array{
  *     alerts: list<DashboardWidgetAlert>,
- *     alert_tone: 'warning'|'error'|null,
  *     inventory: array{plugins: ?int, themes: ?int},
  *     activity: array{available: bool, records: list<array{operation: string, operation_label: string, package_name: ?string, package_url: ?string, status: string, sort_at: string, time: string, time_datetime: ?string}>},
  *     overview_url: string,
@@ -189,13 +188,9 @@ final readonly class OnboardingPresenter {
 		$inventory    = $this->load_managed_inventory( $plugins, $themes );
 		$overview_url = self::admin_url_for( 'page=ran-booster&tab=overview' );
 		$alerts       = $this->dashboard_widget_alerts( $storage_summary, $credential_expiry, $webhook_state, $overview_url, $inventory['unavailable'] );
-		$alert_tone   = array() === $alerts
-			? null
-			: ( in_array( 'error', array_column( $alerts, 'severity' ), true ) ? 'error' : 'warning' );
 
 		return array(
 			'alerts'       => $alerts,
-			'alert_tone'   => $alert_tone,
 			'inventory'    => array(
 				'plugins' => $inventory['plugins'],
 				'themes'  => $inventory['themes'],

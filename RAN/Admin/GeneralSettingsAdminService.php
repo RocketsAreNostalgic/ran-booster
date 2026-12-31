@@ -70,7 +70,6 @@ final readonly class GeneralSettingsAdminService {
 		try {
 			$snapshot   = $preferences->view_snapshot();
 			$projection = $snapshot['fields'];
-			$token      = $snapshot['token'];
 			$tokens     = $snapshot['tokens'];
 			if ( $snapshot['malformed'] ) {
 				$feedback = __( 'The saved Settings document is malformed. Runtime safety defaults remain in effect; no values were repaired.', 'ran-booster' );
@@ -78,7 +77,6 @@ final readonly class GeneralSettingsAdminService {
 		} catch ( Throwable $failure ) {
 			$this->log_admin_exception( 'General Settings snapshot unavailable.', $failure, 'general_settings', 'view_snapshot' );
 			$projection = array();
-			$token      = '';
 			$tokens     = array();
 		}
 		$visibility = array(
@@ -114,7 +112,6 @@ final readonly class GeneralSettingsAdminService {
 
 		return array(
 			'general_settings'           => $projection,
-			'general_token'              => $token,
 			'general_tokens'             => $tokens,
 			'general_feedback'           => $feedback,
 			'general_feedback_warning'   => (bool) ( $state['feedback_warning'] ?? false ),

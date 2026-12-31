@@ -526,7 +526,6 @@
 		const swappedScopedFailures = new WeakSet();
 		const pendingBeforeRequestRollbacks = new WeakMap();
 		let armedSuccess = null;
-		let sourceProgressVisible = false;
 		let nextRequestSeq = 0;
 		const requestSeqs = new WeakMap();
 		const errorRegionSeqsById = new Map();
@@ -596,27 +595,8 @@
 			);
 		}
 
-		function showSourceProgress(visible) {
-			sourceProgressVisible = Boolean(visible);
-			const progress = document.querySelector(
-				'[data-ran-booster-source-progress]'
-			);
-			if (progress) {
-				const wasHidden = progress.hidden;
-				progress.hidden = !sourceProgressVisible;
-				if (sourceProgressVisible && wasHidden) {
-					window.ranBoosterAnnounce?.(
-						progress.textContent,
-						'polite',
-						progress
-					);
-				}
-			}
-		}
-
 		function clearSourceRequest() {
 			sourceRequest = null;
-			showSourceProgress(false);
 		}
 
 		function captureRequest(event, form) {
@@ -1886,7 +1866,6 @@
 			}
 
 			let previousSourceRequest = sourceRequest;
-			const previousSourceProgressVisible = sourceProgressVisible;
 			if (form.hasAttribute?.('data-ran-booster-source-choice')) {
 				if (
 					document
@@ -1897,7 +1876,6 @@
 					return;
 				}
 				sourceRequest = event.detail.xhr;
-				showSourceProgress(true);
 			}
 			const xhr = event.detail?.xhr;
 			const seq = ++nextRequestSeq;
@@ -1944,8 +1922,6 @@
 					settled = true;
 					const priorTargetRecord = previousTargetRecord;
 					const priorSourceRequest = previousSourceRequest;
-					const priorSourceProgressVisible =
-						previousSourceProgressVisible;
 					const priorInteractionState = previousInteractionState;
 					const priorErrorRegion = rollbackErrorRegion;
 					clearPending();
@@ -1982,7 +1958,6 @@
 							!sourceRequest
 						) {
 							sourceRequest = priorSourceRequest;
-							showSourceProgress(priorSourceProgressVisible);
 						}
 					}
 					if (
@@ -2002,7 +1977,6 @@
 						sourceRequest === xhr
 					) {
 						sourceRequest = priorSourceRequest;
-						showSourceProgress(priorSourceProgressVisible);
 					}
 					resetBusy(form, xhr);
 				},
@@ -2610,9 +2584,6 @@
 		});
 		document.addEventListener('htmx:afterRequest', function (event) {
 			const afterXhr = event.detail?.xhr;
-			if (afterXhr === sourceRequest && sourceRequest) {
-				showSourceProgress(false);
-			}
 			if (
 				pendingInteractionState?.awaitingFollowUp &&
 				afterXhr &&

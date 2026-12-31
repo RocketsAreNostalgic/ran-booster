@@ -1076,15 +1076,9 @@
 	margin-inline-start: auto;
 }
 
-.ran-booster-admin .ran-booster-overview-attention__system,
-.ran-booster-admin .ran-booster-overview-attention__footnote {
+.ran-booster-admin .ran-booster-overview-attention__system {
 	margin-block: var(--ran-booster-space-12) 0;
 	margin-inline: 0;
-}
-
-.ran-booster-admin .ran-booster-overview-attention__footnote {
-	color: var(--ran-booster-text-subtle);
-	font-size: var(--ran-booster-font-size-sm);
 }
 
 .ran-booster-admin .ran-booster-overview-grid {

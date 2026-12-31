@@ -151,7 +151,6 @@ final class DashboardWidgetTest extends TestCase {
 		$html      = $this->render( $presenter, $payload );
 
 		self::assertSame( array(), $payload['alerts'] );
-		self::assertNull( $payload['alert_tone'] );
 		self::assertCount( 3, $payload['activity']['records'] );
 		self::assert_omits_all( $html, array( 'ran-booster-dash__alert', '<form', '<input', '<h1', '<h2', 'older/older.php' ) );
 		self::assert_contains_all( $html, array( '<h3>' . AdminIcon::markup( 'history', '', 15 ) . '<span>Recent activity</span></h3>', AdminIcon::markup( 'blocks', '', 18 ), AdminIcon::markup( 'site-frame', '', 18 ), AdminIcon::markup( 'sync', '', 13 ), AdminIcon::markup( 'tag', '', 13 ), 'page=ran-booster-plugins', 'page=ran-booster-themes', '<span class="rbd-c">2</span>', '<span class="rbd-c is-muted">0</span>', 'data-ran-booster-activity-tone="ok"', 'data-ran-booster-activity-tone="error"', 'is-stable-intent', 'is-high-intent', '>Succeeded<', '>Failed<', '>Needs attention<', 'Acme Plugin', '<time class="rbd-at" datetime="2026-12-18T09:30:00Z">', '<nav aria-label="RAN Booster quick links">', '>Open Overview<', '>View activity<', '<span class="rbd-ver">v1.0.0-beta.60</span>' ) );
@@ -201,7 +200,6 @@ final class DashboardWidgetTest extends TestCase {
 		$payload   = $this->empty_widget( $presenter, SecretsStorageProvisioningResult::STORAGE_NEEDS_ATTENTION, $expiry, $this->webhook_store( $rejection ) );
 		$html      = $this->render( $presenter, $payload );
 
-		self::assertSame( 'error', $payload['alert_tone'] );
 		self::assertSame( array( 'storage_unavailable', 'credential_expired', 'credential_expiring', 'webhook_rejected' ), array_column( $payload['alerts'], 'id' ) );
 		self::assert_contains_all( $html, array( '<div class="ran-booster-dash__alerts" role="region" aria-label="Booster alerts">', 'class="ran-booster-dash__alert ran-booster-dash__alert--error"', 'class="ran-booster-dash__alert ran-booster-dash__alert--warning"', 'Secure credential storage is unavailable.', '1 credential expired.', '1 credential expiring soon.', 'Webhook rejected (signature_mismatch).', 'Review', 'page=ran-booster&amp;tab=gh&amp;panel=push-to-deploy' ) );
 		self::assertSame( 1, substr_count( $html, 'role="region" aria-label="Booster alerts"' ) );
@@ -318,7 +316,6 @@ final class DashboardWidgetTest extends TestCase {
 		);
 		$html                                     = $this->render( $presenter, $payload );
 
-		self::assertSame( 'warning', $payload['alert_tone'] );
 		self::assertSame( array( 'unavailable_plugins', 'unavailable_themes' ), array_column( $payload['alerts'], 'id' ) );
 		self::assertSame( '1 managed plugin is missing or unreadable.', $payload['alerts'][0]['message'] );
 		self::assertStringEndsWith( 'page=ran-booster-plugins&package=broken%2Fplugin.php', $payload['alerts'][0]['url'] );
@@ -357,7 +354,6 @@ final class DashboardWidgetTest extends TestCase {
 			array( 'status' => SecretsStorageProvisioningResult::STORAGE_HEALTHY )
 		);
 		self::assertSame( array(), $resilient['alerts'] );
-		self::assertNull( $resilient['alert_tone'] );
 		self::assertSame( 0, $resilient['inventory']['plugins'] );
 		self::assertSame( 0, $resilient['inventory']['themes'] );
 	}

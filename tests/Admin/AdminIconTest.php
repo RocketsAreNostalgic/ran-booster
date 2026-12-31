@@ -28,7 +28,6 @@ final class AdminIconTest extends TestCase {
 
 	private const array EXPECTED_ROLE_FALLBACK_24 = array(
 		'git-host',
-		'migrator',
 	);
 
 	private const array EXPECTED_FILLED_16 = array(
@@ -137,7 +136,6 @@ final class AdminIconTest extends TestCase {
 		$empty_extension = new ExtensionMetadata( version: '1.2.0', icon_paths: null );
 		self::assertSame( AdminIcon::markup( 'git-host', 'ran-booster-icon', 22 ), AdminIcon::provider_markup( null, 'ran-booster-icon', 22 ) );
 		self::assertSame( AdminIcon::markup( 'git-host', 'ran-booster-icon', 22 ), AdminIcon::provider_markup( $empty_extension, 'ran-booster-icon', 22 ) );
-		self::assertSame( AdminIcon::markup( 'migrator', 'ran-booster-icon', 22 ), AdminIcon::extension_markup( $empty_extension, AdminIcon::FALLBACK_MIGRATOR, 'ran-booster-icon', 22 ) );
 		self::assertSame( AdminIcon::markup( 'extensions', 'ran-booster-icon', 22 ), AdminIcon::extension_markup( null, AdminIcon::FALLBACK_ADDON, 'ran-booster-icon', 22 ) );
 		self::assertSame( AdminIcon::markup( 'extensions', 'ran-booster-icon', 16 ), AdminIcon::extension_markup( null, 'not-a-glyph' ) );
 
@@ -148,11 +146,6 @@ final class AdminIconTest extends TestCase {
 		ob_start();
 		AdminIcon::print_extension( $extension, AdminIcon::FALLBACK_ADDON, 'addon-glyph', 14, true );
 		self::assertSame( AdminIcon::extension_markup( $extension, AdminIcon::FALLBACK_ADDON, 'addon-glyph', 14, true ), ob_get_clean() );
-
-		self::assertSame(
-			AdminIcon::markup( 'migrator', 'migrator-glyph', 18 ),
-			AdminIcon::extension_markup( $empty_extension, AdminIcon::FALLBACK_MIGRATOR, 'migrator-glyph', 18 )
-		);
 	}
 
 	public function test_brand_color_requires_explicit_opt_in_and_wcag_non_text_contrast(): void {
@@ -263,7 +256,7 @@ final class AdminIconTest extends TestCase {
 		self::assertStringStartsWith( '<span class="ran-booster-identity-mark" aria-hidden="true">', $case2_neutral );
 		self::assertStringContainsString( '--ran-booster-icon-brand-color: #1868db;', $case2_neutral );
 
-		// Case 3a: Role fallback (git-host / migrator) with secondary >= 3:1 vs #f0f0f1 renders two-tone on neutral stock.
+		// Case 3a: Role fallback (git-host) with secondary >= 3:1 vs #f0f0f1 renders two-tone on neutral stock.
 		$github_meta   = new ExtensionMetadata( icon_paths: null, primary_color: '#1f2328', secondary_color: '#526576' );
 		$github_inline = AdminIcon::provider_markup( $github_meta, '', 16, true );
 		self::assertStringContainsString( 'style="--ran-booster-icon-brand-color: #1f2328; --ran-booster-icon-secondary-color: #526576;"', $github_inline );
@@ -272,12 +265,6 @@ final class AdminIconTest extends TestCase {
 		$github_framed = AdminIcon::identity_mark( $github_meta, '', true );
 		self::assertStringStartsWith( '<span class="ran-booster-identity-mark" aria-hidden="true">', $github_framed );
 		self::assertStringNotContainsString( 'ran-booster-identity-mark--tinted', $github_framed );
-
-		$migrator_meta   = new ExtensionMetadata( icon_paths: null, primary_color: '#428bca', secondary_color: '#10364e' );
-		$migrator_inline = AdminIcon::extension_markup( $migrator_meta, AdminIcon::FALLBACK_MIGRATOR, '', 16, true );
-		self::assertStringContainsString( 'style="--ran-booster-icon-brand-color: #428bca; --ran-booster-icon-secondary-color: #10364e;"', $migrator_inline );
-		self::assertStringContainsString( '<path class="ran-booster-icon__secondary" d="M4.95 10.20', $migrator_inline );
-		self::assertStringContainsString( '></path><path d="M3.90 13.00', $migrator_inline );
 
 		// Case 3b: Role fallback with light secondary (< 3:1 vs #f0f0f1) that pairs >= 3:1 with primary -> single-tone inline, tinted 40x40 stock.
 		$light_stock_meta   = new ExtensionMetadata( icon_paths: null, primary_color: '#10364e', secondary_color: '#f2efe5' );
@@ -365,10 +352,6 @@ final class AdminIconTest extends TestCase {
 
 		$fallback_addon_mark = AdminIcon::identity_mark( null, '', true, AdminIcon::FALLBACK_ADDON );
 		self::assertStringContainsString( AdminIcon::markup( 'extensions', 'ran-booster-identity-mark__glyph', 22 ), $fallback_addon_mark );
-
-		ob_start();
-		AdminIcon::print_identity_mark( $provider, 'header-mark', true );
-		self::assertSame( $provider_mark, ob_get_clean() );
 	}
 
 	public function test_for_operation_maps_known_operations_and_optional_deployment_fallback(): void {

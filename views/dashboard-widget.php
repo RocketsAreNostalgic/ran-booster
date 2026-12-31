@@ -4,7 +4,6 @@
  *
  * @var array{
  *     alerts: list<array{id: string, severity: 'warning'|'error', message: string, action_label: string, action_context: string, url: string}>,
- *     alert_tone: 'warning'|'error'|null,
  *     inventory: array{plugins: ?int, themes: ?int},
  *     activity: array{available: bool, records: list<array{operation: string, operation_label: string, package_name: ?string, package_url: ?string, status: string, sort_at: string, time: string, time_datetime: ?string}>},
  *     overview_url: string,

@@ -166,7 +166,6 @@ final class ExternalFixturePluginTest extends TestCase {
 			$package_provider = array_column( $package_form['providers'], null, 'code' )['fixture-provider'];
 			$expected_flags   = array(
 				'browse'                                 => false,
-				'credentialed_public_browse'             => false,
 				'provider_default_public_lookup_profile' => false,
 				'webhooks'                               => true,
 			);

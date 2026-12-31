@@ -748,20 +748,12 @@ final class RepositoryDetailRenderer {
 		echo esc_html( $value );
 	}
 
-	private function is_release_automation_key( mixed $key ): bool {
-		return is_string( $key ) && (
-			str_starts_with( $key, 'core:release-workflow-' )
-			|| 1 === preg_match( '/\A[a-z][a-z0-9_-]{0,63}:release-automation-/', $key )
-		);
-	}
-
 	/** @param array<string, mixed> $row */
 	private function render_provider_actions( array $row, string $provider_label, ?string $rendered_webhooks_url, bool $has_branch_consumer ): void {
 		$actions = array_values(
 			array_filter(
 				is_array( $row['actions'] ?? null ) ? $row['actions'] : array(),
 				fn ( mixed $action ): bool => is_array( $action )
-					&& ! $this->is_release_automation_key( $action['key'] ?? null )
 					&& ! $this->is_package_or_management_action( $action['key'] ?? null )
 					&& ! ( ! $has_branch_consumer && 'core:provider-webhooks' === ( $action['key'] ?? null ) )
 					&& ! ( null !== $rendered_webhooks_url && '' !== $rendered_webhooks_url && 'core:provider-webhooks' === ( $action['key'] ?? null )

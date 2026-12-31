@@ -4,7 +4,6 @@
  * General Settings form and scoped HTMX fragment view.
  *
  * @var array<string,array{value:bool|int,source:string,locked:bool,error:?string}> $general_settings
- * @var string $general_token
  * @var bool $general_saved Optional native save redirect flag.
  * @var ?string $general_feedback
  * @var array<string,string> $general_errors

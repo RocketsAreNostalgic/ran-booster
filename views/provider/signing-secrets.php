@@ -73,11 +73,7 @@ if ( ! $has_webhook_settings ) {
 	return;
 }
 
-$render_webhook_cell = static function ( array $profile, string $column ) use ( $render_push_repositories, $render_repository_locator, $provider, $secrets_url, $delete_webhook_interaction_values, $credentials_read_only, $credential_authority_held, $file_mods_notice_id ): void {
-	if ( ! $credential_authority_held ) {
-		return;
-	}
-
+$render_webhook_cell = static function ( array $profile, string $column ) use ( $render_push_repositories, $render_repository_locator, $provider, $secrets_url, $delete_webhook_interaction_values, $credentials_read_only, $file_mods_notice_id ): void {
 	if ( 'name' === $column ) {
 		$is_config_managed = 'constant' === ( $profile['source'] ?? null ) || empty( $profile['editable'] );
 		?>

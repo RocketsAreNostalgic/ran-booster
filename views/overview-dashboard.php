@@ -13,7 +13,7 @@ if ( ! defined( 'WPINC' ) ) {
 
 $dashboard_section         = is_string( $overview_dashboard_section ?? null )
 	? $overview_dashboard_section
-	: ( ! empty( $overview_dashboard_activity ) ? 'activity' : 'packages' );
+	: 'packages';
 $overview_admin_base       = function_exists( 'is_multisite' ) && is_multisite() && function_exists( 'network_admin_url' )
 	? network_admin_url( 'admin.php' )
 	: ( function_exists( 'admin_url' ) ? admin_url( 'admin.php' ) : '' );

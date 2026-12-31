@@ -9,7 +9,7 @@
  *   default_provider: string,
  *   providers: list<array{
  *     code: string, label: string, owner_label: string, repository_url_base: string,
- *     credentials_url: string, available: bool, browse: bool, credentialed_public_browse: bool,
+ *     credentials_url: string, available: bool, browse: bool,
  *     provider_default_public_lookup_profile: bool, deploy: bool, webhooks: bool,
  *     default_credential_id: string, credential_kind_labels?: array<string, string>,
  *     credential_example?: string, credential_permission_hint?: string, trust_notice?: ?string,
@@ -249,28 +249,16 @@ if ( null === $selected_provider_option ) {
 	$selected_provider_option = $provider_options[0];
 	$provider_code            = $selected_provider_option['code'];
 }
-$provider_browse_available  = $selected_provider_option['browse'];
-$provider_webhook_available = $selected_provider_option['webhooks'];
-$package_mutation_available = isset( $package_mutation_available ) ? true === $package_mutation_available : true;
-$release_managed            = false;
-$repository_read_only       = false;
-$branch_read_only           = false;
-$package_source_choices     = isset( $package_source ) && is_array( $package_source['choices'] ?? null ) ? $package_source['choices'] : array();
-$package_advanced_sections  = isset( $package_source ) && is_array( $package_source['advanced_sections'] ?? null ) ? $package_source['advanced_sections'] : array();
-$package_advanced_summary   = '' !== trim( $branch_value )
-	? sprintf(
-		/* translators: %s is the repository branch name. */
-		__( 'Branch · %s', 'ran-booster' ),
-		trim( $branch_value )
-	)
-	: ( isset( $package_source ) && is_string( $package_source['advanced_summary'] ?? null )
-		? $package_source['advanced_summary']
-		: __( 'Branch · repository default', 'ran-booster' ) );
-$package_source_view = 'branch';
-$package_source_mode = 'create';
-// phpcs:ignore WordPress.Security.NonceVerification.Missing -- Read-only form repopulation; output is escaped in the field and the action handler owns nonce verification.
-$package_advanced_open         = ( isset( $_POST['ran_booster'] ) && is_array( $_POST['ran_booster'] ) )
-	|| '' !== trim( $subdirectory_value );
+$provider_browse_available     = $selected_provider_option['browse'];
+$provider_webhook_available    = $selected_provider_option['webhooks'];
+$package_mutation_available    = isset( $package_mutation_available ) ? true === $package_mutation_available : true;
+$release_managed               = false;
+$repository_read_only          = false;
+$branch_read_only              = false;
+$package_source_choices        = isset( $package_source ) && is_array( $package_source['choices'] ?? null ) ? $package_source['choices'] : array();
+$package_advanced_sections     = isset( $package_source ) && is_array( $package_source['advanced_sections'] ?? null ) ? $package_source['advanced_sections'] : array();
+$package_source_view           = 'branch';
+$package_source_mode           = 'create';
 $has_blocking_repository_error = $has_repository_submit_error
 	|| ( is_array( $install_lookup_result )
 		&& false === ( $install_lookup_result['success'] ?? null )
@@ -434,7 +422,6 @@ $create_form_action_url = add_query_arg(
 			<input type="hidden" name="ran_booster[provider_repository_id]" class="ran-booster-provider-repository-id-input" value="<?php echo $escaped_provider_repository_id; // phpcs:ignore WordPress.Security.EscapeOutput.OutputNotEscaped -- Double-encoded with htmlspecialchars() so literal entity-like opaque repository IDs such as repo&amp;id or repo&#65;id survive browser attribute round-trip. ?>">
 			<input type="hidden" name="ran_booster[provider_repository_identity_source]" class="ran-booster-provider-repository-identity-source-input" value="<?php echo esc_attr( $provider_repository_identity_source ); ?>">
 			<input type="hidden" name="ran_booster[branch_auto_filled_value]" class="ran-booster-branch-auto-filled-input" value="<?php echo esc_attr( $branch_auto_filled_value ); ?>">
-			<?php $package_field_layout = 'grid'; ?>
 
 			<?php require __DIR__ . '/repository-configuration.php'; ?>
 
@@ -449,7 +436,6 @@ $create_form_action_url = add_query_arg(
 						<div class="ran-booster-settings-fields">
 							<?php
 							// The Updates field uses the same layout as the Edit Package operation card; the hint and the pause warning follow the active source.
-							$package_operation_layout      = true;
 							$package_policy_source_toggle  = true;
 							$package_policy_labelled_by    = 'ran-booster-package-operation-heading';
 							$package_operation_notice_html = '';
@@ -472,7 +458,7 @@ $create_form_action_url = add_query_arg(
 								);
 							}
 							require __DIR__ . '/fields/deployment-policy.php';
-							unset( $package_operation_layout, $package_policy_source_toggle, $package_policy_labelled_by, $package_operation_notice_html );
+							unset( $package_policy_source_toggle, $package_policy_labelled_by, $package_operation_notice_html );
 							?>
 						</div>
 					</fieldset>

@@ -709,9 +709,8 @@ class Booster {
 	}
 
 	/**
-	 * Filled equivalents of assets/nozzle-sm-menu-three-rings.svg. Each ring uses
-	 * its original radius plus/minus half its stroke width; even-odd holes let
-	 * WordPress recolor fills without filling the source's transparent centres.
+	 * Filled three-ring menu mark; even-odd holes let WordPress recolor fills
+	 * without filling the transparent centres.
 	 */
 	private function get_menu_icon(): string {
 		$svg = '<svg xmlns="http://www.w3.org/2000/svg" viewBox="36 36 440 440" width="20" height="20">'
@@ -794,7 +793,6 @@ class Booster {
 					'url'            => $action_url ?? $payload['overview_url'],
 				);
 			}
-			$payload['alert_tone'] = in_array( 'error', array_column( $payload['alerts'], 'severity' ), true ) ? 'error' : 'warning';
 		}
 
 		$presenter->render_dashboard_widget( $payload );

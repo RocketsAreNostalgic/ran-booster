@@ -608,17 +608,6 @@
 	padding-inline: var(--ran-booster-space-24);
 }
 
-.ran-booster-admin .ran-booster-action-row {
-	display: flex;
-	align-items: center;
-	flex-wrap: wrap;
-	gap: var(--ran-booster-space-8);
-}
-
-.ran-booster-admin .ran-booster-action-row > form {
-	margin: 0;
-}
-
 /* Shared server-rendered confirmation screens (provider and package delete/disconnect pages). */
 .ran-booster-admin .ran-booster-confirm-action__form {
 	margin-block-start: var(--ran-booster-space-14);
@@ -783,18 +772,10 @@
 	align-items: center;
 }
 
-.ran-booster-admin .ran-booster-advanced-source-summary__heading,
-.ran-booster-admin .ran-booster-advanced-source-summary__status {
-	font-size: var(--ran-booster-font-size-sm);
-	font-weight: 400;
-}
-
 .ran-booster-admin .ran-booster-advanced-source-summary__heading {
 	color: var(--ran-booster-text-muted);
-}
-
-.ran-booster-admin .ran-booster-advanced-source-summary__status {
-	color: var(--ran-booster-text-subtle);
+	font-size: var(--ran-booster-font-size-sm);
+	font-weight: 400;
 }
 
 /*

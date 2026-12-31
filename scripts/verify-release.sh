@@ -75,6 +75,7 @@ generated_entries=(
 excluded_core_files=(
 	'assets/lib/ran-booster-wp-ui-static.json'
 	'assets/lib/ran-booster-wpds-tokens.json'
+	'assets/ran-section-navigation.js'
 	'views/generated/ran-admin-shell.provenance.json'
 )
 allowed_entries=( "${committed_entries[@]}" "${generated_entries[@]}" )
@@ -358,7 +359,7 @@ while IFS= read -r path || [[ -n "$path" ]]; do
 		|| fail "unsafe archive path: $path"
 
 	case "$relative" in
-		AGENTS.md|AGENTS.md/*|.agents|.agents/*|.dex|.dex/*|ran-booster-workbench|ran-booster-workbench/*|.github|.github/*|tests|tests/*|scripts|scripts/*|build|build/*|node_modules|node_modules/*|README.md|CHANGELOG.md|release-files.txt|runtime-packaging-policy.json|release-please-config.json|.release-please-manifest.json|package.json|pnpm-lock.yaml|composer.json|composer.lock|.ran-booster|.ran-booster/*|ran-booster-store.json|*/ran-booster-store.json|ran-booster-store.json.lock|*/ran-booster-store.json.lock|secrets.json|*/secrets.json|secrets.json.lock|*/secrets.json.lock|boosterlog|*.log|*.zip|*.tar|*.tar.gz|*.tgz|assets/lib/ran-booster-wp-ui-static.json|assets/lib/ran-booster-wpds-tokens.json|views/generated/ran-admin-shell.provenance.json)
+		AGENTS.md|AGENTS.md/*|.agents|.agents/*|.dex|.dex/*|ran-booster-workbench|ran-booster-workbench/*|.github|.github/*|tests|tests/*|scripts|scripts/*|build|build/*|node_modules|node_modules/*|README.md|CHANGELOG.md|release-files.txt|runtime-packaging-policy.json|release-please-config.json|.release-please-manifest.json|package.json|pnpm-lock.yaml|composer.json|composer.lock|.ran-booster|.ran-booster/*|ran-booster-store.json|*/ran-booster-store.json|ran-booster-store.json.lock|*/ran-booster-store.json.lock|secrets.json|*/secrets.json|secrets.json.lock|*/secrets.json.lock|boosterlog|*.log|*.zip|*.tar|*.tar.gz|*.tgz|assets/lib/ran-booster-wp-ui-static.json|assets/lib/ran-booster-wpds-tokens.json|assets/ran-section-navigation.js|views/generated/ran-admin-shell.provenance.json)
 			fail "development, secret, log, or archive path is forbidden: $path"
 			;;
 		vendor|vendor/|vendor/rocketsarenostalgic|vendor/rocketsarenostalgic/)

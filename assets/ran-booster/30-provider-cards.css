@@ -200,15 +200,6 @@
 	list-style: none;
 }
 
-.ran-booster-admin .ran-booster-provider-task-tab__source-indicator {
-	display: inline-block;
-	inline-size: 8px;
-	block-size: 8px;
-	margin-inline-start: var(--ran-booster-space-6);
-	border-radius: var(--ran-booster-radius-circle);
-	background: var(--ran-booster-status-ok);
-}
-
 .ran-booster-admin .ran-booster-provider-task-progress {
 	display: flex;
 	align-items: center;
@@ -1121,13 +1112,6 @@
 		.ran-booster-provider-receiver__tablist
 		> [role="tab"][aria-selected="true"] {
 		border-block-end-color: Highlight;
-	}
-
-	.ran-booster-admin .ran-booster-provider-task-tab__source-indicator {
-		box-sizing: border-box;
-		border: 2px solid Highlight;
-		border-radius: var(--ran-booster-radius-circle);
-		background: transparent;
 	}
 
 	.ran-booster-admin

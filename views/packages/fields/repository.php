@@ -15,7 +15,6 @@
 
 defined( 'WPINC' ) || die;
 
-$package_field_grid           = isset( $package_field_layout ) && 'grid' === $package_field_layout;
 $repository_read_only         = isset( $repository_read_only ) && true === $repository_read_only;
 $repository_update_uri_locked = ! $repository_read_only && isset( $repository_update_uri_locked ) && true === $repository_update_uri_locked;
 $repository_label             = $repository_read_only
@@ -81,14 +80,8 @@ $repository_described_by = $repository_read_only
 $repository_autofocus    = $has_repository_error && ! ( 'repository_not_found_or_no_access' === $repository_error_reason && $repository_update_uri_locked );
 
 ?>
-<?php if ( $package_field_grid ) { ?>
 	<div class="ran-booster-settings-field ran-booster-settings-field--wide">
 		<label for="ran-booster-repository-name"><?php echo esc_html( $repository_label ); ?></label>
-<?php } else { ?>
-	<tr>
-		<th scope="row"><label for="ran-booster-repository-name"><?php echo esc_html( $repository_label ); ?></label></th>
-		<td>
-<?php } ?>
 		<?php // An installed package keeps its repository: the input is read-only (still focusable and copyable) and lookup is omitted. ?>
 		<div class="ran-booster-repository-field<?php echo $repository_read_only ? ' ran-booster-repository-field--readonly' : ''; ?>">
 			<input id="ran-booster-repository-name" name="ran_booster[repository]" type="text" class="regular-text ran-booster-repository-input" placeholder="<?php esc_attr_e( 'owner/repo', 'ran-booster' ); ?>" value="<?php echo esc_attr( $repository_value ); ?>" maxlength="512" aria-describedby="<?php echo esc_attr( $repository_described_by ); ?>"<?php wp_readonly( $repository_read_only ); ?><?php echo $repository_read_only ? '' : ' required'; ?><?php echo $repository_update_uri_locked ? ' data-ran-booster-update-uri-locked="1"' : ''; ?><?php echo $has_repository_error ? ' aria-invalid="true"' : ''; ?><?php echo $repository_autofocus ? ' autofocus' : ''; ?>>
@@ -181,9 +174,4 @@ $repository_autofocus    = $has_repository_error && ! ( 'repository_not_found_or
 				</div>
 			</div>
 		<?php } ?>
-<?php if ( $package_field_grid ) { ?>
 	</div>
-<?php } else { ?>
-		</td>
-	</tr>
-<?php } ?>

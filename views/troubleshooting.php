@@ -62,12 +62,6 @@ $status_labels          = array(
 	'fail'           => __( 'Failed', 'ran-booster' ),
 	'not_configured' => __( 'Not configured', 'ran-booster' ),
 );
-$status_badge_tones     = array(
-	'pass'           => 'ok',
-	'warning'        => 'warning',
-	'fail'           => 'error',
-	'not_configured' => 'warning',
-);
 $status_badge_intents   = array(
 	'pass'           => 'stable',
 	'warning'        => 'medium',
@@ -479,7 +473,6 @@ $repository_placeholder = array() === $locator_examples
 							$diagnostic_status = $result['status'] ?? '';
 							$diagnostic_status = isset( $status_labels[ $diagnostic_status ] ) ? $diagnostic_status : 'unknown';
 							$status_label      = $status_labels[ $diagnostic_status ] ?? __( 'Unknown', 'ran-booster' );
-							$status_tone       = $status_badge_tones[ $diagnostic_status ] ?? 'neutral';
 							$status_intent     = $status_badge_intents[ $diagnostic_status ] ?? 'none';
 							?>
 						<tr>

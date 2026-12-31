@@ -517,21 +517,23 @@ $package_intro_html = trim( (string) ob_get_clean() );
 								<span id="<?php echo esc_attr( $reinstall_reason_id ); ?>" class="ran-booster-reason-tooltip__bubble" role="tooltip" hidden><?php echo esc_html( (string) $row['reinstall_reason'] ); ?></span>
 							</span>
 							<span id="ran-booster-update-message-<?php echo esc_attr( (string) $package_row_number ); ?>" class="screen-reader-text" aria-live="polite" data-ran-booster-update-message></span>
-							<?php if ( $row_can_poll ) { ?>
-								<?php
-								$progress_poll_vals = (string) wp_json_encode(
-									array(
-										'action'       => \RAN\Admin\PackageUpdateProgressController::AJAX_ACTION,
-										'nonce'        => wp_create_nonce( \RAN\Admin\PackageUpdateProgressController::NONCE_ACTION ),
-										'package_type' => $package_view->get_type(),
-										'row_number'   => (string) $package_row_number,
-										'attempts[' . $row_attempt_id . ']' => $row_attempt_ref,
-									)
-								);
-								?>
-								<span hidden data-ran-booster-poll="package-progress" data-ran-booster-poll-remaining="200" hx-post="<?php echo esc_url( wp_make_link_relative( \RAN\Admin\AdminRoutes::admin_url( 'admin-ajax.php' ) ) ); ?>" hx-trigger="every 3s, ran-booster:poll-refresh" hx-swap="none" hx-sync="this:drop" hx-include="closest form" hx-vals="<?php echo esc_attr( $progress_poll_vals ); ?>"></span>
-							<?php } ?>
 						</form>
+						<?php if ( $row_can_poll ) { ?>
+							<?php
+							$progress_poll_fields = array(
+								'action'       => \RAN\Admin\PackageUpdateProgressController::AJAX_ACTION,
+								'nonce'        => wp_create_nonce( \RAN\Admin\PackageUpdateProgressController::NONCE_ACTION ),
+								'package_type' => $package_view->get_type(),
+								'row_number'   => (string) $package_row_number,
+								'attempts[' . $row_attempt_id . ']' => $row_attempt_ref,
+							);
+							foreach ( \RAN\Admin\PackagePagePresenter::expected_package_fields( $package ) as $poll_expected_field => $poll_expected_value ) {
+								$progress_poll_fields[ 'ran_booster[' . $poll_expected_field . ']' ] = $poll_expected_value;
+							}
+							$progress_poll_vals = (string) wp_json_encode( $progress_poll_fields );
+							?>
+							<span hidden data-ran-booster-poll="package-progress" data-ran-booster-poll-remaining="200" hx-post="<?php echo esc_url( wp_make_link_relative( \RAN\Admin\AdminRoutes::admin_url( 'admin-ajax.php' ) ) ); ?>" hx-trigger="every 3s, ran-booster:poll-refresh" hx-swap="none" hx-sync="this:drop" hx-vals="<?php echo esc_attr( $progress_poll_vals ); ?>"></span>
+						<?php } ?>
 					<?php } ?>
 					<a href="<?php echo esc_url( (string) $row['edit_url'] ); ?>" class="<?php echo esc_attr( \RAN\Admin\Component\ButtonClasses::secondary( false, true ) ); ?>"><?php esc_html_e( 'Edit settings', 'ran-booster' ); ?><span class="screen-reader-text">: <?php echo esc_html( $package->get_display_name() ); ?></span></a>
 					<?php if ( ! $release_managed ) { ?>

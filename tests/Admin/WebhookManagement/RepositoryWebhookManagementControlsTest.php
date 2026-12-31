@@ -294,6 +294,8 @@ final class RepositoryWebhookManagementControlsTest extends TestCase {
 			'contains'     => array(
 				'data-ran-booster-poll="webhook-delivery"',
 				'hx-get="',
+				'hx-select="unset"',
+				'hx-vals="unset"',
 				'hx-trigger="every 2s, ran-booster:poll-refresh"',
 				'data-feedback-summary="Ping sent. Reload to check that it arrived."',
 			),

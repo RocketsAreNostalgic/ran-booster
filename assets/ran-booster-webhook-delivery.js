@@ -153,6 +153,8 @@
 			'hx-get',
 			'hx-trigger',
 			'hx-target',
+			'hx-select',
+			'hx-vals',
 			'hx-swap',
 			'hx-sync',
 		].forEach((attr) => settledContainer.removeAttribute?.(attr));

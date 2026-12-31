@@ -5,28 +5,25 @@ import { makeEl, makeEvent, readAsset } from './helpers.mjs';
 
 const source = readAsset('ran-booster-webhook-delivery.js');
 
-function boot(options = {}) {
+function boot(poller, activeElement) {
 	const listeners = new Map();
 	const body = makeEl();
 	const doc = {
 		readyState: 'complete',
-		visibilityState: options.visibilityState || 'visible',
+		visibilityState: 'hidden',
 		body,
-		activeElement: options.activeElement || body,
-		addEventListener(type, fn) {
-			listeners.set(type, [...(listeners.get(type) || []), fn]);
-		},
+		activeElement: activeElement || body,
+		addEventListener: (t, fn) =>
+			listeners.set(t, [...(listeners.get(t) || []), fn]),
 		getElementById: () => null,
 		querySelector: () => null,
 		querySelectorAll: (sel) =>
-			sel === '[data-ran-booster-poll="webhook-delivery"]' &&
-			options.poller
-				? [options.poller]
+			sel === '[data-ran-booster-poll="webhook-delivery"]'
+				? [poller]
 				: [],
 	};
 	const htmxTriggers = [];
 	const feedbackCalls = [];
-	const announced = [];
 	const noticeIntents = [];
 	let cleanedUrl = 0;
 
@@ -40,14 +37,11 @@ function boot(options = {}) {
 					trigger: (elt, name) => htmxTriggers.push({ elt, name }),
 				},
 				ranBoosterFeedback: {
-					show: (message, opts) => {
-						feedbackCalls.push({ message, opts });
-						return options.feedbackShown !== false;
-					},
+					show: (message, opts) =>
+						Boolean(feedbackCalls.push({ message, opts })),
 					cleanResultUrl: () => ++cleanedUrl,
 				},
-				ranBoosterAnnounce: (text, politeness) =>
-					announced.push({ text, politeness }),
+				ranBoosterAnnounce: () => {},
 				ranBoosterNotice: {
 					setIntent(node, intent) {
 						node.setAttribute?.(
@@ -66,22 +60,34 @@ function boot(options = {}) {
 		doc,
 		htmxTriggers,
 		feedbackCalls,
-		announced,
 		noticeIntents,
 		getCleanedUrl: () => cleanedUrl,
-		fire: (type, event) =>
-			(listeners.get(type) || []).forEach((fn) => fn(event)),
+		fire: (t, e) => (listeners.get(t) || []).forEach((fn) => fn(e)),
 	};
 }
 
-test('webhook delivery script gates HTMX visibility without eval, avoids focus theft on settle, and restores fallback on error', () => {
+test('webhook delivery script gates HTMX visibility without eval, avoids focus theft on settle, and strips inherited attrs on error', () => {
 	assert.doesNotMatch(source, /SnackbarList|window\.fetch|setTimeout/);
 
 	const listenText = makeEl({
 		textContent: 'Ping sent. Reload to check that it arrived.',
 	});
 	const content = makeEl({ textContent: listenText.textContent });
+	const pollAttrs = {
+		'data-ran-booster-poll': 'webhook-delivery',
+		'data-ran-booster-webhook-listen-label':
+			'Listening for webhook delivery…',
+		'data-ran-booster-webhook-operation': 'validate',
+		'hx-get': '/wp-admin/admin-ajax.php',
+		'hx-trigger': 'every 2s, ran-booster:poll-refresh',
+		'hx-target': 'this',
+		'hx-select': 'unset',
+		'hx-vals': 'unset',
+		'hx-swap': 'outerHTML show:none',
+		'hx-sync': 'this:drop',
+	};
 	let noticeFocused = 0;
+	let replacedWith = null;
 	const waitingNotice = makeEl(
 		{
 			focus: () => ++noticeFocused,
@@ -92,27 +98,30 @@ test('webhook delivery script gates HTMX visibility without eval, avoids focus t
 		},
 		{ 'data-ran-booster-ui-notice-intent': 'warning' }
 	);
+	const clonedNotice = makeEl(
+		{
+			focus: () => ++noticeFocused,
+			selectors: { '[data-ran-booster-ui-notice-content]': content },
+		},
+		{ 'data-ran-booster-ui-notice-intent': 'warning' }
+	);
+	const clonedPoller = makeEl(
+		{ selectors: { '[data-ran-booster-ui-notice]': clonedNotice } },
+		{ ...pollAttrs }
+	);
 	const poller = makeEl(
 		{
 			selectors: { '[data-ran-booster-ui-notice]': waitingNotice },
-			matches: (sel) =>
-				sel === '[data-ran-booster-poll="webhook-delivery"]',
+			matches: (s) => s === '[data-ran-booster-poll="webhook-delivery"]',
+			cloneNode: () => clonedPoller,
+			replaceWith: (node) => (replacedWith = node),
 		},
-		{
-			'data-ran-booster-poll': 'webhook-delivery',
-			'data-ran-booster-webhook-listen-label':
-				'Listening for webhook delivery…',
-			'data-ran-booster-webhook-operation': 'validate',
-			'hx-trigger': 'every 2s, ran-booster:poll-refresh',
-		}
+		pollAttrs
 	);
 
-	const env = boot({
-		poller,
-		visibilityState: 'hidden',
-		activeElement: makeEl({ isConnected: true }),
-	});
+	const env = boot(poller, makeEl({ isConnected: true }));
 	waitingNotice.ownerDocument = env.doc;
+	clonedNotice.ownerDocument = env.doc;
 	assert.equal(listenText.textContent, 'Listening for webhook delivery…');
 	assert.deepEqual(env.noticeIntents, ['info']);
 
@@ -139,7 +148,7 @@ test('webhook delivery script gates HTMX visibility without eval, avoids focus t
 					textContent: 'Signed delivery received',
 				}),
 			},
-			matches: (sel) => sel === '[data-ran-booster-webhook-result]',
+			matches: (s) => s === '[data-ran-booster-webhook-result]',
 		},
 		{
 			'data-ran-booster-webhook-result': 'validate',
@@ -148,24 +157,18 @@ test('webhook delivery script gates HTMX visibility without eval, avoids focus t
 			'data-feedback-summary': 'Signed delivery received',
 		}
 	);
-	env.fire(
-		'htmx:afterSwap',
+	const swapEvent = () =>
 		makeEvent({
 			detail: { elt: settledNotice, requestConfig: { elt: poller } },
-		})
-	);
+		});
+	env.fire('htmx:afterSwap', swapEvent());
 	assert.equal(settledFocused, 0);
 	assert.equal(env.getCleanedUrl(), 1);
 	assert.equal(env.feedbackCalls.length, 1);
 
 	env.doc.activeElement = env.doc.body;
 	settledNotice.setAttribute('data-ran-booster-webhook-result', 'validate');
-	env.fire(
-		'htmx:afterSwap',
-		makeEvent({
-			detail: { elt: settledNotice, requestConfig: { elt: poller } },
-		})
-	);
+	env.fire('htmx:afterSwap', swapEvent());
 	assert.equal(settledFocused, 1);
 
 	env.fire('htmx:sendError', makeEvent({ detail: { elt: poller } }));
@@ -173,7 +176,18 @@ test('webhook delivery script gates HTMX visibility without eval, avoids focus t
 		listenText.textContent,
 		'Ping sent. Reload to check that it arrived.'
 	);
-	assert.equal(poller.getAttribute('data-ran-booster-poll'), null);
-	assert.equal(poller.getAttribute('hx-trigger'), null);
+	assert.equal(replacedWith, clonedPoller);
+	for (const attr of [
+		'data-ran-booster-poll',
+		'hx-get',
+		'hx-trigger',
+		'hx-target',
+		'hx-select',
+		'hx-vals',
+		'hx-swap',
+		'hx-sync',
+	]) {
+		assert.equal(clonedPoller.getAttribute(attr), null, attr);
+	}
 	assert.equal(noticeFocused, 1);
 });

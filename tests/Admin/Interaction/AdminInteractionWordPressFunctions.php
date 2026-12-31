@@ -19,7 +19,7 @@ function header( string $header, bool $replace = true, int $response_code = 0 ):
 }
 
 function status_header( int $code, string $description = '' ): void {
-	unset( $description );
+	$GLOBALS['ran_booster_interaction_test_status_description'] = $description;
 	$capture = HtmxResponseCapture::active();
 	if ( null !== $capture ) {
 		$capture->record_status( $code );

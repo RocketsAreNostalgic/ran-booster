@@ -102,8 +102,8 @@ test('initPackageUpdateProgress gates HTMX polling on tab visibility, enforces m
 				htmxTriggers.push({ elt, name });
 			},
 		},
-		ranBoosterAnnounce(msg) {
-			announced.push(msg);
+		ranBoosterAnnounce(msg, politeness, host) {
+			announced.push({ msg, politeness, host });
 		},
 		ranBoosterNotice: {
 			setIntent(_el, intent) {
@@ -160,10 +160,18 @@ test('initPackageUpdateProgress gates HTMX polling on tab visibility, enforces m
 		assert.equal(button.disabled, false);
 		assert.equal(button.getAttribute('aria-busy'), null);
 		assert.equal(pollerRemoved, true);
-		assert.deepEqual(announced, ['Package reinstalled.']);
+		assert.deepEqual(announced, [
+			{
+				msg: 'Package reinstalled.',
+				politeness: 'polite',
+				host: updateMessage,
+			},
+		]);
 		assert.equal(intents[intents.length - 1], 'success');
 		assert.equal(dispatchedEvents, 0);
 		assert.doesNotMatch(source, /ran-booster:admin-mutation-success/);
+		// Poller sits outside the Reinstall form and never includes ran_booster[action].
+		assert.equal(poller.closest('form'), null);
 
 		// A 403 error stops polling immediately and displays the unavailable message.
 		let errRemoved = false;

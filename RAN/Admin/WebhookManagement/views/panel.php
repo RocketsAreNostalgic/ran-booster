@@ -47,6 +47,8 @@ $render_result_notices = static function () use ( $result_notices, $webhooks_url
 					. ' hx-get="' . esc_url( wp_make_link_relative( $primary_listen['status'] ) ) . '"'
 					. ' hx-trigger="every 2s, ran-booster:poll-refresh"'
 					. ' hx-target="this"'
+					. ' hx-select="unset"'
+					. ' hx-vals="unset"'
 					. ' hx-swap="outerHTML show:none"'
 					. ' hx-sync="this:drop"'
 				: '';
@@ -285,11 +287,11 @@ $webhook_profile_placeholder   = \RAN\Admin\WebhookManagement\Display\WebhookDis
 				</div>
 
 				<span class="screen-reader-text" role="status" aria-live="polite" data-ran-booster-submit-busy-status></span>
-				<?php $render_result_notices(); ?>
 				<?php if ( is_string( $model['action_help'] ) ) : ?>
 					<p class="description ran-booster-repository-webhook-management__action-help"><?php echo esc_html( $model['action_help'] ); ?></p>
 				<?php endif; ?>
 			</form>
+			<?php $render_result_notices(); ?>
 		</div>
 	</div>
 </div>

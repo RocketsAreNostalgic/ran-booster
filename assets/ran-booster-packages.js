@@ -2070,7 +2070,9 @@
 			}
 			if (state === 'succeeded') {
 				window.ranBoosterAnnounce?.(
-					__('Package reinstalled.', 'ran-booster')
+					__('Package reinstalled.', 'ran-booster'),
+					'polite',
+					row.querySelector?.('[data-ran-booster-update-message]')
 				);
 			}
 			updateSummary(

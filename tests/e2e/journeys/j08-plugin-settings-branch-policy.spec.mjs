@@ -561,7 +561,7 @@ test.describe('J08: Plugin Settings — Branch, Subfolder, Policy & Dirty Guard'
 			await page.locator('#ran-booster-package-settings-save').click();
 
 			await expect(
-				page.locator('.components-snackbar').filter({
+				page.locator('.ran-booster-snackbar').filter({
 					hasText: 'Plugin was successfully saved.',
 				})
 			).toBeVisible({ timeout: 15_000 });

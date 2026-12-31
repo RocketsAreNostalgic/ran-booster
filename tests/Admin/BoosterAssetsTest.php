@@ -166,7 +166,7 @@ final class BoosterAssetsTest extends TestCase {
 			self::assertSame( (string) filemtime( dirname( __DIR__, 2 ) . '/assets/' . $file ), $styles[ $handle ]['version'], $handle );
 			$deps = null === $prev ? array() : array( $prev );
 			if ( 'ran-booster-00-foundations' === $handle ) {
-				array_push( $deps, 'ran-booster-wp-ui-static', 'wp-components' );
+				$deps[] = 'ran-booster-wp-ui-static';
 			}
 			self::assertSame( $deps, $styles[ $handle ]['dependencies'], $handle );
 			$prev = $handle;
@@ -216,7 +216,7 @@ final class BoosterAssetsTest extends TestCase {
 		self::assertSame( $overlay, isset( $reg['ran-booster-dialog'] ) );
 		self::assertSame( $htmx, in_array( 'ran-booster-htmx', $scripts, true ) );
 		self::assertSame( $popover, in_array( 'ran-booster-popover', $scripts, true ) );
-		self::assertContains( 'wp-components', $styles );
+		self::assertNotContains( 'wp-components', $styles );
 		self::assertSame( ! in_array( $hook, array( 'booster_page_ran-booster-plugins-create', 'booster_page_ran-booster-themes-create' ), true ), in_array( 'ran-booster-admin-shell-transitions', $styles, true ) );
 
 		// Translations always target a registered script, registered before wp_set_script_translations().
@@ -239,7 +239,7 @@ final class BoosterAssetsTest extends TestCase {
 		}
 		if ( 'booster_page_ran-booster-extensions' === $hook ) {
 			self::assertSame( array( 'ran-booster-dialog', 'ran-booster-announce', 'ran-booster-feedback' ), $reg['ran-booster-extensions']['dependencies'] );
-			self::assertSame( array( 'wp-a11y', 'wp-dom-ready', 'wp-i18n', 'wp-element', 'wp-components' ), $reg['ran-booster-feedback']['dependencies'] );
+			self::assertSame( array( 'wp-a11y', 'wp-dom-ready', 'wp-i18n' ), $reg['ran-booster-feedback']['dependencies'] );
 		}
 		if ( 'booster_page_ran-booster-transporter' === $hook || ( 'portability' === $tab && 'toplevel_page_ran-booster' === $hook ) ) {
 			self::assertSame( 'https://example.test/wp-admin/admin-ajax.php', $GLOBALS['ran_booster_asset_test_localized_scripts']['ran-booster-portability']['ranBoosterPortability']['ajaxUrl'] );

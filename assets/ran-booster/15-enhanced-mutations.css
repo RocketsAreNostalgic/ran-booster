@@ -1,8 +1,8 @@
 /*
  * Enhanced mutation busy state and shared snackbar feedback host styles for Booster admin screens.
- * Loaded after 10-buttons.css and wp-components; overrides WordPress .components-snackbar styling
- * strictly inside .ran-booster-snackbar-host using --wpds-* tokens, neutral defaults, and full
- * mount opacity so every snackbar tone and action control meets WCAG 2.2 AA contrast.
+ * Loaded after 10-buttons.css; styles Booster's single-slot WPDS snackbar inside
+ * .ran-booster-snackbar-host using --wpds-* tokens, neutral defaults, logical properties,
+ * forced-colors support, and WCAG 2.2 AA contrast across every intent and action state.
  */
 
 .ran-booster-admin [data-ran-booster-enhanced-mutation] {
@@ -27,20 +27,10 @@
 }
 
 /*
- * The one snackbar host (ran-booster-feedback.js). It sits at the
- * bottom of the viewport and never moves the layout. A toast is centred in the
- * Booster frame (.wrap.ran-booster-admin), whose width differs by screen, not
- * in the page; at 782px and below the frame fills the viewport and it is
- * centred in the viewport. The host is a zero-height child of the frame that
- * measures it as a size container, and the list leaves its inline offset
- * unset, so the list starts at the start of the frame and a start margin
- * centres it: no scripted measuring, and the writing direction mirrors the
- * offset.
- */
-
-/*
- * Inline-size containment ignores content width, so where the host is
- * shrink-to-fit an auto width can resolve to 0; the width is stated.
+ * The one snackbar host (ran-booster-feedback.js). It sits at the bottom of the
+ * viewport and never shifts layout. A toast is centred in the Booster frame
+ * (.wrap.ran-booster-admin) via inline-size container units, and at 782px and
+ * below it centres in the viewport using logical offsets only.
  */
 
 .ran-booster-snackbar-host {
@@ -48,7 +38,7 @@
 	inline-size: 100%;
 }
 
-.ran-booster-snackbar-host .components-snackbar-list {
+.ran-booster-snackbar-list {
 	--ran-booster-snackbar-gutter: max(
 		var(--ran-booster-space-16),
 		env(safe-area-inset-left),
@@ -61,6 +51,8 @@
 
 	position: fixed;
 	z-index: 100;
+	display: flex;
+	justify-content: center;
 	pointer-events: none;
 	inset-block-end: max(
 		var(--ran-booster-space-24),
@@ -72,7 +64,7 @@
 }
 
 @media (max-width: 782px) {
-	.ran-booster-snackbar-host .components-snackbar-list {
+	.ran-booster-snackbar-list {
 		--ran-booster-snackbar-size: min(
 			600px,
 			100% - 2 * var(--ran-booster-snackbar-gutter)
@@ -83,36 +75,19 @@
 	}
 }
 
-.ran-booster-snackbar-host .components-snackbar-list__notice-container {
-	display: flex;
-	justify-content: center;
+@keyframes ran-booster-snackbar-enter {
+	from {
+		transform: translateY(8px);
+	}
 }
 
 /*
- * WordPress SnackbarList wraps each notice container in a Framer Motion element
- * that fades opacity from 0 to 1 on mount. Pinning full opacity in the author
- * important origin overrides both the inline style and Web Animations API
- * frames so snackbar text never renders below WCAG 2.2 AA contrast during mount.
+ * Neutral --wpds-* defaults guarantee >= 4.5:1 text contrast and a >= 3:1
+ * boundary even without an intent modifier class; each intent overrides the
+ * same four tokens to match the @wordpress/ui Notice and Badge palette.
  */
 
-.ran-booster-snackbar-host
-	.components-snackbar-list
-	:has(.components-snackbar-list__notice-container) {
-	/* stylelint-disable-next-line declaration-no-important -- Overrides WordPress SnackbarList Framer Motion inline and WAAPI opacity fade-in so snackbar text keeps >= 4.5:1 contrast from first paint. */
-	opacity: 1 !important;
-}
-
-/*
- * Intent styling is the @wordpress/ui Notice treatment (weak surface, content
- * and icon tokens, the same content tokens the Badge uses) taken from the same
- * --wpds tokens, so the colour scheme follows the rest of the admin and forced
- * colours restyle the border. Neutral --wpds-* defaults guarantee >= 4.5:1 text
- * contrast and a >= 3:1 boundary even when no intent modifier class is present.
- * WordPress's black default is replaced. The border uses the strong stroke
- * token, which gives the floating surface a 3:1 boundary.
- */
-
-.ran-booster-snackbar-host .components-snackbar {
+.ran-booster-snackbar {
 	--ran-booster-snackbar-surface: var(
 		--wpds-color-background-surface-neutral-strong
 	);
@@ -124,21 +99,33 @@
 		--wpds-color-foreground-content-neutral-weak
 	);
 
+	display: inline-flex;
+	align-items: flex-start;
+	gap: var(--wpds-dimension-gap-xs);
 	box-sizing: border-box;
+	max-inline-size: 100%;
 	padding: var(--wpds-dimension-padding-md);
 	border: 1px solid var(--ran-booster-snackbar-stroke);
 	border-radius: var(--wpds-border-radius-lg);
 	box-shadow: 0 2px 8px var(--ran-booster-color-black-a15);
-	backdrop-filter: none;
 	background: var(--ran-booster-snackbar-surface);
 	color: var(--ran-booster-snackbar-text);
 	font-family: var(--wpds-typography-font-family-body);
 	font-size: var(--wpds-typography-font-size-md);
-	line-height: var(--wpds-typography-line-height-sm);
+	line-height: var(--wpds-dimension-size-sm);
 	overflow-wrap: anywhere;
+	pointer-events: auto;
+	animation: ran-booster-snackbar-enter 150ms ease-out;
 }
 
-.ran-booster-snackbar-host .components-snackbar.ran-booster-snackbar--success {
+@media (prefers-reduced-motion: reduce) {
+	.ran-booster-snackbar {
+		animation: none;
+		transition: none;
+	}
+}
+
+.ran-booster-snackbar--success {
 	--ran-booster-snackbar-surface: var(
 		--wpds-color-background-surface-success-weak
 	);
@@ -151,7 +138,7 @@
 	);
 }
 
-.ran-booster-snackbar-host .components-snackbar.ran-booster-snackbar--info {
+.ran-booster-snackbar--info {
 	--ran-booster-snackbar-surface: var(
 		--wpds-color-background-surface-info-weak
 	);
@@ -160,7 +147,7 @@
 	--ran-booster-snackbar-icon: var(--wpds-color-foreground-content-info-weak);
 }
 
-.ran-booster-snackbar-host .components-snackbar.ran-booster-snackbar--error {
+.ran-booster-snackbar--error {
 	--ran-booster-snackbar-surface: var(
 		--wpds-color-background-surface-error-weak
 	);
@@ -173,7 +160,7 @@
 	);
 }
 
-.ran-booster-snackbar-host .components-snackbar.ran-booster-snackbar--warning {
+.ran-booster-snackbar--warning {
 	--ran-booster-snackbar-surface: var(
 		--wpds-color-background-surface-warning-weak
 	);
@@ -186,93 +173,76 @@
 	);
 }
 
-.ran-booster-snackbar-host .components-snackbar:focus-visible,
-.ran-booster-snackbar-host
-	:is(
-		.components-snackbar__dismiss-button,
-		.components-snackbar__action
-	):focus-visible {
-	outline: var(--wpds-border-width-focus) solid var(--wpds-color-stroke-focus);
-	outline-offset: 2px;
-	box-shadow: none;
-}
-
-.ran-booster-snackbar-host .components-snackbar .components-snackbar__content {
-	align-items: flex-start;
-	gap: var(--wpds-dimension-gap-xs);
-	justify-content: flex-start;
-	padding: 0;
-	color: var(--ran-booster-snackbar-text);
-	line-height: var(--wpds-dimension-size-sm);
-}
-
-.ran-booster-snackbar-host
-	.components-snackbar
-	.components-snackbar__content
-	a {
-	color: var(--ran-booster-snackbar-text);
-}
-
-.ran-booster-snackbar-host .components-snackbar .components-snackbar__icon {
-	position: static;
+.ran-booster-snackbar__icon {
 	flex: none;
-	margin: 0;
 	color: var(--ran-booster-snackbar-icon);
 }
 
-.ran-booster-snackbar-host .components-snackbar .ran-wp-ui-notice__icon {
+.ran-booster-snackbar :is(.ran-wp-ui-notice__icon, .ran-booster-icon) {
 	display: block;
+}
+
+.ran-booster-snackbar .ran-wp-ui-notice__icon {
 	inline-size: var(--wpds-dimension-size-sm);
 	block-size: var(--wpds-dimension-size-sm);
-	margin: 0;
 	color: inherit;
 }
 
-.ran-booster-snackbar-host
-	.components-snackbar
-	:is(
-		.components-snackbar__action.components-button,
-		.components-snackbar__action.components-external-link,
-		.components-snackbar__dismiss-button
-	) {
-	--focus-color: var(--wpds-color-stroke-focus);
+.ran-booster-snackbar__content {
+	flex: 1 1 auto;
+	min-inline-size: 0;
+}
 
+.ran-booster-snackbar :is(a, button) {
 	display: inline-flex;
+	flex: none;
 	align-items: center;
 	justify-content: center;
 	min-inline-size: var(--wpds-dimension-size-sm);
 	min-block-size: var(--wpds-dimension-size-sm);
 	margin: 0;
 	margin-inline-start: auto;
+	padding: 0;
+	border: 0;
+	border-radius: var(--wpds-border-radius-sm);
+	background: transparent;
 	color: var(--ran-booster-snackbar-text);
+	font: inherit;
+	cursor: pointer;
 }
 
-/*
- * Outrank WordPress Core's white dark-snackbar action hover/focus rules and
- * .components-button.is-link:hover accent overrides on light semantic surfaces.
- */
-
-.ran-booster-snackbar-host
-	.components-snackbar
-	:is(
-		.components-snackbar__action.components-button,
-		.components-snackbar__action.components-external-link,
-		.components-snackbar__dismiss-button,
-		a
-	):is(:hover, :active, :focus-visible) {
-	color: var(--ran-booster-snackbar-text);
+.ran-booster-snackbar__action {
+	text-decoration: underline;
+	text-underline-offset: 2px;
 }
 
-.ran-booster-snackbar-host
-	.components-snackbar
-	.components-snackbar__action
-	+ .components-snackbar__dismiss-button {
+.ran-booster-snackbar__action + .ran-booster-snackbar__dismiss {
 	margin-inline-start: 0;
 }
 
+.ran-booster-snackbar :is(a, button):is(:hover, :active, :focus-visible) {
+	color: var(--ran-booster-snackbar-text);
+}
+
+.ran-booster-snackbar :is(a, button):focus-visible {
+	outline: var(--wpds-border-width-focus) solid var(--wpds-color-stroke-focus);
+	outline-offset: 2px;
+	box-shadow: none;
+}
+
 @media (forced-colors: active) {
-	.ran-booster-snackbar-host .components-snackbar {
+	.ran-booster-snackbar {
 		border-color: CanvasText;
+		background: Canvas;
+		color: CanvasText;
+	}
+
+	.ran-booster-snackbar a {
+		color: LinkText;
+	}
+
+	.ran-booster-snackbar :is(a, button):focus-visible {
+		outline-color: Highlight;
 	}
 }
 

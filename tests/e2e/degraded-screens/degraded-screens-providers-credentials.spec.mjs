@@ -254,7 +254,7 @@ const SCENARIOS = [
 			await ctx.see(
 				ctx
 					.loc(
-						'.ran-booster-snackbar-host .components-snackbar.ran-booster-snackbar--warning'
+						'.ran-booster-snackbar-host .ran-booster-snackbar.ran-booster-snackbar--warning'
 					)
 					.first(),
 				text
@@ -502,7 +502,7 @@ const SCENARIOS = [
 			await ctx.btn('Validate').first().click();
 			await ctx.see(
 				page
-					.locator('.ran-booster-snackbar-host .components-snackbar')
+					.locator('.ran-booster-snackbar-host .ran-booster-snackbar')
 					.first(),
 				/rejected|invalid|expired|Bad credentials|could not be validated/i,
 				15_000

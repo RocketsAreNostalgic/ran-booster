@@ -710,9 +710,11 @@ test.describe('J16: Step 3 HTMX fragments, #954/#998/#1977/#1284 & no-JS fallbac
 			{ waitUntil: 'domcontentloaded' }
 		);
 		await page.locator('#ran-booster-package-settings-save').click();
-		await expect(page.locator('.components-snackbar').first()).toBeVisible({
-			timeout: 15_000,
-		});
+		await expect(page.locator('.ran-booster-snackbar').first()).toBeVisible(
+			{
+				timeout: 15_000,
+			}
+		);
 		await expect
 			.poll(() =>
 				new URL(page.url()).searchParams.has('ran_booster_result')
@@ -722,7 +724,7 @@ test.describe('J16: Step 3 HTMX fragments, #954/#998/#1977/#1284 & no-JS fallbac
 		// Reloading MUST NOT replay the success Snackbar.
 		await page.reload({ waitUntil: 'domcontentloaded' });
 		await page.waitForTimeout(400);
-		await expect(page.locator('.components-snackbar')).toHaveCount(0);
+		await expect(page.locator('.ran-booster-snackbar')).toHaveCount(0);
 
 		// 3b. Failure PRG (stale adoption token on Bulk Deactivate -> bulk_error) preserves URL params and STILL renders inline after reload.
 		await page.goto(
@@ -805,14 +807,14 @@ test.describe('J16: Step 3 HTMX fragments, #954/#998/#1977/#1284 & no-JS fallbac
 				.click();
 			await expect(
 				page
-					.locator('.components-snackbar')
+					.locator('.ran-booster-snackbar')
 					.filter({ hasText: 'Temporary logging capture started.' })
 			).toBeVisible({ timeout: 15_000 });
 
 			await page.getByRole('button', { name: 'Stop capture' }).click();
 			await expect(
 				page
-					.locator('.components-snackbar')
+					.locator('.ran-booster-snackbar')
 					.filter({ hasText: 'Temporary logging capture stopped.' })
 			).toBeVisible({ timeout: 15_000 });
 
@@ -845,7 +847,7 @@ test.describe('J16: Step 3 HTMX fragments, #954/#998/#1977/#1284 & no-JS fallbac
 
 			await expect(
 				page
-					.locator('.components-snackbar')
+					.locator('.ran-booster-snackbar')
 					.filter({ hasText: /Blueprint download started\./ })
 			).toBeVisible({ timeout: 15_000 });
 			await expect(
@@ -1117,7 +1119,9 @@ test.describe('J16: Step 3 HTMX fragments, #954/#998/#1977/#1284 & no-JS fallbac
 		const errSel =
 			'.wrap.ran-booster-admin .notice.notice-error:not([hidden])';
 		await expect(by(errSel)).toHaveCount(1, opts);
-		expect(await by('.components-snackbar').count()).toBeLessThanOrEqual(1);
+		expect(await by('.ran-booster-snackbar').count()).toBeLessThanOrEqual(
+			1
+		);
 
 		await expect(by(badgeSel('release_asset'))).toHaveText(
 			'Available',

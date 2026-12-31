@@ -134,7 +134,7 @@ test('status-ok, status-warning, and control-border tokens meet WCAG 2.2 AA cont
 	);
 	assert.doesNotMatch(
 		settings,
-		/\.ran-booster-source-choice:not\(\s*\.ran-booster-source-choice--navigation\s*\)\.is-selected\s*\{/,
+		/\.ran-booster-source-choice\.is-selected\s*\{/,
 		'Create-mode source choice selected framing is owned by .ran-booster-choice-card with zero padding/border-width shift.'
 	);
 });
@@ -351,7 +351,7 @@ test('forced-colors active rules preserve state indicators across buttons, tabs,
 		],
 		[
 			settings,
-			/@media\s*\(forced-colors:\s*active\)[\s\S]*\.ran-booster-source-choice:not\(\.ran-booster-source-choice--navigation\):has\(\s*\.ran-booster-source-choice__trigger:focus-visible\s*\)\s*\{\s*outline-color:\s*Highlight;/,
+			/@media\s*\(forced-colors:\s*active\)[\s\S]*\.ran-booster-source-choice:has\(\s*\.ran-booster-source-choice__trigger:focus-visible\s*\)\s*\{\s*outline-color:\s*Highlight;/,
 		],
 		[
 			releaseManagement,

@@ -123,24 +123,6 @@
 	border: 0;
 }
 
-/*
- * Inactive Branch settings stay readable: the card is de-emphasised with the
- * muted text colour instead of whole-card opacity, which dropped its text and
- * links below 4.5:1. Only the decorative status icons are dimmed.
- */
-
-.ran-booster-admin
-	.ran-booster-branch-settings.is-inactive
-	:is(label, h4, strong) {
-	color: var(--ran-booster-text-muted);
-}
-
-.ran-booster-admin
-	.ran-booster-branch-settings.is-inactive
-	.ran-booster-status-icon {
-	opacity: 0.58;
-}
-
 .ran-booster-admin .ran-booster-package-source-readiness {
 	margin-block-start: var(--ran-booster-space-16);
 }
@@ -206,13 +188,12 @@
 	margin-inline-start: auto;
 }
 
-.ran-booster-admin
-	.ran-booster-source-choice:not(.ran-booster-source-choice--navigation) {
+.ran-booster-admin .ran-booster-source-choice {
 	min-block-size: 82px;
 }
 
 .ran-booster-admin
-	.ran-booster-source-choice:not(.ran-booster-source-choice--navigation)
+	.ran-booster-source-choice
 	> .ran-booster-source-choice__content {
 	flex: 1 1 auto;
 	min-inline-size: 0;
@@ -240,60 +221,11 @@
 	outline: 2px solid transparent;
 }
 
-.ran-booster-admin .ran-booster-source-choices--navigation {
-	display: flex;
-	gap: 0;
-}
-
-/* Edit tabs share the repository tab strip; only button resets and the disabled tab are local. */
-.ran-booster-admin
-	.ran-booster-source-choice--navigation:is(
-		*,
-		:hover,
-		.is-disabled,
-		.is-disabled:hover
-	) {
-	background: transparent;
-	font-family: inherit;
-	font-size: inherit;
-}
-
-.ran-booster-admin button.ran-booster-source-choice--navigation {
-	border-block-start: 0;
-	border-inline: 0;
-	cursor: pointer;
-}
-
-.ran-booster-admin .ran-booster-source-choice--navigation.is-disabled {
-	color: var(--ran-booster-text-subtle);
-	cursor: not-allowed;
-	opacity: 0.58;
-}
-
-.ran-booster-source-choice:not(.ran-booster-source-choice--navigation):has(
-		.ran-booster-source-choice__trigger:focus-visible
-	) {
+.ran-booster-source-choice:has(
+	.ran-booster-source-choice__trigger:focus-visible
+) {
 	outline: 2px solid var(--ran-booster-focus-color);
 	outline-offset: 2px;
-}
-
-/*
- * Inactive panes stay in the DOM as hidden siblings, so the visible pane is not
- * always adjacent to the tab strip. A general sibling selector keeps the gap
- * between the strip and its pane the same in every source view.
- */
-
-.ran-booster-admin
-	.ran-booster-package-source--navigation
-	~ .ran-booster-package-source-pane {
-	margin-block-start: 0;
-	background: var(--ran-booster-surface);
-}
-
-.ran-booster-admin
-	.ran-booster-package-source--navigation
-	~ .ran-booster-release-pane {
-	padding-block-start: 0;
 }
 
 .ran-booster-source-choice__header {
@@ -312,13 +244,6 @@
 .ran-booster-source-choice small,
 .ran-booster-source-choice__meta {
 	display: block;
-}
-
-.ran-booster-source-choice--navigation strong {
-	display: inline;
-	color: inherit;
-	font-size: inherit;
-	font-weight: inherit;
 }
 
 .ran-booster-source-choice strong {
@@ -966,8 +891,7 @@
 	line-height: inherit;
 }
 
-.ran-booster-admin .ran-booster-release-switch-form,
-.ran-booster-admin .ran-booster-release-return-form {
+.ran-booster-admin .ran-booster-release-switch-form {
 	margin-block-start: var(--ran-booster-space-16);
 }
 
@@ -1664,9 +1588,9 @@
 }
 
 @media (forced-colors: active) {
-	.ran-booster-source-choice:not(.ran-booster-source-choice--navigation):has(
-			.ran-booster-source-choice__trigger:focus-visible
-		) {
+	.ran-booster-source-choice:has(
+		.ran-booster-source-choice__trigger:focus-visible
+	) {
 		outline-color: Highlight;
 	}
 

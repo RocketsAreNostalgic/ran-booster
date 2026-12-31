@@ -27,4 +27,5 @@ uninstall.php
 views
 !assets/lib/ran-booster-wp-ui-static.json
 !assets/lib/ran-booster-wpds-tokens.json
+!assets/ran-section-navigation.js
 !views/generated/ran-admin-shell.provenance.json

@@ -9,7 +9,7 @@
  *   providers: list<array{
  *     code: string, label: string, owner_label: string, repository_url_base: string,
  *     unavailable_message?: string,
- *     credentials_url: string, available: bool, browse: bool, credentialed_public_browse: bool,
+ *     credentials_url: string, available: bool, browse: bool,
  *     provider_default_public_lookup_profile: bool, deploy: bool, webhooks: bool,
  *     default_credential_id: string, credential_kind_labels?: array<string, string>, trust_notice?: ?string,
  *     public_lookup: array{supports_default: bool, configured_id: string, configured_label: string, stale: bool}|null,
@@ -96,13 +96,11 @@ $saved_update_uses_credential        = $edit_projection['saved_update_uses_crede
 $saved_branch_check_uses_credential  = $edit_projection['saved_branch_check_uses_credential'];
 $package_source_choices              = $edit_projection['package_source_choices'];
 $package_advanced_sections           = $edit_projection['package_advanced_sections'];
-$package_advanced_summary            = $edit_projection['package_advanced_summary'];
 $package_source_view                 = $edit_projection['package_source_view'];
 $package_current_source              = $edit_projection['package_current_source'];
 $package_source_unavailable          = $edit_projection['package_source_unavailable'];
 $package_source_mode                 = $edit_projection['package_source_mode'];
 $package_repository_ready            = $edit_projection['package_repository_ready'];
-$package_advanced_open               = $edit_projection['package_advanced_open'];
 $package_danger_open                 = $edit_projection['package_danger_open'];
 $provider_webhook_available          = $edit_projection['provider_webhook_available'];
 $stored_repository_url_base          = $edit_projection['stored_repository_url_base'];
@@ -294,7 +292,6 @@ if ( '' !== $source_summary ) {
 							<input type="hidden" name="ran_booster[branch]" value="<?php echo esc_attr( $branch_value ); ?>">
 							<input type="hidden" name="ran_booster[subdirectory]" value="<?php echo esc_attr( $subdirectory_value ); ?>">
 						<?php } ?>
-						<?php $package_field_layout = 'grid'; ?>
 						<?php require __DIR__ . '/repository-configuration.php'; ?>
 						<span class="screen-reader-text" role="status" aria-live="polite" data-ran-booster-submit-busy-status></span>
 			</form>
@@ -309,7 +306,6 @@ if ( '' !== $source_summary ) {
 					<?php
 					$package_field_form            = 'ran-booster-package-edit-form';
 					$package_automation_source     = $package_current_source;
-					$package_operation_layout      = true;
 					$package_policy_labelled_by    = 'ran-booster-package-operation-heading';
 					$package_operation_notice_html = '';
 					if ( $package_paused ) {
@@ -319,7 +315,7 @@ if ( '' !== $source_summary ) {
 						);
 					}
 					require __DIR__ . '/fields/deployment-policy.php';
-					unset( $package_field_form, $package_operation_layout, $package_policy_labelled_by, $package_operation_notice_html );
+					unset( $package_field_form, $package_policy_labelled_by, $package_operation_notice_html );
 					?>
 				</div>
 			</div></div></section>

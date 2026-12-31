@@ -15,7 +15,6 @@
 
 defined( 'WPINC' ) || die;
 
-$package_field_grid         = isset( $package_field_layout ) && 'grid' === $package_field_layout;
 $branch_read_only           = isset( $branch_read_only ) && true === $branch_read_only;
 $package_field_form         = isset( $package_field_form ) && is_string( $package_field_form )
 	? $package_field_form
@@ -162,14 +161,8 @@ $branch_autofocus            = $has_branch_error
 	&& ( ! isset( $package_first_error_field ) || '' === $package_first_error_field || 'branch' === $package_first_error_field );
 
 ?>
-<?php if ( $package_field_grid ) { ?>
 	<div class="ran-booster-settings-field ran-booster-settings-field--wide" data-ran-booster-branch-field data-ran-booster-branch-context="<?php echo esc_attr( $branch_context ); ?>" data-ran-booster-branch-package-type="<?php echo esc_attr( $branch_package_type ); ?>">
 		<label for="ran-booster-repository-branch"><?php esc_html_e( 'Repository branch', 'ran-booster' ); ?></label>
-<?php } else { ?>
-	<tr data-ran-booster-branch-field data-ran-booster-branch-context="<?php echo esc_attr( $branch_context ); ?>" data-ran-booster-branch-package-type="<?php echo esc_attr( $branch_package_type ); ?>">
-		<th scope="row"><label for="ran-booster-repository-branch"><?php esc_html_e( 'Repository branch', 'ran-booster' ); ?></label></th>
-		<td>
-<?php } ?>
 		<div class="ran-booster-branch-field__row">
 			<input id="ran-booster-repository-branch" name="ran_booster[branch]" type="text" class="regular-text ran-booster-branch-input" placeholder="<?php esc_attr_e( 'main, development etc.', 'ran-booster' ); ?>" value="<?php echo esc_attr( $branch_value ); ?>" aria-describedby="<?php echo esc_attr( $branch_described_by ); ?>"<?php echo $has_branch_error ? ' aria-invalid="true"' : ''; ?><?php echo $branch_autofocus ? ' autofocus' : ''; ?><?php echo $branch_form_attr; // phpcs:ignore WordPress.Security.EscapeOutput.OutputNotEscaped -- Escaped attribute string built above. ?> <?php disabled( $branch_read_only ); ?>>
 			<?php if ( ! $branch_read_only ) { ?>
@@ -320,9 +313,4 @@ $branch_autofocus            = $has_branch_error
 				<button type="button" class="hide-if-no-js <?php echo esc_attr( \RAN\Admin\Component\ButtonClasses::for( 'neutral', 'outline', false, false ) ); ?>" data-ran-booster-branch-switch-cancel><?php esc_html_e( 'Cancel', 'ran-booster' ); ?></button>
 			</div>
 		<?php } ?>
-<?php if ( $package_field_grid ) { ?>
 	</div>
-<?php } else { ?>
-		</td>
-	</tr>
-<?php } ?>

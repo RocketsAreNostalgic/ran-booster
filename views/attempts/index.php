@@ -16,7 +16,6 @@ if ( ! defined( 'WPINC' ) ) {
 }
 
 $items                = is_array( $deployment_activity['items'] ?? null ) ? $deployment_activity['items'] : array();
-$filters              = is_array( $deployment_activity['filters'] ?? null ) ? $deployment_activity['filters'] : array();
 $filter_options       = is_array( $deployment_activity['filter_options'] ?? null ) ? $deployment_activity['filter_options'] : array();
 $filter_state         = is_array( $deployment_activity['filter_state'] ?? null ) ? $deployment_activity['filter_state'] : array();
 $unavailable          = true === ( $deployment_activity['unavailable'] ?? false );

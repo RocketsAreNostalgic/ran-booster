@@ -6,7 +6,6 @@
  * @var array<string, mixed>|null $secrets_storage
  * @var string $credential_storage_documentation_url
  * @var array<string,array{value:bool|int,source:string,locked:bool,error:?string}> $general_settings
- * @var string $general_token
  * @var ?string $general_feedback
  * @var array<string,string> $general_errors
  * @var array<string,string> $general_attempted

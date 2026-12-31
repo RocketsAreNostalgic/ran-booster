@@ -17,7 +17,7 @@ use RAN\Extension\ExtensionMetadata;
  *
  * Keeps NoticeIcon focused on 24x24 status/notice semantics while owning:
  * - 8 Booster-owned 24x24 stroke domain/tool glyphs,
- * - 2 Series 0100 24x24 two-tone filled role fallback glyphs (git-host, migrator),
+ * - 1 Series 0100 24x24 two-tone filled role fallback glyph (git-host),
  * - 33 crisp 16x16 filled marks (Primer Octicons),
  * - validated path-list SVG construction from RAN\Extension\ExtensionMetadata
  *   with a 3-case contrast-guarded color model (never accepting raw SVG XML),
@@ -30,7 +30,6 @@ final class AdminIcon {
 	public const string TEMPLATE_ID = 'ran-booster-admin-icons';
 
 	public const string FALLBACK_PROVIDER = 'git-host';
-	public const string FALLBACK_MIGRATOR = 'migrator';
 	public const string FALLBACK_ADDON    = 'extensions';
 
 	private const float MIN_NON_TEXT_CONTRAST        = 3.0;
@@ -167,10 +166,6 @@ final class AdminIcon {
 			'secondary' => 'M4.85 8.55H7.35V13.85H4.85Z M10.40 16.90H14.75A2.60 2.60 0 0 0 17.35 14.30V10.35H19.85V14.30A5.10 5.10 0 0 1 14.75 19.40H10.40Z M2.30 5.10A3.80 3.80 0 1 1 9.90 5.10A3.80 3.80 0 1 1 2.30 5.10Z M4.70 5.10A1.40 1.40 0 1 0 7.50 5.10A1.40 1.40 0 1 0 4.70 5.10Z M14.80 7.10A3.80 3.80 0 1 1 22.40 7.10A3.80 3.80 0 1 1 14.80 7.10Z M17.20 7.10A1.40 1.40 0 1 0 20.00 7.10A1.40 1.40 0 1 0 17.20 7.10Z',
 			'primary'   => 'M3.95 13.60H8.25A2.40 2.40 0 0 1 10.65 16.00V20.30A2.40 2.40 0 0 1 8.25 22.70H3.95A2.40 2.40 0 0 1 1.55 20.30V16.00A2.40 2.40 0 0 1 3.95 13.60Z',
 		),
-		self::FALLBACK_MIGRATOR => array(
-			'secondary' => 'M4.95 10.20V6.10A4.00 4.00 0 0 1 8.95 2.10H15.05A4.00 4.00 0 0 1 19.05 6.10V7.70L20.35 6.40A1.00 1.00 0 1 1 21.77 7.82L18.76 10.83A1.00 1.00 0 0 1 17.34 10.83L14.33 7.82A1.00 1.00 0 1 1 15.75 6.40L17.05 7.70V6.10A2.00 2.00 0 0 0 15.05 4.10H8.95A2.00 2.00 0 0 0 6.95 6.10V10.20A1.00 1.00 0 0 1 4.95 10.20Z M16.00 13.00H20.10A2.40 2.40 0 0 1 22.50 15.40V19.50A2.40 2.40 0 0 1 20.10 21.90H16.00A2.40 2.40 0 0 1 13.60 19.50V15.40A2.40 2.40 0 0 1 16.00 13.00Z M16.20 15.00A0.60 0.60 0 0 0 15.60 15.60V19.30A0.60 0.60 0 0 0 16.20 19.90H19.90A0.60 0.60 0 0 0 20.50 19.30V15.60A0.60 0.60 0 0 0 19.90 15.00Z',
-			'primary'   => 'M3.90 13.00H8.00A2.40 2.40 0 0 1 10.40 15.40V19.50A2.40 2.40 0 0 1 8.00 21.90H3.90A2.40 2.40 0 0 1 1.50 19.50V15.40A2.40 2.40 0 0 1 3.90 13.00Z',
-		),
 	);
 
 	/**
@@ -302,7 +297,7 @@ final class AdminIcon {
 	 *
 	 * Pass a Core glyph key for fixed entities (repo, blocks, site-frame, transporter) or
 	 * ExtensionMetadata|null for extension-backed entities (defaulting to git-host, or pass
-	 * FALLBACK_ADDON / FALLBACK_MIGRATOR for non-provider extensions).
+	 * FALLBACK_ADDON for non-provider extensions).
 	 */
 	public static function identity_mark(
 		string|ExtensionMetadata|null $subject,
@@ -336,18 +331,6 @@ final class AdminIcon {
 		}
 
 		return '<span class="' . esc_attr( $classes ) . '"' . $style . ' aria-hidden="true">' . $primary . '</span>';
-	}
-
-	/**
-	 * Prints the framed entity identity mark (48x48 desktop, 40x40 on narrow viewports).
-	 */
-	public static function print_identity_mark(
-		string|ExtensionMetadata|null $subject,
-		string $class_name = '',
-		bool $use_brand_color = false,
-		string $fallback = self::FALLBACK_PROVIDER
-	): void {
-		echo self::identity_mark( $subject, $class_name, $use_brand_color, $fallback ); // phpcs:ignore WordPress.Security.EscapeOutput.OutputNotEscaped -- identity_mark() escapes class names and delegates SVG construction to markup()/extension_markup().
 	}
 
 	/**

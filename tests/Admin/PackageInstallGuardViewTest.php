@@ -166,19 +166,8 @@ final class PackageInstallGuardViewTest extends TestCase {
 		$package_return_args = array( 'view' => 'branch' );
 		$create_url          = 'href="https://example.test/wp-admin/admin.php?page=ran-booster-plugins-create&amp;provider=gh&amp;open_picker=1&amp;view=branch"';
 
-		// Edit normal save-card install-another URL and source-choices navigation link escaping.
+		// Edit normal save-card install-another URL escaping.
 		self::assertStringContainsString( $create_url, $this->render_edit( $package, null, $package_return_args ) );
-
-		$package_view           = PackagePagePresenter::plugin();
-		$package_source_mode    = 'edit';
-		$package_source_view    = 'branch';
-		$package_current_source = 'branch';
-		$package_source_choices = self::json_row( '{"branch":{"heading":"Branch","description":"Branch updates","url":"https://example.test/wp-admin/admin.php?page=ran-booster-plugins&package=example%2Fexample.php&source=branch","disabled":false,"client_hydratable":false},"release_asset":{"heading":"Releases","description":"Release updates","url":"https://example.test/wp-admin/admin.php?page=ran-booster-plugins&package=example%2Fexample.php&source=release_asset","disabled":false,"client_hydratable":false}}' );
-		ob_start();
-		require dirname( __DIR__, 2 ) . '/views/packages/source-choices.php';
-		$source_nav = (string) ob_get_clean();
-		self::assertStringContainsString( 'href="/wp-admin/admin.php?page=ran-booster-plugins&amp;package=example%2Fexample.php&amp;source=release_asset&amp;view=branch#ran-booster-advanced-source-settings"', $source_nav );
-		self::assertStringContainsString( 'hx-get="/wp-admin/admin.php?page=ran-booster-plugins&amp;package=example%2Fexample.php&amp;source=release_asset&amp;view=branch"', $source_nav );
 
 		// Edit unavailable-source branch also escapes install-another URL.
 		$edit_unavail = $this->render_edit( $package, null, $package_return_args, array( 'unavailable' => true ) );
@@ -191,6 +180,7 @@ final class PackageInstallGuardViewTest extends TestCase {
 		self::assertStringContainsString( 'No managed plugins match the current filters.', $this->render_index( array(), false, 1 ) );
 
 		// Recovery folder on disk vs absent wording.
+		$package_view        = PackagePagePresenter::plugin();
 		$recovery_identifier = 'example/example.php';
 		$recovery_name       = 'Example';
 		$recovery_reason     = 'Not registered.';

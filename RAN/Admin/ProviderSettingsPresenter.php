@@ -49,7 +49,7 @@ use Throwable;
  * @phpstan-type PackageCredential array{id: string, label: string, kind: string, kind_label: string, detail: string, source: string, configured: bool}
  * @phpstan-type PackageProviderChoice array{
  *   code: string, label: string, owner_label: string, repository_url_base: string,
- *   credentials_url: string, available: bool, browse: bool, list_branches?: bool, credentialed_public_browse: bool,
+ *   credentials_url: string, available: bool, browse: bool, list_branches?: bool,
  *   provider_default_public_lookup_profile: bool, deploy: bool, webhooks: bool,
  *   default_credential_id: string, credential_kind_labels?: array<string, string>,
  *   credential_example?: string, credential_permission_hint?: string,
@@ -567,7 +567,6 @@ final readonly class ProviderSettingsPresenter {
 				'available'                              => false,
 				'browse'                                 => false,
 				'list_branches'                          => false,
-				'credentialed_public_browse'             => false,
 				'provider_default_public_lookup_profile' => false,
 				'deploy'                                 => false,
 				'webhooks'                               => false,
@@ -695,7 +694,7 @@ final readonly class ProviderSettingsPresenter {
 	/**
 	 * @return list<array{
 	 *   code: string, label: string, owner_label: string, repository_url_base: string,
-	 *   credentials_url: string, available: bool, browse: bool, list_branches: bool, credentialed_public_browse: bool,
+	 *   credentials_url: string, available: bool, browse: bool, list_branches: bool,
 	 *   provider_default_public_lookup_profile: bool, deploy: bool, webhooks: bool,
 	 *   default_credential_id: string, credential_kind_labels: array<string, string>,
 	 *   credential_example: string, credential_permission_hint: string,
@@ -771,7 +770,7 @@ final readonly class ProviderSettingsPresenter {
 	}
 
 	/**
-	 * @return array{browse: bool, list_branches: bool, credentialed_public_browse: bool, provider_default_public_lookup_profile: bool, webhooks: bool}
+	 * @return array{browse: bool, list_branches: bool, provider_default_public_lookup_profile: bool, webhooks: bool}
 	 */
 	private function provider_capabilities( RepositoryProvider $provider ): array {
 		$browse_metadata = $provider instanceof RepositoryBrowser ? $provider->get_public_repository_browse_metadata() : null;
@@ -779,7 +778,6 @@ final readonly class ProviderSettingsPresenter {
 		return array(
 			'browse'                                 => $provider instanceof RepositoryBrowser,
 			'list_branches'                          => $provider instanceof RepositoryBranchLister,
-			'credentialed_public_browse'             => null !== $browse_metadata,
 			'provider_default_public_lookup_profile' => true === $browse_metadata?->supports_provider_default_profile,
 			'webhooks'                               => $provider instanceof WebhookNormalizer,
 		);

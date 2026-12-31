@@ -17,11 +17,9 @@ $push_to_deploy_provider_url           = is_multisite() ? network_admin_url( $pu
 $provider_unavailable                  = isset( $provider_unavailable ) && true === $provider_unavailable;
 $release_automation                    = isset( $package_automation_source ) && 'release_asset' === $package_automation_source;
 $automatic_available                   = $release_automation || $provider_webhook_available;
-$package_field_grid                    = isset( $package_field_layout ) && 'grid' === $package_field_layout;
 $package_field_form                    = isset( $package_field_form ) && is_string( $package_field_form )
 	? $package_field_form
 	: '';
-$operation_layout                      = ! empty( $package_operation_layout );
 $policy_source_toggle                  = ! empty( $package_policy_source_toggle );
 $policy_labelled_by                    = isset( $package_policy_labelled_by ) && is_string( $package_policy_labelled_by ) && '' !== trim( $package_policy_labelled_by )
 	? trim( $package_policy_labelled_by )
@@ -188,7 +186,7 @@ $render_policy_select = static function () use ( $deployment_policy, $automatic_
 	<?php
 };
 
-$render_policy_description = static function () use ( $operation_layout, $policy_source_toggle, $policy_description_id, $branch_policy_description, $provider_unavailable, $release_automation, $provider_webhook_available, $show_development_safety_notice, $push_to_deploy_documentation_url, $push_to_deploy_provider_url ): void {
+$render_policy_description = static function () use ( $policy_source_toggle, $policy_description_id, $branch_policy_description, $provider_unavailable, $release_automation, $provider_webhook_available, $show_development_safety_notice, $push_to_deploy_documentation_url, $push_to_deploy_provider_url ): void {
 	$source_attribute = $policy_source_toggle ? ' data-ran-booster-policy-source="branch"' : '';
 	$id_attribute     = '' !== $policy_description_id ? ' id="' . esc_attr( $policy_description_id ) . '"' : '';
 	if ( $provider_unavailable ) {
@@ -201,15 +199,13 @@ $render_policy_description = static function () use ( $operation_layout, $policy
 				<?php esc_html_e( 'Automatic deployment is unavailable because this Git provider does not support signed webhooks.', 'ran-booster' ); ?>
 				<a href="<?php echo esc_url( $push_to_deploy_documentation_url ); ?>"><?php esc_html_e( 'Read the Push-to-Deploy guide.', 'ran-booster' ); ?></a>
 			</p>
-		<?php } elseif ( $operation_layout ) { ?>
+		<?php } else { ?>
 			<p<?php echo $id_attribute; // phpcs:ignore WordPress.Security.EscapeOutput.OutputNotEscaped -- Escaped static id attribute. ?> class="description"<?php echo $source_attribute; // phpcs:ignore WordPress.Security.EscapeOutput.OutputNotEscaped -- Static attribute. ?>>
 				<?php echo esc_html( $branch_policy_description ); ?>
 				<?php if ( ! $show_development_safety_notice ) { ?>
 					<br/><a href="<?php echo esc_url( $push_to_deploy_provider_url ); ?>"><?php esc_html_e( 'Push-to-Deploy setting', 'ran-booster' ); ?></a> | <a href="<?php echo esc_url( $push_to_deploy_documentation_url ); ?>"><?php esc_html_e( 'Docs', 'ran-booster' ); ?></a>
 				<?php } ?>
 			</p>
-		<?php } elseif ( ! $show_development_safety_notice ) { ?>
-			<p<?php echo $id_attribute; // phpcs:ignore WordPress.Security.EscapeOutput.OutputNotEscaped -- Escaped static id attribute. ?> class="description"><a href="<?php echo esc_url( $push_to_deploy_provider_url ); ?>"><?php esc_html_e( 'Push-to-Deploy setting', 'ran-booster' ); ?></a> | <a href="<?php echo esc_url( $push_to_deploy_documentation_url ); ?>"><?php esc_html_e( 'Docs', 'ran-booster' ); ?></a></p>
 			<?php
 		}
 		if ( $policy_source_toggle ) {
@@ -219,7 +215,6 @@ $render_policy_description = static function () use ( $operation_layout, $policy
 		}
 };
 ?>
-<?php if ( $operation_layout ) { ?>
 	<div class="ran-booster-settings-field ran-booster-settings-field--wide ran-booster-deployment-policy-field ran-booster-deployment-policy-field--operation">
 		<div class="ran-booster-deployment-policy-group">
 			<?php if ( '' === $policy_labelled_by ) { ?>
@@ -235,23 +230,3 @@ $render_policy_description = static function () use ( $operation_layout, $policy
 		<?php $render_development_safety_notice(); ?>
 		<?php $render_create_release_immutability_warning(); ?>
 	</div>
-<?php } else { ?>
-	<?php if ( $package_field_grid ) { ?>
-	<div class="ran-booster-settings-field ran-booster-settings-field--wide ran-booster-deployment-policy-field">
-		<label for="ran-booster-deployment-policy"><?php esc_html_e( 'Updates', 'ran-booster' ); ?></label>
-<?php } else { ?>
-	<tr class="ran-booster-deployment-policy-field">
-		<th scope="row"><label for="ran-booster-deployment-policy"><?php esc_html_e( 'Updates', 'ran-booster' ); ?></label></th>
-		<td>
-<?php } ?>
-		<?php $render_policy_select(); ?>
-		<?php $render_release_immutability_warning(); ?>
-		<?php $render_development_safety_notice(); ?>
-		<?php $render_policy_description(); ?>
-	<?php if ( $package_field_grid ) { ?>
-	</div>
-<?php } else { ?>
-		</td>
-	</tr>
-<?php } ?>
-<?php } ?>

@@ -34,17 +34,14 @@ final class PackageFieldsLocalisationTest extends TestCase {
 		);
 	}
 
-	#[DataProvider( 'layout_provider' )]
-	public function test_fields_translate_core_copy_in_both_layouts_without_changing_provider_data( string $layout ): void {
-		$package_view = 'grid' === $layout ? PackagePagePresenter::plugin() : PackagePagePresenter::theme();
+	#[DataProvider( 'package_type_provider' )]
+	public function test_fields_translate_core_copy_for_plugins_and_themes_without_changing_provider_data( string $package_type ): void {
+		$package_view = 'plugin' === $package_type ? PackagePagePresenter::plugin() : PackagePagePresenter::theme();
 
 		$repository = $this->render(
 			'repository.php',
 			array(
-				'layout'       => $layout,
-				'package_view' => $package_view,
-			) + array(
-				'package_field_layout'      => $layout,
+				'package_view'              => $package_view,
 				'repository_value'          => 'group/example',
 				'provider_browse_available' => true,
 				'repository_read_only'      => false,
@@ -53,7 +50,6 @@ final class PackageFieldsLocalisationTest extends TestCase {
 		$provider   = $this->render(
 			'provider.php',
 			array(
-				'package_field_layout'       => $layout,
 				'repository_read_only'       => false,
 				'package_mutation_available' => true,
 				'provider_code'              => 'provider-code',
@@ -73,16 +69,14 @@ final class PackageFieldsLocalisationTest extends TestCase {
 		$branch     = $this->render(
 			'branch.php',
 			array(
-				'package_field_layout' => $layout,
-				'branch_read_only'     => false,
-				'branch_value'         => 'main',
-				'package_field_form'   => '',
+				'branch_read_only'   => false,
+				'branch_value'       => 'main',
+				'package_field_form' => '',
 			)
 		);
 		$credential = $this->render(
 			'credential.php',
 			array(
-				'package_field_layout'   => $layout,
 				'provider_code'          => 'provider-code',
 				'selected_credential_id' => 'credential-id',
 				'provider_options'       => array(
@@ -101,11 +95,11 @@ final class PackageFieldsLocalisationTest extends TestCase {
 			)
 		);
 
-		self::assertStringContainsString( 'grid' === $layout ? 'Dépôt Extension (obligatoire)' : 'Dépôt Habillage (obligatoire)', $repository );
+		self::assertStringContainsString( 'plugin' === $package_type ? 'Dépôt Extension (obligatoire)' : 'Dépôt Habillage (obligatoire)', $repository );
 		self::assertStringContainsString( '>Rechercher</button>', $repository );
 		self::assertStringContainsString( 'placeholder="propriétaire/dépôt"', $repository );
 		self::assertStringContainsString( 'name="ran_booster[repository]"', $repository );
-		self::assertStringContainsString( 'data-package-type="' . ( 'grid' === $layout ? 'plugin' : 'theme' ) . '"', $repository );
+		self::assertStringContainsString( 'data-package-type="' . $package_type . '"', $repository );
 		self::assertStringContainsString( 'Fournisseur de dépôt', $provider );
 		self::assertStringContainsString( 'Provider &lt;owned&gt; — Fournisseur indisponible', $provider );
 		self::assertStringContainsString( 'value="provider-code"', $provider );
@@ -274,9 +268,9 @@ final class PackageFieldsLocalisationTest extends TestCase {
 	}
 
 	/** @return iterable<string, array{string}> */
-	public static function layout_provider(): iterable {
-		yield 'grid' => array( 'grid' );
-		yield 'table' => array( 'table' );
+	public static function package_type_provider(): iterable {
+		yield 'plugin' => array( 'plugin' );
+		yield 'theme' => array( 'theme' );
 	}
 
 	/** @param array<string, mixed> $variables */

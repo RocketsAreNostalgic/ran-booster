@@ -42,6 +42,7 @@ final class ReleaseScriptContractTest extends TestCase {
 			for excluded_path in \
 				assets/lib/ran-booster-wp-ui-static.json \
 				assets/lib/ran-booster-wpds-tokens.json \
+				assets/ran-section-navigation.js \
 				views/generated/ran-admin-shell.provenance.json; do
 				! grep -Fqx "ran-booster/$excluded_path" archive-entries.txt
 				mkdir -p "tamper-excluded/ran-booster/$(dirname "$excluded_path")"
@@ -228,6 +229,7 @@ final class ReleaseScriptContractTest extends TestCase {
 				cp "$source_root/$path" "$path"
 			done
 			printf 'body {}\n' > assets/release-fixture.css
+			printf 'export function createSectionNavigation() {}\n' > assets/ran-section-navigation.js
 			mkdir -p assets/lib views/generated
 			printf '{"assets":[]}\n' > assets/lib/ran-booster-ui-manifest.json
 			printf '{"static":true}\n' > assets/lib/ran-booster-wp-ui-static.json

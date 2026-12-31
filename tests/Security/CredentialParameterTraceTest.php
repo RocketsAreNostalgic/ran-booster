@@ -91,7 +91,7 @@ final class CredentialParameterTraceTest extends TestCase {
 		'RAN\Admin\AdminAddOnRegistry'                     => array( 'get($key)' ),
 		'RAN\Admin\AdminAddOnTab'                          => array( '__construct($key)' ),
 		'RAN\Admin\AdminTab'                               => array( '__construct($key)', 'page($key)' ),
-		'RAN\Admin\Component\RepositoryDetailRenderer'     => array( 'is_package_or_management_action($key)', 'is_release_automation_key($key)' ),
+		'RAN\Admin\Component\RepositoryDetailRenderer'     => array( 'is_package_or_management_action($key)' ),
 		'RAN\Admin\Component\RepositoryTableRenderer'      => array( 'anchor($key)', 'items($key)', 'strings($key)' ),
 		'RAN\Admin\DeploymentAdminPresenter'               => array( 'activity_filter_value($key)', 'query_has_key($key)', 'query_value($key)' ),
 		'RAN\Admin\Feedback\FeedbackFlash'                 => array( 'item($key)', 'render_item($key)' ),

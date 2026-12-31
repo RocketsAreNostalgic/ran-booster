@@ -22,7 +22,6 @@
 
 defined( 'WPINC' ) || die;
 
-$package_field_grid     = isset( $package_field_layout ) && 'grid' === $package_field_layout;
 $repository_read_only   = isset( $repository_read_only ) && true === $repository_read_only;
 $selected_credential_id = isset( $selected_credential_id ) && is_string( $selected_credential_id )
 	? $selected_credential_id
@@ -75,9 +74,7 @@ if ( $has_credential_error && $credential_error_editable && '' !== $credential_e
 		if ( '' !== $current_repo && \RAN\PackageConnectionEligibility::is_supported_repository( $current_repo ) ) {
 			$replace_args['return_repository'] = rawurlencode( $current_repo );
 		}
-		if ( isset( $recovery_identifier ) && is_string( $recovery_identifier ) && '' !== $recovery_identifier ) {
-			$replace_args['return_relink'] = rawurlencode( $recovery_identifier );
-		} elseif ( isset( $connect_identifier ) && is_string( $connect_identifier ) && '' !== $connect_identifier ) {
+		if ( isset( $connect_identifier ) && is_string( $connect_identifier ) && '' !== $connect_identifier ) {
 			$replace_args['return_connect'] = rawurlencode( $connect_identifier );
 		}
 		$credential_replace_url = add_query_arg( $replace_args, $credentials_base ) . '#ran-booster-credential-editor';
@@ -120,14 +117,8 @@ if ( '' !== $credential_permission_hint ) {
 $credential_described_by = implode( ' ', $credential_described_by_parts );
 
 ?>
-<?php if ( $package_field_grid ) { ?>
 	<div class="ran-booster-settings-field">
 		<label for="ran-booster-credential-id"><?php esc_html_e( 'Repository access', 'ran-booster' ); ?></label>
-<?php } else { ?>
-	<tr>
-		<th scope="row"><label for="ran-booster-credential-id"><?php esc_html_e( 'Repository access', 'ran-booster' ); ?></label></th>
-		<td>
-<?php } ?>
 		<select id="ran-booster-credential-id" name="ran_booster[credential_id]" class="ran-booster-credential-input" aria-describedby="<?php echo esc_attr( $credential_described_by ); ?>"<?php echo $has_credential_error ? ' aria-invalid="true" autofocus' : ( $focus_credential_for_locked_not_found ? ' autofocus' : '' ); ?>>
 			<option value="" <?php selected( $selected_credential_id, '' ); ?>><?php esc_html_e( 'Default / public repository', 'ran-booster' ); ?></option>
 			<?php
@@ -201,9 +192,4 @@ $credential_described_by = implode( ' ', $credential_described_by_parts );
 		?>
 		</p>
 		<p id="ran-booster-credential-permission-hint" class="description" data-ran-booster-credential-permission-hint<?php echo '' === $credential_permission_hint ? ' hidden' : ''; ?>><?php echo esc_html( $credential_permission_hint ); ?></p>
-<?php if ( $package_field_grid ) { ?>
 	</div>
-<?php } else { ?>
-		</td>
-	</tr>
-<?php } ?>

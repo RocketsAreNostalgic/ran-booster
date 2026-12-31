@@ -79,21 +79,27 @@ final class RepositoryTableRenderer {
 
 	/** @param array<string, mixed> $row */
 	private function render_inventory_action( array $row ): void {
-		$historical = true === ( $row['historical'] ?? false );
-		if ( $historical ) {
+		if ( true === ( $row['historical'] ?? false ) ) {
 			return;
 		}
-		$url = is_string( $row['detail_url'] ?? null ) ? $row['detail_url'] : '';
-		$this->render_action(
-			array(
-				'label'         => __( 'Manage repository', 'ran-booster' ),
-				'url'           => $url,
-				'disabled'      => '' === $url,
-				'external'      => false,
-				'described_by'  => '',
-				'screen_reader' => is_string( $row['repository'] ?? null ) ? $row['repository'] : '',
-			)
-		);
+		$label         = __( 'Manage repository', 'ran-booster' );
+		$url           = is_string( $row['detail_url'] ?? null ) ? $row['detail_url'] : '';
+		$screen_reader = is_string( $row['repository'] ?? null ) ? $row['repository'] : '';
+
+		if ( '' === $url ) {
+			?>
+			<button type="button" class="<?php echo esc_attr( ButtonClasses::secondary() ); ?>" disabled aria-disabled="true"><?php echo esc_html( $label ); ?></button>
+			<?php
+			return;
+		}
+		?>
+		<a class="<?php echo esc_attr( ButtonClasses::secondary( false, true ) ); ?>" href="<?php echo esc_url( $url ); ?>">
+			<?php echo esc_html( $label ); ?>
+			<?php if ( '' !== $screen_reader ) { ?>
+				<span class="screen-reader-text">: <?php echo esc_html( $screen_reader ); ?></span>
+			<?php } ?>
+		</a>
+		<?php
 	}
 
 	/** @param array<string, mixed> $row */
@@ -144,37 +150,6 @@ final class RepositoryTableRenderer {
 			</div>
 			<?php
 		}
-	}
-
-	/** @param array<string, mixed> $action */
-	private function render_action( array $action, bool $button = true ): void {
-		$label         = is_string( $action['label'] ?? null ) ? $action['label'] : '';
-		$url           = is_string( $action['url'] ?? null ) ? $action['url'] : '';
-		$disabled      = true === ( $action['disabled'] ?? false );
-		$external      = true === ( $action['external'] ?? false );
-		$described_by  = is_string( $action['described_by'] ?? null ) ? $action['described_by'] : '';
-		$screen_reader = is_string( $action['screen_reader'] ?? null ) ? $action['screen_reader'] : '';
-
-		if ( '' === $label ) {
-			return;
-		}
-		if ( $disabled || '' === $url ) {
-			?>
-			<button type="button"<?php echo $button ? ' class="' . esc_attr( ButtonClasses::secondary() ) . '"' : ''; ?> disabled aria-disabled="true"<?php echo '' === $described_by ? '' : ' aria-describedby="' . esc_attr( $described_by ) . '"'; ?>><?php echo esc_html( $label ); ?></button>
-			<?php
-			return;
-		}
-		?>
-		<a<?php echo $button ? ' class="' . esc_attr( ButtonClasses::secondary( false, true ) ) . '"' : ''; ?> href="<?php echo esc_url( $url ); ?>"<?php echo $external ? ' target="_blank" rel="noopener noreferrer"' : ''; ?>>
-			<?php echo esc_html( $label ); ?>
-			<?php if ( '' !== $screen_reader ) { ?>
-				<span class="screen-reader-text">: <?php echo esc_html( $screen_reader ); ?></span>
-			<?php } ?>
-			<?php if ( $external && ! $button ) { ?>
-				<?php ExternalLinkMarker::print(); ?>
-			<?php } ?>
-		</a>
-		<?php
 	}
 
 	/** @param array<string, mixed> $row */

@@ -19,6 +19,7 @@ use PHPUnit\Framework\TestCase;
 use RAN\Activity\ActivityStore;
 use RAN\Admin\AdminTabRegistry;
 use RAN\Admin\Component\AdminIcon;
+use RAN\Admin\Component\NoticeIcon;
 use RAN\Admin\CoreSelfUpdateDevelopmentNotice;
 use RAN\Admin\CredentialExpiryNotice;
 use RAN\Admin\DatabaseCompatibilityNotice;
@@ -114,8 +115,9 @@ final class DashboardWidgetTest extends TestCase {
 		$inline = $GLOBALS['ran_booster_repository_admin_inline_styles']['dashboard'] ?? array();
 		self::assertCount( 1, $inline );
 		self::assertStringStartsWith( '#ran_booster_dashboard_widget{', $inline[0] );
-		self::assert_contains_all( $inline[0], array( '.postbox-header>h2{display:inline-flex;align-items:center;justify-content:flex-start;gap:7px}', '.postbox-header>h2::before', 'mask:', '18px', '#10364e', 'grid-template-columns:minmax(0,1fr) auto', '@container (max-width:260px)', 'flex-wrap:wrap', 'max-inline-size:100%', '@container (max-width:240px)', '.inside,.ran-booster-dash,.ran-booster-dash__footer{border-end-start-radius:inherit;border-end-end-radius:inherit}', '@media (forced-colors:active)', '.ran-booster-dash__tiles .rbd-th svg{color:LinkText}', '.ran-booster-dash h3 svg,.ran-booster-dash__activity .rbd-ao svg{color:CanvasText}', '.ran-booster-dash__alert.is-error', 'CanvasText', 'LinkText', 'Highlight' ) );
-		self::assertSame( 3, substr_count( $inline[0], '#10364e' ) );
+		self::assert_omits_all( $inline[0], array( '--ran-dash-mark', '.postbox-header>h2', '.postbox-header>h2::before', 'mask:', 'forced-color-adjust:none', '.ran-booster-dash__alert.is-error' ) );
+		self::assert_contains_all( $inline[0], array( '#10364e', '.ran-booster-dash__alerts ul{display:grid;gap:6px}', '.ran-booster-dash__alert--warning', '.ran-booster-dash__alert--error', '.ran-booster-dash__alert--info', 'grid-template-columns:minmax(0,1fr) auto', '@container (max-width:260px)', 'flex-wrap:wrap', 'max-inline-size:100%', '@container (max-width:240px)', '.inside,.ran-booster-dash,.ran-booster-dash__footer{border-end-start-radius:inherit;border-end-end-radius:inherit}', '@media (forced-colors:active)', '.ran-booster-dash__tiles .rbd-th svg{color:LinkText}', '.ran-booster-dash h3 svg,.ran-booster-dash__alert svg,.ran-booster-dash__activity .rbd-ao svg{color:CanvasText}', '.ran-booster-dash__alert{border-color:CanvasText;border-inline-start-color:Highlight;background:Canvas;color:CanvasText}', 'Canvas', 'CanvasText', 'LinkText', 'Highlight' ) );
+		self::assertSame( 2, substr_count( $inline[0], '#10364e' ) );
 		self::assertStringNotContainsString( '#12395b', $inline[0] );
 		self::assertDoesNotMatchRegularExpression( '/overflow(?:-[xy]|-inline|-block)?\s*:\s*(?:hidden|clip)\b/i', $inline[0] );
 		self::assertLessThan( 6000, strlen( $inline[0] ) );
@@ -201,8 +203,13 @@ final class DashboardWidgetTest extends TestCase {
 
 		self::assertSame( 'error', $payload['alert_tone'] );
 		self::assertSame( array( 'storage_unavailable', 'credential_expired', 'credential_expiring', 'webhook_rejected' ), array_column( $payload['alerts'], 'id' ) );
-		self::assert_contains_all( $html, array( 'ran-booster-dash__alert is-error', 'Secure credential storage is unavailable.', '1 credential expired.', '1 credential expiring soon.', 'Webhook rejected (signature_mismatch).', 'Review', 'page=ran-booster&amp;tab=gh&amp;panel=push-to-deploy' ) );
-		self::assertStringNotContainsString( 'Troubleshoot', $html );
+		self::assert_contains_all( $html, array( '<div class="ran-booster-dash__alerts" role="region" aria-label="Booster alerts">', 'class="ran-booster-dash__alert ran-booster-dash__alert--error"', 'class="ran-booster-dash__alert ran-booster-dash__alert--warning"', 'Secure credential storage is unavailable.', '1 credential expired.', '1 credential expiring soon.', 'Webhook rejected (signature_mismatch).', 'Review', 'page=ran-booster&amp;tab=gh&amp;panel=push-to-deploy' ) );
+		self::assertSame( 1, substr_count( $html, 'role="region" aria-label="Booster alerts"' ) );
+		self::assertSame( 2, substr_count( $html, 'class="ran-booster-dash__alert ran-booster-dash__alert--error"' ) );
+		self::assertSame( 2, substr_count( $html, 'class="ran-booster-dash__alert ran-booster-dash__alert--warning"' ) );
+		self::assertSame( 2, substr_count( $html, NoticeIcon::status_markup( 'error', 'rbd-ai', 18 ) ) );
+		self::assertSame( 2, substr_count( $html, NoticeIcon::status_markup( 'warning', 'rbd-ai', 18 ) ) );
+		self::assert_omits_all( $html, array( 'Troubleshoot', 'ran-booster-dash__alert is-error' ) );
 
 		$superseded = $rejection + array(
 			'gh:1319710' => array(
@@ -317,7 +324,8 @@ final class DashboardWidgetTest extends TestCase {
 		self::assertStringEndsWith( 'page=ran-booster-plugins&package=broken%2Fplugin.php', $payload['alerts'][0]['url'] );
 		self::assertSame( '2 managed themes are missing or unreadable.', $payload['alerts'][1]['message'] );
 		self::assertStringEndsWith( 'page=ran-booster-themes', $payload['alerts'][1]['url'] );
-		self::assert_contains_all( $html, array( 'ran-booster-dash__alert', '1 managed plugin is missing or unreadable.', '2 managed themes are missing or unreadable.', 'unavailable managed plugins', 'unavailable managed themes', 'page=ran-booster-plugins&amp;package=broken%2Fplugin.php', 'page=ran-booster-themes' ) );
+		self::assert_contains_all( $html, array( '<div class="ran-booster-dash__alerts" role="region" aria-label="Booster alerts">', 'class="ran-booster-dash__alert ran-booster-dash__alert--warning"', '1 managed plugin is missing or unreadable.', '2 managed themes are missing or unreadable.', 'unavailable managed plugins', 'unavailable managed themes', 'page=ran-booster-plugins&amp;package=broken%2Fplugin.php', 'page=ran-booster-themes' ) );
+		self::assertSame( 2, substr_count( $html, 'class="ran-booster-dash__alert ran-booster-dash__alert--warning"' ) );
 
 		$single_theme = $presenter->build_dashboard_widget(
 			$this->plugins_repo( array() ),
@@ -352,6 +360,37 @@ final class DashboardWidgetTest extends TestCase {
 		self::assertNull( $resilient['alert_tone'] );
 		self::assertSame( 0, $resilient['inventory']['plugins'] );
 		self::assertSame( 0, $resilient['inventory']['themes'] );
+	}
+
+	public function test_mixed_severity_alerts_render_individual_banners_with_distinct_tones_and_icons(): void {
+		$presenter           = new OnboardingPresenter();
+		$payload             = $this->empty_widget( $presenter, SecretsStorageProvisioningResult::STORAGE_NEEDS_ATTENTION );
+		$payload['alerts'][] = array(
+			'id'             => 'advisory_warning_RAN-WARN-1',
+			'severity'       => 'warning',
+			'message'        => 'Compatibility warning for PHP 8.5.',
+			'action_label'   => 'Review',
+			'action_context' => 'security advisory in Booster Overview',
+			'url'            => $payload['overview_url'],
+		);
+		$payload['alerts'][] = array(
+			'id'             => 'advisory_notice_RAN-NOTE-1',
+			'severity'       => 'warning',
+			'message'        => 'Upcoming WordPress 7.2 support note.',
+			'action_label'   => 'Read advisory',
+			'action_context' => '',
+			'url'            => 'https://github.com/RocketsAreNostalgic/ran-booster/security/advisories/GHSA-1111-2222-3333',
+		);
+
+		$html = $this->render( $presenter, $payload );
+		self::assertSame( 1, substr_count( $html, '<div class="ran-booster-dash__alerts" role="region" aria-label="Booster alerts">' ) );
+		self::assertSame( 1, substr_count( $html, '<li class="ran-booster-dash__alert ran-booster-dash__alert--error">' ) );
+		self::assertSame( 1, substr_count( $html, '<li class="ran-booster-dash__alert ran-booster-dash__alert--warning">' ) );
+		self::assertSame( 1, substr_count( $html, '<li class="ran-booster-dash__alert ran-booster-dash__alert--info">' ) );
+		self::assertSame( 1, substr_count( $html, NoticeIcon::status_markup( 'error', 'rbd-ai', 18 ) ) );
+		self::assertSame( 1, substr_count( $html, NoticeIcon::status_markup( 'warning', 'rbd-ai', 18 ) ) );
+		self::assertSame( 1, substr_count( $html, NoticeIcon::status_markup( 'info', 'rbd-ai', 18 ) ) );
+		self::assert_contains_all( $html, array( 'Secure credential storage is unavailable.', 'Compatibility warning for PHP 8.5.', 'Upcoming WordPress 7.2 support note.', 'Read advisory', '(opens in a new tab)' ) );
 	}
 
 	/**

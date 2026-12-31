@@ -1615,13 +1615,14 @@ headers line up in mixed compositions and no page compensates for another.
   headers carry a strapline or warning row, and they are never composed with
   section Cards. They take the shared inline inset, and their warning row follows
   it.
-- Provider and Repository Cards take the same inset: provider sections, provider
-  notices, Card content, repository-page sections and the receiver strip all read
+- Provider and Repository Cards take the same inset: provider sections, Card
+  content, repository-page sections and the receiver strip all read
   `--ran-booster-header-inset-inline`, so every Card on a provider page shares one
-  text edge at every width with no separate 782px step. Table pagination bars
-  (`.ran-booster-provider-table-navigation`, shared by provider tables and
-  Activity) are a separate band and keep 20px inline padding, stepping to 18px at
-  782px and below.
+  text edge at every width with no separate 782px step; provider notices
+  (`.ran-booster-provider__notice`) sit flush with `margin-inline: 0`. Table
+  pagination bars (`.ran-booster-provider-table-navigation`, shared by provider
+  tables and Activity) are a separate band and keep 20px inline padding, stepping
+  to 18px at 782px and below.
 - The native `<details>` fallback measures the same as the mounted header,
   including a nested trigger's 13px title.
 - The compact profile keeps its slim padding and 13/500 type: Documentation
@@ -1633,9 +1634,10 @@ headers line up in mixed compositions and no page compensates for another.
   readiness disclosure) take the compact trigger typography (`13/500`, `8px 16px`
   padding) in both mounted and native `<details>` fallback states. A section
   title (Repository configuration, Update source, Updates) is 15/600 as an `h2`
-  or `h3`; in `views/provider/overview.php`, the Webhook secrets and Managed
-  repositories `h4.ran-booster-section__title` headings currently also compute
-  to 15/600 because `.ran-booster-section__title` outranks bare `h4`-`h6`.
+  or `h3`, and the Webhook secrets and Managed repositories section titles in
+  `views/provider/overview.php` intentionally use `h4.ran-booster-section__title`
+  at 15/600 so they keep card section-title scale within the provider overview
+  outline.
 - A page does not set its own header inset or block padding: stylesheets read
   the four tokens in `assets/ran-booster/00-foundations.css` rather than giving
   a header, body, entry row, trigger or summary its own inline padding, outside

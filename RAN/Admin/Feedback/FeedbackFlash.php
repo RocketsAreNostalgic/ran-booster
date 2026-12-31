@@ -243,6 +243,7 @@ final class FeedbackFlash {
 			return array( 'success', $operation );
 		}
 		return match ( $code ) {
+			'release_channel_current'             => array( 'info', __( 'This package is already using the selected release track. No settings were changed.', 'ran-booster' ) ),
 			'release_check_current'               => array( 'success', __( 'Release check complete. No newer eligible release was found.', 'ran-booster' ) ),
 			'release_check_update'                => array( 'success', self::release_checked() ),
 			'release_switch_check_ready'          => array( 'success', self::release_switch_check_ready() ),

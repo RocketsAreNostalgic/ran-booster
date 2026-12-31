@@ -174,7 +174,7 @@ final class EncodedPackageIdentifierTest extends TestCase {
 				),
 			)
 		);
-		$href         = $this->extract_single_attribute( $html, '/href="([^"]+)">Review &amp; stop managing/' );
+		$href         = $this->extract_single_attribute( $html, '/href="([^"]+)">Review<span class="screen-reader-text">/' );
 		$this->assert_query_param_preserved( $href, 'package', $identifier, $this->return_query( $package_view, $type ) );
 	}
 

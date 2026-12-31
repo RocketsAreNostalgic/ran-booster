@@ -123,8 +123,8 @@ $package_intro_html = trim( (string) ob_get_clean() );
 				<?php
 				echo esc_html(
 					$is_plugin_list
-						? __( 'These managed plugins are missing or too damaged for WordPress to load. Review each plugin to stop managing it.', 'ran-booster' )
-						: __( 'These managed themes are missing or too damaged for WordPress to load. Review each theme to stop managing it.', 'ran-booster' )
+						? __( 'WordPress can’t load these plugins because their files are missing or damaged.', 'ran-booster' )
+						: __( 'WordPress can’t load these themes because their files are missing or damaged.', 'ran-booster' )
 				);
 				?>
 			</p>
@@ -135,8 +135,8 @@ $package_intro_html = trim( (string) ob_get_clean() );
 						continue;
 					}
 					$unavailable_identifier = $unavailable_record['identifier'];
-					$unavailable_slug       = \RAN\UpdaterSupport\V1\PackageDirectory::installed_slug( $package_view->get_type(), $unavailable_identifier );
-					$unavailable_slug       = '' !== $unavailable_slug ? $unavailable_slug : $unavailable_identifier;
+					$unavailable_name       = is_string( $unavailable_record['name'] ?? null ) ? trim( $unavailable_record['name'] ) : '';
+					$unavailable_label      = '' !== $unavailable_name ? $unavailable_name : $unavailable_identifier;
 					$unavailable_provider   = is_string( $unavailable_record['provider'] ?? null ) ? $unavailable_record['provider'] : '';
 					$unavailable_repository = is_string( $unavailable_record['repository'] ?? null ) ? $unavailable_record['repository'] : '';
 					$unavailable_source     = is_string( $unavailable_record['source'] ?? null ) ? $unavailable_record['source'] : '';
@@ -165,16 +165,20 @@ $package_intro_html = trim( (string) ob_get_clean() );
 					?>
 					<li class="ran-booster-unavailable-packages__item">
 						<div class="ran-booster-unavailable-packages__meta">
-							<strong class="ran-booster-unavailable-packages__slug"><code><?php echo esc_html( $unavailable_slug ); ?></code></strong>
-							<?php if ( $unavailable_identifier !== $unavailable_slug ) { ?>
-								<span class="ran-booster-unavailable-packages__identifier"><code><?php echo esc_html( $unavailable_identifier ); ?></code></span>
-							<?php } ?>
+							<strong class="ran-booster-unavailable-packages__name"><?php echo '' !== $unavailable_name ? esc_html( $unavailable_name ) : '<code>' . esc_html( $unavailable_identifier ) . '</code>'; ?></strong>
 							<?php if ( array() !== $unavailable_parts ) { ?>
-								<span class="ran-booster-unavailable-packages__details"><?php echo esc_html( implode( ' · ', $unavailable_parts ) ); ?></span>
+								<span class="ran-booster-unavailable-packages__details">
+									<?php foreach ( $unavailable_parts as $unavailable_part_index => $unavailable_part ) { ?>
+										<?php if ( $unavailable_part_index > 0 ) { ?>
+											<span aria-hidden="true"> · </span>
+										<?php } ?>
+										<span><?php echo esc_html( $unavailable_part ); ?></span>
+									<?php } ?>
+								</span>
 							<?php } ?>
 						</div>
 						<?php if ( $can_manage_unavailable ) { ?>
-							<a class="<?php echo esc_attr( \RAN\Admin\Component\ButtonClasses::secondary( false, true ) ); ?>" href="<?php echo esc_url( $unavailable_review_url ); ?>"><?php esc_html_e( 'Review & stop managing', 'ran-booster' ); ?><span class="screen-reader-text">: <?php echo esc_html( $unavailable_slug ); ?></span></a>
+							<a class="<?php echo esc_attr( \RAN\Admin\Component\ButtonClasses::secondary( true, true ) ); ?>" href="<?php echo esc_url( $unavailable_review_url ); ?>"><?php esc_html_e( 'Review', 'ran-booster' ); ?><span class="screen-reader-text">: <?php echo esc_html( $unavailable_label ); ?></span></a>
 						<?php } ?>
 					</li>
 				<?php } ?>

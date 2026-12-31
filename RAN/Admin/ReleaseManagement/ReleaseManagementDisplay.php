@@ -3450,11 +3450,15 @@ final class ReleaseManagementDisplay {
 		}
 
 		$rate_limit       = is_array( $data['rate_limit'] ?? null ) ? $data['rate_limit'] : null;
-		$provider_failure = is_string( $data['provider_failure'] ?? null ) ? $this->diagnostics->provider_failure_message( $data['provider_failure'] ) : '';
+		$failure_code     = is_string( $data['provider_failure'] ?? null ) ? $data['provider_failure'] : '';
+		$provider_failure = '' !== $failure_code ? $this->diagnostics->provider_failure_message( $failure_code ) : '';
+		$card_desc        = 'plan_feature_unavailable' === $failure_code
+			? __( "This repository's provider plan does not include published release downloads.", 'ran-booster' )
+			: __( 'Published releases could not be checked right now.', 'ran-booster' );
 		$status_html      = match ( true ) {
-			null !== $rate_limit    => ProviderFailure::rate_limit_html( $rate_limit ),
+			null !== $rate_limit     => ProviderFailure::rate_limit_html( $rate_limit ),
 			'' !== $provider_failure => esc_html( $provider_failure ),
-			default                 => esc_html__( 'Repository access or the Git provider may be temporarily unavailable.', 'ran-booster' ),
+			default                  => esc_html__( 'Repository access or the Git provider may be temporarily unavailable.', 'ran-booster' ),
 		};
 		$status_html .= ReleaseDiagnosticPresenter::lookup_hint_html( $data['lookup_hint'] ?? null );
 		?>
@@ -3462,6 +3466,9 @@ final class ReleaseManagementDisplay {
 			data-ran-booster-prospective-list-fragment
 			data-state="unavailable"
 			data-status-heading="<?php esc_attr_e( 'Published releases could not be checked', 'ran-booster' ); ?>"
+			data-card-description="<?php echo esc_attr( $card_desc ); ?>"
+			data-card-badge="<?php esc_attr_e( 'Unavailable', 'ran-booster' ); ?>"
+			data-card-badge-intent="none"
 		>
 			<span data-ran-booster-prospective-status-html><?php echo $status_html; // phpcs:ignore WordPress.Security.EscapeOutput.OutputNotEscaped -- Every text, time tag, and URL is escaped above. ?></span>
 		</div>

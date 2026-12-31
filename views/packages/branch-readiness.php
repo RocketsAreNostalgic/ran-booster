@@ -466,6 +466,7 @@ $webhook_action_label = __( 'Manage webhooks', 'ran-booster' );
 			'open'               => $branch_readiness_open,
 			'heading_tag'        => 'h4',
 			'heading_id'         => 'ran-booster-branch-readiness-heading',
+			'icon'               => 'checklist',
 			'attributes'         => '' !== $readiness_session_key ? array( 'data-ran-booster-readiness-session-key' => $readiness_session_key ) : array(),
 			'details_id'         => 'ran-booster-branch-readiness-disclosure',
 			'details_attributes' => array( 'data-ran-booster-package-disclosure' => true ),

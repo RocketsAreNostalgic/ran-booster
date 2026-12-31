@@ -271,6 +271,7 @@ final class ReleaseManagementDisplay {
 						'ran-booster-switch-to-branch',
 						'ran-booster-switch-to-branch-heading',
 						array(
+							'icon'              => 'arrow-switch',
 							'describedby'       => $working_copy_notice_id,
 							'title'             => PackagePagePresenter::working_copy_disabled_reason(),
 							'attributes'        => array( 'data-ran-booster-working-copy-switch' => 'branch' ),
@@ -315,6 +316,7 @@ final class ReleaseManagementDisplay {
 							'open'                 => $switch_to_branch_open,
 							'heading_tag'          => 'h4',
 							'heading_id'           => 'ran-booster-switch-to-branch-heading',
+							'icon'                 => 'arrow-switch',
 							'details_id'           => 'ran-booster-switch-to-branch',
 							'details_attributes'   => array( 'data-ran-booster-package-disclosure' => true ),
 							'disabled'             => $repository_changed_blocked,
@@ -404,6 +406,7 @@ final class ReleaseManagementDisplay {
 					'open'               => $readiness_open,
 					'heading_tag'        => 'h4',
 					'heading_id'         => 'ran-booster-release-management-heading',
+					'icon'               => 'checklist',
 					'attributes'         => array( 'data-ran-booster-readiness-session-key' => $readiness_session_key ),
 					'details_id'         => 'ran-booster-release-readiness',
 					'details_attributes' => array( 'data-ran-booster-package-disclosure' => true ),
@@ -486,6 +489,7 @@ final class ReleaseManagementDisplay {
 			array(
 				'open'               => $release_track_open,
 				'heading_tag'        => 'h4',
+				'icon'               => 'tag',
 				'details_id'         => 'ran-booster-release-track-settings',
 				'details_attributes' => array( 'data-ran-booster-package-disclosure' => true ),
 				'meta_html'          => $release_track_badge,
@@ -544,6 +548,7 @@ final class ReleaseManagementDisplay {
 				'ran-booster-switch-to-releases',
 				'ran-booster-switch-to-releases-heading',
 				array(
+					'icon'              => 'arrow-switch',
 					'describedby'       => $working_copy_notice_id,
 					'title'             => PackagePagePresenter::working_copy_disabled_reason(),
 					'classes'           => array( 'ran-booster-switch-releases-disclosure' ),
@@ -766,6 +771,7 @@ final class ReleaseManagementDisplay {
 				'open'                 => $panel_open,
 				'heading_tag'          => 'h4',
 				'heading_id'           => 'ran-booster-switch-to-releases-heading',
+				'icon'                 => 'arrow-switch',
 				'details_id'           => 'ran-booster-switch-to-releases',
 				'details_attributes'   => array( 'data-ran-booster-package-disclosure' => true ),
 				'meta_html'            => esc_html( $summary_text ),

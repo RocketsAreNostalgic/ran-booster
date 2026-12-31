@@ -11,6 +11,7 @@ namespace RAN\Admin\WebhookManagement;
 
 use RAN\Webhook\WebhookStateStore;
 use RAN\Admin\AdminRoutes;
+use RAN\Admin\Component\AdminIcon;
 use RAN\Admin\Component\AdminNotice;
 use RAN\Admin\Component\RepositoryPublishing;
 use RAN\Admin\Component\StatusBadge;
@@ -697,7 +698,7 @@ final class RepositoryWebhookManagementControls {
 		<section class="ran-booster-settings-section ran-booster-repository-webhook-section ran-booster-card" data-ran-booster-card="provider" aria-labelledby="ran-booster-repository-webhook-heading"><div class="ran-wp-ui-card ran-wp-ui-box-sizing ran-booster-card__surface"><div class="ran-booster-card__content">
 			<header class="ran-booster-settings-section__header">
 				<div id="ran-booster-repository-webhook-automation-heading" class="ran-booster-repository-publishing__heading">
-					<h3 id="ran-booster-repository-webhook-heading"><?php esc_html_e( 'Push-to-Deploy', 'ran-booster' ); ?></h3>
+					<h3 id="ran-booster-repository-webhook-heading"><span class="ran-booster-inline-label"><?php AdminIcon::print( 'broadcast', 'ran-booster-icon--muted', 16 ); ?><span><?php esc_html_e( 'Push-to-Deploy', 'ran-booster' ); ?></span></span></h3>
 					<?php echo $badge_html; // phpcs:ignore WordPress.Security.EscapeOutput.OutputNotEscaped -- StatusBadge escapes its label. ?>
 				</div>
 			</header>

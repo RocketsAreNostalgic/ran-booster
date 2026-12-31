@@ -37,7 +37,7 @@ if ( ! $repository_read_only && ! $has_non_bundled_provider ) {
 ?>
 <section class="ran-booster-settings-section ran-booster-card" data-ran-booster-card="package-repository" aria-labelledby="ran-booster-package-configuration-heading"><div class="ran-wp-ui-card ran-wp-ui-box-sizing ran-booster-card__surface"><div class="ran-booster-card__content">
 	<header class="ran-booster-settings-section__header">
-		<h3 id="ran-booster-package-configuration-heading" class="ran-booster-section__title"><?php echo esc_html( $repository_read_only || $is_create_mode ? __( 'Repository', 'ran-booster' ) : __( 'Repository configuration', 'ran-booster' ) ); ?></h3>
+		<h3 id="ran-booster-package-configuration-heading" class="ran-booster-section__title"><span class="ran-booster-inline-label"><?php \RAN\Admin\Component\AdminIcon::print( 'repo', 'ran-booster-icon--muted', 16 ); ?><span><?php echo esc_html( $repository_read_only || $is_create_mode ? __( 'Repository', 'ran-booster' ) : __( 'Repository configuration', 'ran-booster' ) ); ?></span></span></h3>
 	</header>
 	<div class="ran-booster-settings-section__body">
 		<fieldset <?php disabled( ! $package_mutation_available ); ?>>

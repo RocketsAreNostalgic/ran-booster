@@ -126,4 +126,39 @@ final class AdminDisclosureTest extends TestCase {
 		self::assertStringContainsString( '<h4 id="ran-booster-switch-to-releases-heading" class="ran-booster-switch-disclosure__heading"><button type="button" id="ran-booster-switch-to-releases" class="ran-booster-switch-disclosure__disabled-trigger" disabled="disabled" aria-disabled="true" aria-describedby="ran-booster-working-copy-reason" title="Working &quot;copy&quot;" data-ran-booster-working-copy="1"><span>Switch to &lt;releases&gt;</span></button></h4>', $disabled );
 		self::assertStringNotContainsString( 'ran-booster-section__title', $disabled );
 	}
+
+	public function test_icon_option_wraps_disclosure_and_disabled_trigger_labels_in_inline_label(): void {
+		$danger = AdminDisclosure::markup(
+			'package-danger-zone',
+			'Danger zone',
+			'<p>Body</p>',
+			array(
+				'density'     => 'prominent',
+				'heading_tag' => 'h3',
+				'heading_id'  => 'ran-booster-package-danger-zone-heading',
+				'icon'        => 'alert',
+				'icon_class'  => 'ran-booster-icon--danger',
+				'tone'        => 'danger',
+			)
+		);
+		self::assertStringContainsString(
+			'<span id="ran-booster-package-danger-zone-heading" data-ran-booster-ui-disclosure-heading="h3" role="heading" aria-level="3"><span class="ran-booster-inline-label">'
+				. \RAN\Admin\Component\AdminIcon::markup( 'alert', 'ran-booster-icon--danger', 16 )
+				. '<span>Danger zone</span></span></span>',
+			$danger
+		);
+
+		$disabled_with_icon = AdminDisclosure::disabled_trigger(
+			'Switch to branch',
+			'ran-booster-switch-to-branch',
+			'ran-booster-switch-to-branch-heading',
+			array( 'icon' => 'arrow-switch' )
+		);
+		self::assertStringContainsString(
+			'<span class="ran-booster-inline-label">'
+				. \RAN\Admin\Component\AdminIcon::markup( 'arrow-switch', 'ran-booster-icon--muted', 16 )
+				. '<span>Switch to branch</span></span>',
+			$disabled_with_icon
+		);
+	}
 }

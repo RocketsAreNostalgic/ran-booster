@@ -146,7 +146,7 @@ final class RepositoryDetailRenderer {
 		?>
 		<section class="ran-booster-settings-section ran-booster-card" data-ran-booster-card="provider" aria-labelledby="ran-booster-repository-packages-heading"><div class="ran-wp-ui-card ran-wp-ui-box-sizing ran-booster-card__surface"><div class="ran-booster-card__content">
 			<header class="ran-booster-settings-section__header">
-				<h3 id="ran-booster-repository-packages-heading"><?php echo esc_html( $packages_heading ); ?></h3>
+				<h3 id="ran-booster-repository-packages-heading"><span class="ran-booster-inline-label"><?php AdminIcon::print( 'layers', 'ran-booster-icon--muted', 16 ); ?><span><?php echo esc_html( $packages_heading ); ?></span></span></h3>
 				<p class="ran-booster-section__description"><?php esc_html_e( 'Repository relationships are read-only here. Change package-owned settings from the linked plugin or theme.', 'ran-booster' ); ?></p>
 			</header>
 			<div class="ran-booster-settings-section__body">
@@ -169,7 +169,7 @@ final class RepositoryDetailRenderer {
 	private function render_incomplete_workflow_controls( int $omitted ): void {
 		?>
 		<section class="ran-booster-settings-section ran-booster-card" data-ran-booster-card="provider" aria-labelledby="ran-booster-repository-incomplete-inventory-heading"><div class="ran-wp-ui-card ran-wp-ui-box-sizing ran-booster-card__surface"><div class="ran-booster-card__content">
-			<header class="ran-booster-settings-section__header"><h3 id="ran-booster-repository-incomplete-inventory-heading"><?php esc_html_e( 'Package inventory incomplete', 'ran-booster' ); ?></h3></header>
+			<header class="ran-booster-settings-section__header"><h3 id="ran-booster-repository-incomplete-inventory-heading"><span class="ran-booster-inline-label"><?php AdminIcon::print( 'alert', 'ran-booster-icon--muted', 16 ); ?><span><?php esc_html_e( 'Package inventory incomplete', 'ran-booster' ); ?></span></span></h3></header>
 			<div class="ran-booster-settings-section__body">
 				<?php /* translators: %d is the number of package summaries omitted from repository inventory. */ ?>
 				<p><?php echo esc_html( sprintf( __( '%d connected package is not shown. Refresh repository inventory before using repository-wide workflow controls.', 'ran-booster' ), $omitted ) ); ?></p>
@@ -216,7 +216,7 @@ final class RepositoryDetailRenderer {
 			<section class="ran-booster-settings-section ran-booster-repository-webhook-section ran-booster-card" data-ran-booster-card="provider" aria-labelledby="ran-booster-repository-webhook-heading"><div class="ran-wp-ui-card ran-wp-ui-box-sizing ran-booster-card__surface"><div class="ran-booster-card__content">
 				<header class="ran-booster-settings-section__header">
 					<div id="ran-booster-repository-webhook-automation-heading" class="ran-booster-repository-publishing__heading">
-						<h3 id="ran-booster-repository-webhook-heading"><?php esc_html_e( 'Push-to-Deploy', 'ran-booster' ); ?></h3>
+						<h3 id="ran-booster-repository-webhook-heading"><span class="ran-booster-inline-label"><?php AdminIcon::print( 'broadcast', 'ran-booster-icon--muted', 16 ); ?><span><?php esc_html_e( 'Push-to-Deploy', 'ran-booster' ); ?></span></span></h3>
 						<?php StatusBadge::print_intent( __( 'Not ready', 'ran-booster' ), 'medium' ); ?>
 					</div>
 				</header>
@@ -234,7 +234,7 @@ final class RepositoryDetailRenderer {
 		<section class="ran-booster-settings-section ran-booster-repository-webhook-section ran-booster-card" data-ran-booster-card="provider" aria-labelledby="ran-booster-repository-webhook-heading"><div class="ran-wp-ui-card ran-wp-ui-box-sizing ran-booster-card__surface"><div class="ran-booster-card__content">
 			<header class="ran-booster-settings-section__header">
 				<div id="ran-booster-repository-webhook-automation-heading" class="ran-booster-repository-publishing__heading">
-					<h3 id="ran-booster-repository-webhook-heading"><?php esc_html_e( 'Push-to-Deploy', 'ran-booster' ); ?></h3>
+					<h3 id="ran-booster-repository-webhook-heading"><span class="ran-booster-inline-label"><?php AdminIcon::print( 'broadcast', 'ran-booster-icon--muted', 16 ); ?><span><?php esc_html_e( 'Push-to-Deploy', 'ran-booster' ); ?></span></span></h3>
 					<?php StatusBadge::print_intent( $push_state['label'], $push_state['intent'] ); ?>
 				</div>
 			</header>
@@ -573,7 +573,7 @@ final class RepositoryDetailRenderer {
 		}
 		?>
 		<section class="ran-booster-settings-section ran-booster-card" data-ran-booster-card="provider" aria-labelledby="ran-booster-repository-details-heading"><div class="ran-wp-ui-card ran-wp-ui-box-sizing ran-booster-card__surface"><div class="ran-booster-card__content">
-			<header class="ran-booster-settings-section__header"><h3 id="ran-booster-repository-details-heading"><?php esc_html_e( 'Repository details', 'ran-booster' ); ?></h3></header>
+			<header class="ran-booster-settings-section__header"><h3 id="ran-booster-repository-details-heading"><span class="ran-booster-inline-label"><?php AdminIcon::print( 'repo', 'ran-booster-icon--muted', 16 ); ?><span><?php esc_html_e( 'Repository details', 'ran-booster' ); ?></span></span></h3></header>
 			<div class="ran-booster-settings-section__body"><?php $this->render_facts( $details ); ?></div>
 		</div></div></section>
 		<?php

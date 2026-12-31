@@ -52,9 +52,22 @@ final class ReleaseManagementControlsTest extends TestCase {
 			);
 			$controls                 = ReleaseManagementFixture::controls( $tracking );
 
-			self::assertStringContainsString(
-				'data-ran-booster-ui-disclosure="package-switch-to-releases"',
-				ReleaseManagementTestHelpers::render_release_section( $controls, new PackageProjection( 'branch', 'plugin' ) )
+			$branch_html = ReleaseManagementTestHelpers::render_release_section( $controls, new PackageProjection( 'branch', 'plugin' ) );
+			self::assert_contains_all(
+				$branch_html,
+				array(
+					'data-ran-booster-ui-disclosure="package-switch-to-releases"',
+					'<span class="ran-booster-inline-label">' . \RAN\Admin\Component\AdminIcon::markup( 'arrow-switch', 'ran-booster-icon--muted', 16 ) . '<span>Switch to releases</span></span>',
+				)
+			);
+			$release_controls = ReleaseManagementFixture::controls( new ReleaseTrackingFacadeDouble( ReleaseManagementFixture::status( 'release_asset', 'plugin' ) ) );
+			self::assert_contains_all(
+				ReleaseManagementTestHelpers::render_release_section( $release_controls, new PackageProjection( 'release_asset', 'plugin' ) ),
+				array(
+					'<span class="ran-booster-inline-label">' . \RAN\Admin\Component\AdminIcon::markup( 'arrow-switch', 'ran-booster-icon--muted', 16 ) . '<span>Switch to branch</span></span>',
+					'<span class="ran-booster-inline-label">' . \RAN\Admin\Component\AdminIcon::markup( 'checklist', 'ran-booster-icon--muted', 16 ) . '<span>Release readiness</span></span>',
+					'<span class="ran-booster-inline-label">' . \RAN\Admin\Component\AdminIcon::markup( 'tag', 'ran-booster-icon--muted', 16 ) . '<span>Release track</span></span>',
+				)
 			);
 			$result = $controls->process_switch_preflight_request(
 				array(

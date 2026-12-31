@@ -231,7 +231,7 @@ if ( '' !== $source_summary ) {
 		<?php if ( $package_source_unavailable ) { ?>
 			<section class="ran-booster-settings-section" aria-labelledby="ran-booster-package-source-unavailable-heading">
 				<header class="ran-booster-settings-section__header">
-					<h3 id="ran-booster-package-source-unavailable-heading" class="ran-booster-section__title"><?php esc_html_e( 'Update source unavailable', 'ran-booster' ); ?></h3>
+					<h3 id="ran-booster-package-source-unavailable-heading" class="ran-booster-section__title"><span class="ran-booster-inline-label"><?php \RAN\Admin\Component\AdminIcon::print( 'git-branch', 'ran-booster-icon--muted', 16 ); ?><span><?php esc_html_e( 'Update source unavailable', 'ran-booster' ); ?></span></span></h3>
 					<p class="ran-booster-section__description"><?php esc_html_e( 'The package remains linked, but its update source controls require an add-on that is not currently available.', 'ran-booster' ); ?></p>
 				</header>
 				<div class="ran-booster-settings-section__body">
@@ -303,7 +303,7 @@ if ( '' !== $source_summary ) {
 
 			<section class="ran-booster-settings-section ran-booster-package-operation-settings ran-booster-card" data-ran-booster-card="package-edit" aria-labelledby="ran-booster-package-operation-heading"><div class="ran-wp-ui-card ran-wp-ui-box-sizing ran-booster-card__surface"><div class="ran-booster-card__content">
 				<header class="ran-booster-settings-section__header">
-					<h3 id="ran-booster-package-operation-heading" class="ran-booster-section__title"><?php esc_html_e( 'Updates', 'ran-booster' ); ?></h3>
+					<h3 id="ran-booster-package-operation-heading" class="ran-booster-section__title"><span class="ran-booster-inline-label"><?php \RAN\Admin\Component\AdminIcon::print( 'sync', 'ran-booster-icon--muted', 16 ); ?><span><?php esc_html_e( 'Updates', 'ran-booster' ); ?></span></span></h3>
 				</header>
 				<div class="ran-booster-settings-section__body">
 					<?php

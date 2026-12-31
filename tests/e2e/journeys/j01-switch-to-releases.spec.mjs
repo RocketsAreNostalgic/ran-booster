@@ -225,6 +225,52 @@ async function assertUpdateSourceDisclosureParity(
 	return samples;
 }
 
+function assertCrossSourceDisclosureGeometry(
+	samples,
+	{ routineMaxSpread, checkBadged = false }
+) {
+	expect(new Set(samples.map((s) => s.fontSize)).size).toBe(1);
+	const callouts = samples.filter((s) => s.isSwitchCallout);
+	const routine = samples.filter((s) => !s.isSwitchCallout);
+	expect(callouts.map((s) => s.kind)).toEqual([
+		'package-switch-to-releases',
+		'package-switch-to-branch',
+	]);
+	for (const callout of callouts) {
+		expect(callout.fontWeight, callout.kind).toBe('600');
+		expect(callout.backgroundColor, callout.kind).toBe(
+			'rgb(240, 240, 241)'
+		);
+	}
+	expect(
+		Math.max(...callouts.map((s) => s.height)) -
+			Math.min(...callouts.map((s) => s.height))
+	).toBeLessThanOrEqual(2);
+	expect(
+		new Set(routine.map((s) => `${s.fontSize}/${s.fontWeight}`)).size
+	).toBe(1);
+	expect(routine[0]?.fontWeight).toBe('500');
+	const routineHeights = routine.map((s) => s.height);
+	expect(
+		Math.max(...routineHeights) - Math.min(...routineHeights)
+	).toBeLessThanOrEqual(routineMaxSpread);
+	expect(Math.min(...callouts.map((s) => s.height))).toBeGreaterThan(
+		Math.max(...routineHeights)
+	);
+	if (checkBadged) {
+		const badgedHeights = routine
+			.filter((s) =>
+				['package-release-readiness', 'package-release-track'].includes(
+					s.kind
+				)
+			)
+			.map((s) => s.height);
+		expect(
+			Math.max(...badgedHeights) - Math.min(...badgedHeights)
+		).toBeLessThanOrEqual(2);
+	}
+}
+
 async function expectWorkingCopySwitchDisabled(page, target) {
 	const trigger = page.locator(
 		`[data-ran-booster-working-copy-switch="${target}"] button[data-ran-booster-working-copy="1"]`
@@ -443,36 +489,10 @@ test.describe('J01: Switch to Releases (Plugin)', () => {
 			'package-release-readiness',
 			'package-release-track',
 		]);
-		const allSamples = [...branchSamples, ...releaseSamples];
-		expect(
-			new Set(allSamples.map((s) => `${s.fontSize}/${s.fontWeight}`)).size
-		).toBe(1);
-		const allHeights = allSamples.map((s) => s.height);
-		const unbadgedHeights = allSamples
-			.filter((s) =>
-				[
-					'package-branch-settings',
-					'package-switch-to-releases',
-					'package-switch-to-branch',
-				].includes(s.kind)
-			)
-			.map((s) => s.height);
-		const badgedHeights = allSamples
-			.filter((s) =>
-				['package-release-readiness', 'package-release-track'].includes(
-					s.kind
-				)
-			)
-			.map((s) => s.height);
-		expect(
-			Math.max(...unbadgedHeights) - Math.min(...unbadgedHeights)
-		).toBeLessThanOrEqual(2);
-		expect(
-			Math.max(...badgedHeights) - Math.min(...badgedHeights)
-		).toBeLessThanOrEqual(2);
-		expect(
-			Math.max(...allHeights) - Math.min(...allHeights)
-		).toBeLessThanOrEqual(6);
+		assertCrossSourceDisclosureGeometry(
+			[...branchSamples, ...releaseSamples],
+			{ routineMaxSpread: 6, checkBadged: true }
+		);
 
 		// Exercise Check now on the settled Releases package.
 		const checkNowBtn = await ensureReadinessOpen(page);
@@ -676,15 +696,9 @@ test.describe('J01: Switch to Releases (Plugin)', () => {
 			'package-release-track',
 		]);
 		await assertHeadingHierarchy(page, 'J01 no-JS releases');
-		const nojsSamples = [...nojsBranch, ...nojsReleases];
-		expect(
-			new Set(nojsSamples.map((s) => `${s.fontSize}/${s.fontWeight}`))
-				.size
-		).toBe(1);
-		const nojsHeights = nojsSamples.map((s) => s.height);
-		expect(
-			Math.max(...nojsHeights) - Math.min(...nojsHeights)
-		).toBeLessThanOrEqual(4);
+		assertCrossSourceDisclosureGeometry([...nojsBranch, ...nojsReleases], {
+			routineMaxSpread: 4,
+		});
 
 		// Native PRG Check now round-trip signs identity-check query args and renders completion notice.
 		const checkNowBtn = await ensureReadinessOpen(page);

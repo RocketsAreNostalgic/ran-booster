@@ -490,9 +490,10 @@ final class InstallSubfolderValidationTest extends TestCase {
 			$html,
 			array(
 				'data-ran-booster-repository-found="0"',
-				'<h3 id="ran-booster-package-configuration-heading" class="ran-booster-section__title">Repository</h3>',
+				'<h3 id="ran-booster-package-configuration-heading" class="ran-booster-section__title"><span class="ran-booster-inline-label">' . \RAN\Admin\Component\AdminIcon::markup( 'repo', 'ran-booster-icon--muted', 16 ) . '<span>Repository</span></span></h3>',
 				'<section id="ran-booster-advanced-source-settings" class="ran-booster-settings-section ran-booster-package-source-section ran-booster-card" data-ran-booster-card="package-create" aria-labelledby="ran-booster-package-source-heading">',
-				'<h3 id="ran-booster-package-operation-heading" class="ran-booster-section__title">Updates</h3>',
+				'<h3 id="ran-booster-package-source-heading" class="ran-booster-section__title"><span class="ran-booster-inline-label">' . \RAN\Admin\Component\AdminIcon::markup( 'git-branch', 'ran-booster-icon--muted', 16 ) . '<span>Update source</span></span></h3>',
+				'<h3 id="ran-booster-package-operation-heading" class="ran-booster-section__title"><span class="ran-booster-inline-label">' . \RAN\Admin\Component\AdminIcon::markup( 'sync', 'ran-booster-icon--muted', 16 ) . '<span>Updates</span></span></h3>',
 				'aria-labelledby="ran-booster-package-operation-heading"',
 				'<p class="ran-booster-package-source__guidance" data-ran-booster-source-repository-guidance>Choose a source once the repository is found.</p>',
 				'Install from published releases.',

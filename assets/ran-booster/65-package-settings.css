@@ -881,6 +881,57 @@
 	margin-block-start: 0;
 }
 
+/* Prevent inline-flex baseline strut drift inside disclosure headings vs disabled triggers. */
+.ran-booster-admin
+	[data-ran-booster-ui-disclosure-heading]
+	> .ran-booster-inline-label:not([hidden]) {
+	display: flex;
+}
+
+/* Subtle neutral callout separates enabled source-switch disclosures from routine sub-panels. */
+.ran-booster-admin
+	:is(
+		[data-ran-booster-ui-disclosure="package-switch-to-branch"],
+		[data-ran-booster-ui-disclosure="package-switch-to-releases"]
+	):not([data-ran-booster-disclosure-disabled="true"])
+	> *
+	> .ran-booster-ui-disclosure
+	> .ran-booster-ui-disclosure__header
+	> [role="button"],
+.ran-booster-admin
+	:is(
+		[data-ran-booster-ui-disclosure="package-switch-to-branch"],
+		[data-ran-booster-ui-disclosure="package-switch-to-releases"]
+	):not([data-ran-booster-disclosure-disabled="true"])
+	> details[data-ran-booster-ui-disclosure-fallback]
+	> summary {
+	padding-block: var(--ran-booster-space-12);
+	border-radius: var(--ran-booster-radius-card);
+	background: var(--ran-booster-surface-subtle);
+	color: var(--ran-booster-text);
+	font-weight: var(--ran-booster-font-weight-semibold);
+}
+
+.ran-booster-admin
+	:is(
+		[data-ran-booster-ui-disclosure="package-switch-to-branch"],
+		[data-ran-booster-ui-disclosure="package-switch-to-releases"]
+	):not([data-ran-booster-disclosure-disabled="true"])
+	> *
+	> .ran-booster-ui-disclosure
+	> .ran-booster-ui-disclosure__header
+	> [role="button"][aria-expanded="true"],
+.ran-booster-admin
+	:is(
+		[data-ran-booster-ui-disclosure="package-switch-to-branch"],
+		[data-ran-booster-ui-disclosure="package-switch-to-releases"]
+	):not([data-ran-booster-disclosure-disabled="true"])
+	> details[data-ran-booster-ui-disclosure-fallback][open]
+	> summary {
+	border-end-start-radius: 0;
+	border-end-end-radius: 0;
+}
+
 .ran-booster-admin
 	:is(
 		[data-ran-booster-ui-disclosure="package-switch-to-branch"],
@@ -1028,6 +1079,10 @@
 	> details[data-ran-booster-ui-disclosure-fallback] {
 	border-color: var(--ran-booster-status-error-border);
 	border-width: var(--ran-booster-space-2);
+}
+
+.ran-booster-admin .ran-booster-package-danger-zone .ran-booster-icon--danger {
+	color: var(--ran-booster-text-danger);
 }
 
 .ran-booster-admin .ran-booster-package-danger-zone__actions {
@@ -1715,12 +1770,37 @@
 		outline-color: Highlight;
 	}
 
-	.ran-booster-admin .ran-booster-switch-disclosure--disabled {
+	.ran-booster-admin .ran-booster-switch-disclosure--disabled,
+	.ran-booster-admin
+		[data-ran-booster-disclosure-disabled="true"]
+		.ran-booster-ui-disclosure,
+	.ran-booster-admin
+		[data-ran-booster-disclosure-disabled="true"]
+		> details[data-ran-booster-ui-disclosure-fallback] {
 		border-color: GrayText;
 	}
 
-	.ran-booster-admin .ran-booster-switch-disclosure__disabled-trigger {
+	.ran-booster-admin .ran-booster-switch-disclosure__disabled-trigger,
+	.ran-booster-admin
+		.ran-booster-switch-disclosure__disabled-trigger
+		.ran-booster-icon,
+	.ran-booster-admin
+		[data-ran-booster-disclosure-disabled="true"]
+		> details
+		> summary[aria-disabled="true"],
+	.ran-booster-admin
+		[data-ran-booster-disclosure-disabled="true"]
+		[aria-expanded][aria-disabled="true"],
+	.ran-booster-admin
+		[data-ran-booster-disclosure-disabled="true"]
+		.ran-booster-icon {
 		color: GrayText;
+	}
+
+	.ran-booster-admin
+		.ran-booster-package-danger-zone
+		.ran-booster-icon--danger {
+		color: CanvasText;
 	}
 
 	.ran-booster-admin

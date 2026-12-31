@@ -22,6 +22,8 @@ namespace RAN\Admin\Component;
  *     heading_tag?: ''|'h3'|'h4',
  *     heading_id?: string,
  *     heading_classes?: list<string>,
+ *     icon?: string,
+ *     icon_class?: string,
  *     label_html?: string,
  *     id?: string,
  *     classes?: list<string>,
@@ -69,6 +71,8 @@ namespace RAN\Admin\Component;
  * }
  * @phpstan-type AdminDisclosureDisabledTriggerArgs array{
  *     heading_tag?: 'h3'|'h4',
+ *     icon?: string,
+ *     icon_class?: string,
  *     describedby?: string,
  *     title?: string,
  *     classes?: list<string>,
@@ -84,6 +88,7 @@ final class AdminDisclosure {
 	 * Build escaped HTML for an interactive progressive-enhancement disclosure host.
 	 *
 	 * Pre-escaped HTML slots (`$body_html`, `label_html`, `meta_html`) must be escaped by the caller.
+	 * `icon` and `icon_class` require a non-empty `heading_tag` (`h3` or `h4`) to persist across JS `CollapsibleCard` mount.
 	 *
 	 * @param AdminDisclosureArgs $args
 	 */
@@ -110,7 +115,10 @@ final class AdminDisclosure {
 			. ( $disabled ? ' aria-disabled="true"' : '' )
 			. ( $disabled && '' !== $describedby ? ' aria-describedby="' . esc_attr( $describedby ) . '"' : '' );
 
-		$label_markup = '' !== trim( $args['label_html'] ?? '' ) ? ( $args['label_html'] ?? '' ) : esc_html( $label );
+		$icon_svg     = '' !== trim( $args['icon'] ?? '' ) ? AdminIcon::markup( trim( $args['icon'] ?? '' ), $args['icon_class'] ?? 'ran-booster-icon--muted', 16 ) : '';
+		$label_markup = '' !== trim( $args['label_html'] ?? '' )
+			? ( $args['label_html'] ?? '' )
+			: ( '' !== $icon_svg ? '<span class="ran-booster-inline-label">' . $icon_svg . '<span>' . esc_html( $label ) . '</span></span>' : esc_html( $label ) );
 		$heading_tag  = $args['heading_tag'] ?? '';
 		$heading      = in_array( $heading_tag, self::HEADING_TAGS, true )
 			? '<span' . self::id_attr( $args['heading_id'] ?? '' ) . self::class_attr( self::merge_classes( array(), $args['heading_classes'] ?? array() ) )
@@ -208,7 +216,11 @@ final class AdminDisclosure {
 		$button_attrs = ' type="button"' . self::id_attr( $id ) . ' class="ran-booster-switch-disclosure__disabled-trigger" disabled="disabled" aria-disabled="true"'
 			. ( '' !== $describedby ? ' aria-describedby="' . esc_attr( $describedby ) . '"' : '' ) . ( '' !== $title ? ' title="' . esc_attr( $title ) . '"' : '' )
 			. self::render_attributes( $args['button_attributes'] ?? array(), array( 'type', 'id', 'class', 'disabled', 'aria-disabled', 'aria-describedby', 'title' ) );
-		return '<div' . $host_attrs . '><' . $tag . self::id_attr( $heading_id ) . ' class="ran-booster-switch-disclosure__heading"><button' . $button_attrs . '><span>' . esc_html( $label ) . '</span></button></' . $tag . '></div>';
+		$icon_svg     = '' !== trim( $args['icon'] ?? '' ) ? AdminIcon::markup( trim( $args['icon'] ?? '' ), $args['icon_class'] ?? 'ran-booster-icon--muted', 16 ) : '';
+		$button_label = '' !== $icon_svg
+			? '<span class="ran-booster-inline-label">' . $icon_svg . '<span>' . esc_html( $label ) . '</span></span>'
+			: '<span>' . esc_html( $label ) . '</span>';
+		return '<div' . $host_attrs . '><' . $tag . self::id_attr( $heading_id ) . ' class="ran-booster-switch-disclosure__heading"><button' . $button_attrs . '>' . $button_label . '</button></' . $tag . '></div>';
 	}
 
 	private static function id_attr( string $id ): string {

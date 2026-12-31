@@ -63,6 +63,8 @@ final class AdminIconTest extends TestCase {
 		'check',
 		'chevron-left',
 		'chevron-right',
+		'arrow-switch',
+		'alert',
 	);
 
 	public function test_locked_core_glyph_catalog_renders_decorative_svgs_with_expected_view_boxes(): void {

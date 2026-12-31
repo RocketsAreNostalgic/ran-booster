@@ -4,9 +4,13 @@ import test from 'node:test';
 import {
 	contrastRatio,
 	findCssRule,
+	loadFunction,
+	makeEl,
+	makeEvent,
 	parseTopLevelCssRules,
 	readAsset,
 	resolveColorToken,
+	runAsset,
 	stripCssComments,
 } from './helpers.mjs';
 
@@ -387,4 +391,221 @@ test('source-choice card elevates popover triggers above stretched card overlay 
 		false,
 		'Disabled source-choices container must not apply subtree opacity that dims the operable Popover trigger'
 	);
+});
+
+test('popover positioner stacks above open dialogs and modal notices reset horizontal inset in LTR and RTL', () => {
+	const positioner = findCssRule(
+		primitiveRules,
+		'div:has(> .ran-booster-popover__popup)'
+	);
+	assert.match(
+		positioner,
+		/(?:^|[\s;])--wp-ui-popover-z-index:\s*calc\(var\(--ran-booster-layer-modal\)\s*\+\s*1\);/
+	);
+
+	const modalNotice = findCssRule(
+		primitiveRules,
+		':is(.ran-booster-ui-dialog-portal, .ran-booster-credential-modal__form) .notice.ran-wp-ui-notice'
+	);
+	assert.match(modalNotice, /\bmargin-inline:\s*0;/);
+	assert.doesNotMatch(modalNotice, /\bmargin-(?:left|right):/);
+});
+
+test('popover inside a dialog un-inerts the compat overlay slot, consumes Escape first, and closes on form reset', () => {
+	const source = readAsset('ran-booster-popover.js');
+	const compatSlot = makeEl(
+		{},
+		{ 'data-wp-compat-overlay-slot': '', inert: '' }
+	);
+	const dialogPortal = makeEl({}, { class: 'ran-booster-ui-dialog-portal' });
+	const form = makeEl({
+		removeEventListener(type, fn) {
+			const list = this._listeners.get(type);
+			if (list) {
+				this._listeners.set(
+					type,
+					list.filter((entry) => entry.fn !== fn)
+				);
+			}
+		},
+	});
+	const trigger = makeEl();
+	const summary = makeEl({ textContent: 'About webhook secrets' });
+	const content = makeEl({ remove() {} });
+	let host = null;
+	let docListeners = [];
+	const doc = makeEl({
+		readyState: 'complete',
+		activeElement: null,
+		createElement() {
+			host = makeEl({
+				closestMap: {
+					'.ran-booster-ui-dialog-portal': dialogPortal,
+					form,
+				},
+				selectors: { '.ran-booster-popover__trigger': trigger },
+				remove() {},
+			});
+			return host;
+		},
+		querySelector: (sel) =>
+			sel === '[data-wp-compat-overlay-slot][inert]' &&
+			compatSlot.hasAttribute('inert')
+				? compatSlot
+				: null,
+		querySelectorAll: (sel) =>
+			sel === 'details[data-ran-booster-popover]' ? [details] : [],
+		addEventListener(type, fn, capture) {
+			docListeners.push({ type, fn, capture: Boolean(capture) });
+		},
+		removeEventListener(type, fn, capture) {
+			docListeners = docListeners.filter(
+				(entry) =>
+					entry.type !== type ||
+					entry.fn !== fn ||
+					entry.capture !== Boolean(capture)
+			);
+		},
+	});
+	const details = makeEl(
+		{
+			ownerDocument: doc,
+			selectors: {
+				':scope > summary': summary,
+				':scope > [data-ran-booster-popover-content]': content,
+			},
+			after() {},
+			append() {},
+		},
+		{ 'data-ran-booster-popover-close-label': 'Close' }
+	);
+
+	let stateOpen = false;
+	let effectCleanup = null;
+	let latestRootProps = null;
+	let renderComponent = null;
+	function renderTree() {
+		const tree = renderComponent();
+		latestRootProps = tree.props;
+	}
+	const win = makeEl({
+		ranBoosterUI: {
+			version: '0.26.0',
+			Popover: {
+				Root: 'Root',
+				Trigger: 'Trigger',
+				Popup: 'Popup',
+				Title: 'Title',
+				Close: 'Close',
+			},
+		},
+		wp: {
+			domReady: (fn) => fn(),
+			element: {
+				createElement: (type, props, ...children) => ({
+					type,
+					props,
+					children,
+				}),
+				createRoot: () => ({
+					render(el) {
+						renderComponent = el.type;
+						renderTree();
+					},
+					unmount() {
+						effectCleanup?.();
+						effectCleanup = null;
+					},
+				}),
+				flushSync: (fn) => fn(),
+				useState(initial) {
+					return [
+						stateOpen ?? initial,
+						(next) => {
+							stateOpen = Boolean(next);
+							effectCleanup?.();
+							effectCleanup = null;
+							renderTree();
+						},
+					];
+				},
+				useEffect(effect) {
+					effectCleanup?.();
+					effectCleanup = effect() || null;
+				},
+			},
+		},
+	});
+
+	runAsset(source, { doc, win, globals: { Map, queueMicrotask } });
+	assert.equal(details.hidden, true);
+	assert.equal(compatSlot.hasAttribute('inert'), true);
+
+	latestRootProps.onOpenChange(true);
+	assert.equal(latestRootProps.open, true);
+	assert.equal(compatSlot.hasAttribute('inert'), false);
+
+	const escapeListeners = docListeners.filter(
+		(entry) => entry.type === 'keydown' && entry.capture
+	);
+	assert.equal(escapeListeners.length, 1);
+
+	let immediateStopped = false;
+	const escapeEvent = makeEvent({
+		key: 'Escape',
+		isComposing: false,
+		stopImmediatePropagation() {
+			immediateStopped = true;
+		},
+	});
+	escapeListeners[0].fn(escapeEvent);
+	assert.equal(escapeEvent.defaultPrevented, true);
+	assert.equal(immediateStopped, true);
+	assert.equal(latestRootProps.open, false);
+	assert.equal(trigger.focusCount, 1);
+	assert.equal(compatSlot.hasAttribute('inert'), true);
+
+	latestRootProps.onOpenChange(true);
+	assert.equal(latestRootProps.open, true);
+	assert.equal(compatSlot.hasAttribute('inert'), false);
+	form.fire('reset');
+	assert.equal(latestRootProps.open, false);
+	assert.equal(compatSlot.hasAttribute('inert'), true);
+});
+
+test('dialog wrapTab lets Tab and Shift+Tab pass inside an open popover popup while still trapping stray focus', () => {
+	const first = makeEl();
+	const last = makeEl();
+	const popup = makeEl({}, { class: 'ran-booster-popover__popup' });
+	const popoverClose = makeEl({
+		closestMap: { '.ran-booster-popover__popup': popup },
+	});
+	const strayNode = makeEl();
+	const portal = { contains: (node) => node === first || node === last };
+	const doc = { activeElement: popoverClose };
+	const wrapTab = loadFunction(
+		readAsset('ran-booster-dialog.js'),
+		'wrapTab',
+		{ open: true, doc, portal, tabStops: () => [first, last] },
+		{ indent: '\t\t' }
+	);
+
+	for (const shiftKey of [false, true]) {
+		const event = makeEvent({ key: 'Tab', shiftKey });
+		wrapTab(event);
+		assert.equal(event.defaultPrevented, false);
+	}
+	assert.equal(first.focusCount, 0);
+	assert.equal(last.focusCount, 0);
+
+	doc.activeElement = strayNode;
+	const strayForward = makeEvent({ key: 'Tab', shiftKey: false });
+	wrapTab(strayForward);
+	assert.equal(strayForward.defaultPrevented, true);
+	assert.equal(first.focusCount, 1);
+
+	const strayReverse = makeEvent({ key: 'Tab', shiftKey: true });
+	wrapTab(strayReverse);
+	assert.equal(strayReverse.defaultPrevented, true);
+	assert.equal(last.focusCount, 1);
 });

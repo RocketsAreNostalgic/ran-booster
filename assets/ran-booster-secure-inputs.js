@@ -991,6 +991,13 @@
 			webhookSecretLabel.textContent =
 				webhookSecretLabel.dataset.addLabel;
 		}
+		const webhookSecretGuidance = modal.querySelector?.(
+			'#ran-booster-webhook-secret-guidance'
+		);
+		if (webhookSecretGuidance?.dataset?.addGuidance) {
+			webhookSecretGuidance.textContent =
+				webhookSecretGuidance.dataset.addGuidance;
+		}
 		const accessTools = modal.querySelector('[data-access-secret-tools]');
 		accessSecretToolResets.get(accessTools)?.();
 		const webhookTools = modal.querySelector('[data-webhook-secret-tools]');
@@ -2717,6 +2724,17 @@
 					: secretLabel.dataset.addLabel;
 				if (nextLabel) {
 					secretLabel.textContent = nextLabel;
+				}
+			}
+			const secretGuidance = modal.querySelector?.(
+				'#ran-booster-webhook-secret-guidance'
+			);
+			if (secretGuidance?.dataset) {
+				const nextGuidance = isEdit
+					? secretGuidance.dataset.editGuidance
+					: secretGuidance.dataset.addGuidance;
+				if (nextGuidance) {
+					secretGuidance.textContent = nextGuidance;
 				}
 			}
 			const secretInput = modal.querySelector(

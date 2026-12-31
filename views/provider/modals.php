@@ -571,12 +571,12 @@ if ( $has_webhook_settings && ! $credentials_read_only && \RAN\Secrets\Credentia
 	$webhook_in_use_warning   = $webhook_managed_provider
 		? sprintf(
 			/* translators: %s: Git provider name. */
-			__( 'Repositories using this secret will need Set up to send the new value, or an updated webhook secret on %s if set up by hand. Leave the secret field blank to keep the saved value.', 'ran-booster' ),
+			__( 'Replacing this secret requires re-running Set up (or updating %s manually) for repositories using it.', 'ran-booster' ),
 			$webhook_provider_label
 		)
 		: sprintf(
 			/* translators: %s: Git provider name. */
-			__( 'Repositories using this secret will need the new value updated on %s. Leave the secret field blank to keep the saved value.', 'ran-booster' ),
+			__( 'Replacing this secret requires updating the webhook secret on %s for repositories using it.', 'ran-booster' ),
 			$webhook_provider_label
 		);
 	$has_top_webhook_error     = '' !== $webhook_form_error
@@ -718,13 +718,23 @@ if ( $has_webhook_settings && ! $credentials_read_only && \RAN\Secrets\Credentia
 				?>
 			<?php } ?>
 			<?php
-			$webhook_secret_format = is_string( $provider['webhook_verification_scheme'] ?? null )
+			$webhook_secret_format        = is_string( $provider['webhook_verification_scheme'] ?? null )
 				&& \RAN\RepositoryProvider\WebhookVerificationSchemePolicy::STANDARD_WEBHOOKS === $provider['webhook_verification_scheme']
 				? \RAN\RepositoryProvider\WebhookVerificationSchemePolicy::STANDARD_WEBHOOKS
 				: '';
+			$webhook_secret_add_guidance  = __( 'Copy before saving — Booster will not reveal it again.', 'ran-booster' );
+			$webhook_secret_edit_guidance = __( 'Leave unchanged to keep the saved secret; copy any new value before saving.', 'ran-booster' );
 			?>
 			<div class="ran-booster-credential-modal__field ran-booster-portability__password-primary" data-webhook-secret-tools data-copy-value-tools<?php echo '' !== $webhook_secret_format ? ' data-ran-booster-secret-format="' . esc_attr( $webhook_secret_format ) . '"' : ''; ?>>
-				<label for="ran-booster-webhook-secret"><span class="ran-booster-webhook-secret-label" data-add-label="<?php esc_attr_e( 'Webhook secret (required)', 'ran-booster' ); ?>" data-edit-label="<?php esc_attr_e( 'Webhook secret', 'ran-booster' ); ?>"><?php echo esc_html( '' === $webhook_form_id ? __( 'Webhook secret (required)', 'ran-booster' ) : __( 'Webhook secret', 'ran-booster' ) ); ?></span></label>
+				<div class="ran-booster-popover-anchor">
+					<label for="ran-booster-webhook-secret"><span class="ran-booster-webhook-secret-label" data-add-label="<?php esc_attr_e( 'Webhook secret (required)', 'ran-booster' ); ?>" data-edit-label="<?php esc_attr_e( 'Webhook secret', 'ran-booster' ); ?>"><?php echo esc_html( '' === $webhook_form_id ? __( 'Webhook secret (required)', 'ran-booster' ) : __( 'Webhook secret', 'ran-booster' ) ); ?></span></label>
+					<?php
+					\RAN\Admin\Component\Popover::print(
+						__( 'About webhook secrets', 'ran-booster' ),
+						'<p>' . esc_html__( 'Paste the same value into your Git provider if setting up manually. Saving here stores the secret locally and does not create or verify the remote webhook.', 'ran-booster' ) . '</p>'
+					);
+					?>
+				</div>
 				<?php
 				$secret_field_id              = 'ran-booster-webhook-secret';
 				$secret_field_name            = 'ran_booster[secret]';
@@ -758,7 +768,7 @@ if ( $has_webhook_settings && ! $credentials_read_only && \RAN\Secrets\Credentia
 				echo $webhook_secret_field_html; // phpcs:ignore WordPress.Security.EscapeOutput.OutputNotEscaped -- Rendered and escaped by secret-field.php; only static required/ARIA/focus attributes are appended.
 				?>
 				<?php $render_validity_indicator( 'ran-booster-webhook-secret-error', 'secret', $webhook_secret_error ); ?>
-				<span id="ran-booster-webhook-secret-guidance" class="description ran-booster-secret-help ran-booster-portability__password-guidance"><strong><?php esc_html_e( 'Copy the secret before saving.', 'ran-booster' ); ?></strong> <?php esc_html_e( 'Paste the same value into the Git provider webhook. Booster will not reveal a saved secret again, and saving it here does not create or verify the remote webhook. On edit, leave the field unchanged to retain the saved secret.', 'ran-booster' ); ?></span>
+				<span id="ran-booster-webhook-secret-guidance" class="description ran-booster-secret-help ran-booster-portability__password-guidance" data-add-guidance="<?php echo esc_attr( $webhook_secret_add_guidance ); ?>" data-edit-guidance="<?php echo esc_attr( $webhook_secret_edit_guidance ); ?>"><?php echo esc_html( '' === $webhook_form_id ? $webhook_secret_add_guidance : $webhook_secret_edit_guidance ); ?></span>
 				<span class="ran-booster-portability__password-status" data-copy-value-status data-generated-message="<?php echo esc_attr( '' !== $webhook_secret_format ? __( 'A secure webhook secret was generated.', 'ran-booster' ) : __( 'A secure 64-character webhook secret was generated.', 'ran-booster' ) ); ?>" data-copied-message="<?php esc_attr_e( 'Webhook secret copied to the clipboard.', 'ran-booster' ); ?>" data-generation-failed-message="<?php esc_attr_e( 'Booster could not generate a webhook secret securely in this browser. Enter one manually.', 'ran-booster' ); ?>" data-copy-failed-message="<?php esc_attr_e( 'Clipboard access failed. The webhook secret is selected; use your browser’s copy command.', 'ran-booster' ); ?>" data-copy-masked-failed-message="<?php esc_attr_e( 'Clipboard access failed. Choose Show secret, then use your browser’s copy command.', 'ran-booster' ); ?>" role="status" aria-live="polite" aria-atomic="true"></span>
 			</div>
 			<?php if ( $shows_storage_setup_note ) { ?>

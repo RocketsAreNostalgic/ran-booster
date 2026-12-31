@@ -167,6 +167,12 @@
 	background: revert-layer;
 }
 
+/* Override WordPress Core's 15px horizontal .notice margin inside modal forms so notices align flush with fields in LTR and RTL. */
+:is(.ran-booster-ui-dialog-portal, .ran-booster-credential-modal__form)
+	.notice.ran-wp-ui-notice {
+	margin-inline: 0;
+}
+
 :is(.ran-booster-admin, .ran-booster-ui-dialog-portal)
 	:is(.ran-wp-ui-notice, .ran-wp-ui-notice__actions)[hidden],
 .ran-wp-ui-notice[data-ran-booster-ui-notice-scope="global"][hidden],
@@ -1566,12 +1572,12 @@ body.js:not(.ran-booster-feedback-ready) .ran-booster-feedback:not([hidden]) {
 /*
  * The public positioner reads --wp-ui-popover-z-index, which only the WordPress
  * compat overlay slot supplies, and only while wp-components is loaded. Booster
- * names its modal layer on the positioner so the popup still covers the admin
- * bar without that slot.
+ * sets one step above its modal layer so popovers cover the admin bar and stack
+ * above an open Dialog when portalled into .ran-booster-ui-dialog-portal.
  */
 
 div:has(> .ran-booster-popover__popup) {
-	--wp-ui-popover-z-index: var(--ran-booster-layer-modal);
+	--wp-ui-popover-z-index: calc(var(--ran-booster-layer-modal) + 1);
 }
 
 /* The popup is portalled outside .ran-booster-admin, so it names its own scale. */

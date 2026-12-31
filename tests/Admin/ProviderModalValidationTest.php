@@ -297,8 +297,18 @@ final class ProviderModalValidationTest extends TroubleshootingViewTestCase {
 	/** @return array<string, array{bool, array<string, string>, ?list<string>, list<string>}> */
 	public static function webhook_in_use_warning_cases(): array {
 		return array(
-			'managed_in_use' => array( true, array( 'edit_webhook_secret' => 'wh_in_use' ), array( 'Set up', 'by hand', 'Leave the secret field blank to keep the saved value.' ), array() ),
-			'manual_in_use'  => array( false, array( 'edit_webhook_secret' => 'wh_in_use' ), array( 'GitHub' ), array( 'Set up' ) ),
+			'managed_in_use' => array(
+				true,
+				array( 'edit_webhook_secret' => 'wh_in_use' ),
+				array( 'Replacing this secret requires re-running Set up (or updating GitHub manually) for repositories using it.' ),
+				array( 'Leave the secret field blank' ),
+			),
+			'manual_in_use'  => array(
+				false,
+				array( 'edit_webhook_secret' => 'wh_in_use' ),
+				array( 'Replacing this secret requires updating the webhook secret on GitHub for repositories using it.' ),
+				array( 'Set up', 'Leave the secret field blank' ),
+			),
 			'unused_edit'    => array( true, array( 'edit_webhook_secret' => 'wh_unused' ), null, array() ),
 			'add_mode'       => array( true, array( 'add_webhook_secret' => '1' ), null, array() ),
 		);
@@ -357,11 +367,33 @@ final class ProviderModalValidationTest extends TroubleshootingViewTestCase {
 			);
 
 			self::assert_xpath_count( null !== $expected_substrings ? 0 : 1, $xpath, '//*[@data-ran-booster-webhook-in-use-warning][@hidden]' );
+			self::assert_xpath_count( 0, $xpath, '//details[@data-ran-booster-popover]//*[@data-ran-booster-webhook-in-use-warning]' );
 			if ( null !== $expected_substrings ) {
 				$warning = self::xpath_text( $xpath, '//*[@data-ran-booster-webhook-in-use-warning]' );
 				self::assert_contains_all( $warning, $expected_substrings );
 				self::assert_omits_all( $warning, $forbidden_substrings );
 			}
+
+			$is_edit         = isset( $query['edit_webhook_secret'] );
+			$expected_add    = 'Copy before saving — Booster will not reveal it again.';
+			$expected_edit   = 'Leave unchanged to keep the saved secret; copy any new value before saving.';
+			$guidance_xpath  = '//*[@id="ran-booster-webhook-secret-guidance"]';
+			$describedby     = self::xpath_string( $xpath, '//input[@id="ran-booster-webhook-secret"]/@aria-describedby' );
+			$popover_xpath   = '//*[@id="ran-booster-webhook-profile-form"]//div[contains(@class,"ran-booster-popover-anchor")]/details[@data-ran-booster-popover and not(@id)]';
+			$popover_content = self::xpath_text( $xpath, $popover_xpath . '//*[@data-ran-booster-popover-content]' );
+
+			self::assertStringContainsString( 'ran-booster-webhook-secret-guidance', $describedby );
+			self::assertSame( $is_edit ? $expected_edit : $expected_add, self::xpath_text( $xpath, $guidance_xpath ) );
+			self::assertSame( $expected_add, self::xpath_string( $xpath, $guidance_xpath . '/@data-add-guidance' ) );
+			self::assertSame( $expected_edit, self::xpath_string( $xpath, $guidance_xpath . '/@data-edit-guidance' ) );
+			self::assert_xpath_count( 1, $xpath, '//*[@id="ran-booster-webhook-profile-form"]//div[contains(@class,"ran-booster-popover-anchor")]/label[@for="ran-booster-webhook-secret"]' );
+			self::assert_xpath_count( 1, $xpath, $popover_xpath );
+			self::assert_xpath_count( 0, $xpath, '//details[@data-ran-booster-popover]//*[@id="ran-booster-webhook-secret-guidance"] | //label//details[@data-ran-booster-popover] | //p//details[@data-ran-booster-popover] | //span//details[@data-ran-booster-popover]' );
+			self::assertSame( 'About webhook secrets', self::xpath_text( $xpath, $popover_xpath . '/summary' ) );
+			self::assertSame(
+				'Paste the same value into your Git provider if setting up manually. Saving here stores the secret locally and does not create or verify the remote webhook.',
+				$popover_content
+			);
 		} finally {
 			$_GET = array();
 		}

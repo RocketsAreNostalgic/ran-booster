@@ -103,21 +103,10 @@
 	// sliding indicator. They move back before htmx removes the region, and
 	// a page whose runtime never arrives shows both panels.
 	function initReceiverTabs() {
+		const bridge = window.ranBoosterUiMount;
 		const selector = '[data-ran-booster-receiver-tabs]';
 		const parts = ['Root', 'List', 'Tab', 'Panel'];
 		const mounted = new Map();
-
-		function components() {
-			const ui = window.ranBoosterUI;
-			const element = window.wp?.element;
-			return ui?.version === '0.26.0' &&
-				parts.every((part) => ui.Tabs?.[part]) &&
-				typeof element?.createElement === 'function' &&
-				typeof element.createRoot === 'function' &&
-				typeof element.flushSync === 'function'
-				? { tabs: ui.Tabs, element }
-				: null;
-		}
 
 		function panelsOf(container) {
 			return Array.from(
@@ -131,6 +120,13 @@
 			panelsOf(container).forEach((panel) =>
 				panel.classList.remove('hide-if-js')
 			);
+		}
+
+		if (!bridge) {
+			if (document.readyState === 'complete') {
+				document.querySelectorAll?.(selector)?.forEach(reveal);
+			}
+			return;
 		}
 
 		// Moving a node drops focus to the page; hand it back to the control.
@@ -163,11 +159,7 @@
 					panel.hidden = false;
 				}
 			});
-			try {
-				entry.flushSync(() => entry.root.unmount());
-			} catch {
-				// The panels are already back in the fallback.
-			}
+			bridge.unmount(entry.root, true, entry.element);
 			entry.hidden.forEach((panel) => {
 				if (!panel.contains(focused)) {
 					panel.classList.add('hide-if-js');
@@ -194,16 +186,10 @@
 			) {
 				return false;
 			}
-			const { tabs } = available;
-			const { createElement, createRoot, flushSync } = available.element;
+			const { component: tabs, element } = available;
+			const h = element.createElement;
 			const host = container.ownerDocument.createElement('div');
 			host.className = 'ran-booster-provider-receiver__tabs-host';
-			let root;
-			try {
-				root = createRoot(host);
-			} catch {
-				return false;
-			}
 			// A control focused before enhancement keeps focus, and its panel
 			// opens selected so it stays visible.
 			const focused = focusWithin(container);
@@ -212,47 +198,36 @@
 				panels.findIndex((panel) => panel.contains(focused))
 			);
 			container.before(host);
-			// React owns each slot; this script owns the panel moved into it.
-			const slot = (panel) => (node) => {
-				if (node && panel.parentNode !== node) {
-					node.appendChild(panel);
-				}
-			};
+			let root;
 			try {
-				flushSync(() => {
-					root.render(
-						createElement(
-							tabs.Root,
-							{ defaultValue: entries[selected][0] },
-							createElement(
-								tabs.List,
-								{
-									className:
-										'ran-booster-provider-receiver__tablist',
-									variant: 'minimal',
-									activateOnFocus: true,
-									'aria-label': label,
-								},
-								entries.map(([value, text]) =>
-									createElement(
-										tabs.Tab,
-										{ key: value, value },
-										text
-									)
-								)
-							),
-							entries.map(([value], index) =>
-								createElement(
-									tabs.Panel,
-									{ key: value, value, keepMounted: true },
-									createElement('div', {
-										ref: slot(panels[index]),
-									})
-								)
+				root = bridge.mount(
+					host,
+					h(
+						tabs.Root,
+						{ defaultValue: entries[selected][0] },
+						h(
+							tabs.List,
+							{
+								className:
+									'ran-booster-provider-receiver__tablist',
+								variant: 'minimal',
+								activateOnFocus: true,
+								'aria-label': label,
+							},
+							entries.map(([value, text]) =>
+								h(tabs.Tab, { key: value, value }, text)
+							)
+						),
+						entries.map(([value], index) =>
+							h(
+								tabs.Panel,
+								{ key: value, value, keepMounted: true },
+								h('div', { ref: bridge.slot(panels[index]) })
 							)
 						)
-					);
-				});
+					),
+					element
+				);
 			} catch {
 				panels.forEach((panel) => {
 					container.appendChild(panel);
@@ -261,11 +236,6 @@
 						panel.hidden = false;
 					}
 				});
-				try {
-					root.unmount();
-				} catch {
-					// Nothing was rendered.
-				}
 				host.remove();
 				refocus(focused);
 				return false;
@@ -275,7 +245,7 @@
 			);
 			hidden.forEach((panel) => panel.classList.remove('hide-if-js'));
 			container.hidden = true;
-			mounted.set(container, { host, root, panels, hidden, flushSync });
+			mounted.set(container, { host, root, panels, hidden, element });
 			refocus(focused);
 			return true;
 		}
@@ -284,18 +254,10 @@
 			[...mounted.keys()]
 				.filter((container) => !container.isConnected)
 				.forEach(teardown);
-			if (!scope?.querySelectorAll) {
-				return;
-			}
-			const found = Array.from(scope.querySelectorAll(selector));
-			if (scope.matches?.(selector)) {
-				found.unshift(scope);
-			}
-			const available = components();
-			// Script modules have run by the window load, so a page still
-			// without the runtime then shows both panels.
+			const available = bridge.resolve('Tabs', parts);
 			const settled = document.readyState === 'complete';
-			found
+			bridge
+				.match(scope, selector)
 				.filter(
 					(container) =>
 						container.isConnected && !mounted.has(container)
@@ -316,12 +278,12 @@
 
 		// The provider tasks set hx-history="false", so htmx takes no history
 		// snapshot of this card; only a swap removes it.
-		document.addEventListener?.('htmx:beforeCleanupElement', (event) =>
-			teardownWithin(event.detail?.elt)
+		const onDoc = (ev, fn) => document.addEventListener?.(ev, fn);
+		onDoc('htmx:beforeCleanupElement', (e) =>
+			teardownWithin(e.detail?.elt)
 		);
-		document.addEventListener?.('htmx:load', (event) =>
-			initialize(event.detail?.elt || event.target)
-		);
+		onDoc('htmx:load', (e) => initialize(e.detail?.elt || e.target));
+		onDoc('ran-booster:ui-ready', () => initialize(document));
 		window.addEventListener?.('load', () => initialize(document));
 		initialize(document);
 	}
@@ -1300,18 +1262,15 @@
 			return null;
 		}
 
+		const syncHash = () => activateHash(window.location.hash, false);
 		const initialHashSection = activateHash(window.location.hash, true);
-		window.addEventListener('popstate', function () {
-			activateHash(window.location.hash, false);
-		});
-		window.addEventListener('hashchange', function () {
-			activateHash(window.location.hash, false);
-		});
-		links.forEach(function (link) {
-			link.addEventListener('click', function () {
-				activateHash(link.getAttribute('href') || '', false);
-			});
-		});
+		window.addEventListener('popstate', syncHash);
+		window.addEventListener('hashchange', syncHash);
+		links.forEach((link) =>
+			link.addEventListener('click', () =>
+				activateHash(link.getAttribute('href') || '', false)
+			)
+		);
 		initDocumentationSectionTracking(
 			root,
 			links,
@@ -1360,46 +1319,39 @@
 		);
 	}
 
-	document.addEventListener?.('htmx:afterSwap', function (event) {
-		if (
-			event.detail?.target?.id ===
-			'ran-booster-troubleshooting-diagnostics-region'
-		) {
+	['htmx:afterSwap', 'htmx:afterSettle'].forEach((ev) => {
+		document.addEventListener?.(ev, (event) => {
+			if (
+				event.detail?.target?.id !==
+				'ran-booster-troubleshooting-diagnostics-region'
+			) {
+				return;
+			}
 			const region = document.querySelector(
 				'#ran-booster-troubleshooting-diagnostics-region'
 			);
-			if (region) {
+			if (!region) {
+				return;
+			}
+			const swapped = ev === 'htmx:afterSwap';
+			if (swapped) {
 				initTroubleshootingCredentialChoices(region);
-				focusTroubleshootingValidationError(region, true);
 				initActivityHistoryAppend();
 			}
-		}
-	});
-
-	document.addEventListener?.('htmx:afterSettle', function (event) {
-		if (
-			event.detail?.target?.id ===
-			'ran-booster-troubleshooting-diagnostics-region'
-		) {
-			const region = document.querySelector(
-				'#ran-booster-troubleshooting-diagnostics-region'
-			);
-			if (region) {
-				focusTroubleshootingValidationError(region, false);
-			}
-		}
+			focusTroubleshootingValidationError(region, swapped);
+		});
 	});
 
 	function revealTroubleshootingDisclosure(control) {
+		const host =
+			control.closest?.('[data-ran-booster-ui-disclosure]') ||
+			control.closest?.('details');
+		if (host && window.ranBoosterDisclosure?.setOpen?.(host, true)) {
+			return;
+		}
 		const disclosure = control.closest?.('details');
 		if (disclosure && !disclosure.open) {
 			disclosure.open = true;
-		}
-		const trigger = control
-			.closest?.('[data-ran-booster-ui-disclosure]')
-			?.querySelector?.('[role="button"]');
-		if (trigger?.getAttribute?.('aria-expanded') === 'false') {
-			trigger.click?.();
 		}
 	}
 

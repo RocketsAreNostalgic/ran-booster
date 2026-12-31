@@ -12,34 +12,17 @@
 	// un-inerted while open and Escape is handled first so dismissing the hint
 	// leaves the Dialog open.
 
+	const bridge = window.ranBoosterUiMount;
+	if (!bridge) {
+		return;
+	}
 	const selector = 'details[data-ran-booster-popover]';
 	const parts = ['Root', 'Trigger', 'Popup', 'Title', 'Close'];
 	const mounted = new Map();
 	// Hints a reader opened before enhancement, each with its toggle listener.
 	const waiting = new Map();
 
-	function components() {
-		const ui = window.ranBoosterUI;
-		const popover = ui?.Popover;
-		const element = window.wp?.element;
-		const useState = element?.useState || window.React?.useState;
-		const useEffect = element?.useEffect || window.React?.useEffect;
-
-		if (
-			ui?.version !== '0.26.0' ||
-			!popover ||
-			!parts.every((part) => popover[part]) ||
-			typeof element?.createElement !== 'function' ||
-			typeof element.createRoot !== 'function' ||
-			typeof element.flushSync !== 'function' ||
-			typeof useState !== 'function' ||
-			typeof useEffect !== 'function'
-		) {
-			return null;
-		}
-
-		return { popover, element, useState, useEffect };
-	}
+	const resolvePopover = () => bridge.resolve('Popover', parts, true);
 
 	function stopWaiting(details) {
 		const resume = waiting.get(details);
@@ -59,11 +42,7 @@
 		const focused = entry.host.contains(
 			details.ownerDocument.activeElement
 		);
-		try {
-			entry.flushSync(() => entry.root.unmount());
-		} catch {
-			// The content still returns to the fallback below.
-		}
+		bridge.unmount(entry.root, true, entry.element);
 		details.append(entry.content);
 		entry.host.remove();
 		details.hidden = false;
@@ -84,18 +63,13 @@
 		);
 	}
 
-	function mountIcon(source) {
-		return function (node) {
-			if (!node) {
-				return;
-			}
-			if (source && typeof source.cloneNode === 'function') {
-				const clone = source.cloneNode(true);
-				clone.removeAttribute?.('data-ran-booster-admin-icon');
-				node.replaceChildren?.(clone);
-			}
-		};
-	}
+	const mountIcon = (source) => (node) => {
+		if (node && typeof source?.cloneNode === 'function') {
+			const clone = source.cloneNode(true);
+			clone.removeAttribute?.('data-ran-booster-admin-icon');
+			node.replaceChildren?.(clone);
+		}
+	};
 
 	function mount(details, available) {
 		const summary = details.querySelector(':scope > summary');
@@ -124,7 +98,7 @@
 			const resume = () => {
 				if (!details.open) {
 					stopWaiting(details);
-					mount(details, components() || available);
+					mount(details, resolvePopover() || available);
 				}
 			};
 			waiting.set(details, resume);
@@ -133,24 +107,11 @@
 		}
 		const hadFocus = summary === details.ownerDocument.activeElement;
 
-		const { popover, useState, useEffect } = available;
-		const { createElement, createRoot, flushSync } = available.element;
+		const { component: popover, element, useState, useEffect } = available;
+		const { createElement } = element;
 		const host = details.ownerDocument.createElement('span');
 		host.className = 'ran-booster-popover__host';
-		let root;
-		try {
-			root = createRoot(host);
-		} catch {
-			return;
-		}
 		details.after(host);
-
-		// React owns the slot; this script owns the content node moved into it.
-		function slot(node) {
-			if (node && content.parentNode !== node) {
-				node.appendChild(content);
-			}
-		}
 
 		const triggerIconSource = summary.querySelector?.('svg');
 		const closeIconSource = findAdminIcon(details.ownerDocument, 'close');
@@ -265,22 +226,16 @@
 					),
 					createElement('div', {
 						className: 'ran-booster-popover__body',
-						ref: slot,
+						ref: bridge.slot(content),
 					})
 				)
 			);
 		}
 
+		let root;
 		try {
-			flushSync(() => {
-				root.render(createElement(ManagedPopover));
-			});
+			root = bridge.mount(host, createElement(ManagedPopover), element);
 		} catch {
-			try {
-				root.unmount();
-			} catch {
-				// Nothing was rendered.
-			}
 			host.remove();
 			return;
 		}
@@ -289,7 +244,7 @@
 		details.hidden = true;
 		// The closed popup holds no content, so it leaves the page until opened.
 		content.remove();
-		mounted.set(details, { content, host, root, flushSync });
+		mounted.set(details, { content, host, root, element });
 		// Hiding the focused summary would drop focus to the page.
 		if (hadFocus) {
 			host.querySelector('.ran-booster-popover__trigger')?.focus({
@@ -298,42 +253,37 @@
 		}
 	}
 
+	const tracked = () => [...mounted.keys(), ...waiting.keys()];
+
 	function initialize(scope) {
-		[...mounted.keys(), ...waiting.keys()]
+		tracked()
 			.filter((details) => !details.isConnected)
 			.forEach(teardown);
-
-		const available = components();
-		if (!available || !scope?.querySelectorAll) {
-			return;
+		const available = resolvePopover();
+		if (available) {
+			bridge
+				.match(scope, selector)
+				.forEach((details) => mount(details, available));
 		}
-		const found = Array.from(scope.querySelectorAll(selector));
-		if (scope.matches?.(selector)) {
-			found.unshift(scope);
-		}
-		found.forEach((details) => mount(details, available));
 	}
 
 	function teardownWithin(scope) {
-		[...mounted.keys(), ...waiting.keys()]
+		tracked()
 			.filter((details) => scope?.contains?.(details))
 			.forEach(teardown);
 	}
 
 	// Restore the fallback before htmx removes or snapshots a region, so its
 	// content goes with it and a restored page enhances again.
-	document.addEventListener('htmx:beforeCleanupElement', (event) =>
-		teardownWithin(event.detail?.elt)
-	);
-	document.addEventListener('htmx:beforeHistorySave', () => {
+	const onDoc = (ev, fn) => document.addEventListener(ev, fn);
+	onDoc('htmx:beforeCleanupElement', (e) => teardownWithin(e.detail?.elt));
+	onDoc('htmx:beforeHistorySave', () => {
 		teardownWithin(document.body);
 		queueMicrotask(() => initialize(document));
 	});
-	document.addEventListener('htmx:load', (event) =>
-		initialize(event.detail?.elt || event.target)
-	);
-	document.addEventListener('htmx:historyRestore', () =>
-		initialize(document)
+	onDoc('htmx:load', (e) => initialize(e.detail?.elt || e.target));
+	['htmx:historyRestore', 'ran-booster:ui-ready'].forEach((ev) =>
+		onDoc(ev, () => initialize(document))
 	);
 	window.addEventListener('load', () => initialize(document));
 	window.wp.domReady(() => initialize(document));

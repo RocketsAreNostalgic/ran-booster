@@ -277,30 +277,12 @@
 		function showPasswordFieldError(text, errorDetail) {
 			const selector = exportFieldErrorSelector(errorDetail);
 			const control = selector ? form.querySelector?.(selector) : null;
-			const id = control?.getAttribute?.('data-error-target');
-			const indicator =
-				(id && document.getElementById?.(id)) ||
-				(id && form.querySelector?.('#' + window.CSS.escape(id))) ||
-				null;
-			if (!control || !indicator) {
+			if (
+				!window.ranBoosterNotice?.setFieldError?.(control, text, {
+					scope: form,
+				})
+			) {
 				return false;
-			}
-			const span = indicator.querySelector?.('span');
-			if (span) {
-				span.textContent = text;
-			} else {
-				indicator.textContent = text;
-			}
-			indicator.hidden = false;
-			control.setAttribute?.('aria-invalid', 'true');
-			const existing = (control.getAttribute?.('aria-describedby') || '')
-				.split(/\s+/)
-				.filter(Boolean);
-			if (id && !existing.includes(id)) {
-				control.setAttribute?.(
-					'aria-describedby',
-					[id, ...existing].join(' ')
-				);
 			}
 			control.focus?.();
 			window.ranBoosterAnnounce?.(text, 'assertive');
@@ -556,85 +538,33 @@
 				: null;
 		}
 
-		function findFieldErrorIndicator(control) {
-			if (!control) {
-				return null;
-			}
-			const id = control.getAttribute?.('data-error-target');
-			if (id) {
-				const byId =
-					document.getElementById?.(id) ||
-					form.querySelector?.('#' + window.CSS.escape(id)) ||
-					null;
-				if (byId) {
-					return byId;
-				}
-			}
-			return control === file
-				? form.querySelector?.('[data-portability-file-error]')
-				: null;
-		}
+		const fieldErrorOptions = (control) => ({
+			scope: form,
+			fallbackIndicator:
+				control === file
+					? form.querySelector?.('[data-portability-file-error]')
+					: null,
+		});
 
 		function setFieldError(control, text) {
-			const indicator = findFieldErrorIndicator(control);
-			if (!control || !indicator) {
+			if (
+				!window.ranBoosterNotice?.setFieldError?.(
+					control,
+					text,
+					fieldErrorOptions(control)
+				)
+			) {
 				return false;
-			}
-			const span = indicator.querySelector?.('span');
-			if (span) {
-				span.textContent = text;
-			} else {
-				indicator.textContent = text;
-			}
-			indicator.hidden = false;
-			control.setAttribute?.('aria-invalid', 'true');
-			const id =
-				indicator.id ||
-				indicator.getAttribute?.('id') ||
-				control.getAttribute?.('data-error-target') ||
-				'';
-			const existing = (control.getAttribute?.('aria-describedby') || '')
-				.split(/\s+/)
-				.filter(Boolean);
-			if (id && !existing.includes(id)) {
-				control.setAttribute?.(
-					'aria-describedby',
-					[id, ...existing].join(' ')
-				);
 			}
 			control.focus?.();
 			return true;
 		}
 
 		function clearFieldError(control) {
-			if (!control) {
-				return;
-			}
-			control.removeAttribute?.('aria-invalid');
-			const indicator = findFieldErrorIndicator(control);
-			if (!indicator) {
-				return;
-			}
-			const id =
-				indicator.id ||
-				indicator.getAttribute?.('id') ||
-				control.getAttribute?.('data-error-target') ||
-				'';
-			const remaining = (control.getAttribute?.('aria-describedby') || '')
-				.split(/\s+/)
-				.filter((token) => token && token !== id);
-			if (remaining.length) {
-				control.setAttribute?.('aria-describedby', remaining.join(' '));
-			} else {
-				control.removeAttribute?.('aria-describedby');
-			}
-			const span = indicator.querySelector?.('span');
-			if (span) {
-				span.textContent = '';
-			} else {
-				indicator.textContent = '';
-			}
-			indicator.hidden = true;
+			window.ranBoosterNotice?.clearFieldError?.(
+				control,
+				fieldErrorOptions(control)
+			);
 		}
 
 		function revealSelectAll(scope = review) {
@@ -647,32 +577,24 @@
 		}
 
 		function syncTargetSelectStates(scope = review) {
-			scope
-				?.querySelectorAll?.('[data-portability-credential-group]')
-				?.forEach?.(function (group) {
-					const target = group.querySelector?.(
-						'[data-portability-credential-target]'
-					);
-					if (target) {
-						const selected = group.querySelector?.(
-							'[data-portability-credential-action]:checked'
-						)?.value;
-						target.disabled = selected !== 'target';
-					}
-				});
-			scope
-				?.querySelectorAll?.('[data-portability-lookup]')
-				?.forEach?.(function (card) {
-					const target = card.querySelector?.(
-						'[data-portability-lookup-target]'
-					);
-					if (target) {
-						const selected = card.querySelector?.(
-							'[data-portability-lookup-action]:checked'
-						)?.value;
-						target.disabled = selected !== 'target';
-					}
-				});
+			[
+				['credential-group', 'credential-target', 'credential-action'],
+				['lookup', 'lookup-target', 'lookup-action'],
+			].forEach(([groupAttr, targetAttr, actionAttr]) => {
+				scope
+					?.querySelectorAll?.(`[data-portability-${groupAttr}]`)
+					?.forEach?.((group) => {
+						const target = group.querySelector?.(
+							`[data-portability-${targetAttr}]`
+						);
+						if (target) {
+							const selected = group.querySelector?.(
+								`[data-portability-${actionAttr}]:checked`
+							)?.value;
+							target.disabled = selected !== 'target';
+						}
+					});
+			});
 		}
 
 		function prepareCredentialRefresh(scope = review) {
@@ -1178,6 +1100,22 @@
 			});
 		}
 
+		function buildApplyResultNotice(intent, text, status = '') {
+			const created = window.ranBoosterNotice.create(intent, {
+				className: 'ran-booster-portability__apply-result',
+			});
+			if (status) {
+				created.host.setAttribute(
+					'data-portability-apply-status',
+					status
+				);
+			}
+			const p = document.createElement('p');
+			p.textContent = text;
+			created.content.replaceChildren(p);
+			return created.host;
+		}
+
 		function appendPendingApplySlot(row) {
 			if (!results) {
 				return null;
@@ -1197,17 +1135,11 @@
 				type,
 				name
 			);
+			const text = label + ' — ' + __('Applying…', 'ran-booster');
 			slot.dataset.portabilityApplyLabel = label;
-			const created = window.ranBoosterNotice.create('info', {
-				className: 'ran-booster-portability__apply-result',
-			});
-			const pending = document.createElement('p');
-			pending.textContent =
-				label + ' — ' + __('Applying…', 'ran-booster');
-			created.content.replaceChildren(pending);
-			slot.appendChild(created.host);
+			slot.appendChild(buildApplyResultNotice('info', text));
 			results.appendChild(slot);
-			window.ranBoosterAnnounce(pending.textContent, 'polite');
+			window.ranBoosterAnnounce(text, 'polite');
 			return slot;
 		}
 
@@ -1248,17 +1180,9 @@
 				const summary = label
 					? label + ' — ' + lostMessage
 					: lostMessage;
-				const created = window.ranBoosterNotice.create(intent, {
-					className: 'ran-booster-portability__apply-result',
-				});
-				created.host.setAttribute(
-					'data-portability-apply-status',
-					lostStatus
+				slot.replaceChildren(
+					buildApplyResultNotice(intent, summary, lostStatus)
 				);
-				const p = document.createElement('p');
-				p.textContent = summary;
-				created.content.replaceChildren(p);
-				slot.replaceChildren(created.host);
 				window.ranBoosterAnnounce(
 					summary,
 					intent === 'error' ? 'assertive' : 'polite'
@@ -1472,23 +1396,22 @@
 			settlePostApplyRefresh();
 		});
 
-		form.addEventListener('change', function (event) {
+		const resetImportReviewState = () => {
+			selections.clear();
+			decisions.clear();
+			lookups.clear();
+			resetReview();
+			showMessage('', 'info');
+		};
+		form.addEventListener('change', (event) => {
 			if (event.target === file) {
 				clearFieldError(file);
-				selections.clear();
-				decisions.clear();
-				lookups.clear();
-				resetReview();
-				showMessage('', 'info');
+				resetImportReviewState();
 			}
 		});
-		form.addEventListener('input', function (event) {
+		form.addEventListener('input', (event) => {
 			if (event.target.matches('input[name="password"]')) {
-				selections.clear();
-				decisions.clear();
-				lookups.clear();
-				resetReview();
-				showMessage('', 'info');
+				resetImportReviewState();
 			}
 		});
 		root.addEventListener('change', function (event) {
@@ -1641,13 +1564,19 @@
 				if (results) {
 					clearApplyResults();
 				}
+				const newApplyFormData = () => {
+					const data = new FormData(form);
+					data.set('action', 'ran_booster_apply_blueprint');
+					data.set('nonce', form.dataset.portabilityApplyNonce || '');
+					return data;
+				};
 
 				for (const row of rows) {
 					if (activeReviewXhr !== startingXhr) {
 						break;
 					}
 					const slot = appendPendingApplySlot(row);
-					const data = new FormData(form);
+					const data = newApplyFormData();
 					selectedIndexes.forEach((index) =>
 						data.append('selected_rows[]', index)
 					);
@@ -1660,22 +1589,14 @@
 					if (reviewNonce) {
 						data.set('review_nonce', reviewNonce);
 					}
-					data.set('action', 'ran_booster_apply_blueprint');
-					data.set('nonce', form.dataset.portabilityApplyNonce || '');
+					const action =
+						row.getAttribute('data-portability-action') || '';
 					data.set(
 						'row',
 						row.getAttribute('data-portability-row') || ''
 					);
-					data.set(
-						'review_action',
-						row.getAttribute('data-portability-action') || ''
-					);
-					data.set(
-						'adopt',
-						row.getAttribute('data-portability-action') === 'adopt'
-							? '1'
-							: '0'
-					);
+					data.set('review_action', action);
+					data.set('adopt', action === 'adopt' ? '1' : '0');
 					appendCredentialDecisions(data);
 					const status = await postApplyFragment(
 						data,
@@ -1707,9 +1628,7 @@
 							'"]'
 					);
 					const slot = appendPendingApplySlot(card);
-					const data = new FormData(form);
-					data.set('action', 'ran_booster_apply_blueprint');
-					data.set('nonce', form.dataset.portabilityApplyNonce || '');
+					const data = newApplyFormData();
 					data.set('lookup', ordinal);
 					data.set('lookup_action', decision.action);
 					data.set('lookup_expected', decision.expected);

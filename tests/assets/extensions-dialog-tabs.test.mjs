@@ -3,6 +3,7 @@ import test from 'node:test';
 import { makeEl, makeEvent, readAsset, runAsset } from './helpers.mjs';
 
 const extensionsScript = readAsset('ran-booster-extensions.js');
+const cardsScript = readAsset('ran-booster-cards.js');
 const dialogScript = readAsset('ran-booster-dialog.js');
 
 function buildExtensionHost(extensionId, sectionSpecs) {
@@ -230,6 +231,11 @@ test('dialog host mounts multi-tab sections via Tabs and restores both nodes on 
 		},
 	};
 
+	runAsset(cardsScript, {
+		doc,
+		win,
+		globals: { AbortController, queueMicrotask },
+	});
 	runAsset(dialogScript, {
 		doc,
 		win,

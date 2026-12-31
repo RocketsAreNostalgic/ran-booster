@@ -1,4 +1,4 @@
-// Mounts @wordpress/ui Switch, Disclosure, and Button hosts; static Cards, Badges, and Notices stay unmounted.
+// Mounts @wordpress/ui Switch, Disclosure, and Button hosts; exports ranBoosterUiMount, ranBoosterDisclosure, and ranBoosterBadge.
 (function () {
 	'use strict';
 
@@ -6,7 +6,6 @@
 		return;
 	}
 	window.ranBoosterCardsInitialized = true;
-	// Scripts that change a Badge status in place go through this one helper.
 	const badgeIntents = [
 		'none',
 		'draft',
@@ -34,7 +33,14 @@
 	const switchSelector = '[data-ran-booster-ui-switch]';
 	const mounted = 'data-ran-booster-ui-mounted';
 	const roots = new Map();
-	let switchBase, SwitchBoundary;
+	const q = (el, s) => el?.querySelector(s);
+	const onDoc = (ev, fn, cap) => document.addEventListener?.(ev, fn, cap);
+	const hasEl = (e) =>
+		typeof e?.createElement === 'function' &&
+		typeof e.createRoot === 'function' &&
+		typeof e.flushSync === 'function';
+	let boundaryBase, ErrorBoundary;
+	let boundaryRecovering = false;
 	const navigationOwner =
 		'.ran-booster-admin[data-ran-booster-shell-navigation]';
 	const providerSelector =
@@ -43,13 +49,211 @@
 	let pointerEpoch = 0;
 	const activeKeys = new Map();
 
-	function focusAfterMove(host, active) {
+	function unmountRoot(root, sync = true, el = window.wp?.element) {
+		if (!root) {
+			return;
+		}
+		try {
+			if (sync && typeof el?.flushSync === 'function') {
+				el.flushSync(() => root.unmount());
+			} else {
+				root.unmount();
+			}
+		} catch {}
+	}
+
+	function mountRoot(container, tree, el = window.wp?.element) {
+		const root = el.createRoot(container);
+		if (tree !== undefined) {
+			try {
+				el.flushSync(() => root.render(tree));
+			} catch (err) {
+				unmountRoot(root, false, el);
+				throw err;
+			}
+		}
+		return root;
+	}
+
+	const slotRef = (node) => (target) => {
+		if (target && node && node.parentNode !== target) {
+			target.appendChild(node);
+		}
+	};
+
+	window.ranBoosterUiMount = {
+		resolve(name, parts = [], hooks = false) {
+			const ui = window.ranBoosterUI;
+			const element = window.wp?.element;
+			const component = ui?.[name];
+			if (
+				ui?.version !== '0.26.0' ||
+				!component ||
+				parts.some((p) => !component[p]) ||
+				!hasEl(element)
+			) {
+				return null;
+			}
+			if (!hooks) {
+				return { ui, component, element };
+			}
+			const useState = element.useState || window.React?.useState;
+			const useEffect = element.useEffect || window.React?.useEffect;
+			return typeof useState === 'function' &&
+				typeof useEffect === 'function'
+				? { ui, component, element, useState, useEffect }
+				: null;
+		},
+		mount: mountRoot,
+		unmount: unmountRoot,
+		slot: slotRef,
+		match(scope, selector) {
+			if (!scope?.querySelectorAll) {
+				return [];
+			}
+			const found = [...scope.querySelectorAll(selector)];
+			if (scope.matches?.(selector)) {
+				found.unshift(scope);
+			}
+			return found;
+		},
+	};
+
+	function disclosureParts(el) {
+		const host = el?.matches?.(disclosureSelector)
+			? el
+			: el?.closest?.(disclosureSelector) ||
+				(el?.tagName === 'DETAILS' ? el : null);
+		if (!host) {
+			return null;
+		}
+		const entry = roots.get(host);
+		if (entry?.disclosure) {
+			return { host, entry };
+		}
+		const details =
+			host.tagName === 'DETAILS'
+				? host
+				: q(
+						host,
+						`:scope > details[data-ran-booster-ui-disclosure-fallback]`
+					) ||
+					[...(host.children || [])].find(
+						(c) => c?.tagName === 'DETAILS'
+					);
+		const trigger = [
+			...(host.querySelectorAll?.(
+				'[role="button"][aria-expanded], button[aria-expanded]'
+			) || []),
+		].find((n) => {
+			const owner = n.closest?.(disclosureSelector);
+			return !owner || owner === host;
+		});
+		return { host, details, trigger };
+	}
+
+	window.ranBoosterDisclosure = {
+		isOpen(el) {
+			const p = disclosureParts(el);
+			if (!p) {
+				return false;
+			}
+			if (p.entry) {
+				return Boolean(p.entry.details.open);
+			}
+			const openOf = (d) => Boolean(d?.open || d?.hasAttribute?.('open'));
+			if (p.details && !p.details.hidden) {
+				return openOf(p.details);
+			}
+			return p.trigger
+				? p.trigger.getAttribute?.('aria-expanded') === 'true'
+				: openOf(p.details);
+		},
+		setOpen(el, open) {
+			const p = disclosureParts(el);
+			if (!p) {
+				return false;
+			}
+			const next = Boolean(open);
+			if (
+				next &&
+				p.host.getAttribute?.(
+					'data-ran-booster-disclosure-disabled'
+				) === 'true'
+			) {
+				return false;
+			}
+			if (p.entry) {
+				p.entry.setOpen(next);
+				return true;
+			}
+			if (p.trigger) {
+				const cur =
+					p.trigger.getAttribute?.('aria-expanded') === 'true';
+				if (cur !== next) {
+					p.trigger.click?.();
+				}
+				return true;
+			}
+			if (!p.details) {
+				return false;
+			}
+			if (Boolean(p.details.open) !== next) {
+				p.details.open = next;
+			}
+			return true;
+		},
+	};
+
+	function getErrorBoundary(Base) {
+		if (boundaryBase !== Base) {
+			boundaryBase = Base;
+			ErrorBoundary = class extends Base {
+				state = { failed: false };
+				static getDerivedStateFromError() {
+					boundaryRecovering = true;
+					return { failed: true };
+				}
+				getSnapshotBeforeUpdate() {
+					this.props.onBeforeUpdate?.();
+					return null;
+				}
+				componentDidUpdate() {}
+				componentDidCatch() {
+					const { host, mount, onError } = this.props;
+					onError?.();
+					boundaryRecovering = false;
+					const failed = roots.get(host);
+					if (failed && (!mount || failed.mount === mount)) {
+						queueMicrotask(() => {
+							if (roots.get(host) === failed) {
+								restore(host);
+							}
+						});
+					}
+				}
+				render() {
+					return this.state.failed ? null : this.props.children;
+				}
+			};
+		}
+		return ErrorBoundary;
+	}
+
+	function copyAttrs(el, names, props) {
+		names.forEach((name) => {
+			if (el.hasAttribute(name)) {
+				props[name] = el.getAttribute(name);
+			}
+		});
+	}
+
+	function focusAfterMove(host, active, prev) {
 		const ae = host.ownerDocument.activeElement;
 		if (
-			active &&
-			active.isConnected &&
+			active?.isConnected &&
 			host.contains(active) &&
-			(ae === document.body || !ae)
+			(ae === document.body || !ae || (prev && ae === prev))
 		) {
 			active.focus({ preventScroll: true });
 		}
@@ -61,32 +265,24 @@
 			return;
 		}
 		if (entry.navigation) {
-			restoreNavigation(host, entry);
+			entry.sectionNavigation?.destroy();
+			roots.delete(host);
 			return;
 		}
 		const doc = host.ownerDocument;
-		if (entry.switchInput) {
-			const focused =
-				entry.mount.contains(doc.activeElement) ||
-				(entry.recoveryPending && entry.recoveryFocus);
-			try {
-				entry.root.unmount();
-			} catch {}
-			entry.mount.replaceChildren();
-			entry.fallback.hidden = false;
-			entry.label.htmlFor = entry.switchInput.id;
-			host.removeAttribute(mounted);
-			roots.delete(host);
-			if (focused) {
-				focusAfterMove(host, entry.switchInput);
-			}
-			return;
-		}
 		let active = host.contains(doc.activeElement)
 			? doc.activeElement
 			: null;
-		if (entry.disclosure) {
-			const trigger = entry.mount.querySelector('[role=button]');
+		if (entry.switchInput) {
+			active =
+				entry.mount.contains(doc.activeElement) ||
+				(entry.recoveryPending && entry.recoveryFocus)
+					? entry.switchInput
+					: null;
+			entry.fallback.hidden = false;
+			entry.label.htmlFor = entry.switchInput.id;
+		} else if (entry.disclosure) {
+			const trigger = q(entry.mount, '[role=button]');
 			if (trigger && active === trigger) {
 				active = entry.summary;
 			}
@@ -111,9 +307,8 @@
 			if (entry.headingId) {
 				entry.heading.id = entry.headingId;
 			}
-		}
-		if (entry.button) {
-			const button = entry.mount.querySelector('button');
+		} else if (entry.button) {
+			const button = q(entry.mount, 'button');
 			if (button) {
 				entry.button.disabled = button.disabled;
 				if (active === button) {
@@ -122,9 +317,7 @@
 			}
 			entry.mount.replaceWith(entry.button);
 		}
-		try {
-			entry.root.unmount();
-		} catch {}
+		unmountRoot(entry.root, false);
 		entry.mount.replaceChildren();
 		if (entry.disclosure) {
 			entry.mount.remove();
@@ -137,20 +330,14 @@
 	}
 
 	function restoreAll(hosts) {
-		hosts
-			.map((host) => {
-				let depth = 0;
-				for (
-					let parent = host.parentElement;
-					parent;
-					parent = parent.parentElement
-				) {
-					depth++;
-				}
-				return { host, depth };
-			})
-			.sort((a, b) => b.depth - a.depth)
-			.forEach(({ host }) => restore(host));
+		const depth = (el) => {
+			let d = 0;
+			for (let p = el.parentElement; p; p = p.parentElement) {
+				d++;
+			}
+			return d;
+		};
+		[...hosts].sort((a, b) => depth(b) - depth(a)).forEach(restore);
 	}
 
 	function cleanup(target) {
@@ -178,13 +365,12 @@
 		) {
 			return null;
 		}
-		const fallback = host.querySelector(
+		const fallback = q(
+			host,
 			':scope > [data-ran-booster-ui-switch-fallback]'
 		);
-		const mount = host.querySelector(
-			':scope > [data-ran-booster-ui-switch-mount]'
-		);
-		const input = fallback?.querySelector('input[role="switch"]');
+		const mount = q(host, ':scope > [data-ran-booster-ui-switch-mount]');
+		const input = q(fallback, 'input[role="switch"]');
 		const kind = host.getAttribute('data-ran-booster-ui-switch');
 		const scope = input?.form?.dataset?.ranBoosterSettingsScope;
 		const validKind =
@@ -210,7 +396,8 @@
 			mount?.tagName !== 'SPAN' ||
 			fallback.children.length !== 2 ||
 			input?.parentElement !== fallback ||
-			!fallback.querySelector(
+			!q(
+				fallback,
 				':scope > .ran-booster-settings__switch-control[aria-hidden="true"]'
 			) ||
 			input?.type !== 'checkbox' ||
@@ -249,14 +436,7 @@
 		const parts = switchParts(host, current);
 		const element = window.wp?.element;
 		const Switch = window.ranBoosterUI?.Switch;
-		if (
-			!parts ||
-			!Switch ||
-			!element?.createRoot ||
-			!element.createElement ||
-			!element.flushSync ||
-			!element.Component
-		) {
+		if (!parts || !Switch || !hasEl(element) || !element.Component) {
 			restore(host);
 			return;
 		}
@@ -271,40 +451,12 @@
 		) {
 			return;
 		}
-		const focusedInput = input.ownerDocument.activeElement === input;
-		const focusedUI = mount.contains(input.ownerDocument.activeElement);
+		const doc = input.ownerDocument;
+		const focusedInput = doc.activeElement === input;
+		const focusedUI = mount.contains(doc.activeElement);
 		let entry = current;
 		try {
-			if (switchBase !== element.Component) {
-				switchBase = element.Component;
-				SwitchBoundary = class extends switchBase {
-					state = { failed: false };
-					static getDerivedStateFromError() {
-						return { failed: true };
-					}
-					getSnapshotBeforeUpdate() {
-						const e = this.props.entry;
-						e.focusOwned = e.mount.contains(
-							e.switchInput.ownerDocument.activeElement
-						);
-						return null;
-					}
-					componentDidUpdate() {}
-					componentDidCatch() {
-						const e = this.props.entry;
-						e.recoveryPending = true;
-						e.recoveryFocus = Boolean(e.focusOwned);
-						queueMicrotask(() => {
-							if (roots.get(e.host) === e) {
-								restore(e.host);
-							}
-						});
-					}
-					render() {
-						return this.state.failed ? null : this.props.children;
-					}
-				};
-			}
+			const Boundary = getErrorBoundary(element.Component);
 			if (!entry) {
 				entry = {
 					root: element.createRoot(mount),
@@ -323,51 +475,55 @@
 				nativeButton: true,
 				render: element.createElement('button', { type: 'button' }),
 				onCheckedChange: (checked) => {
-					if (input.disabled) {
-						return;
+					if (!input.disabled) {
+						input.checked = checked;
+						input.dispatchEvent(
+							new Event('change', { bubbles: true })
+						);
 					}
-					input.checked = checked;
-					input.dispatchEvent(new Event('change', { bubbles: true }));
 				},
 			};
-			['aria-labelledby', 'aria-describedby', 'aria-invalid'].forEach(
-				(name) => {
-					if (input.hasAttribute(name)) {
-						props[name] = input.getAttribute(name);
-					}
-				}
+			copyAttrs(
+				input,
+				['aria-labelledby', 'aria-describedby', 'aria-invalid'],
+				props
 			);
 			element.flushSync(() =>
 				entry.root.render(
 					element.createElement(
-						SwitchBoundary,
-						{ entry },
+						Boundary,
+						{
+							host,
+							onBeforeUpdate: () => {
+								entry.focusOwned = entry.mount.contains(
+									doc.activeElement
+								);
+							},
+							onError: () => {
+								entry.recoveryPending = true;
+								entry.recoveryFocus = Boolean(entry.focusOwned);
+							},
+						},
 						element.createElement(Switch, props)
 					)
 				)
 			);
-			const button = mount.querySelector('button[role="switch"]');
+			const button = q(mount, 'button[role="switch"]');
 			if (
 				!button ||
 				button.id !== props.id ||
 				button.type !== 'button' ||
 				button.hasAttribute('name') ||
 				button.hasAttribute('form') ||
-				mount.querySelector('input[name]')
+				q(mount, 'input[name]')
 			) {
-				throw new Error('Missing UI switch');
+				throw new Error();
 			}
 			fallback.hidden = true;
 			label.htmlFor = props.id;
 			host.setAttribute(mounted, '');
-			if (
-				focusedInput &&
-				(input.ownerDocument.activeElement === input ||
-					input.ownerDocument.activeElement ===
-						input.ownerDocument.body ||
-					!input.ownerDocument.activeElement)
-			) {
-				button.focus({ preventScroll: true });
+			if (focusedInput) {
+				focusAfterMove(host, button, input);
 			}
 		} catch {
 			restore(host);
@@ -388,25 +544,19 @@
 		) {
 			return;
 		}
-		const button = host.querySelector(
-			'[data-ran-booster-ui-button-fallback]'
-		);
-		const mount = host.querySelector('[data-ran-booster-ui-button-mount]');
-		const element = window.wp?.element,
-			Button = window.ranBoosterUI?.Button;
+		const button = q(host, '[data-ran-booster-ui-button-fallback]');
+		const mount = q(host, '[data-ran-booster-ui-button-mount]');
+		const element = window.wp?.element;
+		const Button = window.ranBoosterUI?.Button;
 		if (
-			!button ||
-			button.tagName !== 'BUTTON' ||
+			button?.tagName !== 'BUTTON' ||
 			button.getAttribute('type') !== 'submit' ||
 			button.parentElement !== host ||
-			!mount ||
-			mount.tagName !== 'SPAN' ||
+			mount?.tagName !== 'SPAN' ||
 			mount.parentElement !== host ||
 			mount.firstChild ||
 			!Button ||
-			!element?.createRoot ||
-			!element.createElement ||
-			!element.flushSync
+			!hasEl(element)
 		) {
 			return;
 		}
@@ -417,32 +567,31 @@
 			disabled: button.disabled,
 			focusableWhenDisabled: false,
 		};
-		[
-			'name',
-			'value',
-			'form',
-			'aria-label',
-			'aria-describedby',
-			'id',
-			'title',
-		].forEach((name) => {
-			if (button.hasAttribute(name)) {
-				props[name] = button.getAttribute(name);
-			}
-		});
+		copyAttrs(
+			button,
+			[
+				'name',
+				'value',
+				'form',
+				'aria-label',
+				'aria-describedby',
+				'id',
+				'title',
+			],
+			props
+		);
 		const focused = host.ownerDocument.activeElement === button;
 		mount.remove();
 		let root;
 		try {
-			root = element.createRoot(mount);
-			element.flushSync(() =>
-				root.render(
-					element.createElement(Button, props, button.textContent)
-				)
+			root = mountRoot(
+				mount,
+				element.createElement(Button, props, button.textContent),
+				element
 			);
-			const replacement = mount.querySelector('button');
+			const replacement = q(mount, 'button');
 			if (!replacement) {
-				throw new Error('Missing UI button');
+				throw new Error();
 			}
 			button.replaceWith(mount);
 			roots.set(host, { root, mount, button });
@@ -451,34 +600,18 @@
 				focusAfterMove(host, replacement);
 			}
 		} catch {
-			try {
-				root?.unmount();
-			} catch {
-				/* Keep the native action available. */
-			}
+			unmountRoot(root, false);
 			mount.replaceChildren();
 			host.appendChild(mount);
 		}
 	}
 
-	function navigationLinks(host, provider) {
-		return Array.from(
-			host.querySelectorAll(provider ? ':scope > li > a' : ':scope > a')
-		);
-	}
-
-	function restoreNavigation(host, entry) {
-		entry.sectionNavigation?.destroy();
-		roots.delete(host);
-	}
-
-	// The server renders the links; this only adds the sliding indicator.
 	function mountNavigation(host, provider) {
-		const UI = window.ranBoosterUI;
-		if (!host || !host.isConnected || roots.has(host)) {
+		if (!host?.isConnected || roots.has(host)) {
 			return;
 		}
-		const sectionNavigation = UI?.createSectionNavigation?.(host);
+		const sectionNavigation =
+			window.ranBoosterUI?.createSectionNavigation?.(host);
 		if (sectionNavigation) {
 			roots.set(host, {
 				navigation: true,
@@ -489,7 +622,7 @@
 	}
 
 	function setNavigationCurrent(region, task) {
-		const host = Array.from(roots.keys()).find(
+		const host = [...roots.keys()].find(
 			(track) =>
 				roots.get(track).navigation &&
 				roots.get(track).provider &&
@@ -499,7 +632,7 @@
 		if (!host) {
 			return undefined;
 		}
-		const links = navigationLinks(host, true);
+		const links = [...host.querySelectorAll(':scope > li > a')];
 		links.forEach((link) => {
 			const selected =
 				typeof task === 'string' &&
@@ -535,7 +668,6 @@
 		const documentation =
 			kind === 'documentation' &&
 			host.closest('.ran-booster-documentation');
-		const q = (el, s) => el?.querySelector(s);
 		const details = q(
 			host,
 			':scope > details[data-ran-booster-ui-disclosure-fallback]'
@@ -562,8 +694,8 @@
 			details.children.length === 2 &&
 			details.children[0] === summary &&
 			details.children[1] === body;
-		const ui = window.ranBoosterUI?.CollapsibleCard,
-			e = window.wp?.element;
+		const ui = window.ranBoosterUI?.CollapsibleCard;
+		const e = window.wp?.element;
 		const meta = q(
 			summary,
 			':scope > [data-ran-booster-ui-disclosure-meta]'
@@ -590,10 +722,9 @@
 			(details.contains(doc.activeElement) &&
 				!(restoreFocus && doc.activeElement === summary)) ||
 			!ui?.Root ||
-			!ui?.Header ||
-			!ui?.Content ||
-			!e?.createRoot ||
-			!e?.flushSync ||
+			!ui.Header ||
+			!ui.Content ||
+			!hasEl(e) ||
 			!window.React?.Component
 		) {
 			return;
@@ -610,30 +741,7 @@
 			const panelRef = window.React.createRef();
 			const metaSlot = {};
 			let recovering = false;
-			class Boundary extends window.React.Component {
-				constructor(props) {
-					super(props);
-					this.state = { failed: false };
-				}
-				static getDerivedStateFromError() {
-					recovering = true;
-					return { failed: true };
-				}
-				componentDidCatch() {
-					const failed = roots.get(host);
-					if (failed?.mount !== mount) {
-						return;
-					}
-					queueMicrotask(() => {
-						if (roots.get(host) === failed) {
-							restore(host);
-						}
-					});
-				}
-				render() {
-					return this.state.failed ? null : this.props.children;
-				}
-			}
+			const Boundary = getErrorBoundary(window.React.Component);
 			const headerProps = {
 				className: 'ran-booster-ui-disclosure__header',
 			};
@@ -676,8 +784,7 @@
 							'span',
 							{
 								'aria-hidden': 'true',
-								ref:
-									heading && ((n) => n?.appendChild(heading)),
+								ref: heading && slotRef(heading),
 							},
 							heading ? null : title
 						),
@@ -705,14 +812,28 @@
 					})
 				);
 			}
-			root = e.createRoot(mount);
-			e.flushSync(() => root.render(h(Boundary, null, h(Disclosure))));
+			root = mountRoot(
+				mount,
+				h(
+					Boundary,
+					{
+						host,
+						mount,
+						onError: () => {
+							recovering = true;
+						},
+					},
+					h(Disclosure)
+				),
+				e
+			);
 			const slots = mount.querySelectorAll('[data-disclosure-slot]');
 			const slot = slots[0];
 			const triggers = mount.querySelectorAll('[role="button"]');
 			const trigger = triggers[0];
 			const panel = panelRef.current;
 			const controls = trigger?.getAttribute('aria-controls');
+			const panelId = panel?.id;
 			if (
 				slots.length !== 1 ||
 				triggers.length !== 1 ||
@@ -725,25 +846,15 @@
 				!mount.contains(panel) ||
 				!panel?.contains(slot) ||
 				panel.contains(trigger) ||
-				trigger.contains(panel)
+				trigger.contains(panel) ||
+				(panelId &&
+					(doc.getElementById(panelId) ||
+						mount.querySelectorAll('#' + window.CSS.escape(panelId))
+							.length !== 1)) ||
+				((details.open || controls !== null) &&
+					(!controls || /\s/.test(controls) || controls !== panelId))
 			) {
-				throw Error('Invalid disclosure trigger or panel');
-			}
-			const panelId = panel.id;
-			if (
-				panelId &&
-				(doc.getElementById(panelId) ||
-					mount.querySelectorAll('#' + window.CSS.escape(panelId))
-						.length !== 1)
-			) {
-				throw Error('Duplicate disclosure panel ID');
-			}
-			// Base UI omits aria-controls on a closed trigger.
-			if (
-				(details.open || controls !== null) &&
-				(!controls || /\s/.test(controls) || controls !== panelId)
-			) {
-				throw Error('Invalid disclosure panel association');
+				throw new Error();
 			}
 			slot.appendChild(body);
 			if (documentation) {
@@ -762,6 +873,16 @@
 				headingId,
 				meta,
 				metaSlot,
+				setOpen(next) {
+					if (details.open !== next) {
+						details.open = next;
+						if (documentation) {
+							syncDocs(documentation, false);
+						} else {
+							e.flushSync(() => updateOpen(next));
+						}
+					}
+				},
 				synchronize: (pressed, echo) => {
 					if (
 						!echo ||
@@ -783,7 +904,7 @@
 			};
 			entry.clearFocus = (event) => {
 				if (
-					!recovering &&
+					!(recovering || boundaryRecovering) &&
 					(!event.relatedTarget ||
 						!mount.contains(event.relatedTarget))
 				) {
@@ -809,9 +930,7 @@
 			if (body.parentElement !== details) {
 				details.appendChild(body);
 			}
-			try {
-				root?.unmount();
-			} catch {}
+			unmountRoot(root, false);
 			mount.remove();
 			if (headingId) {
 				heading.id = headingId;
@@ -827,18 +946,13 @@
 				UI.disclosureOpenStates = () =>
 					Object.fromEntries(
 						[...roots.values()]
-							.filter(
-								(entry) => entry.disclosure && entry.details.id
-							)
-							.map((entry) => [
-								entry.details.id,
-								entry.details.open,
-							])
+							.filter((e) => e.disclosure && e.details.id)
+							.map((e) => [e.details.id, e.details.open])
 					);
 				UI.repositoryNavigation ??=
 					UI.createRepositoryNavigationBridge?.(roots);
 			}
-			roots.forEach((entry, host) => {
+			roots.forEach((_entry, host) => {
 				if (!host.isConnected) {
 					restore(host);
 				}
@@ -855,17 +969,18 @@
 			);
 			visit(switchSelector, mountSwitch);
 			visit(buttonSelector, mountButton);
-			const repositoryNavigation = UI?.repositoryNavigation;
-			if (repositoryNavigation) {
+			const repoNav = UI?.repositoryNavigation;
+			if (repoNav) {
 				scope
-					.querySelectorAll?.(repositoryNavigation.selector)
-					.forEach(repositoryNavigation.mount);
+					.querySelectorAll?.(repoNav.selector)
+					.forEach(repoNav.mount);
 			}
 			visit(navigationOwner, (item) => {
 				const header = item.previousElementSibling;
 				if (header?.matches('.ran-admin-shell')) {
 					mountNavigation(
-						header.querySelector(
+						q(
+							header,
 							':scope > nav.ran-admin-shell__navigation:not(.ran-admin-shell__navigation--breadcrumbs)'
 						),
 						false
@@ -874,19 +989,14 @@
 			});
 			visit(providerSelector, (nav) => {
 				if (nav.closest('.ran-booster-admin')) {
-					mountNavigation(
-						nav.querySelector(':scope > ul.filter-links'),
-						true
-					);
+					mountNavigation(q(nav, ':scope > ul.filter-links'), true);
 				}
 			});
 		});
 	}
 
-	function retryNavigation() {
-		setTimeout(() => initialize(document), 0);
-	}
-	document.addEventListener(
+	const retryNavigation = () => setTimeout(() => initialize(document), 0);
+	onDoc(
 		'pointerdown',
 		() => {
 			pointerActive = true;
@@ -894,7 +1004,7 @@
 		},
 		true
 	);
-	function releasePointer() {
+	const releasePointer = () => {
 		const epoch = pointerEpoch;
 		setTimeout(() => {
 			if (epoch === pointerEpoch) {
@@ -902,10 +1012,11 @@
 			}
 			initialize(document);
 		}, 0);
-	}
-	document.addEventListener('pointerup', releasePointer, true);
-	document.addEventListener('pointercancel', releasePointer, true);
-	document.addEventListener(
+	};
+	['pointerup', 'pointercancel'].forEach((ev) =>
+		onDoc(ev, releasePointer, true)
+	);
+	onDoc(
 		'keydown',
 		(event) => {
 			if (event.key === 'Enter' || event.key === ' ') {
@@ -914,7 +1025,7 @@
 		},
 		true
 	);
-	document.addEventListener(
+	onDoc(
 		'keyup',
 		(event) => {
 			if (event.key === 'Enter' || event.key === ' ') {
@@ -929,14 +1040,12 @@
 		},
 		true
 	);
-	document.addEventListener('focusout', retryNavigation, true);
-
-	document.addEventListener('htmx:afterRequest', retryNavigation);
-	document.addEventListener('ran-booster:ui-ready', () =>
-		initialize(document)
+	onDoc('focusout', retryNavigation, true);
+	onDoc('htmx:afterRequest', retryNavigation);
+	['ran-booster:ui-ready', 'htmx:historyRestore'].forEach((ev) =>
+		onDoc(ev, () => initialize(document))
 	);
-
-	document.addEventListener('ran-booster:ui-disclosure-update', (event) => {
+	onDoc('ran-booster:ui-disclosure-update', (event) => {
 		const host = event.target.closest?.(disclosureSelector);
 		if (host) {
 			mountDisclosure(host);
@@ -955,8 +1064,7 @@
 			window.wp?.element?.flushSync?.(apply);
 		}
 	}
-
-	document.addEventListener('ran-booster:documentation-state', (event) => {
+	onDoc('ran-booster:documentation-state', (event) => {
 		const scope = event.target;
 		if (!scope.matches?.('.ran-booster-documentation')) {
 			return;
@@ -966,22 +1074,19 @@
 			initialize(scope);
 		}
 	});
-
-	document.addEventListener('ran-booster:ui-switch-update', (event) => {
+	onDoc('ran-booster:ui-switch-update', (event) => {
 		const host = event.target.closest?.(switchSelector);
 		if (host) {
 			mountSwitch(host, true, Boolean(event.detail?.restoreFocus));
 		}
 	});
-	document.addEventListener('htmx:beforeSwap', (event) => {
+	onDoc('htmx:beforeSwap', (event) => {
 		if (event.detail.shouldSwap) {
 			cleanup(event.detail.target);
 		}
 	});
-	document.addEventListener('htmx:beforeCleanupElement', (event) =>
-		cleanup(event.detail.elt)
-	);
-	document.addEventListener('htmx:beforeHistorySave', () => {
+	onDoc('htmx:beforeCleanupElement', (event) => cleanup(event.detail.elt));
+	onDoc('htmx:beforeHistorySave', () => {
 		const restoredDisclosure =
 			[...roots.entries()].find(
 				([host, entry]) =>
@@ -991,14 +1096,8 @@
 		restoreAll([...roots.keys()]);
 		initialize(document, restoredDisclosure);
 	});
-	document.addEventListener('htmx:load', (event) =>
-		initialize(event.detail.elt || event.target)
+	['htmx:load', 'htmx:afterProcessNode'].forEach((ev) =>
+		onDoc(ev, (event) => initialize(event.detail.elt || event.target))
 	);
-	document.addEventListener('htmx:afterProcessNode', (event) =>
-		initialize(event.detail.elt || event.target)
-	);
-	document.addEventListener('htmx:historyRestore', () =>
-		initialize(document)
-	);
-	window.wp.domReady(() => initialize(document));
+	window.wp?.domReady?.(() => initialize(document));
 })();

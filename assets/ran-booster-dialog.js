@@ -46,6 +46,39 @@
 	let confirming = false;
 	let confirmSequence = 0;
 
+	// Everything else on the page is inert while a modal is open, including
+	// skip links and siblings outside the admin wrapper. Live regions stay
+	// announceable, and only nodes made inert here are restored.
+	function inertSiblings(doc, skip) {
+		const inerted = Array.from(doc.body.children || []).filter((node) => {
+			if (
+				skip.includes(node) ||
+				typeof node.hasAttribute !== 'function' ||
+				node.hasAttribute('inert') ||
+				node.matches?.(
+					'script, style, template, link, [aria-live], .a11y-speak-region, .a11y-speak-intro-text'
+				)
+			) {
+				return false;
+			}
+			node.setAttribute('inert', '');
+			return true;
+		});
+		return () => inerted.forEach((node) => node.removeAttribute('inert'));
+	}
+
+	function createPortalHost(doc, withPortal) {
+		const host = doc.createElement('div');
+		if (!withPortal) {
+			doc.body.append(host);
+			return { host, portal: null };
+		}
+		const portal = doc.createElement('div');
+		portal.className = 'ran-booster-ui-dialog-portal';
+		doc.body.append(host, portal);
+		return { host, portal };
+	}
+
 	// Return false when the public confirmation runtime is unavailable.
 	function confirmAction(
 		trigger,
@@ -55,18 +88,9 @@
 		onCancel,
 		options = {}
 	) {
-		const ui = window.ranBoosterUI;
-		const alert = ui?.AlertDialog;
-		const element = window.wp?.element;
-		if (
-			ui?.version !== '0.26.0' ||
-			!alert?.Root ||
-			!alert.Popup ||
-			typeof element?.createElement !== 'function' ||
-			typeof element.createRoot !== 'function' ||
-			typeof element.flushSync !== 'function' ||
-			!trigger?.ownerDocument?.body
-		) {
+		const bridge = window.ranBoosterUiMount;
+		const runtime = bridge?.resolve('AlertDialog', ['Root', 'Popup']);
+		if (!runtime || !trigger?.ownerDocument?.body) {
 			return false;
 		}
 		if (confirming) {
@@ -74,11 +98,12 @@
 			return true;
 		}
 		confirming = true;
+		const { component: alert, element } = runtime;
 		const doc = trigger.ownerDocument;
 		let host;
 		let portal;
 		let root;
-		let inerted = [];
+		let restoreInert = () => {};
 		let accepted = false;
 		let finished = false;
 		const cleanup = (event) => {
@@ -94,10 +119,10 @@
 			finished = true;
 			doc.removeEventListener('htmx:beforeCleanupElement', cleanup);
 			queueMicrotask(() => {
-				root.unmount();
+				bridge.unmount(root, false, element);
 				host.remove();
 				portal?.remove();
-				inerted.forEach((node) => node.removeAttribute('inert'));
+				restoreInert();
 				confirming = false;
 				if (accepted) {
 					onConfirm();
@@ -110,32 +135,8 @@
 			});
 		}
 		try {
-			host = doc.createElement('div');
-			if (alert.Portal) {
-				portal = doc.createElement('div');
-				portal.className = 'ran-booster-ui-dialog-portal';
-				doc.body.append(host, portal);
-			} else {
-				doc.body.append(host);
-			}
-			inerted = Array.from(doc.body.children || []).filter(
-				function (node) {
-					if (
-						node === host ||
-						node === portal ||
-						typeof node.hasAttribute !== 'function' ||
-						node.hasAttribute('inert') ||
-						node.matches?.(
-							'script, style, template, link, [aria-live], .a11y-speak-region, .a11y-speak-intro-text'
-						)
-					) {
-						return false;
-					}
-					node.setAttribute('inert', '');
-					return true;
-				}
-			);
-			root = element.createRoot(host);
+			({ host, portal } = createPortalHost(doc, Boolean(alert.Portal)));
+			restoreInert = inertSiblings(doc, [host, portal]);
 			doc.addEventListener('htmx:beforeCleanupElement', cleanup);
 			const contextText =
 				typeof options?.context === 'string' && options.context !== ''
@@ -158,52 +159,36 @@
 				confirmSequence += 1;
 				const describedBy = [];
 				popupChildren = [];
-				if (contextText) {
-					const contextId = `ran-booster-confirm-context-${confirmSequence}`;
+				const addParagraph = (key, id, className, text) => {
 					popupChildren.push(
-						element.createElement(
-							'p',
-							{
-								key: 'context',
-								id: contextId,
-								className:
-									'ran-booster-confirm-dialog__context',
-							},
-							contextText
-						)
+						element.createElement('p', { key, id, className }, text)
 					);
-					describedBy.push(contextId);
+					describedBy.push(id);
+				};
+				if (contextText) {
+					addParagraph(
+						'context',
+						`ran-booster-confirm-context-${confirmSequence}`,
+						'ran-booster-confirm-dialog__context',
+						contextText
+					);
 				}
 				if (detailText) {
-					const detailId = `ran-booster-confirm-detail-${confirmSequence}`;
-					popupChildren.push(
-						element.createElement(
-							'p',
-							{
-								key: 'detail',
-								id: detailId,
-								className: 'ran-booster-confirm-dialog__detail',
-							},
-							detailText
-						)
+					addParagraph(
+						'detail',
+						`ran-booster-confirm-detail-${confirmSequence}`,
+						'ran-booster-confirm-dialog__detail',
+						detailText
 					);
-					describedBy.push(detailId);
 				}
-				extraDetails.forEach((paragraph, index) => {
-					const extraId = `ran-booster-confirm-detail-${confirmSequence}-${index + 1}`;
-					popupChildren.push(
-						element.createElement(
-							'p',
-							{
-								key: `detail-${index + 1}`,
-								id: extraId,
-								className: 'ran-booster-confirm-dialog__detail',
-							},
-							paragraph
-						)
-					);
-					describedBy.push(extraId);
-				});
+				extraDetails.forEach((paragraph, index) =>
+					addParagraph(
+						`detail-${index + 1}`,
+						`ran-booster-confirm-detail-${confirmSequence}-${index + 1}`,
+						'ran-booster-confirm-dialog__detail',
+						paragraph
+					)
+				);
 				// AlertDialog.Description only wires aria-describedby to one
 				// plain string. Render multiple paragraphs as children and point
 				// aria-describedby at every paragraph in visual order.
@@ -236,60 +221,41 @@
 					popupProps['data-ran-booster-confirm-intent'] = 'warning';
 				}
 			}
-			element.flushSync(() => {
-				root.render(
-					element.createElement(
-						alert.Root,
-						{
-							defaultOpen: true,
-							onConfirm: () => {
-								accepted = true;
-							},
-							onOpenChange: (open) => {
-								if (!open) {
-									finish();
-								}
-							},
+			root = bridge.mount(
+				host,
+				element.createElement(
+					alert.Root,
+					{
+						defaultOpen: true,
+						onConfirm: () => {
+							accepted = true;
 						},
-						popupChildren
-							? element.createElement(
-									alert.Popup,
-									popupProps,
-									...popupChildren
-								)
-							: element.createElement(alert.Popup, popupProps)
-					)
-				);
-			});
+						onOpenChange: (open) => {
+							if (!open) {
+								finish();
+							}
+						},
+					},
+					popupChildren
+						? element.createElement(
+								alert.Popup,
+								popupProps,
+								...popupChildren
+							)
+						: element.createElement(alert.Popup, popupProps)
+				),
+				element
+			);
 		} catch {
 			doc.removeEventListener('htmx:beforeCleanupElement', cleanup);
-			root?.unmount();
+			bridge.unmount(root, false, element);
 			host?.remove();
 			portal?.remove();
-			inerted.forEach((node) => node.removeAttribute('inert'));
+			restoreInert();
 			confirming = false;
 			return false;
 		}
 		return true;
-	}
-
-	function components() {
-		const ui = window.ranBoosterUI;
-		const dialog = ui?.Dialog;
-		const element = window.wp?.element;
-
-		if (
-			ui?.version !== '0.26.0' ||
-			!dialog ||
-			!parts.every((part) => dialog[part]) ||
-			typeof element?.createElement !== 'function' ||
-			typeof element.createRoot !== 'function' ||
-			typeof element.flushSync !== 'function'
-		) {
-			return null;
-		}
-
-		return { dialog, element, tabs: ui.Tabs };
 	}
 
 	function validSections(sections, tabs) {
@@ -315,7 +281,8 @@
 	}
 
 	function openDialog(trigger, content, options = {}) {
-		const available = components();
+		const bridge = window.ranBoosterUiMount;
+		const available = bridge?.resolve('Dialog', parts);
 		const sections = Array.isArray(options.sections)
 			? options.sections
 			: null;
@@ -335,9 +302,9 @@
 			typeof options.title !== 'string' ||
 			options.title === '' ||
 			(sections
-				? content || !validSections(sections, available.tabs)
+				? content || !validSections(sections, available.ui.Tabs)
 				: !content) ||
-			(footer && !available.dialog.Footer) ||
+			(footer && !available.component.Footer) ||
 			!moved.every((node) => node.parentNode)
 		) {
 			return null;
@@ -345,25 +312,22 @@
 
 		active?.teardown();
 
-		const { dialog, tabs } = available;
-		const { createElement, createRoot, flushSync } = available.element;
+		const dialog = available.component;
+		const tabs = available.ui.Tabs;
+		const { createElement, flushSync } = available.element;
 		const listeners = new AbortController();
 		const markers = moved.map(function (node) {
 			const marker = doc.createComment('ran-booster-dialog');
 			node.parentNode.insertBefore(marker, node);
 			return { node, marker };
 		});
-		const host = doc.createElement('div');
-		const portal = doc.createElement('div');
+		const { host, portal } = createPortalHost(doc, true);
 		let title = options.title;
 		let open = true;
 		let finished = false;
-
-		portal.className = 'ran-booster-ui-dialog-portal';
-		doc.body.append(host, portal);
 		let root;
 		try {
-			root = createRoot(host);
+			root = bridge.mount(host, undefined, available.element);
 		} catch {
 			markers.forEach(({ marker }) => marker.remove());
 			host.remove();
@@ -379,24 +343,7 @@
 				? value
 				: '';
 		let tone = normalizeTone(options.headerTone);
-		// Everything else on the page is inert while the dialog is open,
-		// including skip links and other siblings of the admin wrapper that
-		// the library does not cover. Live regions stay announceable, and only
-		// nodes made inert here are restored.
-		const inerted = Array.from(doc.body.children).filter(function (node) {
-			if (
-				node === host ||
-				node === portal ||
-				node.hasAttribute('inert') ||
-				node.matches(
-					'script, style, template, link, [aria-live], .a11y-speak-region, .a11y-speak-intro-text'
-				)
-			) {
-				return false;
-			}
-			node.setAttribute('inert', '');
-			return true;
-		});
+		const restoreInert = inertSiblings(doc, [host, portal]);
 
 		function tabStops() {
 			return Array.from(
@@ -498,11 +445,7 @@
 			return createElement('div', {
 				key,
 				className,
-				ref(element) {
-					if (element && node.parentNode !== element) {
-						element.appendChild(node);
-					}
-				},
+				ref: bridge.slot(node),
 			});
 		}
 
@@ -700,9 +643,7 @@
 				finished = true;
 				open = false;
 				listeners.abort();
-				flushSync(function () {
-					root.unmount();
-				});
+				bridge.unmount(root, true, available.element);
 				markers.forEach(function ({ node, marker }) {
 					if (marker.parentNode) {
 						marker.replaceWith(node);
@@ -712,7 +653,7 @@
 				});
 				host.remove();
 				portal.remove();
-				inerted.forEach((node) => node.removeAttribute('inert'));
+				restoreInert();
 				if (active === handle) {
 					active = null;
 				}
@@ -790,23 +731,30 @@
 				arrow: 'M8.22 2.97a.75.75 0 0 1 1.06 0l4.25 4.25a.75.75 0 0 1 0 1.06l-4.25 4.25a.751.751 0 0 1-1.042-.018.751.751 0 0 1-.018-1.042l2.97-2.97H3.75a.75.75 0 0 1 0-1.5h7.44L8.22 4.03a.75.75 0 0 1 0-1.06Z',
 			};
 			const svg = doc.createElementNS(ns, 'svg');
-			svg.setAttribute('class', 'ran-booster-icon');
-			svg.setAttribute('width', String(size));
-			svg.setAttribute('height', String(size));
-			svg.setAttribute('aria-hidden', 'true');
-			svg.setAttribute('focusable', 'false');
+			const setAttrs = (el, attrs) =>
+				Object.entries(attrs).forEach(([k, v]) =>
+					el.setAttribute(k, v)
+				);
+			setAttrs(svg, {
+				class: 'ran-booster-icon',
+				width: String(size),
+				height: String(size),
+				'aria-hidden': 'true',
+				focusable: 'false',
+			});
 			if (filled16[name]) {
-				svg.setAttribute('viewBox', '0 0 16 16');
-				svg.setAttribute('fill', 'currentColor');
+				setAttrs(svg, { viewBox: '0 0 16 16', fill: 'currentColor' });
 				const path = doc.createElementNS(ns, 'path');
 				path.setAttribute('d', filled16[name]);
 				svg.appendChild(path);
 				return svg;
 			}
-			svg.setAttribute('viewBox', '0 0 24 24');
-			svg.setAttribute('fill', 'none');
-			svg.setAttribute('stroke', 'currentColor');
-			svg.setAttribute('stroke-width', '1.8');
+			setAttrs(svg, {
+				viewBox: '0 0 24 24',
+				fill: 'none',
+				stroke: 'currentColor',
+				'stroke-width': '1.8',
+			});
 			const shapes =
 				name === 'site-frame'
 					? [
@@ -827,52 +775,23 @@
 							],
 						]
 					: [
-							[
-								'rect',
-								{
-									x: '3.5',
-									y: '13.5',
-									width: '7',
-									height: '7',
-									rx: '1.2',
-								},
-							],
-							[
-								'rect',
-								{
-									x: '13.5',
-									y: '13.5',
-									width: '7',
-									height: '7',
-									rx: '1.2',
-								},
-							],
-							[
-								'rect',
-								{
-									x: '3.5',
-									y: '3.5',
-									width: '7',
-									height: '7',
-									rx: '1.2',
-								},
-							],
-							[
-								'rect',
-								{
-									x: '14.5',
-									y: '2.5',
-									width: '7',
-									height: '7',
-									rx: '1.2',
-								},
-							],
-						];
-			shapes.forEach(function ([tag, attrs]) {
+							[3.5, 13.5],
+							[13.5, 13.5],
+							[3.5, 3.5],
+							[14.5, 2.5],
+						].map(([x, y]) => [
+							'rect',
+							{
+								x: String(x),
+								y: String(y),
+								width: '7',
+								height: '7',
+								rx: '1.2',
+							},
+						]);
+			shapes.forEach(([tag, attrs]) => {
 				const shape = doc.createElementNS(ns, tag);
-				Object.entries(attrs).forEach(function ([key, value]) {
-					shape.setAttribute(key, value);
-				});
+				setAttrs(shape, attrs);
 				svg.appendChild(shape);
 			});
 			return svg;
@@ -959,17 +878,11 @@
 			summary.textContent = options.summaryText;
 			body.appendChild(summary);
 		}
-		(Array.isArray(options.extraNodes) ? options.extraNodes : []).forEach(
-			function (node) {
-				if (node) {
-					body.appendChild(node);
-				}
-			}
+		(options.extraNodes || []).forEach(
+			(node) => node && body.appendChild(node)
 		);
 
-		const checkboxes = (
-			Array.isArray(options.consents) ? options.consents : []
-		).map(function (consent) {
+		const checkboxes = (options.consents || []).map((consent) => {
 			const consentLabel = doc.createElement('label');
 			consentLabel.className = 'ran-booster-switch-confirmation__consent';
 			const checkbox = doc.createElement('input');
@@ -980,44 +893,38 @@
 			}
 			const consentText = doc.createElement('span');
 			consentText.textContent = consent.label;
-			consentLabel.appendChild(checkbox);
-			consentLabel.appendChild(consentText);
+			consentLabel.append(checkbox, consentText);
 			body.appendChild(consentLabel);
 			return checkbox;
 		});
 
 		const footer = doc.createElement('div');
 		footer.className = 'ran-booster-switch-dialog__actions';
+		const buttonBase =
+			'ran-wp-ui-reset-button ran-wp-ui-box-sizing ran-wp-ui-outset-ring--focus-except-active ran-wp-ui-button ';
 		const cancelButton = doc.createElement('button');
 		cancelButton.type = 'button';
-		cancelButton.className =
-			'ran-wp-ui-reset-button ran-wp-ui-box-sizing ran-wp-ui-outset-ring--focus-except-active ran-wp-ui-button is-neutral is-outline';
+		cancelButton.className = buttonBase + 'is-neutral is-outline';
 		cancelButton.textContent =
 			options.cancelLabel || __('Cancel', 'ran-booster');
 
 		const confirmButton = doc.createElement('button');
 		confirmButton.type = 'button';
 		confirmButton.className =
-			options.confirmTone === 'warning'
-				? 'ran-wp-ui-reset-button ran-wp-ui-box-sizing ran-wp-ui-outset-ring--focus-except-active ran-wp-ui-button is-brand is-solid ran-booster-button--caution'
-				: 'ran-wp-ui-reset-button ran-wp-ui-box-sizing ran-wp-ui-outset-ring--focus-except-active ran-wp-ui-button is-brand is-solid';
-		confirmButton.disabled = checkboxes.length > 0;
-		confirmButton.setAttribute(
-			'aria-disabled',
-			checkboxes.length > 0 ? 'true' : 'false'
-		);
+			buttonBase +
+			'is-brand is-solid' +
+			(options.confirmTone === 'warning'
+				? ' ran-booster-button--caution'
+				: '');
 		if (options.confirmAttribute) {
 			confirmButton.setAttribute(options.confirmAttribute, '');
 		}
 		confirmButton.textContent =
 			options.confirmLabel || __('Confirm', 'ran-booster');
 
-		const allChecked = function () {
-			return checkboxes.every(function (box) {
-				return box.checked === true;
-			});
-		};
-		const syncConfirmReady = function () {
+		const allChecked = () =>
+			checkboxes.every((box) => box.checked === true);
+		const syncConfirmReady = () => {
 			const ready = allChecked();
 			confirmButton.disabled = !ready;
 			confirmButton.setAttribute(
@@ -1025,6 +932,7 @@
 				ready ? 'false' : 'true'
 			);
 		};
+		syncConfirmReady();
 		checkboxes.forEach(function (checkbox) {
 			checkbox.addEventListener('change', syncConfirmReady);
 		});

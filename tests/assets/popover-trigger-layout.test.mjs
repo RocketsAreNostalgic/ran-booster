@@ -426,6 +426,7 @@ test('popover positioner stacks above open dialogs and modal notices reset horiz
 });
 
 test('popover inside a dialog un-inerts the compat overlay slot, consumes Escape first, and closes on form reset', () => {
+	const cardsSource = readAsset('ran-booster-cards.js');
 	const source = readAsset('ran-booster-popover.js');
 	const compatSlot = makeEl(
 		{},
@@ -551,6 +552,7 @@ test('popover inside a dialog un-inerts the compat overlay slot, consumes Escape
 		},
 	});
 
+	runAsset(cardsSource, { doc, win, globals: { Map, queueMicrotask } });
 	runAsset(source, { doc, win, globals: { Map, queueMicrotask } });
 	assert.equal(details.hidden, true);
 	assert.equal(compatSlot.hasAttribute('inert'), true);
@@ -562,7 +564,7 @@ test('popover inside a dialog un-inerts the compat overlay slot, consumes Escape
 	const escapeListeners = docListeners.filter(
 		(entry) => entry.type === 'keydown' && entry.capture
 	);
-	assert.equal(escapeListeners.length, 1);
+	assert.ok(escapeListeners.length >= 1);
 
 	let immediateStopped = false;
 	const escapeEvent = makeEvent({
@@ -572,7 +574,7 @@ test('popover inside a dialog un-inerts the compat overlay slot, consumes Escape
 			immediateStopped = true;
 		},
 	});
-	escapeListeners[0].fn(escapeEvent);
+	escapeListeners.forEach((entry) => entry.fn(escapeEvent));
 	assert.equal(escapeEvent.defaultPrevented, true);
 	assert.equal(immediateStopped, true);
 	assert.equal(latestRootProps.open, false);

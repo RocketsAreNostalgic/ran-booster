@@ -87,6 +87,8 @@ final class ActivityActionLinksViewTest extends TestCase {
 					'package_slug'       => 'demo/demo.php',
 					'subject_identity'   => 'demo/demo.php',
 					'outcome_code'       => $outcome_code,
+					'resolved_at'        => null,
+					'resolved_by'        => null,
 					'created_at'         => '2026-12-20 12:00:00',
 				),
 			)
@@ -143,11 +145,30 @@ final class ActivityActionLinksViewTest extends TestCase {
 					'outcome_code'       => 'restoration_uncertain',
 					'created_at'         => '2026-12-20 12:00:00',
 				),
+				array(
+					'record_source'      => 'deployment',
+					'activity_record_id' => 98,
+					'id'                 => 50,
+					'correlation_id'     => $ref,
+					'state'              => 'needs_attention',
+					'operation'          => 'package.deploy',
+					'provider'           => 'gh',
+					'provider_label'     => 'GitHub',
+					'package_type'       => 'plugin',
+					'package_slug'       => 'demo/demo.php',
+					'subject_identity'   => 'demo/demo.php',
+					'outcome_code'       => 'restoration_uncertain',
+					'resolved_at'        => '2026-12-20 12:30:00',
+					'resolved_by'        => 1,
+					'created_at'         => '2026-12-20 12:00:00',
+				),
 			)
 		);
 		self::assertStringNotContainsString( 'Review and allow retry', $non_matching_html );
 		self::assertStringNotContainsString( 'attempt=44', $non_matching_html );
 		self::assertStringNotContainsString( 'attempt=45', $non_matching_html );
+		self::assertStringNotContainsString( 'attempt=50', $non_matching_html );
+		self::assertStringContainsString( 'by user #1', $non_matching_html );
 
 		// Without manage_options, TR1 and TR2–TR6 render plain text with no destination links.
 		$capabilities                             = $GLOBALS['ran_booster_test_capabilities'] ?? null;

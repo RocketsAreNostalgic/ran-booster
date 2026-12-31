@@ -333,7 +333,7 @@ $origin_labels      = array(
 				);
 				$attempt_detail_url = '';
 				$review_context     = '';
-				if ( ! $recorded_check && 'needs_attention' === $state && current_user_can( 'manage_options' ) ) {
+				if ( ! $recorded_check && 'needs_attention' === $state && '' === trim( (string) ( $item['resolved_at'] ?? '' ) ) && current_user_can( 'manage_options' ) ) {
 					$attempt_id     = is_int( $item['id'] ?? null ) ? $item['id'] : ( is_string( $item['id'] ?? null ) && ctype_digit( $item['id'] ) ? (int) $item['id'] : 0 );
 					$correlation_id = is_string( $item['correlation_id'] ?? null ) ? $item['correlation_id'] : '';
 					if ( $attempt_id > 0 && 1 === preg_match( '/\A[a-f0-9]{32}\z/', $correlation_id ) ) {

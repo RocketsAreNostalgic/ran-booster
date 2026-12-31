@@ -1564,13 +1564,19 @@
 				if (results) {
 					clearApplyResults();
 				}
+				const newApplyFormData = () => {
+					const data = new FormData(form);
+					data.set('action', 'ran_booster_apply_blueprint');
+					data.set('nonce', form.dataset.portabilityApplyNonce || '');
+					return data;
+				};
 
 				for (const row of rows) {
 					if (activeReviewXhr !== startingXhr) {
 						break;
 					}
 					const slot = appendPendingApplySlot(row);
-					const data = new FormData(form);
+					const data = newApplyFormData();
 					selectedIndexes.forEach((index) =>
 						data.append('selected_rows[]', index)
 					);
@@ -1583,22 +1589,14 @@
 					if (reviewNonce) {
 						data.set('review_nonce', reviewNonce);
 					}
-					data.set('action', 'ran_booster_apply_blueprint');
-					data.set('nonce', form.dataset.portabilityApplyNonce || '');
+					const action =
+						row.getAttribute('data-portability-action') || '';
 					data.set(
 						'row',
 						row.getAttribute('data-portability-row') || ''
 					);
-					data.set(
-						'review_action',
-						row.getAttribute('data-portability-action') || ''
-					);
-					data.set(
-						'adopt',
-						row.getAttribute('data-portability-action') === 'adopt'
-							? '1'
-							: '0'
-					);
+					data.set('review_action', action);
+					data.set('adopt', action === 'adopt' ? '1' : '0');
 					appendCredentialDecisions(data);
 					const status = await postApplyFragment(
 						data,
@@ -1630,9 +1628,7 @@
 							'"]'
 					);
 					const slot = appendPendingApplySlot(card);
-					const data = new FormData(form);
-					data.set('action', 'ran_booster_apply_blueprint');
-					data.set('nonce', form.dataset.portabilityApplyNonce || '');
+					const data = newApplyFormData();
 					data.set('lookup', ordinal);
 					data.set('lookup_action', decision.action);
 					data.set('lookup_expected', decision.expected);

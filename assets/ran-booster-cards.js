@@ -107,49 +107,15 @@
 		mount: mountRoot,
 		unmount: unmountRoot,
 		slot: slotRef,
-		observe(cfg) {
-			const keys = () => cfg.maps.flatMap((m) => [...m.keys()]);
-			const drop = (s) =>
-				keys().forEach((el) => s?.contains?.(el) && cfg.teardown(el));
-			const scan = (s) => {
-				keys().forEach((el) => !el.isConnected && cfg.teardown(el));
-				if (!s?.querySelectorAll) {
-					return;
-				}
-				const found = [...s.querySelectorAll(cfg.selector)];
-				if (s.matches?.(cfg.selector)) {
-					found.unshift(s);
-				}
-				const avail = cfg.resolve();
-				if (!avail && !cfg.onUnmounted) {
-					return;
-				}
-				found.forEach((el) => {
-					if (
-						el.isConnected &&
-						!cfg.maps.some((m) => m.has(el)) &&
-						!(avail && cfg.mount(el, avail))
-					) {
-						cfg.onUnmounted?.(el);
-					}
-				});
-			};
-			onDoc('htmx:beforeCleanupElement', (e) => drop(e.detail?.elt));
-			onDoc('htmx:load', (e) => scan(e.detail?.elt || e.target));
-			onDoc('ran-booster:ui-ready', () => scan(document));
-			if (cfg.historySave) {
-				onDoc('htmx:beforeHistorySave', () => {
-					drop(document.body);
-					queueMicrotask(() => scan(document));
-				});
-				onDoc('htmx:historyRestore', () => scan(document));
+		match(scope, selector) {
+			if (!scope?.querySelectorAll) {
+				return [];
 			}
-			window.addEventListener?.('load', () => scan(document));
-			if (cfg.immediate) {
-				scan(document);
-			} else {
-				window.wp?.domReady?.(() => scan(document));
+			const found = [...scope.querySelectorAll(selector)];
+			if (scope.matches?.(selector)) {
+				found.unshift(scope);
 			}
+			return found;
 		},
 	};
 
@@ -163,7 +129,7 @@
 		}
 		const entry = roots.get(host);
 		if (entry?.disclosure) {
-			return { entry };
+			return { host, entry };
 		}
 		const details =
 			host.tagName === 'DETAILS'
@@ -183,7 +149,7 @@
 			const owner = n.closest?.(disclosureSelector);
 			return !owner || owner === host;
 		});
-		return { details, trigger };
+		return { host, details, trigger };
 	}
 
 	window.ranBoosterDisclosure = {
@@ -209,6 +175,14 @@
 				return false;
 			}
 			const next = Boolean(open);
+			if (
+				next &&
+				p.host.getAttribute?.(
+					'data-ran-booster-disclosure-disabled'
+				) === 'true'
+			) {
+				return false;
+			}
 			if (p.entry) {
 				p.entry.setOpen(next);
 				return true;

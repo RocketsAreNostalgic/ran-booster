@@ -878,17 +878,11 @@
 			summary.textContent = options.summaryText;
 			body.appendChild(summary);
 		}
-		(Array.isArray(options.extraNodes) ? options.extraNodes : []).forEach(
-			function (node) {
-				if (node) {
-					body.appendChild(node);
-				}
-			}
+		(options.extraNodes || []).forEach(
+			(node) => node && body.appendChild(node)
 		);
 
-		const checkboxes = (
-			Array.isArray(options.consents) ? options.consents : []
-		).map(function (consent) {
+		const checkboxes = (options.consents || []).map((consent) => {
 			const consentLabel = doc.createElement('label');
 			consentLabel.className = 'ran-booster-switch-confirmation__consent';
 			const checkbox = doc.createElement('input');
@@ -899,8 +893,7 @@
 			}
 			const consentText = doc.createElement('span');
 			consentText.textContent = consent.label;
-			consentLabel.appendChild(checkbox);
-			consentLabel.appendChild(consentText);
+			consentLabel.append(checkbox, consentText);
 			body.appendChild(consentLabel);
 			return checkbox;
 		});

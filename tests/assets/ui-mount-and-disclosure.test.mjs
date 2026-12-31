@@ -92,48 +92,22 @@ test('ranBoosterUiMount.resolve, mount error cleanup, and slot move-without-clon
 	assert.equal(parentA.children.length, 0);
 });
 
-test('ranBoosterUiMount.observe handles mount, htmx cleanup, historySave, and onUnmounted', () => {
-	const mounted = new Map();
-	const teardowns = [];
-	const unmountedFallback = [];
-	const microtasks = [];
-	const target = new FakeElement('div', {}, { 'data-demo': '' });
-	const body = new FakeElement('body');
-	body.appendChild(target);
-	const doc = new FakeElement('document', {
-		readyState: 'complete',
-		body,
-		querySelectorAll: (s) => (s === '[data-demo]' ? [target] : []),
-	});
-	const { win } = bootCards({
-		doc,
-		microtasks,
-		ui: { version: '0.26.0', Demo: { Root: 'R' } },
-	});
-	let available = false;
-	win.ranBoosterUiMount.observe({
-		selector: '[data-demo]',
-		maps: [mounted],
-		resolve: () => (available ? { ok: true } : null),
-		mount: (el) => (mounted.set(el, true), true),
-		teardown: (el) => (mounted.delete(el), teardowns.push(el)),
-		onUnmounted: (el) => unmountedFallback.push(el),
-		historySave: true,
-		immediate: true,
-	});
-	assert.deepEqual(unmountedFallback, [target]);
-	assert.equal(mounted.size, 0);
-	available = true;
-	doc.fire('ran-booster:ui-ready');
-	assert.equal(mounted.get(target), true);
-	doc.fire('htmx:beforeHistorySave');
-	assert.deepEqual([mounted.size, teardowns.length], [0, 1]);
-	while (microtasks.length) {
-		microtasks.shift()();
-	}
-	assert.equal(mounted.get(target), true);
-	doc.fire('htmx:beforeCleanupElement', { detail: { elt: body } });
-	assert.deepEqual([mounted.size, teardowns.length], [0, 2]);
+test('ranBoosterUiMount.match returns scope and matching descendants as pure one-way array', () => {
+	const { win } = bootCards();
+	const bridge = win.ranBoosterUiMount;
+	assert.equal('observe' in bridge, false);
+
+	const matchers = { '[data-demo]': (n) => n.hasAttribute('data-demo') };
+	const root = new FakeElement('div', { matchers }, { 'data-demo': 'root' });
+	const child = new FakeElement(
+		'div',
+		{ matchers },
+		{ 'data-demo': 'child' }
+	);
+	root.appendChild(child);
+
+	assert.deepEqual([...bridge.match(root, '[data-demo]')], [root, child]);
+	assert.equal(bridge.match(null, '[data-demo]').length, 0);
 });
 
 test('ranBoosterDisclosure queries and toggles native details, mounted triggers, and nested descendants', () => {
@@ -191,6 +165,21 @@ test('ranBoosterDisclosure queries and toggles native details, mounted triggers,
 	assert.equal(d.setOpen(mountedHost, true), true);
 	assert.equal(d.setOpen(mountedHost, true), true);
 	assert.deepEqual([clicks, d.isOpen(mountedHost)], [1, true]);
+
+	// Disabled disclosure refuses setOpen(el, true) while still allowing close.
+	const disabledHost = el('div', {
+		'data-ran-booster-ui-disclosure': 'switch-blocked',
+		'data-ran-booster-disclosure-disabled': 'true',
+	});
+	const disabledDetails = el('details', {
+		'data-ran-booster-ui-disclosure-fallback': '',
+	});
+	disabledHost.appendChild(disabledDetails);
+	assert.equal(d.setOpen(disabledHost, true), false);
+	assert.equal(disabledDetails.open, false);
+	disabledDetails.open = true;
+	assert.equal(d.setOpen(disabledHost, false), true);
+	assert.equal(disabledDetails.open, false);
 });
 
 test('initReceiverTabs mounts via ranBoosterUiMount and restores panels on htmx:beforeCleanupElement', () => {

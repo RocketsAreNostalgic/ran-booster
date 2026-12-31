@@ -250,21 +250,42 @@
 			return true;
 		}
 
+		function initialize(scope) {
+			[...mounted.keys()]
+				.filter((container) => !container.isConnected)
+				.forEach(teardown);
+			const available = bridge.resolve('Tabs', parts);
+			const settled = document.readyState === 'complete';
+			bridge
+				.match(scope, selector)
+				.filter(
+					(container) =>
+						container.isConnected && !mounted.has(container)
+				)
+				.forEach((container) => {
+					const done = available && mount(container, available);
+					if (!done && settled) {
+						reveal(container);
+					}
+				});
+		}
+
+		function teardownWithin(scope) {
+			[...mounted.keys()]
+				.filter((container) => scope?.contains?.(container))
+				.forEach(teardown);
+		}
+
 		// The provider tasks set hx-history="false", so htmx takes no history
 		// snapshot of this card; only a swap removes it.
-		bridge.observe({
-			selector,
-			maps: [mounted],
-			resolve: () => bridge.resolve('Tabs', parts),
-			mount,
-			teardown,
-			onUnmounted: (container) => {
-				if (document.readyState === 'complete') {
-					reveal(container);
-				}
-			},
-			immediate: true,
-		});
+		const onDoc = (ev, fn) => document.addEventListener?.(ev, fn);
+		onDoc('htmx:beforeCleanupElement', (e) =>
+			teardownWithin(e.detail?.elt)
+		);
+		onDoc('htmx:load', (e) => initialize(e.detail?.elt || e.target));
+		onDoc('ran-booster:ui-ready', () => initialize(document));
+		window.addEventListener?.('load', () => initialize(document));
+		initialize(document);
 	}
 
 	function syncReceiverSubmit(select) {

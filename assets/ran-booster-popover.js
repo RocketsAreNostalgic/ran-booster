@@ -63,18 +63,13 @@
 		);
 	}
 
-	function mountIcon(source) {
-		return function (node) {
-			if (!node) {
-				return;
-			}
-			if (source && typeof source.cloneNode === 'function') {
-				const clone = source.cloneNode(true);
-				clone.removeAttribute?.('data-ran-booster-admin-icon');
-				node.replaceChildren?.(clone);
-			}
-		};
-	}
+	const mountIcon = (source) => (node) => {
+		if (node && typeof source?.cloneNode === 'function') {
+			const clone = source.cloneNode(true);
+			clone.removeAttribute?.('data-ran-booster-admin-icon');
+			node.replaceChildren?.(clone);
+		}
+	};
 
 	function mount(details, available) {
 		const summary = details.querySelector(':scope > summary');
@@ -258,14 +253,38 @@
 		}
 	}
 
+	const tracked = () => [...mounted.keys(), ...waiting.keys()];
+
+	function initialize(scope) {
+		tracked()
+			.filter((details) => !details.isConnected)
+			.forEach(teardown);
+		const available = resolvePopover();
+		if (available) {
+			bridge
+				.match(scope, selector)
+				.forEach((details) => mount(details, available));
+		}
+	}
+
+	function teardownWithin(scope) {
+		tracked()
+			.filter((details) => scope?.contains?.(details))
+			.forEach(teardown);
+	}
+
 	// Restore the fallback before htmx removes or snapshots a region, so its
 	// content goes with it and a restored page enhances again.
-	bridge.observe({
-		selector,
-		maps: [mounted, waiting],
-		resolve: resolvePopover,
-		mount,
-		teardown,
-		historySave: true,
+	const onDoc = (ev, fn) => document.addEventListener(ev, fn);
+	onDoc('htmx:beforeCleanupElement', (e) => teardownWithin(e.detail?.elt));
+	onDoc('htmx:beforeHistorySave', () => {
+		teardownWithin(document.body);
+		queueMicrotask(() => initialize(document));
 	});
+	onDoc('htmx:load', (e) => initialize(e.detail?.elt || e.target));
+	['htmx:historyRestore', 'ran-booster:ui-ready'].forEach((ev) =>
+		onDoc(ev, () => initialize(document))
+	);
+	window.addEventListener('load', () => initialize(document));
+	window.wp.domReady(() => initialize(document));
 })();

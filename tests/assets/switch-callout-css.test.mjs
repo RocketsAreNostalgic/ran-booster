@@ -23,6 +23,10 @@ const forcedColorsBlocks = [
 test('enabled switch disclosures apply subtle fill callout in both mounted and fallback modes', () => {
 	assert.match(
 		packageSettingsCss,
+		/\.ran-booster-admin\s+\[data-ran-booster-ui-disclosure-heading\]\s*>\s*\.ran-booster-inline-label:not\(\[hidden\]\)\s*\{[^}]*display:\s*flex;/
+	);
+	assert.match(
+		packageSettingsCss,
 		/:is\(\s*\[data-ran-booster-ui-disclosure="package-switch-to-branch"\],\s*\[data-ran-booster-ui-disclosure="package-switch-to-releases"\]\s*\):not\(\[data-ran-booster-disclosure-disabled="true"\]\)\s*>\s*\*\s*>\s*\.ran-booster-ui-disclosure\s*>\s*\.ran-booster-ui-disclosure__header\s*>\s*\[role="button"\],\s*\.ran-booster-admin\s*:is\(\s*\[data-ran-booster-ui-disclosure="package-switch-to-branch"\],\s*\[data-ran-booster-ui-disclosure="package-switch-to-releases"\]\s*\):not\(\[data-ran-booster-disclosure-disabled="true"\]\)\s*>\s*details\[data-ran-booster-ui-disclosure-fallback\]\s*>\s*summary\s*\{[^}]*padding-block:\s*var\(--ran-booster-space-12\);[^}]*background:\s*var\(--ran-booster-surface-subtle\);[^}]*color:\s*var\(--ran-booster-text\);[^}]*font-weight:\s*var\(--ran-booster-font-weight-semibold\);/
 	);
 	assert.match(

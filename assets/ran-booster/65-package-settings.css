@@ -881,6 +881,13 @@
 	margin-block-start: 0;
 }
 
+/* Prevent inline-flex baseline strut drift inside disclosure headings vs disabled triggers. */
+.ran-booster-admin
+	[data-ran-booster-ui-disclosure-heading]
+	> .ran-booster-inline-label:not([hidden]) {
+	display: flex;
+}
+
 /* Subtle neutral callout separates enabled source-switch disclosures from routine sub-panels. */
 .ran-booster-admin
 	:is(

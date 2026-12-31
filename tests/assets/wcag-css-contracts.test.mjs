@@ -933,10 +933,9 @@ test('CSS cascade hygiene enforces zero self-inflicted !important, zero Booster-
 	assert.deepEqual(
 		Object.fromEntries(importantFiles),
 		{
-			'15-enhanced-mutations.css': 1,
 			'ran-booster-documentation.css': 4,
 		},
-		'Only Framer Motion snackbar opacity and @media print rules may use !important.'
+		'Only @media print rules may use !important.'
 	);
 	assert.deepEqual(
 		boosterIds,

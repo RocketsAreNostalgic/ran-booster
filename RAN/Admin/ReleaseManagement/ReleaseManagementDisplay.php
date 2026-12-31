@@ -11,12 +11,14 @@ namespace RAN\Admin\ReleaseManagement;
 
 use RAN\WordPress\SwitchToReleasesCheckStore;
 use RAN\AddOn\ReleaseTracking\ReleaseTrackingStatus;
+use RAN\Admin\AdminRoutes;
 use RAN\Admin\Feedback\FeedbackFlash;
 use RAN\Admin\Interaction\AdminHttpTransport;
 use RAN\Admin\PackageDisplayProjection;
 use RAN\Admin\PackagePagePresenter;
 use RAN\Admin\PackageStatusProjection;
 use RAN\Admin\ProviderTabLinks;
+use RAN\Admin\WebhookManagement\Display\WebhookDisplayModel;
 use RAN\RepositoryProvider\ProviderFailure;
 use RAN\WPReleaseUpdater\V1\Contract\ReleaseVersion;
 use Throwable;
@@ -213,22 +215,20 @@ final class ReleaseManagementDisplay {
 		$readiness_session_key      = 'release:' . $package->type() . ':' . $package->identifier();
 		$checked_html               = $this->checked_time_html( $readiness['checked_at'] );
 		$subdirectory_status_notice = $status_notice_visible && $subdirectory_incompatible && 'subdirectory_not_supported' === $failure_code;
-		$gate_notice                = $repository_conflict_code
-			? __( 'Releases require exclusive use of this repository. Stop managing the other packages in Booster before switching; their files can stay installed.', 'ran-booster' )
-			: ( $repository_source_blocked
-				? __( 'Booster could not safely read this package\'s repository storage. Check package storage and retry.', 'ran-booster' )
-				: ( ! $status_available
-					? __( 'Published release status is temporarily unavailable. Try again.', 'ran-booster' )
-					: ( ! $eligibility->eligible() && ! $subdirectory_status_notice
-						? $this->diagnostics->eligibility_message( $eligibility, $source )
-						: '' ) ) );
-		$release_track_short        = null === $selected_channel ? __( 'Unknown', 'ran-booster' ) : ReleaseDiagnosticPresenter::release_track_label( $selected_channel );
-		$release_track_summary      = null === $selected_channel ? __( 'Unknown', 'ran-booster' ) : PackageStatusProjection::release_track_label( $selected_channel, true );
-		$update_outcome_notice      = $this->diagnostics->release_update_outcome_notice( $last_update_outcome, $package->provider_code(), $package->type(), $package->identifier(), $working_copy_blocked );
+		$gate_notice                = match ( true ) {
+			$repository_conflict_code => __( 'Releases require exclusive use of this repository. Stop managing the other packages in Booster before switching; their files can stay installed.', 'ran-booster' ),
+			$repository_source_blocked => '',
+			! $status_available => __( 'Published release status is temporarily unavailable. Try again.', 'ran-booster' ),
+			null !== $eligibility && ! $eligibility->eligible() && ! $subdirectory_status_notice => $this->diagnostics->eligibility_message( $eligibility, $source ),
+			default => '',
+		};
+		$release_track_short   = null === $selected_channel ? __( 'Unknown', 'ran-booster' ) : ReleaseDiagnosticPresenter::release_track_label( $selected_channel );
+		$release_track_summary = null === $selected_channel ? __( 'Unknown', 'ran-booster' ) : PackageStatusProjection::release_track_label( $selected_channel, true );
+		$update_outcome_notice = $this->diagnostics->release_update_outcome_notice( $last_update_outcome, $package->provider_code(), $package->type(), $package->identifier(), $working_copy_blocked );
 		?>
 		<div class="ran-booster-release-management-pane">
 			<?php ob_start(); ?>
-				<?php $this->render_gate_notice( $gate_notice, $repository_conflict_code, $repository_conflict ); ?>
+				<?php $this->render_gate_notice( $gate_notice, $repository_conflict_code, $repository_conflict, $repository_source_blocked ); ?>
 				<?php if ( $status_available && ! $eligibility->eligible() && $this->diagnostics->requires_update_uri_remediation( $eligibility ) ) { ?>
 					<?php $this->diagnostics->render_update_uri_remediation( $package->type(), $eligibility->expected_update_uri() ); ?>
 				<?php } ?>
@@ -641,7 +641,7 @@ final class ReleaseManagementDisplay {
 		$recheck_nonce   = $preflight_nonces[ $effective_channel ] ?? '';
 		$gate_notice     = match ( true ) {
 			$repository_conflict_code => __( 'Releases require exclusive use of this repository. Stop managing the other packages in Booster before switching; their files can stay installed.', 'ran-booster' ),
-			$repository_source_blocked => __( 'Booster could not safely read this package\'s repository storage. Check package storage and retry.', 'ran-booster' ),
+			$repository_source_blocked => '',
 			! $status_available => __( 'Published release status is temporarily unavailable. Try again.', 'ran-booster' ),
 			$eligibility->eligible() && null === $track_nonce_action => __( 'Published releases cannot be selected because source transition controls are temporarily unavailable.', 'ran-booster' ),
 			default => '',
@@ -672,11 +672,11 @@ final class ReleaseManagementDisplay {
 			<?php echo '' !== $announce_text ? ' data-ran-booster-switch-announce="' . esc_attr( $announce_text ) . '"' : ''; ?>
 		>
 			<div class="ran-booster-switch-releases-step ran-booster-switch-releases-step--check" data-ran-booster-switch-releases-step="check"<?php echo $showing_confirm ? ' hidden' : ''; ?>>
-				<?php if ( '' !== $operation_notice_html || '' !== $gate_notice ) { ?>
+				<?php if ( '' !== $operation_notice_html || '' !== $gate_notice || $repository_source_blocked ) { ?>
 					<div class="ran-booster-release-notices" data-ran-booster-release-notices>
 						<?php // phpcs:ignore WordPress.Security.EscapeOutput.OutputNotEscaped -- Captured trusted admin operation notice. ?>
 						<?php echo $operation_notice_html; ?>
-						<?php $this->render_gate_notice( $gate_notice, $repository_conflict_code, $repository_conflict ); ?>
+						<?php $this->render_gate_notice( $gate_notice, $repository_conflict_code, $repository_conflict, $repository_source_blocked ); ?>
 					</div>
 				<?php } ?>
 				<?php $this->render_warning_notice_html( $switch_blocked_notice_html ); ?>
@@ -926,17 +926,28 @@ final class ReleaseManagementDisplay {
 	/**
 	 * @param list<array{name:string,url:string,type:string,view_all?:bool}> $repository_conflict
 	 */
-	private function render_gate_notice( string $gate_notice, bool $repository_conflict_code, array $repository_conflict ): void {
-		if ( '' === $gate_notice ) {
+	private function render_gate_notice( string $gate_notice, bool $repository_conflict_code, array $repository_conflict, bool $repository_source_blocked = false ): void {
+		if ( '' === $gate_notice && ! $repository_source_blocked ) {
 			return;
 		}
+		$gate_notice_html = $repository_source_blocked
+			? WebhookDisplayModel::link_sentence(
+				/* translators: 1: opening link tag to Troubleshooting Installation, 2: closing link tag. */
+				__( 'Booster could not safely read this package\'s repository storage. Check %1$spackage storage%2$s and retry.', 'ran-booster' ),
+				current_user_can( 'manage_options' )
+					? AdminRoutes::admin_url( 'admin.php?page=ran-booster&tab=troubleshooting&panel=installation' )
+					: null,
+				true,
+				false
+			)
+			: esc_html( $gate_notice );
 		$has_conflicts = $repository_conflict_code && array() !== $repository_conflict;
 		?>
 		<div class="notice notice-warning inline ran-wp-ui-notice ran-wp-ui-box-sizing is-warning" data-ran-booster-release-gate-notice data-ran-booster-ui-notice data-ran-booster-ui-notice-intent="warning">
 		<?php if ( $has_conflicts ) { ?>
 			<div class="ran-wp-ui-text is-heading-md ran-wp-ui-notice__title"><?php esc_html_e( 'Conflicting packages', 'ran-booster' ); ?></div>
 		<?php } ?>
-		<div class="ran-wp-ui-text is-body-md ran-wp-ui-notice__description" data-ran-booster-ui-notice-content><p><?php echo esc_html( $gate_notice ); ?></p>
+		<div class="ran-wp-ui-text is-body-md ran-wp-ui-notice__description" data-ran-booster-ui-notice-content><p><?php echo wp_kses( $gate_notice_html, array( 'a' => array( 'href' => true ) ) ); ?></p>
 		<?php if ( $has_conflicts ) { ?>
 			<ul class="ul-disc">
 			<?php foreach ( $repository_conflict as $other ) { ?>
@@ -2429,11 +2440,29 @@ final class ReleaseManagementDisplay {
 			$tooltip_text        = __( 'Updates are disabled for this package. Set Updates to Manual to switch.', 'ran-booster' );
 			$blocked_notice_html = $this->policy_disabled_notice_html();
 		} elseif ( $source_paused ) {
-			$tooltip_text        = __( 'Updates are paused by a site setting, so this package can\'t switch to Branch.', 'ran-booster' );
-			$blocked_notice_html = esc_html( $tooltip_text );
+			/* translators: 1: opening link tag to the branch sources site setting, 2: closing link tag. */
+			$source_paused_sentence = __( 'Updates are paused by a %1$ssite setting%2$s, so this package can\'t switch to Branch.', 'ran-booster' );
+			$tooltip_text           = WebhookDisplayModel::link_sentence( $source_paused_sentence, null, false );
+			$blocked_notice_html    = WebhookDisplayModel::link_sentence(
+				$source_paused_sentence,
+				current_user_can( 'manage_options' )
+					? AdminRoutes::admin_url( 'admin.php?page=ran-booster-settings' ) . '#ran-booster-general-branch_sources'
+					: null,
+				true,
+				false
+			);
 		} elseif ( $provider_unavailable ) {
-			$tooltip_text        = __( 'The Git provider or its branch archive support is unavailable, so this package can\'t switch to Branch.', 'ran-booster' );
-			$blocked_notice_html = esc_html( $tooltip_text );
+			/* translators: 1: opening link tag to Booster Extensions, 2: closing link tag. */
+			$provider_unavailable_sentence = __( 'The %1$sGit provider%2$s or its branch archive support is unavailable, so this package can\'t switch to Branch.', 'ran-booster' );
+			$tooltip_text                  = WebhookDisplayModel::link_sentence( $provider_unavailable_sentence, null, false );
+			$blocked_notice_html           = WebhookDisplayModel::link_sentence(
+				$provider_unavailable_sentence,
+				current_user_can( 'manage_options' )
+					? AdminRoutes::admin_url( 'admin.php?page=ran-booster-extensions' )
+					: null,
+				true,
+				false
+			);
 		}
 		$reason_id           = 'ran-booster-release-return-reason';
 		$return_describedby  = $repository_changed_blocked && '' !== $repository_changed_notice_id ? $repository_changed_notice_id : $reason_id;
@@ -3883,7 +3912,7 @@ final class ReleaseManagementDisplay {
 		<?php
 	}
 
-	/** Render a closed-code release operation notice, linking Activity and provider Credentials strictly from Core routes. */
+	/** Render a closed-code release operation notice with capability-gated remediation links strictly from Core routes. */
 	public function render_operation_notice(
 		string $code,
 		bool $successful,
@@ -3907,16 +3936,13 @@ final class ReleaseManagementDisplay {
 			echo FeedbackFlash::container( FeedbackFlash::item( $code, 'success', $message ) ); // phpcs:ignore WordPress.Security.EscapeOutput.OutputNotEscaped -- FeedbackFlash escapes the settled message for its static fallback.
 			return;
 		}
-		$message_html = $this->diagnostics->linked_switch_result_html( $code, $successful, $type, $identifier, $reload_url, $provider_code, $credential_id, $links );
+		$message_html = $this->diagnostics->linked_switch_result_html( $code, $successful, $type, $identifier, $reload_url, $provider_code, $credential_id, $links, $reason, $detail );
 		if ( null === $message_html
 			&& ! $successful
 			&& ( ( in_array( $code, array( 'unable_to_check', 'preflight_unavailable' ), true )
 					&& in_array( $reason, array( 'rate_limited', 'rate_limited_secondary' ), true ) )
-				|| in_array( $code, array( 'rate_limited', 'lookup_rate_limited' ), true ) ) ) {
+				|| 'rate_limited' === $code ) ) {
 			$message_html = ProviderFailure::rate_limit_html( $this->diagnostics->rate_limit_from_detail( $detail ) );
-			if ( 'lookup_rate_limited' === $code ) {
-				$message_html .= ' ' . esc_html__( 'Or choose a dedicated lookup credential in provider settings.', 'ran-booster' );
-			}
 		}
 		$review            = ! $successful && in_array( $code, array( 'installed_but_unmanaged', 'management_state_uncertain', 'installation_cleanup_failed', 'wordpress_uncertain' ), true );
 		$check             = $successful ? null : FeedbackFlash::check_result( $code, $detail );

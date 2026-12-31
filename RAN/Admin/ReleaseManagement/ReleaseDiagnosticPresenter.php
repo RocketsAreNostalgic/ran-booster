@@ -11,12 +11,16 @@ namespace RAN\Admin\ReleaseManagement;
 
 use RAN\AddOn\ReleaseTracking\ReleaseTrackingEligibility;
 use RAN\AddOn\ReleaseTracking\ReleaseTrackingStatus;
+use RAN\Admin\AdminRoutes;
 use RAN\Admin\Component\NoticeIcon;
 use RAN\Admin\DeploymentOutcomeMessage;
 use RAN\Admin\Feedback\FeedbackFlash;
 use RAN\Admin\PackageStatusProjection;
 use RAN\Admin\ProviderTabLinks;
+use RAN\Admin\WebhookManagement\Display\WebhookDisplayModel;
 use RAN\Deployment\DeploymentOutcome;
+use RAN\RepositoryProvider\InvalidProviderCode;
+use RAN\RepositoryProvider\ProviderCode;
 use RAN\RepositoryProvider\ProviderFailure;
 use RAN\WordPress\ManagedReleaseSourceBridge;
 
@@ -106,6 +110,7 @@ final readonly class ReleaseDiagnosticPresenter {
 		return $this->result_message( $code, false, '', '', null, $reason, $detail );
 	}
 
+	/** Format escaped HTML with one capability-gated remediation link for actionable switch/operation notices, or null for plain text. */
 	public function linked_switch_result_html(
 		string $code,
 		bool $successful,
@@ -114,7 +119,9 @@ final readonly class ReleaseDiagnosticPresenter {
 		string $reload_url,
 		string $provider_code = '',
 		?string $credential_id = null,
-		?ProviderTabLinks $links = null
+		?ProviderTabLinks $links = null,
+		string $reason = '',
+		string $detail = ''
 	): ?string {
 		if ( 'switch_not_confirmed' === $code ) {
 			if ( '' === $reload_url && '' !== $identifier && in_array( $type, array( 'plugin', 'theme' ), true ) ) {
@@ -138,7 +145,11 @@ final readonly class ReleaseDiagnosticPresenter {
 			);
 		}
 
-		if ( ! $successful && in_array( $code, array( 'provider_credential_unavailable', 'provider_credential_rejected', 'provider_access_denied' ), true ) ) {
+		if ( $successful ) {
+			return null;
+		}
+
+		if ( in_array( $code, array( 'provider_credential_unavailable', 'provider_credential_rejected', 'provider_access_denied' ), true ) ) {
 			$credential_link = ProviderTabLinks::credential_link( $links, $provider_code, $credential_id );
 			if ( null !== $credential_link ) {
 				$link = '<a href="' . esc_url( $credential_link['url'] ) . '">' . esc_html__( 'saved credential', 'ran-booster' ) . '</a>';
@@ -151,7 +162,67 @@ final readonly class ReleaseDiagnosticPresenter {
 			}
 		}
 
-		return null;
+		if ( 'lookup_rate_limited' === $code ) {
+			return ProviderFailure::rate_limit_html( $this->rate_limit_from_detail( $detail ) )
+				. ' '
+				. WebhookDisplayModel::link_sentence(
+					/* translators: 1: opening link tag to provider settings, 2: closing link tag. */
+					__( 'Or choose a dedicated lookup credential in %1$sprovider settings%2$s.', 'ran-booster' ),
+					$this->provider_settings_url( $provider_code, $links ),
+					true,
+					false
+				);
+		}
+
+		$can_manage    = current_user_can( 'manage_options' );
+		$linked_notice = match ( true ) {
+			'source_paused' === $code => array(
+				/* translators: 1: opening link tag to the Branch sources setting, or nothing; 2: closing link tag, or nothing. */
+				__( 'Updates are paused by a %1$ssite setting%2$s. No files were changed.', 'ran-booster' ),
+				$can_manage ? AdminRoutes::admin_url( 'admin.php?page=ran-booster-settings' ) . '#ran-booster-general-branch_sources' : null,
+			),
+			'operation_in_progress' === $code || ( 'preflight_unavailable' === $code && 'operation_in_progress' === $reason ) => array(
+				/* translators: 1: opening link tag to Booster Activity, 2: closing link tag. */
+				__( '%1$sAnother deployment%2$s is still running or needs attention. No package was installed.', 'ran-booster' ),
+				$can_manage ? FeedbackFlash::activity_url( $provider_code, $type, $identifier ) : null,
+			),
+			'lock_unavailable' === $code => array(
+				/* translators: 1: opening link tag to Booster Activity, 2: closing link tag. */
+				__( 'The WordPress package updater lock blocked the switch to Branch. Wait for any running update or deployment to finish, then choose Check branch again. If the lock remains, ask your site administrator to check for an %1$sinterrupted update%2$s.', 'ran-booster' ),
+				$can_manage ? FeedbackFlash::activity_url() : null,
+			),
+			'branch_switch_unavailable' === $code => array(
+				/* translators: 1: opening link tag to Troubleshooting Installation, 2: closing link tag. */
+				__( 'Booster could not verify the switch to Branch. Reload this page to check the current source. If the problem continues, ask your site administrator to check %1$sBooster’s storage%2$s.', 'ran-booster' ),
+				$can_manage ? AdminRoutes::admin_url( 'admin.php?page=ran-booster&tab=troubleshooting&panel=installation' ) : null,
+			),
+			'chosen_self_target' === $code => array(
+				/* translators: 1: opening link tag to WordPress Updates, 2: closing link tag. */
+				__( 'Booster itself cannot be installed from this picker. Use %1$sWordPress Updates%2$s instead. No settings were changed.', 'ran-booster' ),
+				current_user_can( 'update_plugins' ) ? AdminRoutes::admin_url( 'update-core.php' ) : null,
+			),
+			default => null,
+		};
+
+		return null !== $linked_notice && null !== $linked_notice[1]
+			? WebhookDisplayModel::link_sentence( $linked_notice[0], $linked_notice[1], true, false )
+			: null;
+	}
+
+	private function provider_settings_url( string $provider_code, ?ProviderTabLinks $links ): ?string {
+		if ( '' === $provider_code || ! current_user_can( 'manage_options' ) ) {
+			return null;
+		}
+		try {
+			$normalized = ProviderCode::parse( $provider_code )->value;
+		} catch ( InvalidProviderCode ) {
+			return null;
+		}
+		if ( null !== $links && ! $links->available( $normalized ) ) {
+			return null;
+		}
+
+		return ProviderTabLinks::link( $links, AdminRoutes::admin_url(), $normalized );
 	}
 
 	public function result_message( string $code, bool $successful, string $type, string $channel, ?ReleaseTrackingStatus $status, string $reason = '', string $detail = '' ): string {
@@ -580,15 +651,15 @@ final readonly class ReleaseDiagnosticPresenter {
 			'github_updater_runtime_load_failed',
 			'github_updater_runtime_handoff_invalid',
 			'github_updater_protocol_conflict_inactive',
-			'github_updater_status_unavailable' => __( 'No package-level fix applies here. Review Published release runtime and protocol conflicts in Documentation and Troubleshooting → Installation.', 'ran-booster' ),
+			'github_updater_status_unavailable' => __( 'No package-level fix applies here. Check the site’s published-release runtime and protocol status using the technical reason below.', 'ran-booster' ),
 			'descriptor_admission_rejected',
 			'outcome_uncertain',
 			'runtime_liveness_lost',
-			'unverified_install_result' => __( 'Inspect the installed plugin or theme version and activation state on Plugins or Themes and review Activity before allowing another update. If it still needs attention, open Troubleshooting with the error code below.', 'ran-booster' ),
+			'unverified_install_result' => __( 'Verify the installed plugin or theme version and activation state before allowing another update. If it still needs attention, use the technical reason below to investigate.', 'ran-booster' ),
 			'preflight_unavailable' => 'operation_in_progress' === $reason
 				? __( 'Wait for the running deployment to finish or resolve it before switching this package to releases.', 'ran-booster' )
-				: __( 'Review the release, repository access and packaged WordPress headers, then retry. If it still fails, open Troubleshooting with the error code below.', 'ran-booster' ),
-			default => __( 'Review the release, repository access and packaged WordPress headers, then retry. If it still fails, open Troubleshooting with the error code below.', 'ran-booster' ),
+				: __( 'Review the release, repository access and packaged WordPress headers, then retry. If it still fails, use the technical reason below to investigate.', 'ran-booster' ),
+			default => __( 'Review the release, repository access and packaged WordPress headers, then retry. If it still fails, use the technical reason below to investigate.', 'ran-booster' ),
 		};
 	}
 
@@ -791,44 +862,29 @@ final readonly class ReleaseDiagnosticPresenter {
 		};
 	}
 
-	/** Render the expandable failure remediation panel with targeted Documentation and Troubleshooting links. */
+	/** Render the expandable failure remediation panel with capability-gated Documentation and Troubleshooting links. */
 	public function render_failure_help( string $code, string $message = '', string $reason = '', string $detail = '' ): void {
-		$admin_base            = is_multisite() ? network_admin_url( 'admin.php' ) : admin_url( 'admin.php' );
-		$docs_anchor           = $this->diagnostic_docs_anchor( $code, $reason );
-		$troubleshooting_panel = in_array( $docs_anchor, array( 'ran-booster-release-runtime', 'ran-booster-requirements' ), true )
-			? 'installation'
-			: 'logging';
-		$troubleshooting_url   = add_query_arg(
-			array(
-				'page'  => 'ran-booster',
-				'tab'   => 'troubleshooting',
-				'panel' => $troubleshooting_panel,
-			),
-			$admin_base
-		);
-		$troubleshooting_label = 'installation' === $troubleshooting_panel
-			? __( 'Open Troubleshooting installation', 'ran-booster' )
-			: __( 'Open Troubleshooting', 'ran-booster' );
-		$documentation_url     = '' !== $docs_anchor
-			? add_query_arg(
-				array(
-					'page' => 'ran-booster',
-					'tab'  => 'documentation',
-				),
-				$admin_base
-			) . '#' . $docs_anchor
-			: '';
+		$links_html = '';
+		if ( current_user_can( 'manage_options' ) ) {
+			$admin_base            = AdminRoutes::admin_url();
+			$docs_anchor           = $this->diagnostic_docs_anchor( $code, $reason );
+			$troubleshooting_panel = in_array( $docs_anchor, array( 'ran-booster-release-runtime', 'ran-booster-requirements' ), true )
+				? 'installation'
+				: 'logging';
+			$troubleshooting_url   = $admin_base . '?page=ran-booster&tab=troubleshooting&panel=' . $troubleshooting_panel;
+			$troubleshooting_label = 'installation' === $troubleshooting_panel
+				? __( 'Open Troubleshooting installation', 'ran-booster' )
+				: __( 'Open Troubleshooting', 'ran-booster' );
+			$docs_link             = '' !== $docs_anchor
+				? '<a href="' . esc_url( $admin_base . '?page=ran-booster&tab=documentation#' . $docs_anchor ) . '">' . esc_html__( 'Read documentation', 'ran-booster' ) . '</a><span aria-hidden="true"> · </span>'
+				: '';
+			$links_html            = '<p>' . $docs_link . '<a href="' . esc_url( $troubleshooting_url ) . '">' . esc_html( $troubleshooting_label ) . '</a></p>';
+		}
 		ob_start();
 		?>
 		<p><strong><?php esc_html_e( 'What Booster found:', 'ran-booster' ); ?></strong> <?php echo esc_html( '' !== $message ? $message : $this->diagnostic_message( $code, $reason, $detail ) ); ?></p>
 		<p><strong><?php esc_html_e( 'What to do:', 'ran-booster' ); ?></strong> <?php echo esc_html( $this->diagnostic_action( $code, $reason, $detail ) ); ?></p>
-		<p>
-			<?php if ( '' !== $documentation_url ) { ?>
-				<a href="<?php echo esc_url( $documentation_url ); ?>"><?php esc_html_e( 'Read documentation', 'ran-booster' ); ?></a>
-				<span aria-hidden="true"> · </span>
-			<?php } ?>
-			<a href="<?php echo esc_url( $troubleshooting_url ); ?>"><?php echo esc_html( $troubleshooting_label ); ?></a>
-		</p>
+		<?php echo $links_html; // phpcs:ignore WordPress.Security.EscapeOutput.OutputNotEscaped -- Every interpolated URL and text fragment inside is escaped with esc_url() and esc_html*(). ?>
 		<p><strong><?php esc_html_e( 'Technical reason:', 'ran-booster' ); ?></strong> <code><?php echo esc_html( $code ); ?></code></p>
 		<?php
 		\RAN\Admin\Component\AdminDisclosure::print(

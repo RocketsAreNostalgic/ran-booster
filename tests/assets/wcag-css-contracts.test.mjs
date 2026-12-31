@@ -819,9 +819,9 @@ test('checked Switch WPDS blue and flat Active/Inactive status pills meet WCAG 2
 	);
 	assert.match(
 		settingsJs,
-		/state\.confirmed\s*\?\s*__\('Active',\s*'ran-booster'\)\s*:\s*__\('Inactive',\s*'ran-booster'\)/
+		/active\s*\?\s*__\('Active',\s*'ran-booster'\)\s*:\s*__\('Inactive',\s*'ran-booster'\)/
 	);
-	assert.match(settingsJs, /state\.confirmed\s*\?\s*'stable'\s*:\s*'draft'/);
+	assert.match(settingsJs, /active\s*\?\s*'stable'\s*:\s*'draft'/);
 });
 
 test('switch confirmation amber/danger tones meet WCAG 2.2 AA contrast, forced-colors, and dialog tone contracts', () => {

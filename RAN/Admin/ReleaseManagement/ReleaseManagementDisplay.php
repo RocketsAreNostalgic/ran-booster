@@ -1271,7 +1271,7 @@ final class ReleaseManagementDisplay {
 					<legend class="screen-reader-text"><?php esc_html_e( 'Choose release to install', 'ran-booster' ); ?></legend>
 					<?php foreach ( $forms as $choice_index => $choice_form ) { ?>
 						<?php $choice_tone = '' !== $choice_form['older_checkbox'] ? 'danger' : 'amber'; ?>
-						<label class="ran-booster-transition-card__choice">
+						<label class="ran-booster-choice-card ran-booster-transition-card__choice">
 							<input
 								type="radio"
 								name="ran_booster_switch_dialog_target"
@@ -1283,10 +1283,10 @@ final class ReleaseManagementDisplay {
 								data-choice-older-field="<?php echo esc_attr( $choice_form['older_checkbox'] ); ?>"
 								data-choice-consent-label="<?php echo esc_attr( $choice_form['consent_label'] ); ?>"
 							>
-							<span class="ran-booster-transition-card__choice-body">
-								<strong class="ran-booster-transition-card__choice-version"><?php echo esc_html( $choice_form['version'] ); ?></strong>
+							<span class="ran-booster-choice-card__body">
+								<strong class="ran-booster-choice-card__title"><?php echo esc_html( $choice_form['version'] ); ?></strong>
 								<?php if ( '' !== $choice_form['choice_meta'] ) { ?>
-									<span class="ran-booster-transition-card__choice-meta"><?php echo esc_html( $choice_form['choice_meta'] ); ?></span>
+									<span class="ran-booster-choice-card__description"><?php echo esc_html( $choice_form['choice_meta'] ); ?></span>
 								<?php } ?>
 							</span>
 						</label>

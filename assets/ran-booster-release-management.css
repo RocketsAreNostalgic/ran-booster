@@ -695,7 +695,11 @@
 	min-inline-size: 0;
 }
 
-.ran-booster-transition-card__choice {
+/* Compact radio-card variant of .ran-booster-choice-card inside transition dialogs (#2846). */
+.ran-booster-choice-card.ran-booster-transition-card__choice {
+	--_cc-check: none;
+	--_cc-pad-end: var(--ran-booster-space-8);
+
 	display: flex;
 	align-items: flex-start;
 	gap: var(--ran-booster-space-8);
@@ -712,41 +716,32 @@
 	margin: 2px 0 0;
 }
 
+.ran-booster-transition-card__choice .ran-booster-choice-card__title {
+	overflow-wrap: anywhere;
+}
+
 .ran-booster-transition-card.is-tone-mist
 	.ran-booster-transition-card__choice:has(input:checked) {
+	--ran-booster-choice-accent: var(--ran-booster-brand-surface);
+
 	border-color: var(--ran-booster-brand-surface);
 	background-color: #f3f7fc;
 }
 
 .ran-booster-transition-card.is-tone-amber
 	.ran-booster-transition-card__choice:has(input:checked) {
+	--ran-booster-choice-accent: #8a5a00;
+
 	border-color: #8a5a00;
 	background-color: #fdf7e9;
 }
 
 .ran-booster-transition-card.is-tone-danger
 	.ran-booster-transition-card__choice:has(input:checked) {
+	--ran-booster-choice-accent: var(--ran-booster-status-error-border);
+
 	border-color: var(--ran-booster-status-error-border);
 	background-color: var(--wpds-color-background-surface-error-weak);
-}
-
-.ran-booster-transition-card__choice-body {
-	display: grid;
-	gap: var(--ran-booster-space-2);
-	min-inline-size: 0;
-}
-
-.ran-booster-transition-card__choice-version {
-	font-size: var(--ran-booster-font-size-md);
-	line-height: var(--ran-booster-line-height-tight);
-	color: var(--ran-booster-text);
-	overflow-wrap: anywhere;
-}
-
-.ran-booster-transition-card__choice-meta {
-	font-size: var(--ran-booster-font-size-sm);
-	line-height: var(--ran-booster-line-height-tight);
-	color: var(--ran-booster-text-muted);
 }
 
 /* Amber caution CTA for source-switch confirmations (dialog + no-JS inline) and warning AlertDialogs. */

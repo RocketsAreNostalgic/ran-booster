@@ -10,30 +10,6 @@
 		(typeof wp !== 'undefined' && wp?.i18n?.__) || ((text) => text);
 
 	/**
-	 * Parse an HTML fragment string and return the first element matching `selector`
-	 * when optional `marker` text is present.
-	 *
-	 * @param {string} html        Raw HTML response body.
-	 * @param {string} selector    CSS selector for the expected root element.
-	 * @param {string} [marker=''] Optional substring guard before parsing.
-	 * @return {Element|null} Matched fragment element or null.
-	 */
-	const parseHtmlFragment = (html, selector, marker = '') => {
-		if (!html || (marker && !html.includes(marker))) {
-			return null;
-		}
-		if (typeof document.createElement !== 'function') {
-			return null;
-		}
-		const tpl = document.createElement('template');
-		if (!('innerHTML' in tpl) || !tpl.content?.querySelector) {
-			return null;
-		}
-		tpl.innerHTML = html;
-		return tpl.content.querySelector(selector);
-	};
-
-	/**
 	 * Map an HTMX fragment HTTP status to a localized release/branch error message.
 	 *
 	 * @param {number}               status     HTTP status code.
@@ -108,60 +84,93 @@
 		}
 	};
 
+	const normalizeHtmxValues = (body) => {
+		if (!body) {
+			return {};
+		}
+		if (typeof FormData !== 'undefined' && body instanceof FormData) {
+			return body;
+		}
+		if (
+			typeof URLSearchParams !== 'undefined' &&
+			body instanceof URLSearchParams
+		) {
+			return Object.fromEntries(body.entries());
+		}
+		if (typeof body === 'object') {
+			const values = {};
+			for (const [key, value] of Object.entries(body)) {
+				if (value !== undefined && value !== null) {
+					values[key] = String(value);
+				}
+			}
+			return values;
+		}
+		return {};
+	};
+
 	/**
-	 * Send a same-origin POST with `HX-Request: true` and extract the matched fragment.
+	 * Send a same-origin HTMX POST via `window.htmx.ajax`, validating the expected
+	 * fragment marker inside `htmx:beforeSwap` before swapping into a staging host.
 	 *
 	 * @param {string}                                           url      Endpoint URL.
 	 * @param {FormData|URLSearchParams|Record<string, unknown>} body     Form payload.
 	 * @param {string}                                           selector Expected fragment selector.
 	 * @param {string}                                           [marker] Optional substring guard.
-	 * @return {Promise<{ ok: boolean, status: number, fragment: Element|null }>} Parsed fragment outcome.
+	 * @return {Promise<{ ok: boolean, status: number, fragment: Element|null }>} Swapped fragment outcome.
 	 */
 	const postHtmxFragment = async (url, body, selector, marker = '') => {
 		const targetUrl = sameOriginPostUrl(url);
-		if (!targetUrl || typeof window.fetch !== 'function') {
+		if (
+			!targetUrl ||
+			typeof window.htmx?.ajax !== 'function' ||
+			typeof document.createElement !== 'function'
+		) {
 			return { ok: false, status: 0, fragment: null };
 		}
+		const stage = document.createElement('div');
+		stage.hidden = true;
+		stage.setAttribute?.('data-ran-booster-htmx-stage', '');
+		(document.body || document.documentElement)?.append?.(stage);
+		let status = 0;
+		let swapped = false;
+		const onBeforeSwap = (event) => {
+			status = Number(event.detail?.xhr?.status || 0);
+			const html = String(event.detail?.serverResponse || '');
+			const allow =
+				status >= 200 &&
+				status < 300 &&
+				Boolean(html) &&
+				(!marker || html.includes(marker));
+			event.detail.shouldSwap = allow;
+			event.detail.isError = false;
+			swapped = allow;
+		};
+		stage.addEventListener?.('htmx:beforeSwap', onBeforeSwap);
 		try {
-			const headers = { 'HX-Request': 'true' };
-			let requestBody = body;
-			if (
-				!(body instanceof FormData) &&
-				body &&
-				typeof body === 'object'
-			) {
-				const params =
-					body instanceof URLSearchParams
-						? body
-						: new URLSearchParams(
-								Object.entries(body)
-									.filter(
-										([, v]) => v !== undefined && v !== null
-									)
-									.map(([k, v]) => [k, String(v)])
-							);
-				headers['Content-Type'] =
-					'application/x-www-form-urlencoded; charset=UTF-8';
-				requestBody = params.toString();
-			}
-			const response = await window.fetch(targetUrl, {
-				method: 'POST',
-				credentials: 'same-origin',
-				headers,
-				body: requestBody,
+			await window.htmx.ajax('POST', targetUrl, {
+				target: stage,
+				swap: 'innerHTML',
+				values: normalizeHtmxValues(body),
+				source: stage,
 			});
-			const html = await response.text().catch(() => '');
-			if (!response.ok) {
-				return { ok: false, status: response.status, fragment: null };
-			}
-			const fragment = parseHtmlFragment(html, selector, marker);
+			const fragment = swapped
+				? stage.querySelector?.(selector) || null
+				: null;
+			fragment
+				?.querySelectorAll?.('script')
+				?.forEach((node) => node.remove?.());
+			fragment?.remove?.();
 			return {
-				ok: Boolean(fragment),
-				status: response.status,
+				ok: status >= 200 && status < 300 && Boolean(fragment),
+				status,
 				fragment,
 			};
 		} catch {
-			return { ok: false, status: 0, fragment: null };
+			return { ok: false, status, fragment: null };
+		} finally {
+			stage.removeEventListener?.('htmx:beforeSwap', onBeforeSwap);
+			stage.remove?.();
 		}
 	};
 
@@ -195,7 +204,7 @@
 	 *
 	 * @param {Element|null}            trigger   Trigger element receiving focus on close.
 	 * @param {Element|null}            host      Dedicated dialog staging host.
-	 * @param {Element|null}            fragment  Parsed fragment containing dialog body/footer.
+	 * @param {Element|null}            fragment  Swapped fragment containing dialog body/footer.
 	 * @param {Record<string, unknown>} [options] Dialog overrides passed to `ranBoosterOpenDialog`.
 	 * @return {{ handle: object, body: Element, footer: Element|null }|null} Mounted dialog handle and slots, or null.
 	 */
@@ -207,10 +216,8 @@
 		const footer = fragment.querySelector?.(
 			'[data-ran-booster-dialog-footer]'
 		);
-		if (!body) {
-			return null;
-		}
 		if (
+			!body ||
 			!host ||
 			host === document.body ||
 			host.tagName?.toUpperCase?.() === 'FORM' ||
@@ -284,10 +291,7 @@
 			label = __('Saving…', 'ran-booster');
 			intent = 'informational';
 		}
-		if (
-			typeof window !== 'undefined' &&
-			typeof window.ranBoosterBadge?.update === 'function'
-		) {
+		if (typeof window.ranBoosterBadge?.update === 'function') {
 			window.ranBoosterBadge.update(badge, label, intent);
 			return;
 		}
@@ -298,6 +302,84 @@
 		}
 	};
 
+	/**
+	 * Read or update a Booster disclosure host via `window.ranBoosterDisclosure` with native fallback.
+	 *
+	 * @param {Element|null} host Disclosure host element.
+	 * @return {boolean} Whether the disclosure is currently open.
+	 */
+	const isDisclosureOpen = (host) => {
+		if (!host) {
+			return false;
+		}
+		if (typeof window.ranBoosterDisclosure?.isOpen === 'function') {
+			return window.ranBoosterDisclosure.isOpen(host);
+		}
+		const trigger = host.querySelector?.('[aria-expanded]');
+		if (trigger) {
+			return trigger.getAttribute?.('aria-expanded') === 'true';
+		}
+		const details = host.querySelector?.('details');
+		return Boolean(details?.open || details?.hasAttribute?.('open'));
+	};
+
+	/**
+	 * Open or close a Booster disclosure host via `window.ranBoosterDisclosure` with native fallback.
+	 *
+	 * @param {Element|null} host Disclosure host element.
+	 * @param {boolean}      open Desired open state.
+	 */
+	const setDisclosureOpen = (host, open) => {
+		if (!host) {
+			return;
+		}
+		if (window.ranBoosterDisclosure?.setOpen?.(host, open)) {
+			return;
+		}
+		const trigger = host.querySelector?.(
+			'[role="button"][aria-expanded], button[aria-expanded]'
+		);
+		if (trigger) {
+			if ((trigger.getAttribute?.('aria-expanded') === 'true') !== open) {
+				trigger.click?.();
+			}
+			return;
+		}
+		const details = host.querySelector?.('details');
+		if (details) {
+			details.open = Boolean(open);
+		}
+	};
+
+	/**
+	 * Add or remove an ID token on an element's `aria-describedby` attribute.
+	 *
+	 * @param {Element|null} el              Target element.
+	 * @param {string}       id              Token ID.
+	 * @param {boolean}      present         Whether the token should be present.
+	 * @param {boolean}      [prepend=false] Insert at start when adding.
+	 */
+	const updateDescribedBy = (el, id, present, prepend = false) => {
+		if (!el || !id) {
+			return;
+		}
+		if (typeof window.ranBoosterNotice?.updateDescribedBy === 'function') {
+			window.ranBoosterNotice.updateDescribedBy(el, id, present, prepend);
+			return;
+		}
+		const tokens = (el.getAttribute?.('aria-describedby') || '')
+			.split(/\s+/)
+			.filter((token) => token && token !== id);
+		if (present) {
+			tokens[prepend ? 'unshift' : 'push'](id);
+		}
+		if (tokens.length) {
+			el.setAttribute?.('aria-describedby', tokens.join(' '));
+		} else {
+			el.removeAttribute?.('aria-describedby');
+		}
+	};
+
 	window.ranBoosterReleaseShared = Object.freeze({
 		htmxFragmentError,
 		sameOriginPostUrl,
@@ -305,5 +387,8 @@
 		replaceWithFragmentChildren,
 		openFragmentDialog,
 		syncPreviewToggleBadge,
+		isDisclosureOpen,
+		setDisclosureOpen,
+		updateDescribedBy,
 	});
 })();

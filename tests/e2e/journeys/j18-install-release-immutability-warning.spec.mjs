@@ -23,6 +23,7 @@ const REPO_ROOT = path.resolve(
 	path.dirname(fileURLToPath(import.meta.url)),
 	'../../..'
 );
+const HTMX_SCRIPT = path.join(REPO_ROOT, 'assets/lib/htmx/htmx.min.js');
 const RELEASE_MANAGEMENT_SHARED_SCRIPT = path.join(
 	REPO_ROOT,
 	'assets/ran-booster-release-management-shared.js'
@@ -237,10 +238,15 @@ async function mountInstallForm(
 				});
 				return;
 			}
+			const params = new URLSearchParams(postData);
 			const providerMatch = postData.match(
 				/name="ran_booster\[provider\]"\r?\n\r?\n([^\r\n]+)/
 			);
-			const provider = providerMatch ? providerMatch[1].trim() : 'gh';
+			const provider = (
+				params.get('ran_booster[provider]') ||
+				(providerMatch ? providerMatch[1] : '') ||
+				'gh'
+			).trim();
 			await route.fulfill({
 				status: 200,
 				contentType: 'text/html; charset=utf-8',
@@ -289,6 +295,7 @@ async function mountInstallForm(
 		};
 	}, AJAX_URL);
 
+	await page.addScriptTag({ path: HTMX_SCRIPT });
 	await page.addScriptTag({ path: RELEASE_MANAGEMENT_SHARED_SCRIPT });
 	await page.addScriptTag({ path: RELEASE_MANAGEMENT_CREATE_SCRIPT });
 

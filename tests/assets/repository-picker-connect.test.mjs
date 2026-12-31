@@ -1,13 +1,18 @@
-// Non-E2E pure logic, XSS sanitization, and speech-delta tests for
-// assets/ran-booster-repository-picker.js (visible WordPress.org and working-copy
-// notices are covered by cat5-wordpress-org-branch-only-connect-warning and J13/J15).
+// Non-E2E pure logic, HTMX fragment safety, and C6 server-rendered Connect pivot
+// tests for assets/ran-booster-repository-picker.js.
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { loadFunction, readAsset, sprintf } from './helpers.mjs';
+import { FakeElement, loadFunction, readAsset } from './helpers.mjs';
 
 const source = readAsset('ran-booster-repository-picker.js');
 const connectMode = loadFunction(source, 'connectMode');
 const connectLookupMatch = loadFunction(source, 'connectLookupMatch');
+const buildConnectPivotUrl = loadFunction(source, 'buildConnectPivotUrl', {
+	URL,
+});
+const normalizeHtmxValues = loadFunction(source, 'normalizeHtmxValues', {
+	URLSearchParams,
+});
 
 const option = (value, workingCopy = '') => ({
 	value,
@@ -103,11 +108,12 @@ test('connectMode and connectLookupMatch resolve install, working-copy, managed,
 	}
 });
 
-test('repository picker eliminates raw HTML sinks, renders hostile strings as plain text, and strips script nodes', async () => {
+test('repository picker uses real HTMX without fetch/DOMParser/HTML sinks and rejects unmarked HTML', async () => {
 	assert.doesNotMatch(
 		source,
 		/\.(?:innerHTML|outerHTML|insertAdjacentHTML)\b/
 	);
+	assert.doesNotMatch(source, /window\.fetch\(|DOMParser/);
 
 	const hostile = '<img src=x onerror=alert(1)>';
 	const setDomContent = loadFunction(source, 'setDomContent', {
@@ -153,9 +159,6 @@ test('repository picker eliminates raw HTML sinks, renders hostile strings as pl
 	);
 	assert.equal(target.children[0].textContent, hostile);
 
-	assert.equal(setDomContent(target, null, hostile, ''), true);
-	assert.equal('className' in target.children[0], false);
-
 	assert.equal(
 		setDomContent(
 			target,
@@ -165,29 +168,40 @@ test('repository picker eliminates raw HTML sinks, renders hostile strings as pl
 		true
 	);
 	assert.equal(imported.length, 1);
-	assert.equal(target.children[0].imported, true);
 	assert.equal(setDomContent(target, { childNodes: [] }), false);
 	assert.equal(target.textContent, '');
 
 	let removedScripts = 0;
-	const candidate = {
+	const makeCandidate = () => ({
 		getAttribute: (a) =>
 			a === 'data-ran-booster-picker-response' ? '1' : null,
 		querySelectorAll: (sel) =>
 			sel === 'script' ? [{ remove: () => (removedScripts += 1) }] : [],
+		remove() {},
+	});
+	const body = new FakeElement('body');
+	const doc = {
+		body,
+		createElement: (tag) => new FakeElement(tag),
 	};
 	const postHtmxFragment = loadFunction(source, 'postHtmxFragment', {
+		normalizeHtmxValues,
+		document: doc,
 		window: {
-			fetch: async () => ({
-				ok: true,
-				status: 200,
-				text: async () =>
-					'<div data-ran-booster-picker-response="1"><script>alert(1)</script></div>',
-			}),
-			DOMParser: class {
-				parseFromString() {
-					return { body: { firstElementChild: candidate } };
-				}
+			htmx: {
+				async ajax(_verb, _url, ctx) {
+					const detail = {
+						xhr: { status: 200 },
+						serverResponse:
+							'<div data-ran-booster-picker-response="1"><script>alert(1)</script></div>',
+						shouldSwap: true,
+						isError: false,
+					};
+					ctx.target.fire('htmx:beforeSwap', { detail });
+					if (detail.shouldSwap) {
+						ctx.target.firstElementChild = makeCandidate();
+					}
+				},
 			},
 		},
 	});
@@ -197,7 +211,7 @@ test('repository picker eliminates raw HTML sinks, renders hostile strings as pl
 		'data-ran-booster-picker-response'
 	);
 	assert.equal(matched.ok, true);
-	assert.equal(matched.root, candidate);
+	assert.ok(matched.root);
 	assert.equal(removedScripts, 1);
 	assert.equal(
 		(
@@ -211,91 +225,29 @@ test('repository picker eliminates raw HTML sinks, renders hostile strings as pl
 	);
 });
 
-test('initConnectSelect announces WordPress.org warning deltas without page-load speech or option mutation', () => {
-	const spoken = [];
-	const initConnectSelect = loadFunction(source, 'initConnectSelect', {
-		connectMode,
-		connectLookupMatch,
-		__: (t) => t,
-		_x: (t) => t,
-		sprintf,
-		Event,
-		window: { ranBoosterAnnounce: (...args) => spoken.push(args) },
-	});
-	const opt = (value, textContent, a = {}) => ({
-		value,
-		textContent,
-		disabled: false,
-		getAttribute: (k) => a[k] ?? '',
-	});
-	const [none, wporg, regular, wporgWc] = [
-		opt('', 'None'),
-		opt('akismet/akismet.php', 'Akismet', { 'data-wordpress-org': '1' }),
-		opt('custom/custom.php', 'Custom'),
-		opt('akismet-wc/akismet.php', 'Akismet WC', {
-			'data-working-copy': '.git',
-			'data-wordpress-org': '1',
+test('C6 buildConnectPivotUrl builds canonical ?connect= pivot URLs while respecting Update URI locks', () => {
+	const base =
+		'https://example.test/wp-admin/admin.php?page=ran-booster-plugins-create&connect=old&repository=old/repo&provider=gh';
+	assert.equal(
+		buildConnectPivotUrl(base, 'akismet/akismet.php', {
+			provider: 'gh',
+			repository: 'owner/custom',
 		}),
-	];
-	let onChange;
-	const select = {
-		value: wporg.value,
-		selectedOptions: [wporg],
-		querySelectorAll: () => [none, wporg, regular, wporgWc],
-		addEventListener: (e, h) => e === 'change' && (onChange = h),
-	};
-	const exec = { hidden: true, textContent: ' Exec.' };
-	const working = { hidden: true };
-	const notice = {
-		hidden: true,
-		textContent: 'Base. Exec.',
-		querySelector: (s) =>
-			s.includes('exec') ? exec : { textContent: 'Base.' },
-	};
-	const els = {
-		'[data-ran-booster-connect-select]': select,
-		'[data-ran-booster-connect]': {
-			getAttribute: (k) => (k.endsWith('type') ? 'plugin' : '[]'),
-		},
-		'[data-ran-booster-connect-wordpress-org-notice]': notice,
-		'[data-ran-booster-connect-working-copy-notice]': working,
-		'[data-ran-booster-connect-working-copy-text]': { textContent: '' },
-	};
-	const form = {
-		ownerDocument: {},
-		querySelector: (s) => els[s] ?? null,
-		querySelectorAll: () => [],
-		addEventListener: () => {},
-		getAttribute: () => null,
-		removeAttribute: () => {},
-	};
-	const pick = (o) => {
-		select.value = o.value;
-		select.selectedOptions = [o];
-		onChange();
-	};
-	initConnectSelect(form, new AbortController().signal, { lookup: () => {} });
-	assert.deepEqual(
-		[
-			notice.hidden,
-			exec.hidden,
-			working.hidden,
-			wporg.textContent,
-			spoken.length,
-		],
-		[false, false, true, 'Akismet', 0]
+		'https://example.test/wp-admin/admin.php?page=ran-booster-plugins-create&connect=akismet%2Fakismet.php&repository=owner%2Fcustom&provider=gh'
 	);
-	pick(regular);
-	pick(wporg);
-	assert.deepEqual(spoken[0].slice(0, 2), ['Base. Exec.', 'polite']);
-	pick(regular);
-	pick(wporgWc);
-	assert.equal(spoken[1][0], 'Base.');
-	pick(wporg);
-	assert.deepEqual(spoken[2], [' Exec.', 'polite', notice]);
-	pick(wporg);
-	pick(wporgWc);
-	assert.equal(spoken.length, 3);
-	pick(none);
-	assert.equal(notice.hidden, true);
+	assert.equal(
+		buildConnectPivotUrl(base, 'locked/locked.php', {
+			lockedRepo: 'owner/locked',
+			provider: 'gh',
+			repository: 'owner/custom',
+		}),
+		'https://example.test/wp-admin/admin.php?page=ran-booster-plugins-create&connect=locked%2Flocked.php'
+	);
+	assert.equal(
+		buildConnectPivotUrl(base, '', {
+			provider: 'gh',
+			repository: 'owner/custom',
+		}),
+		'https://example.test/wp-admin/admin.php?page=ran-booster-plugins-create&repository=owner%2Fcustom&provider=gh'
+	);
 });

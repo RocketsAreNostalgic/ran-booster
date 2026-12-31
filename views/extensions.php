@@ -346,7 +346,7 @@ $result_messages    = array(
 					<?php \RAN\Admin\Component\AdminIcon::print_extension_tile( $extension_metadata_for( $extension ), 'ran-booster-extension-banner__icon ran-booster-extension-tile', $extension_tile_fallback_for( $extension ) ); ?>
 				<?php endif; ?>
 				</div>
-				<h2 id="<?php echo esc_attr( $details_title_id ); ?>" class="ran-booster-extension-details-host__title"><?php echo esc_html( $extension_title ); ?></h2>
+				<h2 id="<?php echo esc_attr( $details_title_id ); ?>" class="ran-booster-extension-details-host__title<?php echo '' !== $banner_url ? ' screen-reader-text' : ''; ?>"><?php echo esc_html( $extension_title ); ?></h2>
 				<p class="ran-booster-extension-details-host__description"><?php echo esc_html( $extension['description'] ); ?></p>
 				<div id="<?php echo esc_attr( $details_id . '-content' ); ?>" class="ran-booster-extension-details">
 					<div class="ran-booster-extension-details__main">

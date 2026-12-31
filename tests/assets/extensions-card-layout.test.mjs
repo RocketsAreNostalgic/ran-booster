@@ -219,3 +219,231 @@ test('details sidebar links align decorative icons across wrapped text and prese
 	assert.equal(resolvePxToken(foundationsCss, '--ran-booster-space-14'), 14);
 	assert.equal(resolvePxToken(foundationsCss, '--ran-booster-space-3'), 3);
 });
+
+function splitMediaBlocks(css) {
+	const blocks = [];
+	let cursor = 0;
+
+	while (cursor < css.length) {
+		const atIndex = css.indexOf('@media', cursor);
+		if (atIndex === -1) {
+			break;
+		}
+		const openIndex = css.indexOf('{', atIndex);
+		if (openIndex === -1) {
+			break;
+		}
+		const closeIndex = findClosingBrace(css, openIndex);
+		blocks.push({
+			prelude: css
+				.slice(atIndex + '@media'.length, openIndex)
+				.replace(/\s+/g, ' ')
+				.trim(),
+			body: css.slice(openIndex + 1, closeIndex),
+		});
+		cursor = closeIndex + 1;
+	}
+
+	return blocks;
+}
+
+const primitivesCss = readCss('25-admin-primitives.css');
+const extensionsCss = readCss('55-extensions.css');
+
+test('graphic banners keep uncropped 772/250 geometry and scope height clamps to --fallback only', () => {
+	const bannerRule = findRule(topLevel, '.ran-booster-extension-banner');
+	assert.match(bannerRule, /\baspect-ratio:\s*772\s*\/\s*250;/);
+	assert.doesNotMatch(
+		bannerRule,
+		/\b(?:max|min)-block-size:/,
+		'Graphic banners must not clamp block size or crop artwork'
+	);
+
+	const fallbackRule = findRule(
+		topLevel,
+		'.ran-booster-extension-banner--fallback'
+	);
+	assert.match(fallbackRule, /\bmax-block-size:\s*min\(250px,\s*32dvh\);/);
+
+	const extMedia = splitMediaBlocks(extensionsCss);
+	const mobileMedia = extMedia.find(
+		(block) => block.prelude === 'screen and (max-width: 600px)'
+	);
+	assert.ok(
+		mobileMedia,
+		'Missing max-width: 600px block in 55-extensions.css'
+	);
+	const mobileRules = parseRules(mobileMedia.body);
+	assert.match(
+		findRule(mobileRules, '.ran-booster-extension-banner--fallback'),
+		/\bmin-block-size:\s*120px;/
+	);
+	assert.equal(
+		mobileRules.some(
+			(rule) => rule.selector === '.ran-booster-extension-banner'
+		),
+		false,
+		'Mobile min-block-size: 120px must stay scoped to --fallback only'
+	);
+
+	const collapseMedia = extMedia.find(
+		(block) => block.prelude === 'screen and (max-height: 480px)'
+	);
+	assert.ok(
+		collapseMedia,
+		'Missing max-height: 480px collapse block in 55-extensions.css'
+	);
+	assert.match(
+		findRule(
+			parseRules(collapseMedia.body),
+			'.ran-booster-extension-banner:not(.ran-booster-extension-banner--fallback)'
+		),
+		/\bdisplay:\s*none;/
+	);
+
+	const restoreMedia = extMedia.find(
+		(block) =>
+			block.prelude ===
+			'(forced-colors: active), screen and (max-height: 480px)'
+	);
+	assert.ok(
+		restoreMedia,
+		'Missing forced-colors/max-height: 480px no-JS heading restore block'
+	);
+	const restoreBody = findRule(
+		parseRules(restoreMedia.body),
+		'.ran-booster-extension-details-host__title.screen-reader-text'
+	);
+	assert.match(restoreBody, /\bposition:\s*static;/);
+	assert.match(restoreBody, /\binline-size:\s*auto;/);
+	assert.match(restoreBody, /\bblock-size:\s*auto;/);
+	assert.match(restoreBody, /\boverflow:\s*visible;/);
+	assert.match(restoreBody, /\bclip-path:\s*none;/);
+	assert.match(restoreBody, /\bwhite-space:\s*normal;/);
+});
+
+test('dialog Mode 2 graphic banners visually hide the heading, pin RTL close to physical top-right, and restore on forced-colors and <= 480px height', () => {
+	const normalizedPrimitives = primitivesCss.replace(/\s+/g, ' ');
+	assert.match(
+		normalizedPrimitives,
+		/\.ran-booster-ui-dialog__banner:has\(\s*\.ran-booster-extension-banner:not\(\s*\.ran-booster-extension-banner--fallback\s*\)\s*\)\s*\{\s*&\s*\.ran-booster-ui-dialog__banner-title\s*\{[^}]*inline-size:\s*1px;[^}]*block-size:\s*1px;[^}]*overflow:\s*hidden;[^}]*clip-path:\s*inset\(50%\);[^}]*white-space:\s*nowrap;[^}]*border:\s*0;[^}]*padding:\s*0;[^}]*margin:\s*-1px;/,
+		'Mode 2 banner title hiding rule must outrank max-width: 600px (0,4,0 > 0,2,0)'
+	);
+	assert.match(
+		normalizedPrimitives,
+		/&:dir\(rtl\)\s+\[data-wp-ui-dialog-close-icon\]\s*\{[^}]*inset-inline-start:\s*var\(--_banner-close-inset\);[^}]*inset-inline-end:\s*auto;/
+	);
+
+	const primMedia = splitMediaBlocks(primitivesCss);
+	const mobileMedia = primMedia.find(
+		(block) => block.prelude === 'screen and (max-width: 600px)'
+	);
+	assert.ok(
+		mobileMedia,
+		'Missing max-width: 600px block in 25-admin-primitives.css'
+	);
+	assert.match(
+		findRule(
+			parseRules(mobileMedia.body),
+			'.ran-booster-ui-dialog__banner'
+		),
+		/--_banner-close-inset:\s*var\(--ran-booster-space-8\);/
+	);
+
+	const collapseMedia = primMedia.find(
+		(block) => block.prelude === 'screen and (max-height: 480px)'
+	);
+	assert.ok(
+		collapseMedia,
+		'Missing max-height: 480px collapse block in 25-admin-primitives.css'
+	);
+	const collapseNorm = collapseMedia.body.replace(/\s+/g, ' ');
+	assert.match(collapseNorm, /display:\s*flex;/);
+	assert.match(
+		collapseNorm,
+		/&\s*\.ran-booster-ui-dialog__banner-media\s*\{\s*display:\s*none;\s*\}/
+	);
+	assert.match(
+		collapseNorm,
+		/&\s*\.ran-booster-ui-dialog__banner-title\s*\{[^}]*position:\s*static;[^}]*clip-path:\s*none;/
+	);
+	assert.match(
+		collapseNorm,
+		/&\s*\[data-wp-ui-dialog-close-icon\]\s*\{[^}]*position:\s*static;/
+	);
+
+	const forcedMedia = primMedia.find(
+		(block) => block.prelude === '(forced-colors: active)'
+	);
+	assert.ok(
+		forcedMedia,
+		'Missing forced-colors: active block in 25-admin-primitives.css'
+	);
+	const forcedRule = findRule(
+		parseRules(forcedMedia.body),
+		'.ran-booster-ui-dialog__banner:has( .ran-booster-extension-banner:not( .ran-booster-extension-banner--fallback ) ) .ran-booster-ui-dialog__banner-title'
+	);
+	assert.match(forcedRule, /\bclip-path:\s*none;/);
+	assert.match(forcedRule, /\binline-size:\s*auto;/);
+	assert.match(forcedRule, /\bblock-size:\s*auto;/);
+	assert.match(forcedRule, /\boverflow:\s*visible;/);
+	assert.match(forcedRule, /\bwhite-space:\s*normal;/);
+	assert.match(forcedRule, /\bbackground:\s*Canvas;/);
+	assert.match(forcedRule, /\bcolor:\s*CanvasText;/);
+	assert.match(forcedRule, /\bborder:\s*1px solid CanvasText;/);
+});
+
+test('shipped first-party extension PNG banners match exact dimensions, contain no PHP open-tag bytes, and are packaged by release-files.txt', () => {
+	const repoRoot = new URL('../../', import.meta.url);
+	const manifestLines = fs
+		.readFileSync(new URL('release-files.txt', repoRoot), 'utf8')
+		.split(/\r?\n/)
+		.map((line) => line.trim())
+		.filter((line) => line !== '' && !line.startsWith('#'));
+
+	assert.ok(
+		manifestLines.includes('assets'),
+		'release-files.txt must package the assets directory'
+	);
+
+	const pngSignature = Buffer.from([
+		0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a,
+	]);
+	const phpOpenTagBytes = Buffer.from([0x3c, 0x3f]);
+	const expectedBanners = [
+		['ran-booster-bitbucket', '772x250', 772, 250],
+		['ran-booster-bitbucket', '1544x500', 1544, 500],
+		['ran-booster-wp-pusher-migrator', '772x250', 772, 250],
+		['ran-booster-wp-pusher-migrator', '1544x500', 1544, 500],
+	];
+
+	for (const [extensionId, size, width, height] of expectedBanners) {
+		const relativePath = `assets/extensions/${extensionId}/banner-${size}.png`;
+		assert.equal(
+			manifestLines.includes(`!${relativePath}`),
+			false,
+			`${relativePath} must not be excluded from release-files.txt`
+		);
+		const data = fs.readFileSync(new URL(relativePath, repoRoot));
+		assert.deepEqual(
+			data.subarray(0, 8),
+			pngSignature,
+			`${relativePath} must be a valid PNG`
+		);
+		assert.equal(
+			data.readUInt32BE(16),
+			width,
+			`${relativePath} width mismatch`
+		);
+		assert.equal(
+			data.readUInt32BE(20),
+			height,
+			`${relativePath} height mismatch`
+		);
+		assert.equal(
+			data.includes(phpOpenTagBytes),
+			false,
+			`${relativePath} must not contain PHP open-tag byte sequences`
+		);
+	}
+});

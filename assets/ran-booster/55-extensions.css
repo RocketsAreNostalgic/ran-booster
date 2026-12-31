@@ -291,8 +291,9 @@
 }
 
 /*
- * Banner artwork fills a 772:250 frame. Without artwork, the flat Booster
- * brand surface carries the extension icon so the header still looks finished.
+ * Banner artwork fills a 772:250 frame without cropping in short windows or on
+ * phones. Without artwork, the fallback brand surface caps height to 32dvh and
+ * keeps a 120px floor on narrow phones for the overlaid title and close button.
  */
 
 .ran-booster-extension-banner {
@@ -300,7 +301,6 @@
 	overflow: hidden;
 	inline-size: 100%;
 	aspect-ratio: 772 / 250;
-	max-block-size: min(250px, 32dvh);
 	background: var(--ran-booster-surface-subtle);
 }
 
@@ -317,6 +317,7 @@
 }
 
 .ran-booster-extension-banner--fallback {
+	max-block-size: min(250px, 32dvh);
 	background: var(--ran-booster-brand-surface);
 }
 
@@ -471,14 +472,38 @@
 	}
 }
 
-/* Short phone banners keep the title bar and close button clear. */
+/* Short phone fallback banners keep the overlaid title bar and close button clear. */
 @media screen and (max-width: 600px) {
-	.ran-booster-extension-banner {
+	.ran-booster-extension-banner--fallback {
 		min-block-size: 120px;
 	}
 
 	.ran-booster-extension-banner__icon {
 		display: none;
+	}
+}
+
+/*
+ * Short landscape viewports and 400% zoom (<= 480px tall): collapse decorative
+ * graphic banners so scrolling dialog body content is never starved.
+ */
+@media screen and (max-height: 480px) {
+	.ran-booster-extension-banner:not(.ran-booster-extension-banner--fallback) {
+		display: none;
+	}
+}
+
+/* Restore the no-JS :target heading visibly under High Contrast or <= 480px collapse (position: static nullifies core's legacy clip). */
+@media (forced-colors: active), screen and (max-height: 480px) {
+	.ran-booster-extension-details-host__title.screen-reader-text {
+		position: static;
+		inline-size: auto;
+		block-size: auto;
+		overflow: visible;
+		clip-path: none;
+		white-space: normal;
+		margin-block: var(--ran-booster-space-16) var(--ran-booster-space-8);
+		margin-inline: 0;
 	}
 }
 

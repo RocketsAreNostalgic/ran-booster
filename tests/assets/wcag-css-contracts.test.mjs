@@ -217,7 +217,7 @@ test('flat RAN-DS 1.0 brand tokens, flattened surfaces, and aligned link blue me
 		],
 		[
 			extensions,
-			/\.ran-booster-extension-banner--fallback\s*\{\s*background:\s*var\(--ran-booster-brand-surface\);\s*\}/,
+			/\.ran-booster-extension-banner--fallback\s*\{[^}]*background:\s*var\(--ran-booster-brand-surface\);/,
 		],
 		[
 			releaseManagement,

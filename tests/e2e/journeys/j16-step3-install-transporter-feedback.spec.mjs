@@ -299,15 +299,18 @@ test.describe('J16: Step 3 HTMX fragments, #954/#998/#1977/#1284 & no-JS fallbac
 			)
 			.first();
 		const toggleControl = scopeForm.getByRole('switch').first();
+		const toggleBadge = scopeForm
+			.locator('[data-ran-booster-toggle-status]')
+			.first();
 		const scopeError = page.locator(
 			'#ran-booster-general-self_update_discovery-error'
 		);
+		const initialChecked =
+			(await toggleControl.getAttribute('aria-checked')) === 'true';
+		const initialAriaChecked = initialChecked ? 'true' : 'false';
+		const initialBadge = initialChecked ? 'Active' : 'Inactive';
 
-		const retryButton = scopeForm
-			.locator('[data-ran-booster-toggle-save]')
-			.first();
-
-		// 422 -> confirmed server rejection copy (NOT unconfirmed warning).
+		// 422 -> confirmed server rejection copy (NOT unconfirmed warning), scope form stays intact and switch/badge revert.
 		mode = '422';
 		await toggleControl.click();
 		await expect(scopeError).toBeVisible();
@@ -315,13 +318,24 @@ test.describe('J16: Step 3 HTMX fragments, #954/#998/#1977/#1284 & no-JS fallbac
 		await expect(scopeError).not.toContainText(
 			"Booster didn't get a reply"
 		);
+		await expect(toggleControl).toBeVisible();
+		await expect(toggleControl).toHaveAttribute(
+			'aria-checked',
+			initialAriaChecked
+		);
+		await expect(toggleBadge).toHaveText(initialBadge);
 
-		// 500 -> unconfirmed warning copy, Booster content intact, focus not on body.
+		// 500 -> unconfirmed warning copy, Booster content intact, switch/badge revert, focus not on body.
 		mode = '500';
-		await retryButton.click();
+		await toggleControl.click();
 		await expect(scopeError).toContainText(
 			"Booster didn't get a reply, so this may have finished. Reload the page to check."
 		);
+		await expect(toggleControl).toHaveAttribute(
+			'aria-checked',
+			initialAriaChecked
+		);
+		await expect(toggleBadge).toHaveText(initialBadge);
 		await expect(page.locator('#wpbody-content')).not.toBeEmpty();
 		await expect(
 			page.locator('#wpbody-content .wrap.ran-booster-admin')
@@ -331,19 +345,29 @@ test.describe('J16: Step 3 HTMX fragments, #954/#998/#1977/#1284 & no-JS fallbac
 		);
 		expect(activeTag).not.toBe('BODY');
 
-		// 503 -> unconfirmed warning copy.
+		// 503 -> unconfirmed warning copy and switch/badge revert.
 		mode = '503';
-		await retryButton.click();
+		await toggleControl.click();
 		await expect(scopeError).toContainText(
 			"Booster didn't get a reply, so this may have finished. Reload the page to check."
 		);
+		await expect(toggleControl).toHaveAttribute(
+			'aria-checked',
+			initialAriaChecked
+		);
+		await expect(toggleBadge).toHaveText(initialBadge);
 
-		// Dropped network -> unconfirmed warning copy.
+		// Dropped network -> unconfirmed warning copy and switch/badge revert.
 		mode = 'drop';
-		await retryButton.click();
+		await toggleControl.click();
 		await expect(scopeError).toContainText(
 			"Booster didn't get a reply, so this may have finished. Reload the page to check."
 		);
+		await expect(toggleControl).toHaveAttribute(
+			'aria-checked',
+			initialAriaChecked
+		);
+		await expect(toggleBadge).toHaveText(initialBadge);
 		activeTag = await scopeError.evaluate(
 			(el) => el.ownerDocument.activeElement?.tagName || ''
 		);

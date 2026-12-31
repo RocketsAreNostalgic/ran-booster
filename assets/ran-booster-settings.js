@@ -61,6 +61,7 @@
 
 	const swapState = new WeakMap();
 	const desiredToggle = new Map();
+	const suppressErrorDrain = new WeakSet();
 	let nativeSubmitting = null;
 
 	// Open collapsed settings cards so errors, invalid fields, or hash targets stay visible.
@@ -490,6 +491,11 @@
 		'htmx:beforeRequest',
 		(e) => {
 			const form = scopeForm(e.detail?.elt);
+			if (form && suppressErrorDrain.has(form)) {
+				suppressErrorDrain.delete(form);
+				e.preventDefault();
+				return;
+			}
 			if (!form) {
 				const dirty = qa(document, SCOPE).some(
 					(f) => numericDirty(f) && e.detail?.target?.contains?.(f)
@@ -561,12 +567,41 @@
 		restoreFocus(region, form, meta, failed);
 	});
 
+	// Runs on window (after document's enhanced-mutations beforeSwap) to prevent
+	// un-retargeted 4xx/5xx error fragments from outerHTML-wiping the scope form.
+	on(window, 'htmx:beforeSwap', (e) => {
+		const target = e.detail?.target || e.target;
+		const form =
+			scopeForm(e.detail?.requestConfig?.elt) ||
+			(target?.id?.startsWith?.('ran-booster-general-')
+				? q(target, SCOPE)
+				: null);
+		const xhr = e.detail?.xhr;
+		const status = Number(xhr?.status || 0);
+		if (!form || status < 400 || xhr?.getResponseHeader?.('HX-Retarget')) {
+			return;
+		}
+		const targetId = target?.id || '';
+		const html =
+			typeof xhr?.responseText === 'string' ? xhr.responseText : '';
+		if (
+			!targetId ||
+			(!html.includes(`id="${targetId}"`) &&
+				!html.includes(`id='${targetId}'`))
+		) {
+			e.detail.shouldSwap = false;
+			e.detail.isError = true;
+		}
+	});
+
 	const handleHtmxError = (eventName) => (e) => {
 		const form = scopeForm(e.detail?.elt || e.target);
 		if (!form?.isConnected) {
 			return;
 		}
 		desiredToggle.delete(form.dataset.ranBoosterSettingsScope);
+		suppressErrorDrain.add(form);
+		queueMicrotask(() => suppressErrorDrain.delete(form));
 		const toggle = toggleOf(form);
 		if (toggle) {
 			const confirmed = isConfirmed(form);

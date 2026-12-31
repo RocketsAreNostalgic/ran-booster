@@ -15,12 +15,10 @@
  *    and View activity link.
  * 4. #755: Confirmed success Snackbar renders green semantic styling with WCAG 2.2 AA
  *    contrast and SVG icon + text cue, and 0 axe-core violations across all scanned states.
- * 5. #1994 (@smoke): General Settings client-side HTMX confirmation/veto invariants — missing or
- *    malformed `HX-Trigger-After-Swap`, non-string success message, numeric confirmation
- *    conflict, real timeout + synthetic late `htmx:beforeOnLoad` veto, and malformed body /
- *    missing token / Notice / baseline / badge / save-button swap veto.
- * 6. #1994 (@smoke): General Settings data-loss guards — `beforeunload`, HTMX leave confirm,
- *    cross-scope save queue, interrupted save history restoration, and toggle confirmation conflict.
+ * 5. #2848 (@smoke): General Settings C3 optimistic toggle flip, `hx-sync="closest form:queue last"`,
+ *    and HTTP 422 / request timeout revert to confirmed switch + badge state with error pointer.
+ * 6. #2848 + #2842 (@smoke): General Settings numeric leave guards (`beforeunload` + HTMX leave
+ *    confirm), `window.ranBoosterNotice` multi-field error summary pruning, and `htmx:historyRestore` sync.
  */
 
 import { expect, test } from '@playwright/test';

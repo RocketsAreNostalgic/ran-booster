@@ -2,7 +2,13 @@
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import test from 'node:test';
-import { FakeElement, makeEvent, readAsset, runAsset } from './helpers.mjs';
+import {
+	FakeElement,
+	TestCustomEvent,
+	makeEvent,
+	readAsset,
+	runAsset,
+} from './helpers.mjs';
 
 const settingsJs = readAsset('ran-booster-settings.js');
 const settingsViewPhp = fs.readFileSync(
@@ -273,17 +279,14 @@ function createSettingsDom({
 			FormData: class {
 				*[Symbol.iterator]() {}
 			},
-			CustomEvent: class {
-				constructor(type, init = {}) {
-					this.type = type;
-					this.detail = init.detail;
-				}
-			},
+			CustomEvent: TestCustomEvent,
+			queueMicrotask,
 		},
 	});
 
 	return {
 		doc,
+		win,
 		body,
 		region,
 		form,
@@ -489,5 +492,94 @@ test('rapid double-toggle reconciles after swap and failed server swap reverts t
 	assert.deepEqual(ctx.badgeUpdates.at(-1), {
 		label: 'Inactive',
 		intent: 'draft',
+	});
+});
+
+test('window htmx:beforeSwap vetoes un-retargeted 4xx/5xx error fragments lacking the scope wrapper id', () => {
+	const ctx = createSettingsDom({ htmxPresent: true, confirmed: true });
+	ctx.toggle.checked = false;
+	ctx.doc.fire('change', makeEvent({ target: ctx.toggle }));
+
+	// Un-retargeted 422 fragment (missing id="ran-booster-general-deployment_failure_emails") must NOT outerHTML-swap.
+	const unRetargetedDetail = {
+		target: ctx.region,
+		requestConfig: { elt: ctx.form },
+		xhr: {
+			status: 422,
+			responseText:
+				'<div id="ran-booster-general-deployment_failure_emails-error" data-ran-booster-admin-mutation-error>Rejected</div>',
+			getResponseHeader: () => null,
+		},
+		shouldSwap: true,
+		isError: false,
+	};
+	ctx.win.fire(
+		'htmx:beforeSwap',
+		makeEvent({ target: ctx.region, detail: unRetargetedDetail })
+	);
+	assert.equal(unRetargetedDetail.shouldSwap, false);
+	assert.equal(unRetargetedDetail.isError, true);
+
+	// Subsequent responseError reverts toggle and badge cleanly while keeping the scope form intact.
+	ctx.doc.fire(
+		'htmx:responseError',
+		makeEvent({ detail: { elt: ctx.form, xhr: unRetargetedDetail.xhr } })
+	);
+	assert.equal(ctx.toggle.checked, true);
+	assert.deepEqual(ctx.badgeUpdates.at(-1), {
+		label: 'Active',
+		intent: 'stable',
+	});
+
+	// A full scope-wrapper 422 response (containing id="ran-booster-general-...") or HX-Retarget stays swappable.
+	const fullRegionDetail = {
+		target: ctx.region,
+		requestConfig: { elt: ctx.form },
+		xhr: {
+			status: 422,
+			responseText:
+				'<div id="ran-booster-general-deployment_failure_emails"><form></form></div>',
+			getResponseHeader: () => null,
+		},
+		shouldSwap: true,
+		isError: true,
+	};
+	ctx.win.fire(
+		'htmx:beforeSwap',
+		makeEvent({ target: ctx.region, detail: fullRegionDetail })
+	);
+	assert.equal(fullRegionDetail.shouldSwap, true);
+});
+
+test('non-swapping error suppresses synchronous queuedRequests drain before allowing subsequent submissions', async () => {
+	const ctx = createSettingsDom({ htmxPresent: true, confirmed: true });
+	ctx.toggle.checked = false;
+	ctx.doc.fire('change', makeEvent({ target: ctx.toggle }));
+
+	// Non-swapping sendError reverts toggle and arms microtask drain guard.
+	ctx.doc.fire(
+		'htmx:sendError',
+		makeEvent({ detail: { elt: ctx.form, xhr: { status: 0 } } })
+	);
+	const spokenAfterError = ctx.spoken.length;
+
+	// Synchronous queuedRequests drain triggers htmx:beforeRequest -> must be vetoed without announcing "Saving…".
+	const drainedEvent = makeEvent({
+		detail: { elt: ctx.form, xhr: { status: 0 } },
+	});
+	ctx.doc.fire('htmx:beforeRequest', drainedEvent);
+	assert.equal(drainedEvent.defaultPrevented, true);
+	assert.equal(ctx.spoken.length, spokenAfterError);
+
+	// After microtask clears, a fresh user-initiated request proceeds normally.
+	await new Promise((resolve) => queueMicrotask(resolve));
+	const freshEvent = makeEvent({
+		detail: { elt: ctx.form, xhr: { status: 0 } },
+	});
+	ctx.doc.fire('htmx:beforeRequest', freshEvent);
+	assert.equal(freshEvent.defaultPrevented, false);
+	assert.deepEqual(ctx.spoken.at(-1), {
+		message: 'Saving…',
+		politeness: 'polite',
 	});
 });

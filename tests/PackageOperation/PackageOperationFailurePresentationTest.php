@@ -17,6 +17,7 @@ use PHPUnit\Framework\Attributes\PreserveGlobalState;
 use PHPUnit\Framework\Attributes\RunInSeparateProcess;
 use PHPUnit\Framework\Attributes\TestWith;
 use RAN\Admin\DeploymentAdminPresenter;
+use RAN\Admin\DeploymentOutcomeMessage;
 use RAN\Deployment\CredentialShapedRef;
 use RAN\Deployment\DeploymentCheckFailure;
 use RAN\Deployment\DeploymentOutcome;
@@ -334,7 +335,7 @@ final class PackageOperationFailurePresentationTest extends PackageOperationServ
 	public function test_a_deployment_check_refusal_shows_its_own_copy_and_any_other_exception_stays_generic( string $code ): void {
 		$notice = $this->post_failed_operation( 'update-plugin', new DeploymentCheckFailure( $code, 'Internal detail that is never shown.' ), 400 );
 		self::assert_notice( $notice, 'ran_booster_refused_' . $code, omits: array( 'Internal detail', 'ran_booster_manual_action_failed' ) );
-		self::assertSame( DeploymentOutcome::message_for_code( $code ), $notice['message'] );
+		self::assertSame( DeploymentOutcomeMessage::for_code_html( $code, link_activity: true ), $notice['message'] );
 
 		$this->reset_status_header();
 		$generic = $this->post_failed_operation( 'update-plugin', new RuntimeException( 'Internal detail that is never shown.' ) );

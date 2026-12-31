@@ -432,6 +432,81 @@ final class DeploymentOutcomeMessageTest extends TestCase {
 		);
 	}
 
+	/** @return iterable<string, array{string, bool, bool, string, string}> */
+	public static function paused_and_unregistered_code_html_provider(): iterable {
+		yield 'source_paused single-site authorized' => array(
+			'source_paused',
+			true,
+			false,
+			'Updates are paused by a <a href="' . self::ADMIN_BASE . 'page=ran-booster-settings#ran-booster-general-branch_sources">site setting</a>.',
+			'Updates are paused by a site setting.',
+		);
+		yield 'source_paused multisite authorized' => array(
+			'source_paused',
+			true,
+			true,
+			'Updates are paused by a <a href="' . self::NETWORK_BASE . 'page=ran-booster-settings#ran-booster-general-branch_sources">site setting</a>.',
+			'Updates are paused by a site setting.',
+		);
+		yield 'source_paused unauthorized plain' => array(
+			'source_paused',
+			false,
+			false,
+			'Updates are paused by a site setting.',
+			'Updates are paused by a site setting.',
+		);
+		yield 'provider_unregistered single-site authorized' => array(
+			'provider_unregistered',
+			true,
+			false,
+			'The saved Git provider is not active on this site. Activate the <a href="' . self::ADMIN_BASE . 'page=ran-booster-extensions">provider add-on</a> and try again.',
+			'The saved Git provider is not active on this site. Activate the provider add-on and try again.',
+		);
+		yield 'provider_unregistered multisite authorized' => array(
+			'provider_unregistered',
+			true,
+			true,
+			'The saved Git provider is not active on this site. Activate the <a href="' . self::NETWORK_BASE . 'page=ran-booster-extensions">provider add-on</a> and try again.',
+			'The saved Git provider is not active on this site. Activate the provider add-on and try again.',
+		);
+		yield 'provider_unregistered unauthorized plain' => array(
+			'provider_unregistered',
+			false,
+			false,
+			'The saved Git provider is not active on this site. Activate the provider add-on and try again.',
+			'The saved Git provider is not active on this site. Activate the provider add-on and try again.',
+		);
+	}
+
+	#[DataProvider( 'paused_and_unregistered_code_html_provider' )]
+	public function test_source_paused_and_provider_unregistered_link_only_in_html_with_capability(
+		string $code,
+		bool $can_manage_options,
+		bool $multisite,
+		string $expected_html,
+		string $expected_plain
+	): void {
+		$assert = static function () use ( $code, $can_manage_options, $expected_html, $expected_plain ): void {
+			self::assertSame( $expected_plain, DeploymentOutcome::message_for_code( $code ) );
+			self::assertStringNotContainsString( '<a ', DeploymentOutcome::message_for_code( $code ) );
+
+			$html = DeploymentOutcomeMessage::for_code_html( $code );
+			self::assertSame( $expected_html, $html );
+			self::assertSame( $can_manage_options ? 1 : 0, substr_count( $html, '<a ' ) );
+		};
+
+		self::with_capabilities(
+			array( 'manage_options' => $can_manage_options ),
+			static function () use ( $multisite, $assert ): void {
+				if ( $multisite ) {
+					self::with_multisite( $assert );
+					return;
+				}
+				$assert();
+			}
+		);
+	}
+
 	public function test_install_subdirectory_and_package_type_mismatch_copy(): void {
 		foreach ( array(
 			array( 'package_subdirectory_missing', 'plugin', 'plugins/my-plugn', 'main', 'No folder plugins/my-plugn on main.' ),
@@ -521,8 +596,21 @@ final class DeploymentOutcomeMessageTest extends TestCase {
 		self::assert_single_link_html( $limit_fallback, 'panel=logging">debug logging</a>', label: 'TR4 limit fallback' );
 		self::assertStringContainsString( 'Remove secrets or raise RAN_BOOSTER_MAX_WEBHOOK_SECRETS.', $limit_fallback );
 
-		// TR5: unmatched webhook rows link debug logging without double-escaping.
+		// TR5: unmatched.paused links Branch sources (control > evidence) and keeps debug logging plain; other unmatched reasons link debug logging.
+		$paused_unmatched = DeploymentOutcomeMessage::for_activity_html( 'skipped', 'webhook.unmatched.paused', '', 'gh' );
+		self::assert_single_link_html(
+			$paused_unmatched,
+			'<a href="' . self::ADMIN_BASE . 'page=ran-booster-settings#ran-booster-general-branch_sources">site setting</a>',
+			array( 'panel=logging', '&amp;amp;' ),
+			'paused'
+		);
+		self::assertStringContainsString( 'turn on debug logging to see them.', $paused_unmatched );
+		self::assertStringNotContainsString( '<a ', DeploymentOutcomeMessage::for_activity( 'skipped', 'webhook.unmatched.paused' ) );
+
 		foreach ( DeploymentCoordinator::UNMATCHED_REASONS as $reason ) {
+			if ( 'paused' === $reason ) {
+				continue;
+			}
 			self::assert_single_link_html( DeploymentOutcomeMessage::for_activity_html( 'skipped', 'webhook.unmatched.' . $reason, '', 'gh' ), '<a href="' . self::ADMIN_BASE . 'page=ran-booster&amp;tab=troubleshooting&amp;panel=logging">debug logging</a>', array( '&amp;amp;' ), $reason );
 		}
 
@@ -548,6 +636,7 @@ final class DeploymentOutcomeMessageTest extends TestCase {
 					array( 'rejected', 'webhook.rejected.secret_store_unavailable', 'gh', 'provider', 'gh' ),
 					array( 'rejected', 'webhook.rejected.profile_invalid', 'gh', 'provider', 'gh' ),
 					array( 'rejected', 'webhook.rejected.profiles_over_limit', 'gh', 'provider', 'gh' ),
+					array( 'skipped', 'webhook.unmatched.paused', 'gh', 'repository', 'owner/repo' ),
 					array( 'skipped', 'webhook.unmatched.no_candidate', 'gh', 'repository', 'owner/repo' ),
 					array( 'rejected', 'credential_expired', 'gh', 'plugin', 'demo/demo.php' ),
 				) as [ $status, $reason, $provider, $type, $identifier ] ) {
@@ -571,6 +660,7 @@ final class DeploymentOutcomeMessageTest extends TestCase {
 				self::assertSame( 'The selected credential has expired. Replace or update it.', DeploymentOutcomeMessage::for_activity_html( 'rejected', 'credential_expired', '', 'gh' ) );
 				self::assert_single_link_html( DeploymentOutcomeMessage::for_activity_html( 'skipped', 'webhook.skipped.needs_attention', '', 'gh', 'plugin', 'demo/demo.php' ), '>earlier deployment</a>', label: 'TR2' );
 				self::assert_single_link_html( DeploymentOutcomeMessage::for_activity_html( 'rejected', 'webhook.rejected.secret_store_unavailable', '', 'gh' ), 'page=ran-booster-settings#ran-booster-storage">webhook secrets</a>', label: 'TR3' );
+				self::assert_single_link_html( DeploymentOutcomeMessage::for_activity_html( 'skipped', 'webhook.unmatched.paused', '', 'gh' ), 'page=ran-booster-settings#ran-booster-general-branch_sources">site setting</a>', array( 'panel=logging' ), 'TR5 paused' );
 				self::assert_single_link_html( DeploymentOutcomeMessage::for_activity_html( 'skipped', 'webhook.unmatched.no_candidate', '', 'gh' ), 'panel=logging">debug logging</a>', label: 'TR5' );
 			}
 		);
@@ -581,6 +671,7 @@ final class DeploymentOutcomeMessageTest extends TestCase {
 					array( 'skipped', 'webhook.skipped.needs_attention', 'plugin', 'demo/demo.php', 'page=ran-booster&amp;tab=troubleshooting&amp;panel=activity&amp;activity_package=' ),
 					array( 'rejected', 'webhook.rejected.secret_store_unavailable', '', '', 'page=ran-booster-settings#ran-booster-storage' ),
 					array( 'rejected', 'webhook.rejected.secret_invalid', '', '', 'page=ran-booster&amp;tab=gh&amp;view=signing-secrets' ),
+					array( 'skipped', 'webhook.unmatched.paused', '', '', 'page=ran-booster-settings#ran-booster-general-branch_sources' ),
 					array( 'skipped', 'webhook.unmatched.no_candidate', '', '', 'page=ran-booster&amp;tab=troubleshooting&amp;panel=logging' ),
 					array( 'rejected', 'credential_expired', '', '', 'page=ran-booster&amp;tab=gh&amp;view=credentials' ),
 				) as [ $status, $reason, $type, $identifier, $expected_query ] ) {

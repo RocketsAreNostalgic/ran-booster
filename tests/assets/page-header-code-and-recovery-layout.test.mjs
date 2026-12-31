@@ -33,9 +33,15 @@ test('PageHeader inline code inherits heading scale, uses monospace token, and w
 });
 
 test('footed recovery card drops section-body bottom padding and separates its card footer', () => {
+	const footedContentRule = findCssRule(
+		rules,
+		'.ran-booster-admin .ran-booster-card__content--footed'
+	);
+	assert.match(footedContentRule, /--ran-booster-card-pad-block-end:\s*0;/);
+
 	const footedBodyRule = findCssRule(
 		rules,
-		'.ran-booster-admin .ran-booster-card__content.ran-booster-card__content--footed, .ran-booster-admin .ran-booster-card__content.ran-booster-card__content--footed > .ran-booster-settings-section__body'
+		'.ran-booster-admin .ran-booster-card__content--footed > .ran-booster-settings-section__body'
 	);
 	assert.match(footedBodyRule, /padding-block-end:\s*0;/);
 
@@ -45,7 +51,7 @@ test('footed recovery card drops section-body bottom padding and separates its c
 	);
 	assert.match(
 		recoveryFooterRule,
-		/margin-block-start:\s*var\(--ran-booster-space-20\);/
+		/--ran-booster-footer-margin-block-start:\s*var\(--ran-booster-space-20\);/
 	);
 });
 

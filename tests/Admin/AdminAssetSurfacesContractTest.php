@@ -174,8 +174,8 @@ final class AdminAssetSurfacesContractTest extends AdminAssetContractTestCase {
 		self::assertStringContainsString( '.ran-booster-admin .ran-booster-provider-task-panel {', $css );
 		self::assertStringContainsString( '.ran-booster-admin .ran-booster-provider-task-progress {', $css );
 		self::assertStringNotContainsString( 'ran-booster-provider-automated-setup', $css );
-		// The receiver Card pads its content and bleeds the tab strip to both borders, keeping the tab inset.
-		self::assertMatchesRegularExpression( '/\.ran-booster-provider-receiver\.ran-booster-settings-section\[data-ran-booster-card="provider"\]\.ran-booster-card\s+> \.ran-booster-card__surface\s+> \.ran-booster-card__content \{\s+padding: var\(--ran-booster-space-20\) var\(--ran-booster-receiver-inset\)\s+var\(--ran-booster-space-24\);/', $css );
+		// The receiver Card pads its content via Card layout tokens and bleeds the tab strip to both borders, keeping the tab inset.
+		self::assertMatchesRegularExpression( '/\.ran-booster-provider-receiver\[data-ran-booster-card="provider"\] \{\s+--ran-booster-receiver-inset: var\(--ran-booster-header-inset-inline\);\s+--ran-booster-card-pad-block-start: var\(--ran-booster-space-20\);\s+--ran-booster-card-pad-block-end: var\(--ran-booster-space-24\);\s+--ran-booster-card-pad-inline: var\(--ran-booster-receiver-inset\);/', $css );
 		self::assertMatchesRegularExpression( '/\.ran-booster-provider-receiver__tablist \{\s+inline-size: auto;\s+margin-block: 0 var\(--ran-booster-space-20\);\s+margin-inline: calc\(-1 \* var\(--ran-booster-receiver-inset\)\);\s+padding-inline: var\(--ran-booster-receiver-inset\);\s+border-block-end: 1px solid var\(--ran-booster-divider\);/', $css );
 		// The retired hand-rolled tab strip leaves no styling behind.
 		self::assertStringNotContainsString( '.ran-booster-provider-receiver__tabs {', $css );

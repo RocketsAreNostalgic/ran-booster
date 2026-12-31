@@ -343,8 +343,7 @@
 	.ran-booster-admin .ran-booster-data-table,
 	.ran-booster-admin .ran-booster-data-table :is(tbody, tr, th, td) {
 		display: block;
-		/* stylelint-disable-next-line declaration-no-important -- Overrides stylesheet column inline-size rules when stacking data tables on narrow screens. */
-		inline-size: auto !important;
+		inline-size: auto;
 	}
 
 	.ran-booster-admin .ran-booster-data-table thead {

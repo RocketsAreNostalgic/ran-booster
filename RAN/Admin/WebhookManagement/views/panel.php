@@ -165,7 +165,7 @@ if ( 'cleanup' === $panel_part ) {
 		<input type="hidden" name="booster_credential_id" value="<?php echo esc_attr( $cleanup_credential_id ); ?>">
 		<input type="hidden" name="return_url" value="<?php echo esc_url( $model['return_url'] ); ?>">
 		<input type="hidden" name="ran_booster_confirmed" value="0" data-ran-booster-confirm-input>
-		<div id="repository-webhook-management-error"></div>
+		<div id="repository-webhook-management-error" class="ran-booster-repository-webhook-management__error"></div>
 		<span class="screen-reader-text" role="status" aria-live="polite" data-ran-booster-submit-busy-status></span>
 		<?php $render_result_notices(); ?>
 		<div class="ran-booster-repository-webhook-management__cleanup-actions" role="group" aria-label="<?php echo esc_attr( __( 'Webhook cleanup', 'ran-booster' ) ); ?>">
@@ -234,7 +234,7 @@ $webhook_profile_placeholder   = \RAN\Admin\WebhookManagement\Display\WebhookDis
 				<input type="hidden" name="repository_id" value="<?php echo htmlspecialchars( (string) $model['repository_id'], ENT_QUOTES | ENT_SUBSTITUTE, 'UTF-8', true ); // phpcs:ignore WordPress.Security.EscapeOutput.OutputNotEscaped -- Double-encoded with htmlspecialchars() so literal entity-like opaque repository IDs such as repo&amp;id or repo&#65;id survive browser attribute round-trip. ?>">
 				<input type="hidden" name="return_url" value="<?php echo esc_url( $model['return_url'] ); ?>">
 				<input type="hidden" name="ran_booster_confirmed" value="0" data-ran-booster-confirm-input>
-				<div id="repository-webhook-management-error"></div>
+				<div id="repository-webhook-management-error" class="ran-booster-repository-webhook-management__error"></div>
 				<div class="ran-booster-repository-webhook-management__field ran-booster-repository-webhook-management__field--wide ran-booster-settings-field">
 					<label class="ran-booster-public-lookup-profile__label" for="repository-webhook-management-saved-credential"><?php esc_html_e( 'Management credential (required)', 'ran-booster' ); ?></label>
 					<div class="ran-booster-repository-webhook-management__select-action">

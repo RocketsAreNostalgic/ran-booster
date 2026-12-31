@@ -187,20 +187,22 @@
 	white-space: normal;
 }
 
-.ran-booster-admin .ran-booster-troubleshooting__table th:nth-child(1) {
-	inline-size: 22%;
-}
+@media screen and (min-width: 783px) {
+	.ran-booster-admin .ran-booster-troubleshooting__table th:nth-child(1) {
+		inline-size: 22%;
+	}
 
-.ran-booster-admin .ran-booster-troubleshooting__table th:nth-child(2) {
-	inline-size: 136px;
-}
+	.ran-booster-admin .ran-booster-troubleshooting__table th:nth-child(2) {
+		inline-size: 136px;
+	}
 
-.ran-booster-admin .ran-booster-troubleshooting__table th:nth-child(3) {
-	inline-size: auto;
-}
+	.ran-booster-admin .ran-booster-troubleshooting__table th:nth-child(3) {
+		inline-size: auto;
+	}
 
-.ran-booster-admin .ran-booster-troubleshooting__table th:nth-child(4) {
-	inline-size: 24%;
+	.ran-booster-admin .ran-booster-troubleshooting__table th:nth-child(4) {
+		inline-size: 24%;
+	}
 }
 
 .ran-booster-admin .ran-booster-diagnostic-status {
@@ -278,10 +280,7 @@
 	flex: 0 0 auto;
 }
 
-.ran-booster-admin
-	.ran-booster-activity
-	.ran-booster-package-list-filters
-	#ran-booster-activity-package {
+.ran-booster-admin .ran-booster-activity select[name="activity_package"] {
 	flex: 1 1 0;
 	min-inline-size: 0;
 	max-inline-size: 100%;
@@ -334,21 +333,25 @@
 	background: var(--ran-booster-surface);
 }
 
-.ran-booster-admin .ran-booster-attempt-table__time {
-	inline-size: calc(142px + 2 * var(--ran-booster-table-cell-padding-inline));
-}
+@media screen and (min-width: 783px) {
+	.ran-booster-admin .ran-booster-attempt-table__time {
+		inline-size: calc(
+			142px + 2 * var(--ran-booster-table-cell-padding-inline)
+		);
+	}
 
-.ran-booster-admin .ran-booster-attempt-table__subject {
-	inline-size: 20%;
-}
+	.ran-booster-admin .ran-booster-attempt-table__subject {
+		inline-size: 20%;
+	}
 
-.ran-booster-admin .ran-booster-attempt-table__source {
-	inline-size: 14%;
-}
+	.ran-booster-admin .ran-booster-attempt-table__source {
+		inline-size: 14%;
+	}
 
-.ran-booster-admin .ran-booster-attempt-table__activity {
-	inline-size: 16%;
-	min-inline-size: 7.5rem;
+	.ran-booster-admin .ran-booster-attempt-table__activity {
+		inline-size: 16%;
+		min-inline-size: 7.5rem;
+	}
 }
 
 .ran-booster-admin .ran-booster-attempt-row__summary > td {
@@ -366,13 +369,7 @@
 	}
 }
 
-/*
- * The details cell owns the space below its disclosure. The Card's
- * trailing-block reset removes the last child's margin at any depth, so a
- * margin on the details host would compute to 0 and leave the closed header
- * on the row divider.
- */
-
+/* The details cell owns the space below its disclosure via cell padding. */
 .ran-booster-admin
 	.ran-booster-attempt-list
 	.ran-booster-attempt-row__details-cell {
@@ -506,25 +503,13 @@
 	padding: 0;
 }
 
-/* The selected Troubleshooting Card owns its content inset. */
-.ran-booster-admin
-	[data-ran-booster-card="troubleshooting"].ran-booster-card
-	.ran-booster-card__content {
-	padding: var(--ran-booster-card-inset-block-start)
-		var(--ran-booster-card-inset-inline)
-		var(--ran-booster-card-inset-block-end);
-}
-
-/*
- * The Card padding above out-ranks the shared footed modifier, so the footed
- * Card content drops its bottom padding here and the footer band ends flush
- * with the Card edge.
- */
-
-.ran-booster-admin
-	[data-ran-booster-card="troubleshooting"].ran-booster-card
-	.ran-booster-card__content.ran-booster-card__content--footed {
-	padding-block-end: 0;
+/* The selected Troubleshooting Card owns its content inset via Card layout tokens. */
+.ran-booster-admin [data-ran-booster-card="troubleshooting"] {
+	--ran-booster-card-pad-block-start: var(
+		--ran-booster-card-inset-block-start
+	);
+	--ran-booster-card-pad-block-end: var(--ran-booster-card-inset-block-end);
+	--ran-booster-card-pad-inline: var(--ran-booster-card-inset-inline);
 }
 
 /* The results Card follows the form Card at the shared Card gap. */
@@ -594,8 +579,8 @@
  * under the events field and 24px above the band, the replacement note between.
  */
 
-.ran-booster-admin .ran-booster-card-footer.ran-booster-debug-capture__footer {
-	margin-block-start: var(--ran-booster-card-gap);
+.ran-booster-admin .ran-booster-debug-capture__footer {
+	--ran-booster-footer-margin-block-start: var(--ran-booster-card-gap);
 }
 
 .ran-booster-admin .ran-booster-debug-capture__body > .description {
@@ -643,10 +628,7 @@
 		align-items: center;
 	}
 
-	.ran-booster-admin
-		.ran-booster-activity
-		.ran-booster-package-list-filters
-		#ran-booster-activity-package {
+	.ran-booster-admin .ran-booster-activity select[name="activity_package"] {
 		flex: 1 1 100%;
 	}
 
@@ -659,8 +641,7 @@
 }
 
 @media screen and (max-width: 600px) {
-	.ran-booster-admin
-		.ran-booster-card-footer.ran-booster-debug-capture__footer {
+	.ran-booster-admin .ran-booster-debug-capture__footer {
 		box-sizing: border-box;
 		min-block-size: 8.125rem;
 		align-content: flex-start;

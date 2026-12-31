@@ -82,6 +82,9 @@ function boot({
 	});
 	const win = makeEl({
 		document: doc,
+		AbortController: globalThis.AbortController,
+		setTimeout: globalThis.setTimeout,
+		clearTimeout: globalThis.clearTimeout,
 		CSS: { escape: (v) => v },
 		btoa: (v) => Buffer.from(v, 'binary').toString('base64'),
 		crypto: {
@@ -334,6 +337,31 @@ test('authoritative provider profile swaps rebind the live post-swap region inst
 	]);
 });
 
+const MODAL_ENDPOINT =
+	'https://example.test/wp-admin/admin-ajax.php?action=ran_booster_provider_modal&provider=gh&_wpnonce=read-nonce';
+const makeModalRegion = (host = null) =>
+	makeEl(
+		{
+			id: 'ran-booster-provider-profile-region',
+			selectors: host
+				? { '[data-ran-booster-provider-modal-host]': host }
+				: {},
+		},
+		{ 'data-ran-booster-provider-modal-url': MODAL_ENDPOINT }
+	);
+const makeModalTrigger = (region, attrs, href) => {
+	const t = makeTrigger(attrs, {
+		href,
+		closest: (sel) => {
+			if (sel === '#ran-booster-provider-profile-region') {
+				return region;
+			}
+			return sel.includes('ran-booster-open-credential-modal') ? t : null;
+		},
+	});
+	return t;
+};
+
 test('pointerdown prefetches same-origin modal once, reuses on click, rejects cross-origin, and clears host on close', async () => {
 	const access = makeAccessModal({ id: 'cred_1', nonce: 'fresh-nonce-1' });
 	const fetchCalls = [];
@@ -341,46 +369,21 @@ test('pointerdown prefetches same-origin modal once, reuses on click, rejects cr
 	const host = makeEl({
 		hidden: true,
 		selectors: { '[data-provider-modal]': access.modal },
-		replaceChildren() {
-			cleared += 1;
-		},
+		replaceChildren: () => (cleared += 1),
 	});
-	const region = makeEl(
-		{
-			id: 'ran-booster-provider-profile-region',
-			selectors: { '[data-ran-booster-provider-modal-host]': host },
-		},
-		{
-			'data-ran-booster-provider-modal-url':
-				'https://example.test/wp-admin/admin-ajax.php?action=ran_booster_provider_modal&provider=gh&_wpnonce=read-nonce',
-		}
-	);
-	const trigger = makeTrigger(
+	const region = makeModalRegion(host);
+	const trigger = makeModalTrigger(
+		region,
 		{ 'data-modal': 'access', 'data-id': 'cred_1' },
-		{
-			href: 'https://example.test/wp-admin/admin.php?page=ran-booster&tab=gh&view=credentials&replace_credential=cred_1',
-			closest: (sel) => {
-				if (sel === '#ran-booster-provider-profile-region') {
-					return region;
-				}
-				return sel.includes('ran-booster-open-credential-modal')
-					? trigger
-					: null;
-			},
-		}
+		'https://example.test/wp-admin/admin.php?page=ran-booster&tab=gh&view=credentials&replace_credential=cred_1'
 	);
-	const crossOriginTrigger = makeTrigger(
+	const crossOriginTrigger = makeModalTrigger(
+		null,
 		{
 			'data-modal': 'access',
 			'data-modal-url': 'https://evil.example/wp-admin/admin-ajax.php',
 		},
-		{
-			href: 'https://example.test/wp-admin/admin.php?page=ran-booster&tab=gh&view=credentials&add_credential=1',
-			closest: (sel) =>
-				sel.includes('ran-booster-open-credential-modal')
-					? crossOriginTrigger
-					: null,
-		}
+		'https://example.test/wp-admin/admin.php?page=ran-booster&tab=gh&view=credentials&add_credential=1'
 	);
 	const env = boot({
 		byId: { 'ran-booster-provider-profile-region': region },
@@ -435,28 +438,13 @@ test('pointerdown prefetches same-origin modal once, reuses on click, rejects cr
 });
 
 test('modal fetch failure falls back cleanly to no-JS trigger href and clears busy state', async () => {
-	const region = makeEl(
-		{ id: 'ran-booster-provider-profile-region' },
-		{
-			'data-ran-booster-provider-modal-url':
-				'https://example.test/wp-admin/admin-ajax.php?action=ran_booster_provider_modal&provider=gh&_wpnonce=read-nonce',
-		}
-	);
+	const region = makeModalRegion();
 	const fallbackUrl =
 		'https://example.test/wp-admin/admin.php?page=ran-booster&tab=gh&view=credentials&add_credential=1';
-	const trigger = makeTrigger(
+	const trigger = makeModalTrigger(
+		region,
 		{ 'data-modal': 'access' },
-		{
-			href: fallbackUrl,
-			closest: (sel) => {
-				if (sel === '#ran-booster-provider-profile-region') {
-					return region;
-				}
-				return sel.includes('ran-booster-open-credential-modal')
-					? trigger
-					: null;
-			},
-		}
+		fallbackUrl
 	);
 	const env = boot({
 		byId: { 'ran-booster-provider-profile-region': region },
@@ -860,4 +848,206 @@ test('Manual setup blocks empty, short, and overlong secrets via ranBoosterNotic
 		failing.status.textContent.includes('stale-unsaved-secret-value'),
 		false
 	);
+});
+
+test('concurrent provider modal clicks ignore stale responses and never hijack newer dialog', async () => {
+	const slowAccess = makeAccessModal({ id: 'cred_a', nonce: 'nonce-a' });
+	const fastAccess = makeAccessModal({ id: 'cred_b', nonce: 'nonce-b' });
+	const resolvers = new Map();
+	const host = makeEl({
+		hidden: true,
+		querySelector(sel) {
+			if (!sel.includes('data-provider-modal')) {
+				return null;
+			}
+			return host.innerHTML.includes('cred_b')
+				? fastAccess.modal
+				: slowAccess.modal;
+		},
+		replaceChildren: () => (host.innerHTML = ''),
+	});
+	const region = makeModalRegion(host);
+	const triggerA = makeModalTrigger(
+		region,
+		{ 'data-modal': 'access', 'data-id': 'cred_a' },
+		'https://example.test/wp-admin/admin.php?page=ran-booster&tab=gh&view=credentials&replace_credential=cred_a'
+	);
+	const triggerB = makeModalTrigger(
+		region,
+		{ 'data-modal': 'access', 'data-id': 'cred_b' },
+		'https://example.test/wp-admin/admin.php?page=ran-booster&tab=gh&view=credentials&replace_credential=cred_b'
+	);
+	const signals = [];
+	const env = boot({
+		byId: { 'ran-booster-provider-profile-region': region },
+		fetchImpl: (reqUrl, opts) => {
+			signals.push(opts.signal);
+			return new Promise((resolve) => resolvers.set(reqUrl, resolve));
+		},
+	});
+
+	env.doc.fire('click', makeEvent({ target: triggerA, button: 0 }));
+	env.doc.fire('click', makeEvent({ target: triggerB, button: 0 }));
+	assert.equal(signals[0]?.aborted, true);
+	assert.equal(signals[1]?.aborted, false);
+	const [[urlA, resolveA], [urlB, resolveB]] = Array.from(
+		resolvers.entries()
+	);
+	assert.match(urlA, /id=cred_a/);
+	assert.match(urlB, /id=cred_b/);
+
+	resolveB({
+		ok: true,
+		redirected: false,
+		text: async () =>
+			'<div data-provider-modal="access" data-id="cred_b"></div>',
+	});
+	await new Promise((r) => setTimeout(r, 0));
+	assert.equal(env.openDialogCalls.length, 1);
+	assert.equal(env.openDialogCalls[0].trigger, triggerB);
+
+	resolveA({
+		ok: true,
+		redirected: false,
+		text: async () =>
+			'<div data-provider-modal="access" data-id="cred_a"></div>',
+	});
+	await new Promise((r) => setTimeout(r, 0));
+	assert.equal(env.openDialogCalls.length, 1);
+	assert.equal(env.processedHosts.length, 1);
+	assert.deepEqual(env.assignedUrls, []);
+	assert.equal(host.innerHTML.includes('cred_b'), true);
+	assert.equal(triggerA.getAttribute('aria-busy'), null);
+});
+
+test('redirected or non-modal 200 OK HTML (wp-login) never mutates modal host or invokes htmx.process', async () => {
+	let innerHtmlWrites = 0;
+	const host = makeEl({ hidden: true, replaceChildren() {} });
+	Object.defineProperty(host, 'innerHTML', {
+		get: () => '',
+		set: () => (innerHtmlWrites += 1),
+	});
+	const region = makeModalRegion(host);
+	const fallbackUrl =
+		'https://example.test/wp-admin/admin.php?page=ran-booster&tab=gh&view=credentials&add_credential=1';
+	const trigger = makeModalTrigger(
+		region,
+		{ 'data-modal': 'access' },
+		fallbackUrl
+	);
+
+	for (const response of [
+		{
+			ok: true,
+			redirected: true,
+			text: async () =>
+				'<div data-provider-modal="access"><form></form></div>',
+		},
+		{
+			ok: true,
+			redirected: false,
+			text: async () =>
+				'<html><body><form id="loginform"></form></body></html>',
+		},
+	]) {
+		innerHtmlWrites = 0;
+		const env = boot({
+			byId: { 'ran-booster-provider-profile-region': region },
+			fetchImpl: async () => response,
+		});
+		env.doc.fire('click', makeEvent({ target: trigger, button: 0 }));
+		await new Promise((r) => setTimeout(r, 0));
+		assert.equal(innerHtmlWrites, 0);
+		assert.deepEqual(env.processedHosts, []);
+		assert.equal(env.openDialogCalls.length, 0);
+		assert.deepEqual(env.assignedUrls, [fallbackUrl]);
+	}
+});
+
+test('deep-link replace_credential close and subsequent modal open remove stale inline editors to prevent duplicate form IDs', async () => {
+	const inlineEditor = makeAccessModal({ id: 'cred_1', nonce: 'old-nonce' });
+	let inlineRemoved = 0;
+	inlineEditor.modal.remove = () => (inlineRemoved += 1);
+	const freshAccess = makeAccessModal({ id: 'cred_1', nonce: 'fresh-nonce' });
+	const host = makeEl({
+		hidden: true,
+		selectors: { '[data-provider-modal="access"]': freshAccess.modal },
+		contains: () => false,
+		replaceChildren() {},
+	});
+	const region = makeModalRegion(host);
+	const editTrigger = makeModalTrigger(
+		region,
+		{ 'data-modal': 'access', 'data-id': 'cred_1' },
+		'https://example.test/wp-admin/admin.php?page=ran-booster&tab=gh&view=credentials&replace_credential=cred_1'
+	);
+	const env = boot({
+		url: 'https://example.test/wp-admin/admin.php?page=ran-booster&tab=gh&view=credentials&replace_credential=cred_1',
+		elements: { '#ran-booster-credential-editor': inlineEditor.modal },
+		byId: { 'ran-booster-provider-profile-region': region },
+		lists: {
+			'.ran-booster-open-credential-modal[data-modal="access"]': [
+				editTrigger,
+			],
+			'#ran-booster-credential-editor,#ran-booster-webhook-editor,[data-provider-modal]':
+				[inlineEditor.modal],
+		},
+		fetchImpl: async () => ({
+			ok: true,
+			redirected: false,
+			text: async () =>
+				'<div id="ran-booster-credential-editor" data-provider-modal="access"></div>',
+		}),
+	});
+
+	assert.equal(env.openDialogCalls.length, 1);
+	assert.equal(inlineEditor.modal.hidden, true);
+	env.closeLastDialog();
+	assert.equal(inlineRemoved, 1);
+
+	env.doc.fire('click', makeEvent({ target: editTrigger, button: 0 }));
+	await new Promise((r) => setTimeout(r, 0));
+	assert.equal(inlineRemoved, 2);
+	assert.equal(env.openDialogCalls.length, 2);
+	assert.equal(env.openDialogCalls[1].content, freshAccess.form);
+});
+
+test('provider modal click waits briefly for async UI overlay module readiness instead of falling back prematurely', async () => {
+	const access = makeAccessModal({ id: 'cred_1', nonce: 'fresh-nonce' });
+	const host = makeEl({
+		hidden: true,
+		selectors: { '[data-provider-modal="access"]': access.modal },
+		replaceChildren() {},
+	});
+	const region = makeModalRegion(host);
+	const trigger = makeModalTrigger(
+		region,
+		{ 'data-modal': 'access', 'data-id': 'cred_1' },
+		'https://example.test/wp-admin/admin.php?page=ran-booster&tab=gh&view=credentials&add_credential=1'
+	);
+	let overlayReady = false;
+	const env = boot({
+		byId: { 'ran-booster-provider-profile-region': region },
+		fetchImpl: async () => ({
+			ok: true,
+			redirected: false,
+			text: async () =>
+				'<div id="ran-booster-credential-editor" data-provider-modal="access"></div>',
+		}),
+	});
+	env.win.ranBoosterUiMount = {
+		resolve: (name) => (overlayReady && name === 'Dialog' ? {} : null),
+	};
+
+	env.doc.fire('click', makeEvent({ target: trigger, button: 0 }));
+	await new Promise((r) => setTimeout(r, 10));
+	assert.deepEqual(env.assignedUrls, []);
+	assert.equal(env.openDialogCalls.length, 0);
+
+	overlayReady = true;
+	env.doc.fire('ran-booster:ui-ready');
+	await new Promise((r) => setTimeout(r, 10));
+	assert.deepEqual(env.assignedUrls, []);
+	assert.equal(env.openDialogCalls.length, 1);
+	assert.equal(env.openDialogCalls[0].trigger, trigger);
 });

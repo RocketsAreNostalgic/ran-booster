@@ -16,8 +16,14 @@ use RAN\Admin\Component\RepositoryDetailRenderer;
 use RAN\Admin\CredentialExpiryObservationStore;
 use RAN\Admin\ManagedPackageWebhookAuthorityResolver;
 use RAN\Admin\ProviderProfileAdminController;
+use RAN\Admin\ProviderSettingsPresenter;
+use RAN\Booster;
 use RAN\Dashboard;
 use RAN\Deployment\RepositoryBranchCheckEvidenceStore;
+use RAN\ManagedRepository;
+use RAN\Plugin;
+use RAN\Troubleshooting\LocalTroubleshootingService;
+use RAN\Troubleshooting\TroubleshootingService;
 use RAN\RepositoryProvider\Admin\ProviderAdminMetadata;
 use RAN\RepositoryProvider\Admin\WebhookScopeMetadata;
 use RAN\RepositoryProvider\ProviderCode;
@@ -32,8 +38,11 @@ use RAN\RepositoryProvider\WebhookVerificationSchemePolicy;
 use RAN\Secrets\SecretsFile;
 use RAN\Settings\PublicRepositoryLookupProfileStore;
 use RAN\Storage\CredentialUsageReader;
+use RAN\Storage\Database;
 use RAN\Storage\PluginRepository;
 use RAN\Storage\ThemeRepository;
+use RAN\Tests\Support\InMemoryCredentialExpiryObservationStore;
+use RAN\Tests\Support\InMemoryPublicRepositoryLookupProfileStore;
 use RAN\Tests\RepositoryProvider\Support\InertWebhookPolicy;
 use RAN\Tests\Support\StubRepositoryProvider;
 use RAN\WordPress\WordPressUpdaterLock;
@@ -713,6 +722,80 @@ final class ProviderModalValidationTest extends TroubleshootingViewTestCase {
 		self::assert_xpath_count( 1, $delete_xpath, '//input[@name="_wpnonce" and @value="ran-booster-credential|delete-access-profile|gh|cred_1"]' );
 		self::assert_xpath_count( 1, $delete_xpath, '//ul[@class="ran-booster-delete-credential-package-list"]//a[normalize-space(.)="Acme Plugin"]' );
 		self::assert_xpath_count( 1, $delete_xpath, '//select[@id="ran-booster-delete-access-replacement"]/option[@value="cred_2"]' );
+	}
+
+	public function test_dashboard_render_provider_modal_fragment_projects_managed_repositories_for_webhook_target_select(): void {
+		$metadata = new ProviderMetadata(
+			ProviderCode::parse( 'gh' ),
+			'GitHub',
+			'https://github.com/',
+			'Owner',
+			new ProviderAdminMetadata(
+				array(),
+				array(
+					new WebhookScopeMetadata( 'owner', 'Owner', true, 'Owner', 'owner', 'Choose a managed owner.' ),
+					new WebhookScopeMetadata( 'repository', 'Repository', true, 'Repository', 'owner/repo', 'Choose a managed repository.' ),
+				)
+			)
+		);
+		$provider = new class( $metadata ) extends StubRepositoryProvider implements WebhookNormalizer {
+			public function get_webhook_policy(): ProviderWebhookPolicy {
+				return new InertWebhookPolicy( ProviderCode::parse( 'gh' ) );
+			}
+
+			public function normalize_webhook( WebhookRequest $request ): WebhookEnvelope {
+				unset( $request );
+				return WebhookEnvelope::ignored();
+			}
+
+			public function diagnose_webhook_readiness(): ProviderDiagnosticResult {
+				return new ProviderDiagnosticResult( ProviderDiagnosticResult::WARNING, 'test.webhook.unverified', 'Unverified.', 'Test.' );
+			}
+		};
+
+		$plugin = Plugin::from_wp_array(
+			'release-plugin/release-plugin.php',
+			array(
+				'Name'    => 'Release Plugin',
+				'Version' => '1.0.0',
+			)
+		);
+		$plugin->set_repository( new ManagedRepository( 'gh', 'acme/release-plugin', 'repo-101', 'main' ) );
+
+		$plugins   = self::createConfiguredStub( PluginRepository::class, array( 'all_deployment_plugins' => array( $plugin ) ) );
+		$themes    = self::createConfiguredStub( ThemeRepository::class, array( 'all_deployment_themes' => array() ) );
+		$secrets   = self::createConfiguredStub(
+			SecretsFile::class,
+			array(
+				'credential_profiles' => array(),
+				'webhook_profiles'    => array(),
+			)
+		);
+		$providers = new ProviderRegistry( array( $provider ) );
+		$presenter = new ProviderSettingsPresenter(
+			$providers,
+			$secrets,
+			new CredentialUsageReader(),
+			new InMemoryPublicRepositoryLookupProfileStore(),
+			new InMemoryCredentialExpiryObservationStore(),
+			plugins: $plugins,
+			themes: $themes
+		);
+		$dashboard = new Dashboard(
+			$this->createStub( Database::class ),
+			$plugins,
+			$this->createStub( Booster::class ),
+			$themes,
+			$presenter,
+			new TroubleshootingService( new LocalTroubleshootingService( $secrets ), $providers )
+		);
+
+		$html = $dashboard->render_provider_modal_fragment( 'gh', 'webhook' );
+		self::assertIsString( $html );
+		$xpath = $this->xpath( $html );
+		self::assert_xpath_count( 1, $xpath, '//div[@id="ran-booster-webhook-editor" and @data-provider-modal="webhook" and not(@hidden)]' );
+		self::assert_xpath_count( 1, $xpath, '//select[@id="ran-booster-webhook-target"]//optgroup[@data-webhook-target-options="repository"]/option[@value="acme/release-plugin"]' );
+		self::assert_xpath_count( 1, $xpath, '//select[@id="ran-booster-webhook-target"]//optgroup[@data-webhook-target-options="owner"]/option[@value="acme"]' );
 	}
 
 	public function test_shared_active_webhook_secret_renderer_covers_editable_read_only_config_managed_and_empty_states(): void {

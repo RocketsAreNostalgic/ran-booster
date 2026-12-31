@@ -242,7 +242,7 @@ final class BoosterAssetsTest extends TestCase {
 			self::assertSame( array( 'wp-a11y', 'wp-dom-ready', 'wp-i18n' ), $reg['ran-booster-feedback']['dependencies'] );
 		} else {
 			self::assertContains( 'ran-booster-cards', $reg['ran-booster-js']['dependencies'] );
-			self::assertSame( array( 'ran-booster-js', 'ran-booster-notice', 'wp-dom-ready', 'wp-i18n' ), $reg['ran-booster-secure-inputs']['dependencies'] );
+			self::assertSame( array( 'ran-booster-js', 'ran-booster-announce', 'ran-booster-notice', 'wp-dom-ready', 'wp-i18n' ), $reg['ran-booster-secure-inputs']['dependencies'] );
 		}
 		if ( $overlay ) {
 			self::assertContains( 'ran-booster-cards', $reg['ran-booster-dialog']['dependencies'] );

@@ -372,9 +372,13 @@ test.describe('J05: Provider Credentials & First-Run Secure Storage', () => {
 		await expect(
 			page.getByRole('heading', { name: 'Credentials', level: 2 })
 		).toBeVisible();
-		const savedRow = page
-			.getByRole('row')
-			.filter({ hasText: CREDENTIAL_LABEL_INITIAL });
+		const credentialRow = (label) =>
+			page
+				.locator(
+					'tbody > tr:not(.ran-booster-provider-management-table__details):not(.ran-booster-provider-management-table__result)'
+				)
+				.filter({ hasText: label });
+		const savedRow = credentialRow(CREDENTIAL_LABEL_INITIAL);
 		await expect(savedRow).toHaveCount(1);
 		await expect(savedRow).toContainText(CREDENTIAL_OWNER);
 		await expect(savedRow).toContainText('Fine-grained PAT');
@@ -425,9 +429,7 @@ test.describe('J05: Provider Credentials & First-Run Secure Storage', () => {
 			.click();
 
 		await expect(editDialog).toHaveCount(0, { timeout: 20_000 });
-		const rotatedRow = page
-			.getByRole('row')
-			.filter({ hasText: CREDENTIAL_LABEL_ROTATED });
+		const rotatedRow = credentialRow(CREDENTIAL_LABEL_ROTATED);
 		await expect(rotatedRow).toHaveCount(1);
 		await expect(rotatedRow).toContainText(CREDENTIAL_OWNER);
 
@@ -487,14 +489,12 @@ test.describe('J05: Provider Credentials & First-Run Secure Storage', () => {
 			.getByRole('button', { name: 'Delete', exact: true })
 			.click();
 		await expect(deleteDialog).toHaveCount(0, { timeout: 15_000 });
-		await expect(
-			page.getByRole('row').filter({ hasText: CREDENTIAL_LABEL_ROTATED })
-		).toHaveCount(0, { timeout: 15_000 });
+		await expect(credentialRow(CREDENTIAL_LABEL_ROTATED)).toHaveCount(0, {
+			timeout: 15_000,
+		});
 
 		await page.reload({ waitUntil: 'domcontentloaded' });
-		await expect(
-			page.getByRole('row').filter({ hasText: CREDENTIAL_LABEL_ROTATED })
-		).toHaveCount(0);
+		await expect(credentialRow(CREDENTIAL_LABEL_ROTATED)).toHaveCount(0);
 
 		const postDeleteStore = inspectEncryptedStorePosture(
 			runtime.scratchDir,
@@ -731,7 +731,11 @@ test.describe('J05: Provider Credentials & First-Run Secure Storage', () => {
 
 		// 4. Held WordPressUpdaterLock refuses HTMX delete, renders #ran-booster-updater-lock-owner, and releases cleanly.
 		await open('page=ran-booster&tab=gh&view=credentials');
-		const row = page.getByRole('row').filter({ hasText: 'E2E J05 Return' });
+		const row = page
+			.locator(
+				'tbody > tr:not(.ran-booster-provider-management-table__details):not(.ran-booster-provider-management-table__result)'
+			)
+			.filter({ hasText: 'E2E J05 Return' });
 		const modalDelete = async () => {
 			await link(row, 'Delete').click();
 			const dlg = page.getByRole('alertdialog', {

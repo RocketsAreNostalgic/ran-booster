@@ -1745,7 +1745,7 @@ class Booster {
 		$this->register_script( 'ran-booster-notice', 'assets/ran-booster-notice.js' );
 		$this->register_rate_limit_script();
 		$this->register_script( 'ran-booster-js', 'assets/ran-booster.js', array_merge( $script_dependencies, array( 'wp-dom-ready', 'wp-i18n', 'ran-booster-rate-limit', 'ran-booster-cards' ) ), translated: true );
-		$this->register_script( 'ran-booster-secure-inputs', 'assets/ran-booster-secure-inputs.js', array( 'ran-booster-js', 'ran-booster-notice', 'wp-dom-ready', 'wp-i18n' ), translated: true );
+		$this->register_script( 'ran-booster-secure-inputs', 'assets/ran-booster-secure-inputs.js', array( 'ran-booster-js', 'ran-booster-announce', 'ran-booster-notice', 'wp-dom-ready', 'wp-i18n' ), translated: true );
 		$this->register_feedback_script();
 		$this->register_script( 'ran-booster-enhanced-mutations', 'assets/ran-booster-enhanced-mutations.js', array( 'ran-booster-js', 'ran-booster-announce', 'ran-booster-feedback', 'ran-booster-notice', 'wp-dom-ready', 'wp-i18n' ), translated: true );
 		$this->register_script( 'ran-booster-packages', 'assets/ran-booster-packages.js', array( 'ran-booster-enhanced-mutations', 'ran-booster-notice', 'wp-dom-ready', 'wp-i18n', 'ran-booster-cards' ), translated: true );

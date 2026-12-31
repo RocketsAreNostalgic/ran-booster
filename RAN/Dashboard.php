@@ -496,6 +496,7 @@ class Dashboard {
 		$data['provider_view']           = 'webhook' === $modal ? 'signing-secrets' : 'credentials';
 		$data['provider_task']           = 'repositories';
 		$credential_profile_count        = is_array( $data['credential_profiles'] ?? null ) ? count( $data['credential_profiles'] ) : 0;
+		$webhook_profile_count           = is_array( $data['webhook_profiles'] ?? null ) ? count( $data['webhook_profiles'] ) : 0;
 		$data['provider_list_state']     = array(
 			'search'   => '',
 			'kind'     => '',
@@ -504,7 +505,7 @@ class Dashboard {
 			'orderby'  => 'name',
 			'order'    => 'asc',
 			'paged'    => 1,
-			'per_page' => max( 20, $credential_profile_count ),
+			'per_page' => max( 20, $credential_profile_count, $webhook_profile_count ),
 		);
 		$data['replace_credential']      = 'access' === $modal ? $profile_id : '';
 		$data['credential_form_request'] = 'access' === $modal
@@ -513,6 +514,7 @@ class Dashboard {
 				'id'   => $profile_id,
 			)
 			: array();
+		$data                            = array_merge( $data, ( new ProviderRepositoryRowsNormalizer() )->project_page( $data, $this->webhook_management ) );
 		$data                            = array_merge( $data, $this->provider_settings->profile_list()->project( $data, array() ) );
 		if ( ! empty( $data['file_mods_disabled'] ) || ! empty( $data['storage_unavailable'] ) ) {
 			return null;

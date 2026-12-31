@@ -116,6 +116,7 @@ final class ProviderSettingsCredentialsViewTest extends TroubleshootingViewTestC
 		self::assert_xpath_count( 0, $xpath, '//form[@id="ran-booster-delete-access-profile-form"]' );
 		self::assert_xpath_count( 1, $xpath, '//*[@id="ran-booster-provider-profile-region"][@data-ran-booster-provider-modal-url]' );
 		self::assert_xpath_count( 1, $xpath, '//*[@id="ran-booster-provider-modal-host"][@hidden]' );
+		self::assert_xpath_count( 1, $xpath, '//button[@disabled and contains(@class,"ran-booster-open-delete-credential-modal") and not(@aria-haspopup) and not(@aria-controls)]' );
 		self::assert_contains_all(
 			$html,
 			array(

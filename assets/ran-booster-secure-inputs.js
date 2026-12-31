@@ -19,6 +19,8 @@
 	const prefetchCache = new Map();
 	let activeManualDialog = null;
 	let pendingDeleteAlert = null;
+	let modalOpenSeq = 0;
+	let activeModalAbort = null;
 
 	const notice = () => window.ranBoosterNotice;
 	const hide = (el, on) => el && (el.hidden = Boolean(on));
@@ -56,6 +58,9 @@
 		if (target?.id !== 'ran-booster-provider-profile-region') {
 			return;
 		}
+		modalOpenSeq += 1;
+		activeModalAbort?.abort?.();
+		activeModalAbort = null;
 		prefetchCache.clear();
 		pendingDeleteAlert = null;
 		initProviderRegion(
@@ -1375,7 +1380,7 @@
 		}
 	}
 
-	function fetchModalFragment(url) {
+	function fetchModalFragment(url, signal = undefined) {
 		const now = Date.now();
 		const hit = prefetchCache.get(url);
 		if (hit && hit.expiresAt > now) {
@@ -1385,14 +1390,18 @@
 		if (prefetchCache.size >= CACHE_MAX) {
 			prefetchCache.delete(prefetchCache.keys().next().value);
 		}
+		const fetchOptions = {
+			method: 'GET',
+			credentials: 'same-origin',
+			headers: { 'HX-Request': 'true' },
+		};
+		if (signal) {
+			fetchOptions.signal = signal;
+		}
 		const promise = window
-			.fetch(url, {
-				method: 'GET',
-				credentials: 'same-origin',
-				headers: { 'HX-Request': 'true' },
-			})
+			.fetch(url, fetchOptions)
 			.then((res) => {
-				if (!res?.ok) {
+				if (!res?.ok || res.redirected) {
 					throw new Error('modal_fetch_failed');
 				}
 				return res.text();
@@ -1403,8 +1412,55 @@
 				}
 				throw err;
 			});
-		prefetchCache.set(url, { promise, expiresAt: now + CACHE_TTL });
+		if (!signal) {
+			prefetchCache.set(url, { promise, expiresAt: now + CACHE_TTL });
+		}
 		return promise;
+	}
+
+	function parseModalFragment(html, expectedModal) {
+		if (typeof html !== 'string' || !html.trim()) {
+			return null;
+		}
+		const selector = `[data-provider-modal="${expectedModal}"]`;
+		if (typeof document.createElement === 'function') {
+			const template = document.createElement('template');
+			if (template && template.content && 'innerHTML' in template) {
+				template.innerHTML = html;
+				const node = template.content.querySelector?.(selector);
+				return node ? { fragment: template.content, node } : null;
+			}
+		}
+		if (typeof window.DOMParser === 'function') {
+			const parsed = new window.DOMParser().parseFromString(
+				html,
+				'text/html'
+			);
+			const node = parsed?.body?.querySelector?.(selector);
+			return node ? { html, node } : null;
+		}
+		return html.includes(`data-provider-modal="${expectedModal}"`)
+			? { html, node: null }
+			: null;
+	}
+
+	function removeStaleInlineModals(host, expectedModal) {
+		document
+			.querySelectorAll?.(
+				'#ran-booster-credential-editor,#ran-booster-webhook-editor,[data-provider-modal]'
+			)
+			?.forEach((el) => {
+				if (el === host || host?.contains?.(el)) {
+					return;
+				}
+				const modalType =
+					el.getAttribute?.('data-provider-modal') ||
+					el.getAttribute?.('data-credential-modal') ||
+					'';
+				if (el.hidden || modalType === expectedModal) {
+					el.remove?.();
+				}
+			});
 	}
 
 	function prefetchProviderModal(e) {
@@ -1423,6 +1479,55 @@
 		if (req) {
 			fetchModalFragment(req.url).catch(() => {});
 		}
+	}
+
+	function isDialogOverlayReady(needsAlert) {
+		const mount = window.ranBoosterUiMount;
+		if (typeof mount?.resolve !== 'function') {
+			return typeof window.ranBoosterOpenDialog === 'function';
+		}
+		const name = needsAlert ? 'AlertDialog' : 'Dialog';
+		const parts = needsAlert
+			? ['Root', 'Popup']
+			: ['Root', 'Popup', 'Header', 'Title'];
+		return Boolean(mount.resolve(name, parts));
+	}
+
+	function waitForDialogOverlay(needsAlert) {
+		if (isDialogOverlayReady(needsAlert)) {
+			return Promise.resolve(true);
+		}
+		const hasTimer = typeof window.setTimeout === 'function';
+		return new Promise((resolve) => {
+			const deadline = Date.now() + 3000;
+			let timer = null;
+			const done = (ready) => {
+				if (timer !== null) {
+					window.clearTimeout?.(timer);
+				}
+				document.removeEventListener?.('ran-booster:ui-ready', check);
+				window.removeEventListener?.('load', check);
+				resolve(ready);
+			};
+			const check = () => {
+				if (isDialogOverlayReady(needsAlert)) {
+					done(true);
+					return;
+				}
+				if (Date.now() >= deadline) {
+					done(false);
+					return;
+				}
+				if (hasTimer) {
+					timer = window.setTimeout(check, 25);
+				}
+			};
+			if (hasTimer) {
+				timer = window.setTimeout(check, 25);
+			}
+			document.addEventListener?.('ran-booster:ui-ready', check);
+			window.addEventListener?.('load', check);
+		});
 	}
 
 	function openDialogShell(trigger, form, node, initialFocus, onClose) {
@@ -1612,11 +1717,36 @@
 		}
 		event.preventDefault();
 		const fallback = trigger.href;
-		const promise = fetchModalFragment(req.url);
+		const seq = ++modalOpenSeq;
+		activeModalAbort?.abort?.();
+		const controller =
+			typeof window.AbortController === 'function'
+				? new window.AbortController()
+				: null;
+		activeModalAbort = controller;
+		const promise = fetchModalFragment(req.url, controller?.signal);
 		prefetchCache.delete(req.url);
 		setBusy(trigger, true);
 		try {
 			const html = await promise;
+			if (seq !== modalOpenSeq || trigger.isConnected === false) {
+				return;
+			}
+			const parsed = parseModalFragment(html, req.modal);
+			if (!parsed) {
+				throw new Error('invalid_modal_fragment');
+			}
+			const needsAlert =
+				req.modal === 'delete-access' &&
+				(parsed.node?.dataset?.dialogMode === 'alert' ||
+					html.includes('data-dialog-mode="alert"'));
+			const overlayReady = await waitForDialogOverlay(needsAlert);
+			if (seq !== modalOpenSeq || trigger.isConnected === false) {
+				return;
+			}
+			if (!overlayReady) {
+				throw new Error('modal_overlay_unavailable');
+			}
 			let host =
 				req.region?.querySelector?.(
 					'[data-ran-booster-provider-modal-host]'
@@ -1629,23 +1759,43 @@
 				host.hidden = true;
 				req.region.appendChild(host);
 			}
-			if (!host || !html?.trim()) {
-				throw new Error();
+			if (!host) {
+				throw new Error('missing_modal_host');
 			}
-			host.innerHTML = html;
-			window.htmx?.process?.(host);
+			removeStaleInlineModals(host, req.modal);
+			if (parsed.fragment && typeof host.replaceChildren === 'function') {
+				host.replaceChildren(parsed.fragment);
+			} else {
+				host.innerHTML = parsed.html;
+			}
+			const selector = `[data-provider-modal="${req.modal}"]`;
 			const node =
-				host.querySelector?.('[data-provider-modal]') ||
-				host.firstElementChild;
-			if (!node || !openLoadedModal(trigger, node, req.modal, host)) {
+				host.querySelector?.(selector) ||
+				host.querySelector?.('[data-provider-modal]');
+			if (
+				!node ||
+				(node.getAttribute?.('data-provider-modal') || '') !== req.modal
+			) {
 				host.replaceChildren?.();
-				throw new Error();
+				throw new Error('invalid_modal_node');
+			}
+			window.htmx?.process?.(host);
+			if (!openLoadedModal(trigger, node, req.modal, host)) {
+				host.replaceChildren?.();
+				throw new Error('modal_open_failed');
 			}
 		} catch {
-			if (fallback) {
+			if (
+				seq === modalOpenSeq &&
+				trigger.isConnected !== false &&
+				fallback
+			) {
 				window.location.assign(fallback);
 			}
 		} finally {
+			if (activeModalAbort === controller) {
+				activeModalAbort = null;
+			}
 			if (pendingDeleteAlert?.trigger !== trigger) {
 				setBusy(trigger, false);
 			}
@@ -1705,7 +1855,10 @@
 				form,
 				ed,
 				() => form.elements['ran_booster[secret]'],
-				() => (dialog = null)
+				() => {
+					dialog = null;
+					ed.remove?.();
+				}
 			);
 			if (!dialog) {
 				return false;

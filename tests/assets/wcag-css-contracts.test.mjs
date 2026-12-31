@@ -512,7 +512,7 @@ test('Transporter choice cards, onboarding forced-colors, and no-JS contracts pr
 	]);
 	matchAll(onboarding, [
 		/\.ran-booster-portability__mode-group\s*\{\s*display:\s*contents;\s*\}/,
-		/\.no-js[\s\S]*?\.ran-booster-portability__flow\[hidden\][\s\S]*?display:\s*block;/,
+		/\.no-js\s+\.ran-booster-portability__flow:is\(\[hidden\],\s*:target\)\s*\{\s*display:\s*block;\s*\}/,
 		/\.no-js\s+\.ran-booster-admin\s+\.ran-booster-portability\s+\.hide-if-no-js,\s*\.js\s+\.ran-booster-admin\s+\.ran-booster-portability\s+\.hide-if-js\s*\{\s*display:\s*none;\s*\}/,
 	]);
 });
@@ -891,4 +891,113 @@ test('switch confirmation amber/danger tones meet WCAG 2.2 AA contrast, forced-c
 		[releaseJs, /'ran-booster-button--danger',\s*tone === 'danger'/],
 		[releaseJs, /'is-tone-amber',\s*'is-tone-danger'/],
 	]);
+});
+
+test('CSS cascade hygiene enforces zero self-inflicted !important, zero Booster-owned IDs, and layout tokens (#2843)', () => {
+	const allowedCoreIds = new Set([
+		'#wpadminbar',
+		'#adminmenumain',
+		'#wpfooter',
+		'#screen-meta',
+		'#screen-meta-links',
+		'#wpcontent',
+		'#wpbody',
+		'#wpbody-content',
+		'#wpwrap',
+		'#update-nag',
+		'#adminmenu',
+		'#toplevel_page_ran-booster',
+		'#the-list',
+	]);
+	const importantFiles = new Map();
+	const boosterIds = [];
+
+	for (const fileUrl of boosterStylesheets()) {
+		const name = fileUrl.pathname.split('/').pop();
+		const bare = fs
+			.readFileSync(fileUrl, 'utf8')
+			.replace(/\/\*[\s\S]*?\*\//g, '');
+		const importantCount = (bare.match(/!important/g) || []).length;
+		if (importantCount > 0) {
+			importantFiles.set(name, importantCount);
+		}
+		for (const [, selector] of bare.matchAll(/([^{}@;]+)\{/g)) {
+			for (const [id] of selector.matchAll(/#[a-zA-Z_-][\w-]*/g)) {
+				if (!allowedCoreIds.has(id)) {
+					boosterIds.push(`${name}: ${id}`);
+				}
+			}
+		}
+	}
+
+	assert.deepEqual(
+		Object.fromEntries(importantFiles),
+		{
+			'ran-booster-documentation.css': 4,
+		},
+		'Only @media print rules may use !important.'
+	);
+	assert.deepEqual(
+		boosterIds,
+		[],
+		'Booster-owned stylesheets must not use Booster-owned CSS ID selectors.'
+	);
+
+	const activity = readCss(
+		'../../assets/ran-booster/50-troubleshooting-and-activity.css'
+	);
+	const webhook = readCss(
+		'../../assets/ran-booster-repository-webhook-management.css'
+	);
+
+	matchPairs([
+		[
+			primitives,
+			/--ran-booster-card-pad-block-start:\s*0;[\s\S]*--ran-booster-card-pad-block-end:\s*0;[\s\S]*--ran-booster-card-pad-inline:\s*0;[\s\S]*--ran-booster-footer-justify:\s*flex-start;[\s\S]*--ran-booster-footer-margin-block-start:\s*0;/,
+		],
+		[
+			primitives,
+			/@layer\s+ran-booster-base\s*\{[\s\S]*:is\(\.ran-booster-admin,\s*\.ran-booster-ui-dialog-portal\)/,
+		],
+		[
+			primitives,
+			/\.ran-booster-card__content,[\s\S]*>\s*:nth-last-child\(\s*1\s+of\s+:where\(/,
+		],
+		[
+			settings,
+			/\.ran-booster-settings-section__body--footed:where\(\s*:has\(\[data-ran-booster-branch-install-actions\]\[hidden\]\)\s*\)/,
+		],
+		[
+			releaseManagement,
+			/\.ran-booster-confirm-dialog\s+\.ran-booster-button--caution:not\(:disabled,\s*\[aria-disabled="true"\]\)/,
+		],
+		[
+			activity,
+			/\.ran-booster-admin\s+\.ran-booster-activity\s+select\[name="activity_package"\]/,
+		],
+		[
+			onboarding,
+			/\.ran-booster-admin\s+\.ran-booster-portability__review-progress\s*\{/,
+		],
+		[
+			webhook,
+			/\.ran-booster-admin\s+\.ran-booster-repository-webhook-management__error:empty\s*\{\s*display:\s*none;\s*\}/,
+		],
+	]);
+
+	assert.doesNotMatch(
+		primitives,
+		/\.ran-booster-card__content\s+:nth-last-child\(/,
+		'Card trailing-block reset must stay scoped to direct children.'
+	);
+	assert.doesNotMatch(
+		settings,
+		/:not\(\s*:has\(>\s*\[data-ran-booster-branch-install-actions\]\[hidden\]\)/,
+		'Footer visibility coupling must not use (0,6,0) :not(:has(> ...)).'
+	);
+	assert.doesNotMatch(
+		releaseManagement,
+		/\.ran-booster-confirm-dialog\.is-warning\s*>\s*div:last-child\s+button:last-of-type/,
+		'Warning AlertDialog caution CTA must use explicit class hook, not positional DOM selectors.'
+	);
 });

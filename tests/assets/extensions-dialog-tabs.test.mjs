@@ -304,3 +304,94 @@ test('dialog host mounts multi-tab sections via Tabs and restores both nodes on 
 	assert.equal(detailsNode.parentNode, parent);
 	assert.equal(changelogNode.parentNode, parent);
 });
+
+test('warning AlertDialog confirmation marks confirm button with ran-booster-button--caution via ref', () => {
+	const mounted = [];
+	const body = makeEl();
+	const doc = {
+		body,
+		activeElement: body,
+		createElement(tag) {
+			const el = makeEl({ ownerDocument: doc });
+			el.tagName = tag.toUpperCase();
+			return el;
+		},
+		addEventListener() {},
+		removeEventListener() {},
+	};
+	const trigger = makeEl({ ownerDocument: doc });
+	const makeComp = (name) => name;
+	const win = {
+		addEventListener() {},
+		removeEventListener() {},
+		wp: {
+			i18n: { __: (text) => text },
+			element: {
+				createElement(type, props, ...children) {
+					return { type, props, children: children.flat() };
+				},
+				createRoot() {
+					return {
+						render(tree) {
+							mounted.push(tree);
+						},
+						unmount() {},
+					};
+				},
+				flushSync(fn) {
+					fn();
+				},
+			},
+		},
+		ranBoosterUI: {
+			version: '0.26.0',
+			AlertDialog: {
+				Root: makeComp('AlertDialog.Root'),
+				Popup: makeComp('AlertDialog.Popup'),
+				Portal: makeComp('AlertDialog.Portal'),
+			},
+		},
+	};
+
+	runAsset(cardsScript, {
+		doc,
+		win,
+		globals: { AbortController, queueMicrotask },
+	});
+	runAsset(dialogScript, {
+		doc,
+		win,
+		globals: { AbortController, queueMicrotask },
+	});
+
+	const opened = win.ranBoosterOpenDialog.confirm(
+		trigger,
+		'Switch channel',
+		'Confirm change.',
+		() => {},
+		() => {},
+		{ intent: 'warning', confirmButtonText: 'Continue' }
+	);
+	assert.equal(opened, true);
+
+	const popup = mounted.at(-1).children[0];
+	assert.equal(popup.type, 'AlertDialog.Popup');
+	assert.equal(typeof popup.props.ref, 'function');
+
+	const cancelBtn = makeEl();
+	const confirmBtn = makeEl();
+	const popupEl = makeEl({
+		querySelectorAll: (selector) =>
+			selector === 'button' ? [cancelBtn, confirmBtn] : [],
+	});
+	popup.props.ref(popupEl);
+
+	assert.equal(
+		cancelBtn.classList.contains('ran-booster-button--caution'),
+		false
+	);
+	assert.equal(
+		confirmBtn.classList.contains('ran-booster-button--caution'),
+		true
+	);
+});

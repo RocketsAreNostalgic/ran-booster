@@ -46,6 +46,23 @@
 	padding-inline: var(--ran-booster-header-inset-inline);
 }
 
+/*
+ * Footed section bodies drop bottom padding so their footer band ends flush
+ * with the Card border; when create-mode hides Branch install actions for a
+ * non-Branch source, restore normal bottom padding.
+ */
+
+.ran-booster-admin .ran-booster-settings-section__body--footed {
+	padding-block-end: 0;
+}
+
+.ran-booster-admin
+	.ran-booster-settings-section__body--footed:where(
+		:has([data-ran-booster-branch-install-actions][hidden])
+	) {
+	padding-block-end: var(--ran-booster-card-inset-block-end);
+}
+
 .ran-booster-admin .ran-booster-settings-disclosure__label {
 	display: inline;
 	color: inherit;
@@ -94,7 +111,7 @@
 	cursor: not-allowed;
 }
 
-.ran-booster-admin .ran-booster-source-choices {
+.ran-booster-admin .ran-booster-source-choices:where(:not([hidden])) {
 	display: grid;
 	grid-template-columns: repeat(2, minmax(0, 1fr));
 	gap: var(--ran-booster-space-12);
@@ -156,20 +173,8 @@
 	align-items: flex-start;
 }
 
-.ran-booster-admin
-	.ran-booster-update-source-card
-	.ran-booster-settings-section__body {
-	--ran-booster-card-inset-inline: var(--ran-booster-header-inset-inline);
-}
-
-.ran-booster-admin
-	.ran-booster-update-source-card
-	.ran-booster-settings-section__body--footed {
-	padding-block-end: 0;
-}
-
-.ran-booster-admin .ran-booster-card-footer.ran-booster-update-source__footer {
-	margin-block-start: var(--ran-booster-space-18);
+.ran-booster-admin .ran-booster-update-source__footer {
+	--ran-booster-footer-margin-block-start: var(--ran-booster-space-18);
 }
 
 .ran-booster-admin .ran-booster-update-source__footer-start,
@@ -306,7 +311,7 @@
 	font-size: inherit;
 }
 
-.ran-booster-admin .ran-booster-settings-fields {
+.ran-booster-admin .ran-booster-settings-fields:where(:not([hidden])) {
 	display: grid;
 	grid-template-columns: repeat(2, minmax(0, 1fr));
 	gap: var(--ran-booster-space-16) var(--ran-booster-space-18);
@@ -314,15 +319,6 @@
 
 .ran-booster-admin .ran-booster-package-operation-settings {
 	margin-block-start: var(--ran-booster-card-gap);
-}
-
-.ran-booster-admin [data-ran-booster-branch-fields][hidden],
-.ran-booster-admin [data-ran-booster-branch-install-actions][hidden],
-.ran-booster-admin [data-ran-booster-branch-link-choice][hidden],
-.ran-booster-admin [data-ran-booster-release-install-error][hidden],
-.ran-booster-admin [data-ran-booster-source-pane][hidden],
-.ran-booster-admin [data-ran-booster-release-setup][hidden] {
-	display: none !important;
 }
 
 .ran-booster-admin [data-ran-booster-release-install-error] {
@@ -400,26 +396,8 @@
 	margin-block-start: 0;
 }
 
-/*
- * The install actions are the Package operation Card's footer band. The body
- * takes the Card inset the band bleeds through and drops its bottom padding
- * only while the band is visible; with a non-Branch source the wrapper is
- * hidden and the body keeps its normal bottom padding, so no gap or second
- * divider remains.
- */
-
-.ran-booster-admin
-	.ran-booster-package-operation-settings
-	.ran-booster-settings-section__body.ran-booster-settings-section__body--footed:not(
-		:has(> [data-ran-booster-branch-install-actions][hidden])
-	) {
-	padding-block-end: 0;
-}
-
-.ran-booster-admin
-	[data-ran-booster-branch-install-actions]
-	.ran-booster-card-footer.ran-booster-package-install-actions {
-	margin-block-start: var(--ran-booster-card-gap);
+.ran-booster-admin .ran-booster-package-install-actions {
+	--ran-booster-footer-margin-block-start: var(--ran-booster-card-gap);
 }
 
 .ran-booster-admin .ran-booster-release-track-control {
@@ -441,7 +419,7 @@
 	margin-block: var(--ran-booster-space-8) 0;
 }
 
-.ran-booster-admin .ran-booster-release-track-actions {
+.ran-booster-admin .ran-booster-release-track-actions:where(:not([hidden])) {
 	display: flex;
 	align-items: center;
 	flex-wrap: wrap;
@@ -478,7 +456,7 @@
 	gap: var(--ran-booster-space-8);
 }
 
-.ran-booster-admin .ran-booster-settings-actions {
+.ran-booster-admin .ran-booster-settings-actions:where(:not([hidden])) {
 	display: flex;
 	flex-wrap: wrap;
 	align-items: flex-start;
@@ -489,12 +467,9 @@
 	border-block-start: 1px solid var(--ran-booster-border);
 }
 
-/* The footer band bleeds through the same inset the section body uses. */
 .ran-booster-admin
 	.ran-booster-package-operation-settings
 	.ran-booster-settings-section__body {
-	--ran-booster-card-inset-inline: var(--ran-booster-header-inset-inline);
-
 	container-type: inline-size;
 }
 
@@ -545,19 +520,21 @@
 	text-overflow: ellipsis;
 }
 
+.ran-booster-admin .ran-booster-package-settings__save-card,
+.ran-booster-admin .ran-booster-package-confirm-card {
+	--ran-booster-card-pad-block-start: var(
+		--ran-booster-card-inset-block-start
+	);
+	--ran-booster-card-pad-block-end: var(--ran-booster-card-inset-block-end);
+	--ran-booster-card-pad-inline: var(--ran-booster-card-inset-inline);
+}
+
 .ran-booster-admin .ran-booster-package-settings__save-card {
 	margin-block: 0 var(--ran-booster-card-gap);
 }
 
 .ran-booster-admin
-	.ran-booster-package-settings__save-card
-	.ran-booster-card__content {
-	padding: var(--ran-booster-card-inset-block-start)
-		var(--ran-booster-card-inset-inline)
-		var(--ran-booster-card-inset-block-end);
-}
-
-.ran-booster-admin .ran-booster-package-settings__save-actions {
+	.ran-booster-package-settings__save-actions:where(:not([hidden])) {
 	display: flex;
 	flex-wrap: wrap;
 	align-items: flex-start;
@@ -703,7 +680,7 @@
 	color: var(--ran-booster-text-muted);
 }
 
-.ran-booster-admin .ran-booster-readiness-actions {
+.ran-booster-admin .ran-booster-readiness-actions:where(:not([hidden])) {
 	display: flex;
 	flex-wrap: wrap;
 	align-items: center;
@@ -728,7 +705,7 @@
 	font-size: var(--ran-booster-font-size-sm);
 }
 
-.ran-booster-admin .ran-booster-readiness-actions__end {
+.ran-booster-admin .ran-booster-readiness-actions__end:where(:not([hidden])) {
 	display: inline-flex;
 	flex-wrap: wrap;
 	align-items: center;
@@ -741,7 +718,9 @@
 }
 
 .ran-booster-admin
-	.ran-booster-package-source-pane.ran-booster-branch-pane--direct {
+	.ran-booster-package-source-pane.ran-booster-branch-pane--direct:where(
+		:not([hidden])
+	) {
 	display: grid;
 	grid-template-columns: minmax(0, 1fr);
 	gap: var(--ran-booster-space-12);
@@ -1827,8 +1806,8 @@ body.js:not(.ran-booster-settings-ready)
 	.ran-booster-admin
 		:is(
 			.ran-booster-settings-actions,
-			.ran-booster-card-footer.ran-booster-package-install-actions,
-			.ran-booster-card-footer.ran-booster-update-source__footer,
+			.ran-booster-package-install-actions,
+			.ran-booster-update-source__footer,
 			.ran-booster-package-settings__save-actions
 		) {
 		align-items: stretch;
@@ -1916,12 +1895,4 @@ body.js:not(.ran-booster-settings-ready)
 	> .ran-booster-release-notices
 	.notice {
 	margin: 0;
-}
-
-.ran-booster-admin
-	.ran-booster-package-confirm-card
-	.ran-booster-card__content {
-	padding: var(--ran-booster-card-inset-block-start)
-		var(--ran-booster-header-inset-inline)
-		var(--ran-booster-card-inset-block-end);
 }

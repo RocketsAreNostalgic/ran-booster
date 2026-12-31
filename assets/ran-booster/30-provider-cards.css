@@ -960,21 +960,24 @@
 	margin: 0;
 }
 
-/* Credential lists own the Card's interior spacing. */
-.ran-booster-admin
-	[data-ran-booster-card="provider"].ran-booster-card
-	.ran-booster-card__content {
-	padding: var(--ran-booster-card-inset-block-start)
-		var(--ran-booster-header-inset-inline)
-		var(--ran-booster-card-inset-block-end);
+/* Credential lists own the Card's interior spacing via Card layout tokens. */
+.ran-booster-admin [data-ran-booster-card="provider"] {
+	--ran-booster-card-pad-block-start: var(
+		--ran-booster-card-inset-block-start
+	);
+	--ran-booster-card-pad-block-end: var(--ran-booster-card-inset-block-end);
+	--ran-booster-card-pad-inline: var(--ran-booster-header-inset-inline);
 }
 
-/* Core detail sections already own their header and body insets. */
+/* Core detail and overview sections own their own header and body insets. */
 .ran-booster-admin
-	.ran-booster-settings-section[data-ran-booster-card="provider"].ran-booster-card
-	> .ran-booster-card__surface
-	> .ran-booster-card__content {
-	padding: 0;
+	:is(
+		.ran-booster-settings-section,
+		.ran-booster-provider-section
+	)[data-ran-booster-card="provider"] {
+	--ran-booster-card-pad-block-start: 0;
+	--ran-booster-card-pad-block-end: 0;
+	--ran-booster-card-pad-inline: 0;
 }
 
 /* Provider overview sections already own their responsive header and body insets. */
@@ -983,12 +986,6 @@
 	> .ran-booster-provider-section[data-ran-booster-card="provider"].ran-booster-card {
 	border: 0;
 	background: transparent;
-}
-
-.ran-booster-admin
-	.ran-booster-provider-section[data-ran-booster-card="provider"].ran-booster-card
-	.ran-booster-card__content {
-	padding: 0;
 }
 
 .ran-booster-admin
@@ -1021,16 +1018,12 @@
  * keyboard and indicator movement.
  */
 
-.ran-booster-admin .ran-booster-provider-receiver {
-	--ran-booster-receiver-inset: var(--ran-booster-header-inset-inline);
-}
-
 .ran-booster-admin
-	.ran-booster-provider-receiver.ran-booster-settings-section[data-ran-booster-card="provider"].ran-booster-card
-	> .ran-booster-card__surface
-	> .ran-booster-card__content {
-	padding: var(--ran-booster-space-20) var(--ran-booster-receiver-inset)
-		var(--ran-booster-space-24);
+	.ran-booster-provider-receiver[data-ran-booster-card="provider"] {
+	--ran-booster-receiver-inset: var(--ran-booster-header-inset-inline);
+	--ran-booster-card-pad-block-start: var(--ran-booster-space-20);
+	--ran-booster-card-pad-block-end: var(--ran-booster-space-24);
+	--ran-booster-card-pad-inline: var(--ran-booster-receiver-inset);
 }
 
 .ran-booster-admin

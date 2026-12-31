@@ -31,12 +31,7 @@
 }
 
 /* The error slot is a grid item, so while it is empty it would add a whole gap above the first field. */
-.ran-booster-admin
-	:is(
-		.ran-booster-repository-webhook-management__form,
-		.ran-booster-repository-webhook-management__cleanup-form
-	)
-	> #repository-webhook-management-error:empty {
+.ran-booster-admin .ran-booster-repository-webhook-management__error:empty {
 	display: none;
 }
 
@@ -221,24 +216,14 @@
 }
 
 /*
- * The webhook actions sit in the Push-to-Deploy card's footer band: the last
- * child of its body, bleeding through the card's inline inset and ending flush
- * with the card's bottom border. Start-aligned lifecycle buttons stay on the
- * start edge; the Manual setup secondary trigger sits at the end edge.
+ * The webhook actions sit in the Push-to-Deploy card's footer band: start-
+ * aligned lifecycle buttons stay on the start edge while the Manual setup
+ * secondary trigger sits at the end edge.
  */
 
-.ran-booster-admin
-	.ran-booster-repository-webhook-section
-	.ran-booster-settings-section__body--footed {
-	--ran-booster-card-inset-inline: var(--ran-booster-header-inset-inline);
-
-	padding-block-end: 0;
-}
-
-.ran-booster-admin
-	.ran-booster-card-footer.ran-booster-repository-webhook-management__actions {
-	justify-content: space-between;
-	margin-block-start: var(--ran-booster-space-20);
+.ran-booster-admin .ran-booster-repository-webhook-management__actions {
+	--ran-booster-footer-justify: space-between;
+	--ran-booster-footer-margin-block-start: var(--ran-booster-space-20);
 }
 
 .ran-booster-admin .ran-booster-repository-webhook-management__actions-end {

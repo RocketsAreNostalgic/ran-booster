@@ -19,14 +19,10 @@
 	padding-block-start: 0;
 }
 
-.ran-booster-admin .ran-booster-release-stack {
+.ran-booster-admin .ran-booster-release-stack:where(:not([hidden])) {
 	display: grid;
 	grid-template-columns: minmax(0, 1fr);
 	gap: var(--ran-booster-space-12);
-}
-
-.ran-booster-admin .ran-booster-release-pane [hidden] {
-	display: none !important;
 }
 
 .ran-booster-admin .ran-booster-release-candidates {
@@ -78,7 +74,7 @@
 	margin-block-start: var(--ran-booster-space-10);
 }
 
-.ran-booster-admin .ran-booster-release-candidate {
+.ran-booster-admin .ran-booster-release-candidate:where(:not([hidden])) {
 	display: grid;
 	grid-template-columns: auto minmax(0, 1fr);
 	gap: var(--ran-booster-space-10);
@@ -123,7 +119,8 @@
 	color: var(--ran-booster-text-muted);
 }
 
-.ran-booster-admin .ran-booster-release-candidate__skeleton {
+.ran-booster-admin
+	.ran-booster-release-candidate__skeleton:where(:not([hidden])) {
 	display: block;
 	block-size: 12px;
 	inline-size: 55%;
@@ -136,7 +133,8 @@
 	margin: var(--ran-booster-space-8) 0 0;
 }
 
-.ran-booster-admin .ran-booster-release-installed-version {
+.ran-booster-admin
+	.ran-booster-release-installed-version:where(:not([hidden])) {
 	display: block;
 	margin: 0;
 	color: var(--ran-booster-text-muted);
@@ -148,7 +146,8 @@
 	border-block-start: 1px solid var(--ran-booster-border);
 }
 
-.ran-booster-admin .ran-booster-managed-release-browser__header {
+.ran-booster-admin
+	.ran-booster-managed-release-browser__header:where(:not([hidden])) {
 	display: flex;
 	gap: var(--ran-booster-space-12);
 	align-items: start;
@@ -241,9 +240,11 @@
 	border-block-start: 1px solid var(--ran-booster-border);
 }
 
-.ran-booster-switch-confirmation__older-actions,
-.ran-booster-admin .ran-booster-release-return__branch-row,
-.ran-booster-admin .ran-booster-release-check-failure__actions {
+.ran-booster-switch-confirmation__older-actions:where(:not([hidden])),
+.ran-booster-admin
+	.ran-booster-release-return__branch-row:where(:not([hidden])),
+.ran-booster-admin
+	.ran-booster-release-check-failure__actions:where(:not([hidden])) {
 	display: flex;
 	flex-wrap: wrap;
 	align-items: center;
@@ -299,11 +300,14 @@
 	}
 }
 
-.ran-booster-admin .ran-booster-release-return,
-.ran-booster-admin .ran-booster-return-step,
-.ran-booster-admin .ran-booster-release-return-form,
-.ran-booster-admin .ran-booster-switch-to-releases,
-.ran-booster-admin .ran-booster-switch-releases-step {
+.ran-booster-admin
+	:is(
+		.ran-booster-release-return,
+		.ran-booster-return-step,
+		.ran-booster-release-return-form,
+		.ran-booster-switch-to-releases,
+		.ran-booster-switch-releases-step
+	):where(:not([hidden])) {
 	display: grid;
 	grid-template-columns: minmax(0, 1fr);
 	gap: var(--ran-booster-space-12);
@@ -313,9 +317,7 @@
 	min-inline-size: 0;
 }
 
-.ran-booster-admin .ran-booster-switch-to-releases [hidden],
-.ran-booster-admin .ran-booster-switch-releases-step[hidden],
-.ran-booster-admin .ran-booster-return-step[hidden] {
+.ran-booster-admin .ran-booster-switch-to-releases [hidden] {
 	display: none;
 }
 
@@ -368,7 +370,7 @@
 	color: var(--ran-booster-status-error);
 }
 
-.ran-booster-admin .ran-booster-switch-panel__footer {
+.ran-booster-admin .ran-booster-switch-panel__footer:where(:not([hidden])) {
 	display: flex;
 	flex-wrap: wrap;
 	align-items: center;
@@ -377,7 +379,7 @@
 	border-block-start: 1px solid var(--ran-booster-border);
 }
 
-.ran-booster-admin .ran-booster-switch-panel__footer-end {
+.ran-booster-admin .ran-booster-switch-panel__footer-end:where(:not([hidden])) {
 	display: inline-flex;
 	flex-wrap: wrap;
 	align-items: center;
@@ -425,7 +427,7 @@
 	padding-block: 0;
 }
 
-.ran-booster-admin .ran-booster-release-picker-field {
+.ran-booster-admin .ran-booster-release-picker-field:where(:not([hidden])) {
 	display: grid;
 	gap: var(--ran-booster-space-4);
 	min-inline-size: 0;
@@ -437,7 +439,8 @@
 	color: var(--ran-booster-text);
 }
 
-.ran-booster-admin .ran-booster-release-picker-field__row {
+.ran-booster-admin
+	.ran-booster-release-picker-field__row:where(:not([hidden])) {
 	display: grid;
 	grid-template-columns: minmax(0, 1fr) auto;
 	align-items: center;
@@ -757,7 +760,8 @@
 		:disabled,
 		[aria-disabled="true"]
 	),
-.ran-booster-confirm-dialog.is-warning > div:last-child button:last-of-type {
+.ran-booster-confirm-dialog
+	.ran-booster-button--caution:not(:disabled, [aria-disabled="true"]) {
 	--wp-ui-button-background-color: #8a5a00;
 	--wp-ui-button-background-color-active: #6e4700;
 	--wp-ui-button-border-color: #8a5a00;
@@ -830,9 +834,8 @@
 			:disabled,
 			[aria-disabled="true"]
 		),
-	.ran-booster-confirm-dialog.is-warning
-		> div:last-child
-		button:last-of-type {
+	.ran-booster-confirm-dialog
+		.ran-booster-button--caution:not(:disabled, [aria-disabled="true"]) {
 		background-color: ButtonFace;
 		border-color: ButtonBorder;
 		color: ButtonText;

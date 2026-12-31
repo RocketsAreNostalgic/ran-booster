@@ -115,17 +115,19 @@
 	margin-block: 0 var(--ran-booster-space-18);
 }
 
-.ran-booster-admin
-	.ran-booster-package-table
-	.ran-booster-package-table__package-header {
-	inline-size: 30%;
-}
+@media screen and (min-width: 783px) {
+	.ran-booster-admin
+		.ran-booster-package-table
+		.ran-booster-package-table__package-header {
+		inline-size: 30%;
+	}
 
-.ran-booster-admin
-	.ran-booster-package-table
-	.ran-booster-package-table__actions-header {
-	inline-size: 380px;
-	text-align: end;
+	.ran-booster-admin
+		.ran-booster-package-table
+		.ran-booster-package-table__actions-header {
+		inline-size: 380px;
+		text-align: end;
+	}
 }
 
 .ran-booster-admin .ran-booster-package-table > thead > tr > th {
@@ -627,6 +629,8 @@
 
 /* Keep the native collection inside the shared Card without clipping focus. */
 .ran-booster-admin .ran-booster-package-collection {
+	--ran-booster-card-pad-block-end: var(--ran-booster-space-16);
+
 	min-inline-size: 0;
 }
 
@@ -653,11 +657,6 @@
 	margin: 0;
 	border: 0;
 	box-shadow: none;
-}
-
-/* The framed table sits inside the Card with the toolbar's inset. */
-.ran-booster-admin .ran-booster-package-collection .ran-booster-card__content {
-	padding-block-end: var(--ran-booster-space-16);
 }
 
 .ran-booster-admin

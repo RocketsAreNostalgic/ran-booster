@@ -219,6 +219,15 @@
 				if (options.intent === 'warning') {
 					popupProps.className = `${popupProps.className} is-warning`;
 					popupProps['data-ran-booster-confirm-intent'] = 'warning';
+					// @wordpress/ui AlertDialog.Popup has no confirmButtonClassName prop;
+					// mark the rendered confirm button explicitly instead of matching its
+					// footer DOM position from CSS.
+					popupProps.ref = (node) => {
+						const buttons = node?.querySelectorAll?.('button');
+						buttons?.[buttons.length - 1]?.classList?.add?.(
+							'ran-booster-button--caution'
+						);
+					};
 				}
 			}
 			root = bridge.mount(

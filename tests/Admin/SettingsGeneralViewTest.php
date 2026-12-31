@@ -58,12 +58,13 @@ final class SettingsGeneralViewTest extends TestCase {
 		self::assertSame( 1.0, $off_xpath->evaluate( 'count(//button[@id="ran-booster-save-self_update_discovery" and @disabled])' ) );
 
 		foreach ( array(
-			'self_update_discovery' => array( 'id="ran-booster-general-self_update_discovery"', 'id="ran-booster-history-rows"' ),
-			'numeric'               => array( 'id="ran-booster-general-numeric"', 'hx-swap-oob' ),
-			'hide_github'           => array( 'hx-target="#ran-booster-general-hide_github"', 'id="ran-booster-general-numeric"' ),
-		) as $scope => list( $must_have, $must_not_have ) ) {
+			'self_update_discovery' => array( 'id="ran-booster-general-self_update_discovery"', 'id="ran-booster-history-rows"', 'hx-sync="closest form:queue last"' ),
+			'numeric'               => array( 'id="ran-booster-general-numeric"', 'hx-swap-oob', 'hx-sync="this:drop"' ),
+			'hide_github'           => array( 'hx-target="#ran-booster-general-hide_github"', 'id="ran-booster-general-numeric"', 'hx-sync="closest form:queue last"' ),
+		) as $scope => list( $must_have, $must_not_have, $expected_sync ) ) {
 			$fragment = $dashboard->render_general_settings_region( true, $scope );
 			self::assertStringContainsString( $must_have, $fragment, $scope );
+			self::assertStringContainsString( $expected_sync, $fragment, $scope );
 			self::assertStringNotContainsString( $must_not_have, $fragment, $scope );
 		}
 

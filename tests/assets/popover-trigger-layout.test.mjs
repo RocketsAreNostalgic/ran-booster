@@ -360,10 +360,24 @@ test('source-choice card elevates popover triggers above stretched card overlay 
 	assert.match(sourceLayer, /\bposition:\s*relative;/);
 	assert.match(sourceLayer, /\bz-index:\s*1;/);
 
+	const sourceAnchor = findCssRule(
+		packageSettingsRules,
+		'.ran-booster-source-choice .ran-booster-popover-anchor'
+	);
+	assert.match(sourceAnchor, /\bflex-wrap:\s*nowrap;/);
+
+	const sourceAnchorOpen = findCssRule(
+		packageSettingsRules,
+		'.ran-booster-source-choice .ran-booster-popover-anchor:has(> details[open])'
+	);
+	assert.match(sourceAnchorOpen, /\bflex-wrap:\s*wrap;/);
+
 	const sourceMetaReset = findCssRule(
 		packageSettingsRules,
 		'.ran-booster-source-choice .ran-booster-popover-anchor > .ran-booster-source-choice__meta'
 	);
+	assert.match(sourceMetaReset, /\bflex:\s*0\s+1\s+auto;/);
+	assert.match(sourceMetaReset, /\bmin-inline-size:\s*0;/);
 	assert.match(sourceMetaReset, /\bmargin-block-start:\s*0;/);
 
 	const trackAnchor = findCssRule(
@@ -379,7 +393,7 @@ test('source-choice card elevates popover triggers above stretched card overlay 
 	// Disabled source-choice cards dim chrome/copy individually so the operable Popover trigger retains full contrast.
 	const disabledCardChrome = findCssRule(
 		packageSettingsRules,
-		'.ran-booster-admin .ran-booster-package-source-shell:is(:disabled, .is-disabled) .ran-booster-source-choice :is( .ran-booster-source-choice__radio, .ran-booster-source-choice__header, small, .ran-booster-source-choice__meta )'
+		'.ran-booster-admin .ran-booster-package-source-shell:is(:disabled, .is-disabled) .ran-booster-source-choice :is( .ran-booster-source-choice__header, small, .ran-booster-source-choice__meta )'
 	);
 	assert.match(disabledCardChrome, /\bopacity:\s*0\.62;/);
 	assert.equal(

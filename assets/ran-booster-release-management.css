@@ -52,6 +52,7 @@
 	box-sizing: border-box;
 	min-block-size: 4.5rem;
 	margin-block: var(--ran-booster-space-12) var(--ran-booster-space-10);
+	padding-block: var(--ran-booster-space-16);
 	border-block: 1px solid var(--ran-booster-border);
 }
 

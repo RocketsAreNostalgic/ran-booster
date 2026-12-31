@@ -124,8 +124,18 @@ test('status-ok, status-warning, and control-border tokens meet WCAG 2.2 AA cont
 		);
 	}
 	assert.match(
+		primitives,
+		/\.ran-booster-admin\s+:is\(\.ran-booster-choice-card,\s*\.ran-booster-portability__mode\)\s*\{[^}]*--_cc-border:\s*var\(--ran-booster-control-border\);/
+	);
+	assert.doesNotMatch(
 		settings,
-		/\.ran-booster-source-choice__radio\s*\{[^}]*border:\s*2px solid var\(--ran-booster-control-border\);/
+		/\.ran-booster-source-choice__radio\b/,
+		'Retired .ran-booster-source-choice__radio rules must not remain in 65-package-settings.css.'
+	);
+	assert.doesNotMatch(
+		settings,
+		/\.ran-booster-source-choice:not\(\s*\.ran-booster-source-choice--navigation\s*\)\.is-selected\s*\{/,
+		'Create-mode source choice selected framing is owned by .ran-booster-choice-card with zero padding/border-width shift.'
 	);
 });
 
@@ -341,7 +351,11 @@ test('forced-colors active rules preserve state indicators across buttons, tabs,
 		],
 		[
 			settings,
-			/@media\s*\(forced-colors:\s*active\)[\s\S]*\.ran-booster-source-choice__radio::after[\s\S]*border:\s*4px solid Highlight;/,
+			/@media\s*\(forced-colors:\s*active\)[\s\S]*\.ran-booster-source-choice:not\(\.ran-booster-source-choice--navigation\):has\(\s*\.ran-booster-source-choice__trigger:focus-visible\s*\)\s*\{\s*outline-color:\s*Highlight;/,
+		],
+		[
+			releaseManagement,
+			/\.ran-booster-admin\s+\.ran-booster-release-status\s*\{[^}]*padding-block:\s*var\(--ran-booster-space-(?:12|14|16)\);[^}]*border-block:\s*1px solid var\(--ran-booster-border\);/,
 		],
 	]);
 });
@@ -446,18 +460,28 @@ test('Transporter choice cards, onboarding forced-colors, and no-JS contracts pr
 		'Expected @media (forced-colors: active) blocks in onboarding and primitives stylesheets.'
 	);
 
-	// Shared choice cards own Transporter's mode buttons, selected checkmark, and forced-colors states.
+	// Shared choice cards own Transporter's mode buttons, Update source cards, selected checkmark, and forced-colors states.
+	assert.ok(
+		outranks(
+			specificity('.ran-booster-admin .ran-booster-choice-card'),
+			specificity('a:focus')
+		),
+		'Scoped choice-card base selector must outrank wp-admin common.css a:focus and a:hover (0,1,1).'
+	);
 	matchAll(primitives, [
 		/\.ran-booster-choice-cards\s*\{[^}]*grid-template-columns:\s*repeat\(3,\s*minmax\(0,\s*1fr\)\);/,
 		/@media\s+screen\s+and\s+\(max-width:\s*782px\)\s*\{[\s\S]*\.ran-booster-choice-cards\s*\{\s*grid-template-columns:\s*minmax\(0,\s*1fr\);/,
-		/:is\(\.ran-booster-choice-card,\s*\.ran-booster-portability__mode\):focus-visible\s*\{[^}]*\boutline:/,
-		/:is\(\.ran-booster-choice-card,\s*\.ran-booster-portability__mode\):is\([\s\S]*?\[aria-expanded="true"\][\s\S]*?\[aria-pressed="true"\][\s\S]*?\[aria-checked="true"\][\s\S]*?\.is-active[\s\S]*?:checked[\s\S]*?\)\s*\{[^}]*--_cc-check:\s*block;[^}]*--_cc-fc-bw:\s*2px;[^}]*--_cc-fc-bc:\s*Highlight;/,
+		/\.ran-booster-admin\s+:is\(\.ran-booster-choice-card,\s*\.ran-booster-portability__mode\)\s*\{[^}]*border:\s*1px solid var\(--_cc-border\);[^}]*border-radius:\s*var\(--ran-booster-radius-inset\);/,
+		/\.ran-booster-admin\s+:is\(\s*\.ran-booster-choice-card,\s*\.ran-booster-portability__mode\s*\):focus-visible\s*\{[^}]*\boutline:/,
+		/\.ran-booster-admin\s+:is\(\.ran-booster-choice-card,\s*\.ran-booster-portability__mode\):not\([\s\S]*?:disabled[\s\S]*?\[aria-disabled="true"\][\s\S]*?\.is-disabled[\s\S]*?:has\(input:disabled\)[\s\S]*?\):hover\s*\{/,
+		/\.ran-booster-admin\s+:is\(\.ran-booster-choice-card,\s*\.ran-booster-portability__mode\):is\([\s\S]*?\[aria-expanded="true"\][\s\S]*?\[aria-pressed="true"\][\s\S]*?\[aria-checked="true"\][\s\S]*?\.is-active[\s\S]*?\.is-selected[\s\S]*?:checked[\s\S]*?\)\s*\{[^}]*--_cc-check:\s*block;[^}]*--_cc-fc-bw:\s*2px;[^}]*--_cc-fc-bc:\s*Highlight;/,
 		/:is\(\.ran-booster-choice-card__icon,\s*\.ran-booster-portability__mode-icon\)\s*\{[^}]*inline-size:\s*38px;[^}]*block-size:\s*38px;/,
-		/:is\(\.ran-booster-choice-card__icon,\s*\.ran-booster-portability__mode-icon\):has\(\s*\.ran-booster-icon--branded\s*\)\s*\{[^}]*background:\s*var\(--ran-booster-choice-icon-bg,\s*var\(--ran-booster-brand-ink\)\);/,
+		/:is\(\.ran-booster-choice-card__icon,\s*\.ran-booster-portability__mode-icon\):where\(\s*:has\(\.ran-booster-icon--branded\)\s*\)\s*\{[^}]*background:\s*var\(--ran-booster-choice-icon-bg,\s*var\(--ran-booster-brand-ink\)\);/,
+		/\.ran-booster-admin\s+:is\(\.ran-booster-choice-card,\s*\.ran-booster-portability__mode\):is\([\s\S]*?:disabled[\s\S]*?\[aria-disabled="true"\][\s\S]*?\.is-disabled[\s\S]*?:has\(input:disabled\)[\s\S]*?\)\s*\{[^}]*cursor:\s*not-allowed;/,
 	]);
 
 	const choiceForcedRule = primitivesForced.match(
-		/:is\(\.ran-booster-choice-card,\s*\.ran-booster-portability__mode\)\s*\{([^}]*)\}/
+		/\.ran-booster-admin\s+:is\(\.ran-booster-choice-card,\s*\.ran-booster-portability__mode\)\s*\{([^}]*)\}/
 	);
 	assert.ok(
 		choiceForcedRule,
@@ -470,8 +494,9 @@ test('Transporter choice cards, onboarding forced-colors, and no-JS contracts pr
 	]);
 	assert.doesNotMatch(choiceForcedRule[1], /\boutline\s*:/);
 	matchAll(primitivesForced, [
-		/:is\(\s*\.ran-booster-choice-card,\s*\.ran-booster-portability__mode\s*\):focus-visible\s*\{[^}]*\boutline-color:\s*Highlight;/,
+		/\.ran-booster-admin\s+:is\(\s*\.ran-booster-choice-card,\s*\.ran-booster-portability__mode\s*\):focus-visible\s*\{[^}]*\boutline-color:\s*Highlight;/,
 		/:is\(\.ran-booster-choice-card__icon,\s*\.ran-booster-portability__mode-icon\),[\s\S]*?border-color:\s*CanvasText;[\s\S]*?background:\s*Canvas;[\s\S]*?color:\s*CanvasText;/,
+		/\.ran-booster-admin\s+:is\(\.ran-booster-choice-card,\s*\.ran-booster-portability__mode\):is\([\s\S]*?:has\(input:disabled\)[\s\S]*?\)\s*\{[^}]*border-color:\s*GrayText;[^}]*color:\s*GrayText;/,
 	]);
 
 	// Retired asymmetric Transporter mode-button layout stays deleted from ran-booster-onboarding.css.

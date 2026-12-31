@@ -6127,9 +6127,6 @@ function initializeCreateReleaseWorkflow() {
 	const branchDescription = branchCard.querySelector(
 		'[data-ran-booster-source-description]'
 	);
-	const branchBadge = branchCard.querySelector(
-		'[data-ran-booster-source-badge]'
-	);
 	const staticDescription = choiceDescription?.textContent ?? '';
 	const staticBranchDescription = branchDescription?.textContent ?? '';
 	const channelControl = setup.querySelector(
@@ -6514,7 +6511,6 @@ function initializeCreateReleaseWorkflow() {
 					"Follows the repository's default branch.",
 					'ran-booster'
 				);
-			setCardBadge(branchBadge, '');
 			return;
 		}
 		const branchName =
@@ -6562,29 +6558,6 @@ function initializeCreateReleaseWorkflow() {
 					"Follows the repository's default branch.",
 					'ran-booster'
 				);
-		}
-	};
-
-	const syncSelectionBadges = () => {
-		if (!isRepositoryFound()) {
-			setCardBadge(branchBadge, '');
-			return;
-		}
-		const branchIsSelected =
-			branchChoice.getAttribute('aria-pressed') === 'true';
-		setCardBadge(
-			branchBadge,
-			branchIsSelected ? wp.i18n.__('Selected', 'ran-booster') : '',
-			'informational'
-		);
-		if (loadedCandidates.length > 0) {
-			setCardBadge(
-				choiceBadge,
-				releaseSelected
-					? wp.i18n.__('Selected', 'ran-booster')
-					: wp.i18n.__('Available', 'ran-booster'),
-				releaseSelected ? 'informational' : 'stable'
-			);
 		}
 	};
 
@@ -6948,7 +6921,6 @@ function initializeCreateReleaseWorkflow() {
 		}
 		setReleaseInstallBlocked(false);
 		updateAdvancedSummary();
-		syncSelectionBadges();
 		if (typeof syncReleaseImmutabilityWarning === 'function') {
 			syncReleaseImmutabilityWarning();
 		}
@@ -6984,7 +6956,6 @@ function initializeCreateReleaseWorkflow() {
 		}
 		setReleaseInstallBlocked(false);
 		updateAdvancedSummary();
-		syncSelectionBadges();
 		if (typeof syncReleaseImmutabilityWarning === 'function') {
 			syncReleaseImmutabilityWarning();
 		}
@@ -7141,13 +7112,10 @@ function initializeCreateReleaseWorkflow() {
 				setChoiceState('available');
 				const willAutoSelectRelease =
 					opts.autoSelect && !userSelectedSource;
-				const willBeSelected = releaseSelected || willAutoSelectRelease;
 				setReleaseCardVisual({
 					description: releaseCardSubtitle(preferred.version),
-					badge: willBeSelected
-						? wp.i18n.__('Selected', 'ran-booster')
-						: wp.i18n.__('Available', 'ran-booster'),
-					badgeIntent: willBeSelected ? 'informational' : 'stable',
+					badge: wp.i18n.__('Available', 'ran-booster'),
+					badgeIntent: 'stable',
 				});
 				setStatus(
 					fragment.getAttribute('data-status-heading') ||
@@ -7160,7 +7128,6 @@ function initializeCreateReleaseWorkflow() {
 				if (willAutoSelectRelease) {
 					selectSourceCard('release_asset', false);
 				}
-				syncSelectionBadges();
 				if (typeof syncReleaseImmutabilityWarning === 'function') {
 					syncReleaseImmutabilityWarning();
 				}
@@ -7212,7 +7179,6 @@ function initializeCreateReleaseWorkflow() {
 			) {
 				selectSourceCard('branch', false);
 			}
-			syncSelectionBadges();
 			return;
 		}
 
@@ -7254,7 +7220,6 @@ function initializeCreateReleaseWorkflow() {
 			)
 		);
 		setReleaseInstallBlocked(releaseSelected);
-		syncSelectionBadges();
 		if (typeof syncReleaseImmutabilityWarning === 'function') {
 			syncReleaseImmutabilityWarning();
 		}
@@ -7338,7 +7303,6 @@ function initializeCreateReleaseWorkflow() {
 		setReleaseSelected(true);
 		clearInstallErrorNotice();
 		updateAdvancedSummary();
-		syncSelectionBadges();
 		if (typeof syncReleaseImmutabilityWarning === 'function') {
 			syncReleaseImmutabilityWarning();
 		}
@@ -7374,7 +7338,6 @@ function initializeCreateReleaseWorkflow() {
 		clearInstallErrorNotice();
 		setReleaseInstallBlocked(false);
 		updateAdvancedSummary();
-		syncSelectionBadges();
 		if (typeof syncReleaseImmutabilityWarning === 'function') {
 			syncReleaseImmutabilityWarning();
 		}
@@ -8310,10 +8273,8 @@ function initializeCreateReleaseWorkflow() {
 		if (chosen) {
 			setReleaseCardVisual({
 				description: releaseCardSubtitle(chosen.version),
-				badge: releaseSelected
-					? wp.i18n.__('Selected', 'ran-booster')
-					: wp.i18n.__('Available', 'ran-booster'),
-				badgeIntent: releaseSelected ? 'informational' : 'stable',
+				badge: wp.i18n.__('Available', 'ran-booster'),
+				badgeIntent: 'stable',
 			});
 		}
 		clearReleaseFieldError();

@@ -1125,7 +1125,13 @@ test.describe('J16: Step 3 HTMX fragments, #954/#998/#1977/#1284 & no-JS fallbac
 		);
 		await expect(branchTab).toHaveAttribute('aria-pressed', 'true');
 		await expect(releaseTab).toHaveAttribute('aria-pressed', 'false');
-		await expect(by(badgeSel('branch'))).toHaveText('Selected');
+		await expect(by('[data-ran-booster-source-card="branch"]')).toHaveClass(
+			/is-selected/
+		);
+		await expect(
+			by('[data-ran-booster-source-card="release_asset"]')
+		).not.toHaveClass(/is-selected/);
+		await expect(by(badgeSel('branch'))).toBeHidden();
 
 		await scanBoosterAccessibility(page, {
 			journey: 'J16',

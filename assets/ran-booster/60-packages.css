@@ -709,10 +709,34 @@
 	overflow-wrap: anywhere;
 }
 
-.ran-booster-admin .ran-booster-unavailable-packages__identifier,
+/* Override wp-admin common.css grey code pill so identifiers inherit notice contrast on amber fill. */
+.ran-booster-admin .ran-booster-unavailable-packages__name code {
+	margin: 0;
+	padding: 0;
+	background: transparent;
+	color: inherit;
+	font-family: var(--wpds-typography-font-family-mono);
+	font-size: inherit;
+	font-weight: inherit;
+	line-height: inherit;
+	overflow-wrap: anywhere;
+}
+
 .ran-booster-admin .ran-booster-unavailable-packages__details {
 	color: var(--ran-booster-text-muted);
 	font-size: var(--ran-booster-font-size-sm);
+}
+
+/* Override wp-admin unlayered anchor underline on the compact secondary Review link button. */
+.ran-booster-admin .ran-booster-unavailable-packages__item > a.ran-wp-ui-button,
+.ran-booster-admin
+	.ran-booster-unavailable-packages__item
+	> a.ran-wp-ui-button:not([aria-disabled="true"]):is(
+		:hover,
+		:focus,
+		:active
+	) {
+	text-decoration: none;
 }
 
 .ran-booster-admin
@@ -730,6 +754,14 @@
 }
 
 @media (forced-colors: active) {
+	.ran-booster-admin
+		.ran-booster-unavailable-packages__item
+		> a.ran-wp-ui-button.is-outline {
+		border-color: LinkText;
+		background-color: Canvas;
+		color: LinkText;
+	}
+
 	.ran-booster-admin
 		.ran-booster-package-table
 		.ran-booster-package-row--primary.ran-booster-package-row--wordpress-active

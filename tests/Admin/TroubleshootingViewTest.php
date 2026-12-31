@@ -9,6 +9,7 @@ declare(strict_types=1);
 
 namespace RAN\Tests\Admin;
 
+use PHPUnit\Framework\Attributes\DataProvider;
 use PHPUnit\Framework\Attributes\PreserveGlobalState;
 use PHPUnit\Framework\Attributes\RunInSeparateProcess;
 use RAN\Admin\GeneralSettingsAdminService;
@@ -22,6 +23,7 @@ use RAN\Secrets\SecretsStorageProvisioningResult;
 use RAN\Settings\GeneralPreferenceStore;
 use RAN\Storage\CredentialUsageReader;
 use RAN\Storage\Database;
+use RAN\Storage\DatabaseLifecycleFailure;
 use RAN\Storage\PluginRepository;
 use RAN\Storage\ThemeRepository;
 use RAN\Troubleshooting\LocalTroubleshootingService;
@@ -188,25 +190,39 @@ final class TroubleshootingViewTest extends TroubleshootingViewTestCase {
 			'ran'         => true,
 			'results'     => array(
 				array(
-					'status'      => 'warn',
+					'status'      => 'warning',
 					'code'        => 'local.deployment_attempts.attention_required',
 					'message'     => 'Needs attention.',
-					'remediation' => 'Plain remediation.',
+					'remediation' => 'Review Deployment activity and reconcile only after confirming the worker has stopped.',
 				),
 				array(
 					'status'      => 'fail',
 					'code'        => 'local.database.schema_unavailable',
 					'message'     => 'Database unavailable.',
-					'remediation' => 'Plain db remediation.',
+					'remediation' => DatabaseLifecycleFailure::REQUIREMENT,
 				),
 			),
 		);
 		$GLOBALS['ran_booster_test_capabilities'] = array( 'manage_options' => true );
-		self::assert_contains_all( $this->render_troubleshooting( $diag_payload, 'diagnostics' ), array( 'Open Deployment activity', 'Open Installation' ) );
+		$authorized_diag                          = $this->render_troubleshooting( $diag_payload, 'diagnostics' );
+		self::assert_contains_all(
+			$authorized_diag,
+			array(
+				'Review <a href="https://example.test/wp-admin/admin.php?page=ran-booster&amp;tab=troubleshooting&amp;panel=activity">Deployment activity</a> and reconcile only after confirming the worker has stopped.',
+				'Booster database storage needs attention. Review <a href="https://example.test/wp-admin/admin.php?page=ran-booster&amp;tab=troubleshooting&amp;panel=installation">Installation</a> before trying again.',
+			)
+		);
+		self::assert_omits_all( $authorized_diag, array( 'Open Deployment activity', 'Open Installation' ) );
 		$GLOBALS['ran_booster_test_capabilities'] = array( 'manage_options' => false );
 		$denied_diag                              = $this->render_troubleshooting( $diag_payload, 'diagnostics' );
-		self::assert_contains_all( $denied_diag, array( 'Plain remediation.', 'Plain db remediation.' ) );
-		self::assert_omits_all( $denied_diag, array( 'Open Deployment activity', 'Open Installation' ) );
+		self::assert_contains_all(
+			$denied_diag,
+			array(
+				'Review Deployment activity and reconcile only after confirming the worker has stopped.',
+				'Booster database storage needs attention. Review Installation before trying again.',
+			)
+		);
+		self::assertSame( 0.0, $this->xpath( $denied_diag )->evaluate( 'count(//td[@data-label="Action"]//a)' ) );
 
 		$zero_payload                             = array(
 			'providers'   => array(),
@@ -325,6 +341,243 @@ final class TroubleshootingViewTest extends TroubleshootingViewTestCase {
 			self::assertSame( 2.0, $denied_xpath->evaluate( 'count(//div[contains(@class,"ran-booster-disclosure-card--static")]//span[contains(@class,"ran-booster-disclosure-card__description")][normalize-space()="Installed extension · Details appear once activated."])' ) );
 			self::assertStringNotContainsString( 'Activate in', $unauthorized );
 			self::assertStringNotContainsString( 'Manage plugin', $unauthorized );
+		}
+	}
+
+	/**
+	 * @return iterable<string, array{string, string, string, array<string, string>, string, bool, array<string, bool>, ?string, ?string}>
+	 */
+	public static function diagnostics_action_link_cases(): iterable {
+		yield 'cron_disabled links Activity' => array(
+			'local.deployment_worker.cron_disabled',
+			'Worker warning.',
+			'Confirm an external system cron job runs wp-cron.php or wp cron event run, or use Request deployment runner in Activity.',
+			array( 'gh' => 'GitHub' ),
+			'gh',
+			false,
+			array( 'manage_options' => true ),
+			'https://example.test/wp-admin/admin.php?page=ran-booster&tab=troubleshooting&panel=activity',
+			'Activity',
+		);
+		yield 'wakeup_missing links Deployment activity on multisite' => array(
+			'local.deployment_worker.wakeup_missing',
+			'Worker warning.',
+			'Verify WordPress cron in Site Health, then refresh Deployment activity before resubmitting work.',
+			array( 'gh' => 'GitHub' ),
+			'gh',
+			true,
+			array( 'manage_options' => true ),
+			'https://example.test/wp-admin/network/admin.php?page=ran-booster&tab=troubleshooting&panel=activity',
+			'Deployment activity',
+		);
+		yield 'cron_lock_stuck links Site Health' => array(
+			'local.deployment_worker.cron_lock_stuck',
+			'Worker warning.',
+			'Check for a stalled PHP cron process or stuck doing_cron lock in Site Health before requesting the deployment runner.',
+			array( 'gh' => 'GitHub' ),
+			'gh',
+			false,
+			array( 'view_site_health_checks' => true ),
+			'https://example.test/wp-admin/site-health.php',
+			'Site Health',
+		);
+		yield 'wakeup_overdue denied view_site_health_checks stays plain' => array(
+			'local.deployment_worker.wakeup_overdue',
+			'Worker warning.',
+			'Check WP-Cron execution in Site Health and confirm wp-cron.php can run due events before resubmitting work.',
+			array( 'gh' => 'GitHub' ),
+			'gh',
+			false,
+			array( 'view_site_health_checks' => false ),
+			null,
+			null,
+		);
+		yield 'cron_backlog auto_update_due links Site Health' => array(
+			'local.deployment_worker.cron_backlog',
+			'Worker warning.',
+			'Review overdue WP-Cron tasks in Site Health; requesting the deployment runner may also trigger WordPress automatic updates.',
+			array( 'gh' => 'GitHub' ),
+			'gh',
+			true,
+			array( 'view_site_health_checks' => true ),
+			'https://example.test/wp-admin/site-health.php',
+			'Site Health',
+		);
+		yield 'cron_backlog regular links Site Health' => array(
+			'local.deployment_worker.cron_backlog',
+			'Worker warning.',
+			'Review overdue WP-Cron tasks in Site Health; requesting the deployment runner will also run due WordPress cron tasks.',
+			array( 'gh' => 'GitHub' ),
+			'gh',
+			false,
+			array( 'view_site_health_checks' => true ),
+			'https://example.test/wp-admin/site-health.php',
+			'Site Health',
+		);
+		yield 'retention_configuration_invalid links Booster Settings' => array(
+			'local.deployment_attempts.retention_configuration_invalid',
+			'Invalid retention.',
+			'Set RAN_BOOSTER_HISTORY_ROWS to an integer from 200 through 100000 and RAN_BOOSTER_HISTORY_DAYS from 1 through 365 in Booster Settings or wp-config.php, then run diagnostics again.',
+			array( 'gh' => 'GitHub' ),
+			'gh',
+			false,
+			array( 'manage_options' => true ),
+			'https://example.test/wp-admin/admin.php?page=ran-booster-settings#ran-booster-general-numeric',
+			'Booster Settings',
+		);
+		yield 'webhook rejected secret_store_unavailable links storage settings' => array(
+			'local.webhook_intake.rejected',
+			'Last rejected webhook intake for gh: secret_store_unavailable (sidecar) at 2026-09-03T10:05:00Z.',
+			'Review Secure credential storage in Booster Settings to restore readable sidecar access.',
+			array( 'gh' => 'GitHub' ),
+			'gh',
+			false,
+			array(
+				'manage_options'   => true,
+				'activate_plugins' => false,
+			),
+			'https://example.test/wp-admin/admin.php?page=ran-booster-settings#ran-booster-storage',
+			'Secure credential storage in Booster Settings',
+		);
+		yield 'webhook rejected multi-provider sweep links matching provider signing secrets' => array(
+			'local.webhook_intake.rejected',
+			'Last rejected webhook intake for bb: profiles_missing (missing) at 2026-09-03T10:05:00Z.',
+			'Add a webhook signing secret on the provider tab and configure the matching secret on the Git provider webhook.',
+			array(
+				'gh' => 'GitHub',
+				'bb' => 'Bitbucket',
+			),
+			'',
+			false,
+			array(
+				'manage_options'   => true,
+				'activate_plugins' => true,
+			),
+			'https://example.test/wp-admin/admin.php?page=ran-booster&tab=bb&view=signing-secrets',
+			'provider tab',
+		);
+		yield 'webhook rejected signing secret denied without CredentialAuthority' => array(
+			'local.webhook_intake.rejected',
+			'Last rejected webhook intake for gh: signature_mismatch (mismatch) at 2026-09-03T10:05:00Z.',
+			'Verify that the webhook secret configured at the Git provider matches a saved Booster signing secret for this provider.',
+			array( 'gh' => 'GitHub' ),
+			'gh',
+			false,
+			array(
+				'manage_options'   => true,
+				'activate_plugins' => false,
+			),
+			null,
+			null,
+		);
+		yield 'webhook rejected fallback links Logging' => array(
+			'local.webhook_intake.rejected',
+			'Last rejected webhook intake for gh: unknown_reason (rejected) at 2026-09-03T10:05:00Z.',
+			'Review the provider Push-to-Deploy card and enable temporary logging in Troubleshooting if needed.',
+			array( 'gh' => 'GitHub' ),
+			'gh',
+			false,
+			array( 'manage_options' => true ),
+			'https://example.test/wp-admin/admin.php?page=ran-booster&tab=troubleshooting&panel=logging',
+			'temporary logging in Troubleshooting',
+		);
+		yield 'webhook rejected signature_missing stays plain' => array(
+			'local.webhook_intake.rejected',
+			'Last rejected webhook intake for gh: signature_missing (missing) at 2026-09-03T10:05:00Z.',
+			'Confirm a webhook secret is configured at the Git provider and check whether a proxy, CDN, or firewall is stripping the signature header.',
+			array( 'gh' => 'GitHub' ),
+			'gh',
+			false,
+			array(
+				'manage_options'   => true,
+				'activate_plugins' => true,
+			),
+			null,
+			null,
+		);
+	}
+
+	/**
+	 * @param array<string, string> $providers
+	 * @param array<string, bool>   $capabilities
+	 */
+	#[DataProvider( 'diagnostics_action_link_cases' )]
+	public function test_diagnostics_action_column_links_remediations_inline_with_capability_gates(
+		string $code,
+		string $message,
+		string $remediation,
+		array $providers,
+		string $selected_provider,
+		bool $multisite,
+		array $capabilities,
+		?string $expected_href,
+		?string $expected_text
+	): void {
+		$GLOBALS['ran_booster_dashboard_test_multisite'] = $multisite;
+		$GLOBALS['ran_booster_test_capabilities']        = $capabilities;
+
+		$html  = $this->render_troubleshooting(
+			array(
+				'providers'         => $providers,
+				'selected_provider' => $selected_provider,
+				'credentials'       => array(),
+				'ran'               => true,
+				'results'           => array(
+					array(
+						'status'      => 'warning',
+						'code'        => $code,
+						'message'     => $message,
+						'remediation' => $remediation,
+					),
+				),
+			),
+			'diagnostics'
+		);
+		$xpath = $this->xpath( $html );
+		self::assertSame( $remediation, trim( (string) $xpath->evaluate( 'string(//td[@data-label="Action"])' ) ) );
+		if ( null === $expected_href ) {
+			self::assertSame( 0.0, $xpath->evaluate( 'count(//td[@data-label="Action"]//a)' ) );
+		} else {
+			self::assertSame( 1.0, $xpath->evaluate( 'count(//td[@data-label="Action"]//a)' ) );
+			self::assertSame( $expected_href, (string) $xpath->evaluate( 'string(//td[@data-label="Action"]//a/@href)' ) );
+			self::assertSame( $expected_text, trim( (string) $xpath->evaluate( 'string(//td[@data-label="Action"]//a)' ) ) );
+		}
+	}
+
+	public function test_installation_provider_recovery_links_gate_plugins_and_diagnostics_by_capability(): void {
+		$unavailable = array(
+			'components' => array(
+				array(
+					'Name'         => 'GitHub',
+					'Provider'     => 'gh',
+					'Supplier'     => 'Add-on failed to load',
+					'Availability' => 'Unavailable',
+				),
+			),
+		);
+
+		foreach ( array(
+			array( false, 'activate_plugins', 'https://example.test/wp-admin/plugins.php', 'https://example.test/wp-admin/admin.php?page=ran-booster&tab=troubleshooting&panel=diagnostics' ),
+			array( true, 'manage_network_plugins', 'https://example.test/wp-admin/network/plugins.php', 'https://example.test/wp-admin/network/admin.php?page=ran-booster&tab=troubleshooting&panel=diagnostics' ),
+		) as list( $multisite, $plugin_cap, $plugins_url, $diagnostics_url ) ) {
+			$GLOBALS['ran_booster_dashboard_test_multisite'] = $multisite;
+			$GLOBALS['ran_booster_test_capabilities']        = array(
+				'manage_options' => true,
+				$plugin_cap      => true,
+			);
+			$both = $this->xpath( $this->render_installation( $unavailable ) );
+			self::assertSame( 1.0, $both->evaluate( 'count(//*[@id="ran-booster-github-provider-diagnostics"]//p[contains(@class,"ran-booster-standalone-link-row")]/a[@href="' . $plugins_url . '"][text()="Open WordPress Plugins"])' ) );
+			self::assertSame( 1.0, $both->evaluate( 'count(//*[@id="ran-booster-github-provider-diagnostics"]//p[contains(@class,"ran-booster-standalone-link-row")]/a[@href="' . $diagnostics_url . '"][text()="Open Diagnostics"])' ) );
+
+			$GLOBALS['ran_booster_test_capabilities'][ $plugin_cap ] = false;
+			$no_plugins_html = $this->render_installation( $unavailable );
+			$no_plugins      = $this->xpath( $no_plugins_html );
+			self::assertSame( 0.0, $no_plugins->evaluate( 'count(//*[@id="ran-booster-github-provider-diagnostics"]//a[text()="Open WordPress Plugins"])' ) );
+			self::assertSame( 'Open Diagnostics', trim( (string) $no_plugins->evaluate( 'string(//*[@id="ran-booster-github-provider-diagnostics"]//p[contains(@class,"ran-booster-standalone-link-row")])' ) ) );
+
+			$GLOBALS['ran_booster_test_capabilities']['manage_options'] = false;
+			$neither = $this->xpath( $this->render_installation( $unavailable ) );
+			self::assertSame( 0.0, $neither->evaluate( 'count(//*[@id="ran-booster-github-provider-diagnostics"]//p[contains(@class,"ran-booster-standalone-link-row")])' ) );
 		}
 	}
 

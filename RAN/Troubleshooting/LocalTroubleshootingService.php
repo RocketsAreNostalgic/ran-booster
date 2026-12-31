@@ -55,21 +55,33 @@ class LocalTroubleshootingService {
 		return match ( $reason ) {
 			'signature_missing'               => array( __( 'missing webhook signature header', 'ran-booster' ), __( 'Confirm a webhook secret is configured at the Git provider and check whether a proxy, CDN, or firewall is stripping the signature header.', 'ran-booster' ) ),
 			'signature_malformed'             => array( __( 'malformed webhook signature header', 'ran-booster' ), __( 'Confirm the Git provider webhook uses the expected signature format and that no proxy alters or duplicates the signature header.', 'ran-booster' ) ),
-			'signature_mismatch'              => array( __( 'webhook signature did not match any saved signing secret', 'ran-booster' ), __( 'Verify that the webhook secret configured at the Git provider matches a saved Booster signing secret for this provider.', 'ran-booster' ) ),
-			'scope_mismatch'                  => array( __( 'matching signing secret is not scoped to the target repository', 'ran-booster' ), __( 'Assign a repository-scoped or matching owner-scoped signing secret for the managed repository on the provider tab.', 'ran-booster' ) ),
-			'profiles_missing'                => array( __( 'no webhook signing secrets saved for this provider', 'ran-booster' ), __( 'Add a webhook signing secret on the provider tab and configure the matching secret on the Git provider webhook.', 'ran-booster' ) ),
-			'profile_invalid'                 => array( __( 'saved webhook signing secret profile is invalid', 'ran-booster' ), __( 'Review and re-save the webhook signing secret on the provider tab.', 'ran-booster' ) ),
-			'profiles_over_limit'             => array( __( 'saved webhook signing secrets exceed the provider limit', 'ran-booster' ), __( 'Remove unused webhook signing secrets on the provider tab until the count is within the allowed limit.', 'ran-booster' ) ),
-			'secret_invalid'                  => array( __( 'saved webhook signing secret is invalid for the verification scheme', 'ran-booster' ), __( 'Replace the webhook signing secret with a valid secret meeting the provider verification requirements.', 'ran-booster' ) ),
-			'secret_store_unavailable'        => array( __( 'credentials sidecar was unavailable during webhook verification', 'ran-booster' ), __( 'Review Secure credential storage in Booster Settings to restore readable sidecar access.', 'ran-booster' ) ),
+			/* translators: 1: opening link tag to provider webhook signing secrets, or nothing; 2: closing link tag, or nothing. */
+			'signature_mismatch'              => array( __( 'webhook signature did not match any saved signing secret', 'ran-booster' ), self::plain( __( 'Verify that the webhook secret configured at the Git provider matches a %1$ssaved Booster signing secret%2$s for this provider.', 'ran-booster' ) ) ),
+			/* translators: 1: opening link tag to provider webhook signing secrets, or nothing; 2: closing link tag, or nothing. */
+			'scope_mismatch'                  => array( __( 'matching signing secret is not scoped to the target repository', 'ran-booster' ), self::plain( __( 'Assign a repository-scoped or matching owner-scoped signing secret for the managed repository on the %1$sprovider tab%2$s.', 'ran-booster' ) ) ),
+			/* translators: 1: opening link tag to provider webhook signing secrets, or nothing; 2: closing link tag, or nothing. */
+			'profiles_missing'                => array( __( 'no webhook signing secrets saved for this provider', 'ran-booster' ), self::plain( __( 'Add a webhook signing secret on the %1$sprovider tab%2$s and configure the matching secret on the Git provider webhook.', 'ran-booster' ) ) ),
+			/* translators: 1: opening link tag to provider webhook signing secrets, or nothing; 2: closing link tag, or nothing. */
+			'profile_invalid'                 => array( __( 'saved webhook signing secret profile is invalid', 'ran-booster' ), self::plain( __( 'Review and re-save the webhook signing secret on the %1$sprovider tab%2$s.', 'ran-booster' ) ) ),
+			/* translators: 1: opening link tag to provider webhook signing secrets, or nothing; 2: closing link tag, or nothing. */
+			'profiles_over_limit'             => array( __( 'saved webhook signing secrets exceed the provider limit', 'ran-booster' ), self::plain( __( 'Remove unused webhook signing secrets on the %1$sprovider tab%2$s until the count is within the allowed limit.', 'ran-booster' ) ) ),
+			/* translators: 1: opening link tag to provider webhook signing secrets, or nothing; 2: closing link tag, or nothing. */
+			'secret_invalid'                  => array( __( 'saved webhook signing secret is invalid for the verification scheme', 'ran-booster' ), self::plain( __( 'Replace the %1$swebhook signing secret%2$s with a valid secret meeting the provider verification requirements.', 'ran-booster' ) ) ),
+			/* translators: 1: opening link tag to Secure credential storage in Booster Settings, or nothing; 2: closing link tag, or nothing. */
+			'secret_store_unavailable'        => array( __( 'credentials sidecar was unavailable during webhook verification', 'ran-booster' ), self::plain( __( 'Review %1$sSecure credential storage in Booster Settings%2$s to restore readable sidecar access.', 'ran-booster' ) ) ),
 			'timestamp_expired'               => array( __( 'webhook delivery timestamp fell outside the allowed window', 'ran-booster' ), __( 'Verify server clock synchronization and retry delivery from the Git provider.', 'ran-booster' ) ),
 			'delivery_replayed'               => array( __( 'duplicate webhook delivery ID was rejected by replay protection', 'ran-booster' ), __( 'Trigger a fresh webhook delivery rather than replaying an already-processed delivery ID.', 'ran-booster' ) ),
 			'verification_scheme_unsupported' => array( __( 'provider webhook verification scheme is unsupported', 'ran-booster' ), __( 'Update the Git provider integration plugin to a version compatible with this Booster release.', 'ran-booster' ) ),
 			'request_too_large'               => array( __( 'incoming webhook payload exceeded the 512 KiB size limit', 'ran-booster' ), __( 'Very large pushes can exceed the 512 KiB webhook limit; use Reinstall on the affected package to pull the latest commit, and inspect the delivery in the Git provider webhook history.', 'ran-booster' ) ),
 			'payload_invalid'                 => array( __( 'incoming webhook payload could not be parsed', 'ran-booster' ), __( 'Confirm the Git provider webhook content type is set to JSON and inspect recent deliveries.', 'ran-booster' ) ),
 			'event_fanout_exceeded'           => array( __( 'incoming webhook exceeded the maximum events per delivery', 'ran-booster' ), __( 'Avoid oversized multi-event webhook payloads and inspect recent deliveries in the Git provider.', 'ran-booster' ) ),
-			default                           => array( __( 'incoming webhook delivery was rejected', 'ran-booster' ), __( 'Review the provider Push-to-Deploy card and enable temporary logging in Troubleshooting if needed.', 'ran-booster' ) ),
+			/* translators: 1: opening link tag to temporary logging in Troubleshooting, or nothing; 2: closing link tag, or nothing. */
+			default                           => array( __( 'incoming webhook delivery was rejected', 'ran-booster' ), self::plain( __( 'Review the provider Push-to-Deploy card and enable %1$stemporary logging in Troubleshooting%2$s if needed.', 'ran-booster' ) ) ),
 		};
+	}
+
+	private static function plain( string $template ): string {
+		return sprintf( $template, '', '' );
 	}
 
 	private ?WebhookStateStore $webhook_state = null;
@@ -526,7 +538,8 @@ class LocalTroubleshootingService {
 				ProviderDiagnosticResult::WARNING,
 				'local.deployment_attempts.retention_configuration_invalid',
 				__( 'A history retention setting is invalid, so Booster is using the default for that setting.', 'ran-booster' ),
-				__( 'Set RAN_BOOSTER_HISTORY_ROWS to an integer from 200 through 100000 and RAN_BOOSTER_HISTORY_DAYS from 1 through 365, then run diagnostics again.', 'ran-booster' )
+				/* translators: 1: opening link tag to Booster Settings, or nothing; 2: closing link tag, or nothing. */
+				self::plain( __( 'Set RAN_BOOSTER_HISTORY_ROWS to an integer from 200 through 100000 and RAN_BOOSTER_HISTORY_DAYS from 1 through 365 in %1$sBooster Settings%2$s or wp-config.php, then run diagnostics again.', 'ran-booster' ) )
 			);
 		}
 
@@ -540,7 +553,8 @@ class LocalTroubleshootingService {
 					_n( '%d deployment attempt requires operator attention.', '%d deployment attempts require operator attention.', $unresolved, 'ran-booster' ),
 					$unresolved
 				),
-				__( 'Review Deployment activity and reconcile only after confirming the worker has stopped.', 'ran-booster' )
+				/* translators: 1: opening link tag to Deployment activity, or nothing; 2: closing link tag, or nothing. */
+				self::plain( __( 'Review %1$sDeployment activity%2$s and reconcile only after confirming the worker has stopped.', 'ran-booster' ) )
 			);
 		}
 
@@ -701,14 +715,16 @@ class LocalTroubleshootingService {
 				'local.deployment_worker.cron_lock_stuck',
 				/* translators: %s: Elapsed age of the stuck doing_cron lock. */
 				sprintf( __( 'doing_cron lock held for %s', 'ran-booster' ), self::format_age( $cron['doing_cron_age_seconds'] ) ),
-				__( 'Check for a stalled PHP cron process or stuck doing_cron lock in Site Health before requesting the deployment runner.', 'ran-booster' )
+				/* translators: 1: opening link tag to WordPress Site Health, or nothing; 2: closing link tag, or nothing. */
+				self::plain( __( 'Check for a stalled PHP cron process or stuck doing_cron lock in %1$sSite Health%2$s before requesting the deployment runner.', 'ran-booster' ) )
 			);
 		}
 		if ( $cron['disable_wp_cron'] && ( $queued > 0 || null !== $worker_overdue_seconds ) && $no_recent_tick ) {
 			$add_finding(
 				'local.deployment_worker.cron_disabled',
 				__( 'DISABLE_WP_CRON is enabled with no recent worker tick', 'ran-booster' ),
-				__( 'Confirm an external system cron job runs wp-cron.php or wp cron event run, or use Request deployment runner in Activity.', 'ran-booster' )
+				/* translators: 1: opening link tag to Activity, or nothing; 2: closing link tag, or nothing. */
+				self::plain( __( 'Confirm an external system cron job runs wp-cron.php or wp cron event run, or use Request deployment runner in %1$sActivity%2$s.', 'ran-booster' ) )
 			);
 		}
 		if ( null !== $worker_overdue_seconds ) {
@@ -716,7 +732,8 @@ class LocalTroubleshootingService {
 				'local.deployment_worker.wakeup_overdue',
 				/* translators: %s: Overdue duration of the scheduled deployment worker event. */
 				sprintf( __( 'ran_booster_run_deployment overdue by %s', 'ran-booster' ), self::format_age( $worker_overdue_seconds ) ),
-				__( 'Check WP-Cron execution in Site Health and confirm wp-cron.php can run due events before resubmitting work.', 'ran-booster' )
+				/* translators: 1: opening link tag to WordPress Site Health, or nothing; 2: closing link tag, or nothing. */
+				self::plain( __( 'Check WP-Cron execution in %1$sSite Health%2$s and confirm wp-cron.php can run due events before resubmitting work.', 'ran-booster' ) )
 			);
 		}
 		if ( $queued > 0 && 0 === $running && 'scheduled' !== $wakeup['status'] ) {
@@ -724,7 +741,8 @@ class LocalTroubleshootingService {
 				'local.deployment_worker.wakeup_missing',
 				/* translators: %d: Number of queued deployment attempts without a verified WordPress wake-up. */
 				sprintf( _n( '%d deployment attempt is queued without a verified WordPress wake-up', '%d deployment attempts are queued without a verified WordPress wake-up', $queued, 'ran-booster' ), $queued ),
-				__( 'Verify WordPress cron in Site Health, then refresh Deployment activity before resubmitting work.', 'ran-booster' )
+				/* translators: 1: opening link tag to Deployment activity, or nothing; 2: closing link tag, or nothing. */
+				self::plain( __( 'Verify WordPress cron in Site Health, then refresh %1$sDeployment activity%2$s before resubmitting work.', 'ran-booster' ) )
 			);
 		}
 
@@ -749,8 +767,10 @@ class LocalTroubleshootingService {
 					'local.deployment_worker.cron_backlog',
 					$overdue_other_note,
 					$cron['auto_update_due']
-						? __( 'Review overdue WP-Cron tasks in Site Health; requesting the deployment runner may also trigger WordPress automatic updates.', 'ran-booster' )
-						: __( 'Review overdue WP-Cron tasks in Site Health; requesting the deployment runner will also run due WordPress cron tasks.', 'ran-booster' )
+						/* translators: 1: opening link tag to WordPress Site Health, or nothing; 2: closing link tag, or nothing. */
+						? self::plain( __( 'Review overdue WP-Cron tasks in %1$sSite Health%2$s; requesting the deployment runner may also trigger WordPress automatic updates.', 'ran-booster' ) )
+						/* translators: 1: opening link tag to WordPress Site Health, or nothing; 2: closing link tag, or nothing. */
+						: self::plain( __( 'Review overdue WP-Cron tasks in %1$sSite Health%2$s; requesting the deployment runner will also run due WordPress cron tasks.', 'ran-booster' ) )
 				);
 			}
 		}

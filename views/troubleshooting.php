@@ -406,6 +406,51 @@ $repository_placeholder = array() === $locator_examples
 						<th scope="col"><?php esc_html_e( 'Action', 'ran-booster' ); ?></th>
 					</tr></thead>
 					<?php
+					$can_manage_options         = current_user_can( 'manage_options' );
+					$can_manage_webhook_secrets = $can_manage_options && \RAN\Secrets\CredentialAuthority::held();
+					// WordPress Site Health exists only at the site-admin screen (no wp-admin/network/site-health.php counterpart).
+					$diagnostic_urls       = array(
+						'activity'     => $can_manage_options ? $troubleshooting_base . '&panel=activity' : null,
+						'installation' => $can_manage_options ? $troubleshooting_base . '&panel=installation' : null,
+						'logging'      => $can_manage_options ? $troubleshooting_base . '&panel=logging' : null,
+						'numeric'      => $can_manage_options ? $admin_base . '?page=ran-booster-settings#ran-booster-general-numeric' : null,
+						'storage'      => $can_manage_options ? $admin_base . '?page=ran-booster-settings#ran-booster-storage' : null,
+						'site_health'  => current_user_can( 'view_site_health_checks' ) ? admin_url( 'site-health.php' ) : null,
+					);
+					$remediation_templates = array(
+						/* translators: 1: opening link tag to Activity, or nothing; 2: closing link tag, or nothing. */
+						array( 'local.deployment_worker.cron_disabled', __( 'Confirm an external system cron job runs wp-cron.php or wp cron event run, or use Request deployment runner in %1$sActivity%2$s.', 'ran-booster' ), 'activity' ),
+						/* translators: 1: opening link tag to Deployment activity, or nothing; 2: closing link tag, or nothing. */
+						array( 'local.deployment_worker.wakeup_missing', __( 'Verify WordPress cron in Site Health, then refresh %1$sDeployment activity%2$s before resubmitting work.', 'ran-booster' ), 'activity' ),
+						/* translators: 1: opening link tag to WordPress Site Health, or nothing; 2: closing link tag, or nothing. */
+						array( 'local.deployment_worker.cron_lock_stuck', __( 'Check for a stalled PHP cron process or stuck doing_cron lock in %1$sSite Health%2$s before requesting the deployment runner.', 'ran-booster' ), 'site_health' ),
+						/* translators: 1: opening link tag to WordPress Site Health, or nothing; 2: closing link tag, or nothing. */
+						array( 'local.deployment_worker.wakeup_overdue', __( 'Check WP-Cron execution in %1$sSite Health%2$s and confirm wp-cron.php can run due events before resubmitting work.', 'ran-booster' ), 'site_health' ),
+						/* translators: 1: opening link tag to WordPress Site Health, or nothing; 2: closing link tag, or nothing. */
+						array( 'local.deployment_worker.cron_backlog', __( 'Review overdue WP-Cron tasks in %1$sSite Health%2$s; requesting the deployment runner may also trigger WordPress automatic updates.', 'ran-booster' ), 'site_health' ),
+						/* translators: 1: opening link tag to WordPress Site Health, or nothing; 2: closing link tag, or nothing. */
+						array( 'local.deployment_worker.cron_backlog', __( 'Review overdue WP-Cron tasks in %1$sSite Health%2$s; requesting the deployment runner will also run due WordPress cron tasks.', 'ran-booster' ), 'site_health' ),
+						/* translators: 1: opening link tag to Booster Settings, or nothing; 2: closing link tag, or nothing. */
+						array( 'local.deployment_attempts.retention_configuration_invalid', __( 'Set RAN_BOOSTER_HISTORY_ROWS to an integer from 200 through 100000 and RAN_BOOSTER_HISTORY_DAYS from 1 through 365 in %1$sBooster Settings%2$s or wp-config.php, then run diagnostics again.', 'ran-booster' ), 'numeric' ),
+						/* translators: 1: opening link tag to Deployment activity, or nothing; 2: closing link tag, or nothing. */
+						array( 'local.deployment_attempts.attention_required', __( 'Review %1$sDeployment activity%2$s and reconcile only after confirming the worker has stopped.', 'ran-booster' ), 'activity' ),
+						/* translators: 1: opening link tag to Secure credential storage in Booster Settings, or nothing; 2: closing link tag, or nothing. */
+						array( 'local.webhook_intake.rejected', __( 'Review %1$sSecure credential storage in Booster Settings%2$s to restore readable sidecar access.', 'ran-booster' ), 'storage' ),
+						/* translators: 1: opening link tag to provider webhook signing secrets, or nothing; 2: closing link tag, or nothing. */
+						array( 'local.webhook_intake.rejected', __( 'Verify that the webhook secret configured at the Git provider matches a %1$ssaved Booster signing secret%2$s for this provider.', 'ran-booster' ), 'secrets' ),
+						/* translators: 1: opening link tag to provider webhook signing secrets, or nothing; 2: closing link tag, or nothing. */
+						array( 'local.webhook_intake.rejected', __( 'Assign a repository-scoped or matching owner-scoped signing secret for the managed repository on the %1$sprovider tab%2$s.', 'ran-booster' ), 'secrets' ),
+						/* translators: 1: opening link tag to provider webhook signing secrets, or nothing; 2: closing link tag, or nothing. */
+						array( 'local.webhook_intake.rejected', __( 'Add a webhook signing secret on the %1$sprovider tab%2$s and configure the matching secret on the Git provider webhook.', 'ran-booster' ), 'secrets' ),
+						/* translators: 1: opening link tag to provider webhook signing secrets, or nothing; 2: closing link tag, or nothing. */
+						array( 'local.webhook_intake.rejected', __( 'Review and re-save the webhook signing secret on the %1$sprovider tab%2$s.', 'ran-booster' ), 'secrets' ),
+						/* translators: 1: opening link tag to provider webhook signing secrets, or nothing; 2: closing link tag, or nothing. */
+						array( 'local.webhook_intake.rejected', __( 'Remove unused webhook signing secrets on the %1$sprovider tab%2$s until the count is within the allowed limit.', 'ran-booster' ), 'secrets' ),
+						/* translators: 1: opening link tag to provider webhook signing secrets, or nothing; 2: closing link tag, or nothing. */
+						array( 'local.webhook_intake.rejected', __( 'Replace the %1$swebhook signing secret%2$s with a valid secret meeting the provider verification requirements.', 'ran-booster' ), 'secrets' ),
+						/* translators: 1: opening link tag to temporary logging in Troubleshooting, or nothing; 2: closing link tag, or nothing. */
+						array( 'local.webhook_intake.rejected', __( 'Review the provider Push-to-Deploy card and enable %1$stemporary logging in Troubleshooting%2$s if needed.', 'ran-booster' ), 'logging' ),
+					);
 					$local_results    = array();
 					$provider_results = array();
 					foreach ( $results as $result ) {
@@ -464,23 +509,34 @@ $repository_placeholder = array() === $locator_examples
 							<td data-label="<?php esc_attr_e( 'Details', 'ran-booster' ); ?>"><?php echo esc_html( $result['message'] ); ?></td>
 							<td data-label="<?php esc_attr_e( 'Action', 'ran-booster' ); ?>">
 								<?php
-								echo esc_html( $result['remediation'] );
-								if ( current_user_can( 'manage_options' ) ) {
-									$diagnostic_action_link = match ( $result['code'] ) {
-										'local.deployment_attempts.attention_required' => array(
-											$troubleshooting_base . '&panel=activity',
-											__( 'Open Deployment activity', 'ran-booster' ),
-										),
-										'local.database.schema_unavailable' => array(
-											$troubleshooting_base . '&panel=installation',
-											__( 'Open Installation', 'ran-booster' ),
-										),
-										default => null,
-									};
-									if ( null !== $diagnostic_action_link ) {
-										echo ' <a href="' . esc_url( $diagnostic_action_link[0] ) . '">' . esc_html( $diagnostic_action_link[1] ) . '</a>';
+								$remediation_html = null;
+								if ( 'local.database.schema_unavailable' === $result['code'] && in_array( $result['remediation'], array( \RAN\Storage\DatabaseLifecycleFailure::translated_requirement(), \RAN\Storage\DatabaseLifecycleFailure::REQUIREMENT ), true ) ) {
+									/* translators: 1: opening link tag to Installation, or nothing; 2: closing link tag, or nothing. */
+									$remediation_html = \RAN\Admin\WebhookManagement\Display\WebhookDisplayModel::link_sentence( __( 'Booster database storage needs attention. Review %1$sInstallation%2$s before trying again.', 'ran-booster' ), $diagnostic_urls['installation'], true, false );
+								} else {
+									foreach ( $remediation_templates as list( $row_code, $template, $target ) ) {
+										if ( $row_code !== $result['code'] || \RAN\Admin\WebhookManagement\Display\WebhookDisplayModel::link_sentence( $template, null, false ) !== $result['remediation'] ) {
+											continue;
+										}
+										$remediation_url = $diagnostic_urls[ $target ] ?? null;
+										if ( 'secrets' === $target && $can_manage_webhook_secrets ) {
+											$matched   = array_values( array_filter( array_keys( $diagnostics_providers ), static fn ( mixed $code ): bool => is_string( $code ) && 1 === preg_match( '/(?<![a-z0-9_-])' . preg_quote( $code, '/' ) . ':/', (string) $result['message'] ) ) );
+											$candidate = '' !== $selected_provider && isset( $diagnostics_providers[ $selected_provider ] )
+												? $selected_provider
+												: ( 1 === $provider_count ? array_key_first( $diagnostics_providers ) : ( 1 === count( $matched ) ? $matched[0] : null ) );
+											if ( is_string( $candidate ) ) {
+												try {
+													$remediation_url = $admin_base . '?page=ran-booster&tab=' . rawurlencode( \RAN\RepositoryProvider\ProviderCode::parse( $candidate )->value ) . '&view=signing-secrets';
+												} catch ( \RAN\RepositoryProvider\InvalidProviderCode ) {
+													$remediation_url = null;
+												}
+											}
+										}
+										$remediation_html = \RAN\Admin\WebhookManagement\Display\WebhookDisplayModel::link_sentence( $template, $remediation_url, true, false );
+										break;
 									}
 								}
+								echo wp_kses( $remediation_html ?? esc_html( $result['remediation'] ), array( 'a' => array( 'href' => true ) ) );
 								?>
 							</td>
 						</tr>

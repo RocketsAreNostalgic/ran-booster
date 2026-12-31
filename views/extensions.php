@@ -59,7 +59,17 @@ $allowed_link_tags             = array(
 $result = isset( $_GET['ran_booster_extension_result'] ) && is_string( $_GET['ran_booster_extension_result'] ) ? wp_unslash( $_GET['ran_booster_extension_result'] ) : '';
 // phpcs:ignore WordPress.Security.NonceVerification.Recommended -- The ID is matched against the fixed catalogue before use.
 $result_id        = isset( $_GET['ran_booster_extension_id'] ) && is_string( $_GET['ran_booster_extension_id'] ) ? wp_unslash( $_GET['ran_booster_extension_id'] ) : '';
-$result_messages  = array(
+$result_extension = null;
+foreach ( $extensions as $candidate ) {
+	if ( $result_id === $candidate['id'] ) {
+		$result_extension = $candidate;
+		break;
+	}
+}
+$failed_release_url = null !== $result_extension && is_string( $result_extension['manual_install_url'] ?? null )
+	? \RAN\RepositoryProvider\ProviderRegistry::canonical_https_web_url( $result_extension['manual_install_url'] )
+	: null;
+$result_messages    = array(
 	'installed'                   => __( 'Extension installed.', 'ran-booster' ),
 	'activated'                   => __( 'Extension activated.', 'ran-booster' ),
 	/* translators: 1: opening link tag to WordPress Plugins, or nothing; 2: closing link tag, or nothing. */
@@ -75,17 +85,11 @@ $result_messages  = array(
 	/* translators: 1: opening link tag to WordPress Plugins, or nothing; 2: closing link tag, or nothing. */
 	'already_installed'           => \RAN\Admin\WebhookManagement\Display\WebhookDisplayModel::link_sentence( __( 'The extension or its destination already exists. Review %1$sPlugins%2$s and the plugin folder before trying again.', 'ran-booster' ), $linked_plugins_url, true, false ),
 	'incompatible'                => esc_html__( 'This extension is not compatible with this version of Booster.', 'ran-booster' ),
-	'failed'                      => esc_html__( 'The extension could not be installed. Try again or use its release page.', 'ran-booster' ),
+	/* translators: 1: opening link tag to the extension release page, or nothing; 2: closing link tag, or nothing. */
+	'failed'                      => \RAN\Admin\WebhookManagement\Display\WebhookDisplayModel::link_sentence( __( 'The extension could not be installed. Try again or use its %1$srelease page%2$s.', 'ran-booster' ), $failed_release_url, true, true ),
 	/* translators: 1: opening link tag to WordPress Plugins, or nothing; 2: closing link tag, or nothing. */
 	'uncertain'                   => \RAN\Admin\WebhookManagement\Display\WebhookDisplayModel::link_sentence( __( 'The installation result could not be confirmed. Check %1$sPlugins%2$s before trying again.', 'ran-booster' ), $linked_plugins_url, true, false ),
 );
-$result_extension = null;
-foreach ( $extensions as $candidate ) {
-	if ( $result_id === $candidate['id'] ) {
-		$result_extension = $candidate;
-		break;
-	}
-}
 ?>
 <section class="ran-booster-page-shell ran-booster-extensions plugin-install-php" aria-labelledby="ran-booster-extensions-heading">
 	<?php \RAN\Admin\Component\PageHeader::print( 'extensions', __( 'Extensions', 'ran-booster' ), 'ran-booster-extensions-heading', __( 'Add focused capabilities to Booster.', 'ran-booster' ) ); ?>
@@ -111,7 +115,7 @@ foreach ( $extensions as $candidate ) {
 					: $result_messages[ $result ];
 				\RAN\Admin\Component\AdminNotice::print(
 					$intent,
-					'<p>' . wp_kses( $message_html, $allowed_link_tags ) . '</p>',
+					'<p>' . wp_kses( $message_html, \RAN\Admin\WebhookManagement\Display\WebhookDisplayModel::LINK_ALLOWED_HTML ) . '</p>',
 					array(
 						'attributes' => array(
 							'data-feedback-key' => 'extension_result',

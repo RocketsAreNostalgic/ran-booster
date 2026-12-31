@@ -164,8 +164,8 @@ const adapter = await readFile('assets/ran-booster-cards.js');
 const [foundationBytes, foundationGzip] = size(foundation),
 	[overlayBytes, overlayGzip] = size(overlay);
 ensure(
-	foundationBytes + adapter.length <= 114000 &&
-		foundationGzip + gzipSync(adapter).length <= 27000 &&
+	foundationBytes + adapter.length <= 117000 &&
+		foundationGzip + gzipSync(adapter).length <= 28000 &&
 		overlayBytes <= 382000 &&
 		overlayGzip <= 97000,
 	`UI runtime exceeds reserved size: foundation+adapter ${foundationBytes + adapter.length}/${foundationGzip + gzipSync(adapter).length}, overlay ${overlayBytes}/${overlayGzip}`

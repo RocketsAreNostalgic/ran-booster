@@ -34,6 +34,9 @@ class NoticeElement extends FakeElement {
 		return copy;
 	}
 	querySelector(selector) {
+		if (selector === 'a') {
+			return this.children.find((c) => c.tagName === 'A') || null;
+		}
 		const direct = selector.match(/^:scope > \.([\w-]+)$/);
 		if (direct) {
 			return (
@@ -193,4 +196,96 @@ test('create handles optional scope, neutral intent, and no-template fallback', 
 	const bare = page({ template: false }).notice.create('error').host;
 	assert.equal(bare.children.length, 1);
 	assert.equal(bare.className.endsWith('is-error notice-error'), true);
+});
+
+test('field-error helpers manage aria-invalid, preserve existing aria-describedby tokens, and support summaries', () => {
+	const { notice, ids } = page();
+	const doc = notice.create('error').host.ownerDocument;
+	const span = new NoticeElement(doc, 'span');
+	const indicator = new NoticeElement(doc, 'p', { id: 'pw-error' });
+	indicator.id = 'pw-error';
+	indicator.hidden = true;
+	indicator.append(span);
+	indicator.querySelector = (sel) => (sel === 'span' ? span : null);
+	ids.set('pw-error', indicator);
+
+	const input = new NoticeElement(doc, 'input', {
+		id: 'pw-input',
+		'data-error-target': 'pw-error',
+		'aria-describedby': 'pw-help',
+	});
+	input.id = 'pw-input';
+
+	assert.equal(notice.setFieldError(input, 'Password required.'), true);
+	assert.equal(span.textContent, 'Password required.');
+	assert.equal(indicator.hidden, false);
+	assert.equal(input.getAttribute('aria-invalid'), 'true');
+	assert.equal(input.getAttribute('aria-describedby'), 'pw-error pw-help');
+
+	assert.equal(notice.setFieldError(input, 'Password too weak.'), true);
+	assert.equal(input.getAttribute('aria-describedby'), 'pw-error pw-help');
+
+	assert.equal(notice.clearFieldError(input), true);
+	assert.equal(input.hasAttribute('aria-invalid'), false);
+	assert.equal(input.getAttribute('aria-describedby'), 'pw-help');
+	assert.equal(span.textContent, '');
+	assert.equal(indicator.hidden, true);
+
+	const bareInput = new NoticeElement(doc, 'input', {
+		'data-error-target': 'pw-error',
+	});
+	assert.equal(notice.setFieldError(bareInput, 'Required.'), true);
+	assert.equal(
+		notice.clearFieldError(bareInput, { onlyIfInvalid: true }),
+		true
+	);
+	assert.equal(bareInput.hasAttribute('aria-describedby'), false);
+	assert.equal(
+		notice.clearFieldError(bareInput, { onlyIfInvalid: true }),
+		false
+	);
+
+	const { host, content } = notice.create('error');
+	host.querySelector = (sel) =>
+		sel === '[data-ran-booster-ui-notice-content]' ? content : null;
+	host.querySelectorAll = (sel) =>
+		sel === '[data-ran-booster-field-error-summary]'
+			? content.children.filter((c) =>
+					c.hasAttribute('data-ran-booster-field-error-summary')
+				)
+			: [];
+	const selected = [];
+	const list = notice.renderFieldErrorSummary(
+		host,
+		[
+			{ control: input, label: 'Password', message: 'Too short.' },
+			{ id: 'confirm-input', message: 'Does not match.' },
+		],
+		{
+			requestField: true,
+			onSelect: (entry) => selected.push(entry.message),
+		}
+	);
+	assert.equal(
+		list.hasAttribute('data-ran-booster-ui-notice-request-field'),
+		true
+	);
+	assert.equal(list.children.length, 2);
+	assert.equal(
+		list.children[0].children[0].getAttribute('href'),
+		'#pw-input'
+	);
+	assert.equal(
+		list.children[0].children[0].textContent,
+		'Password: Too short.'
+	);
+	list.children[0].children[0].click();
+	assert.deepEqual(selected, ['Too short.']);
+	assert.equal(notice.pruneFieldErrorSummary(host, 'pw-input'), 1);
+	assert.equal(notice.pruneFieldErrorSummary(host, 'confirm-input'), 0);
+	notice.clearFieldErrorSummary(host);
+	assert.equal(
+		host.querySelectorAll('[data-ran-booster-field-error-summary]').length,
+		0
+	);
 });

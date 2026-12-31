@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { loadFunction, readAsset } from './helpers.mjs';
+import { FakeElement, loadFunction, readAsset, runAsset } from './helpers.mjs';
 
 const source = readAsset('ran-booster-portability.js');
 const exportFieldErrorSelector = loadFunction(
@@ -166,4 +166,53 @@ test('portability JS wires reviewStartForRequest into htmx:configRequest and ord
 		source.slice(applyStart, applyStart + 200),
 		/const rows = orderRowsForApply\(selectedRows\(\)\);/
 	);
+});
+
+test('portability export password errors delegate to ranBoosterNotice.setFieldError while preserving aria-describedby hints', () => {
+	const span = new FakeElement('span');
+	const indicator = new FakeElement('p', {
+		id: 'pw-err',
+		hidden: true,
+		querySelector: (s) => (s === 'span' ? span : null),
+	});
+	const pwInput = new FakeElement(
+		'input',
+		{},
+		{ 'data-error-target': 'pw-err', 'aria-describedby': 'pw-hint' }
+	);
+	const doc = new FakeElement('document', {
+		getElementById: (id) => (id === 'pw-err' ? indicator : null),
+	});
+	pwInput.ownerDocument = doc;
+	const spoken = [];
+	const win = {
+		document: doc,
+		ranBoosterAnnounce: (text, p) => spoken.push([text, p]),
+	};
+	runAsset(readAsset('ran-booster-notice.js'), { doc, win });
+	const showPasswordFieldError = loadFunction(
+		source,
+		'showPasswordFieldError',
+		{
+			exportFieldErrorSelector,
+			form: {
+				querySelector: (s) =>
+					s === '[data-portability-password]' ? pwInput : null,
+			},
+			window: win,
+		},
+		{ indent: '\t\t' }
+	);
+	assert.equal(
+		showPasswordFieldError('Enter a password.', {
+			code: 'password_required',
+		}),
+		true
+	);
+	assert.equal(span.textContent, 'Enter a password.');
+	assert.equal(indicator.hidden, false);
+	assert.equal(pwInput.getAttribute('aria-invalid'), 'true');
+	assert.equal(pwInput.getAttribute('aria-describedby'), 'pw-err pw-hint');
+	assert.equal(pwInput.focusCount, 1);
+	assert.deepEqual(spoken, [['Enter a password.', 'assertive']]);
 });

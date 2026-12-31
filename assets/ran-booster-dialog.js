@@ -428,8 +428,12 @@
 				return;
 			}
 
-			const stops = tabStops();
 			const current = doc.activeElement;
+			if (current?.closest?.('.ran-booster-popover__popup')) {
+				return;
+			}
+
+			const stops = tabStops();
 			const index = stops.indexOf(current);
 			const stray =
 				index < 0 &&

@@ -4,6 +4,7 @@ import test from 'node:test';
 import {
 	contrastRatio,
 	findCssRule,
+	loadFunction,
 	makeEl,
 	makeEvent,
 	parseTopLevelCssRules,
@@ -570,4 +571,41 @@ test('popover inside a dialog un-inerts the compat overlay slot, consumes Escape
 	form.fire('reset');
 	assert.equal(latestRootProps.open, false);
 	assert.equal(compatSlot.hasAttribute('inert'), true);
+});
+
+test('dialog wrapTab lets Tab and Shift+Tab pass inside an open popover popup while still trapping stray focus', () => {
+	const first = makeEl();
+	const last = makeEl();
+	const popup = makeEl({}, { class: 'ran-booster-popover__popup' });
+	const popoverClose = makeEl({
+		closestMap: { '.ran-booster-popover__popup': popup },
+	});
+	const strayNode = makeEl();
+	const portal = { contains: (node) => node === first || node === last };
+	const doc = { activeElement: popoverClose };
+	const wrapTab = loadFunction(
+		readAsset('ran-booster-dialog.js'),
+		'wrapTab',
+		{ open: true, doc, portal, tabStops: () => [first, last] },
+		{ indent: '\t\t' }
+	);
+
+	for (const shiftKey of [false, true]) {
+		const event = makeEvent({ key: 'Tab', shiftKey });
+		wrapTab(event);
+		assert.equal(event.defaultPrevented, false);
+	}
+	assert.equal(first.focusCount, 0);
+	assert.equal(last.focusCount, 0);
+
+	doc.activeElement = strayNode;
+	const strayForward = makeEvent({ key: 'Tab', shiftKey: false });
+	wrapTab(strayForward);
+	assert.equal(strayForward.defaultPrevented, true);
+	assert.equal(first.focusCount, 1);
+
+	const strayReverse = makeEvent({ key: 'Tab', shiftKey: true });
+	wrapTab(strayReverse);
+	assert.equal(strayReverse.defaultPrevented, true);
+	assert.equal(last.focusCount, 1);
 });

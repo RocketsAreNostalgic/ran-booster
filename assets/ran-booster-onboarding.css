@@ -198,41 +198,25 @@
 }
 
 .ran-booster-admin .ran-booster-portability__mode-options {
-	display: grid;
 	margin-block-start: var(--ran-booster-card-heading-gap);
-	gap: var(--ran-booster-space-12);
-	grid-template-columns: repeat(auto-fit, minmax(220px, 1fr));
 }
 
-/* The view sets the state: without a migrator, Create, Open and the Extensions link share one row. */
-.ran-booster-admin .ran-booster-portability__mode-options--native {
-	grid-template-columns: repeat(3, minmax(0, 1fr));
-}
-
-.ran-booster-admin
-	.ran-booster-portability__mode-options--native
-	.ran-booster-portability__mode-group {
+.ran-booster-admin .ran-booster-portability__mode-group {
 	display: contents;
 }
 
-/* With migrators, Create and Open stack on the left and the migrator tiles fill the right column's height. */
-.ran-booster-admin .ran-booster-portability__mode-options--migration {
-	grid-template-columns: repeat(2, minmax(0, 1fr));
+.ran-booster-admin .ran-booster-portability__landing {
+	margin-block-start: var(--ran-booster-card-gap);
+	padding-block: var(--ran-booster-space-16);
+	padding-inline: var(--ran-booster-header-inset-inline);
+	border: 1px solid var(--wpds-color-stroke-surface-neutral);
+	border-radius: var(--ran-booster-radius-card);
+	background: var(--ran-booster-surface);
+	color: var(--ran-booster-text-muted);
 }
 
-.ran-booster-admin
-	.ran-booster-portability__mode-options--migration
-	.ran-booster-portability__mode-group {
-	display: flex;
-	flex-direction: column;
-	gap: var(--ran-booster-space-12);
-}
-
-.ran-booster-admin
-	.ran-booster-portability__mode-options--migration
-	.ran-booster-portability__mode-group
-	> * {
-	flex: 1 1 auto;
+.ran-booster-admin .ran-booster-portability__landing > p {
+	margin: 0;
 }
 
 .ran-booster-admin .ran-booster-portability__credential-details {
@@ -271,76 +255,6 @@
 	margin-block-end: var(--ran-booster-space-16);
 }
 
-.ran-booster-admin .ran-booster-portability__mode {
-	display: flex;
-	align-items: center;
-	gap: var(--ran-booster-space-12);
-	padding-block: var(--ran-booster-space-14);
-	padding-inline: var(--ran-booster-space-16);
-	border: 1px solid var(--ran-booster-color-neutral-450);
-	border-radius: var(--ran-booster-radius-control);
-	background: var(--ran-booster-surface);
-	color: var(--ran-booster-text);
-	text-align: start;
-	text-decoration: none;
-	cursor: pointer;
-}
-
-.ran-booster-admin
-	.ran-booster-portability__mode:is(:hover, [aria-expanded="true"]) {
-	border-color: var(--ran-booster-color-blue-300);
-	background: var(--ran-booster-surface-info);
-}
-
-.ran-booster-admin .ran-booster-portability__mode:focus-visible {
-	outline: 2px solid var(--ran-booster-focus-color);
-	outline-offset: 2px;
-}
-
-.ran-booster-admin .ran-booster-portability__mode-icon {
-	flex: 0 0 auto;
-	display: flex;
-	align-items: center;
-	justify-content: center;
-	inline-size: 32px;
-	block-size: 32px;
-	color: var(--ran-booster-text-subtle);
-}
-
-.ran-booster-admin .ran-booster-portability__mode-text {
-	display: grid;
-	gap: var(--ran-booster-space-4);
-	min-inline-size: 0;
-}
-
-.ran-booster-admin
-	.ran-booster-portability__mode:is(:hover, [aria-expanded="true"])
-	.ran-booster-portability__mode-icon {
-	color: var(--ran-booster-color-blue-300);
-}
-
-/* The Extensions link is quieter than Create and Open, which stay the main choices. */
-.ran-booster-admin .ran-booster-portability__mode--extensions {
-	border-style: dashed;
-	text-decoration: none;
-}
-
-.ran-booster-admin .ran-booster-portability__mode--extensions:focus {
-	box-shadow: none;
-}
-
-.ran-booster-admin
-	.ran-booster-portability__mode--extensions
-	.ran-booster-portability__mode-title {
-	font-weight: var(--ran-booster-font-weight-medium);
-}
-
-.ran-booster-admin .ran-booster-portability__mode-title {
-	font-size: var(--ran-booster-font-size-md);
-	font-weight: var(--ran-booster-font-weight-semibold);
-}
-
-.ran-booster-admin .ran-booster-portability__mode-description,
 .ran-booster-admin .ran-booster-portability__status-detail {
 	color: var(--ran-booster-text-muted);
 	font-size: var(--ran-booster-font-size-md);
@@ -1990,7 +1904,6 @@
 }
 
 @media screen and (max-width: 782px) {
-	.ran-booster-admin .ran-booster-portability__mode-options,
 	.ran-booster-admin .ran-booster-portability__credential-details,
 	.ran-booster-admin .ran-booster-portability__import-fields {
 		grid-template-columns: minmax(0, 1fr);
@@ -2098,12 +2011,6 @@
 		outline-color: Highlight;
 	}
 
-	/* Use border (not outline) so :focus-visible keeps a distinct outer focus ring in forced-colors mode. */
-	.ran-booster-admin .ran-booster-portability__mode[aria-expanded="true"] {
-		border-width: 2px;
-		border-color: Highlight;
-	}
-
 	.ran-booster-admin .ran-booster-onboarding__progress-segment {
 		border: 1px solid CanvasText;
 		border-radius: var(--ran-booster-radius-control);
@@ -2120,7 +2027,8 @@
 
 	.ran-booster-admin
 		.ran-booster-onboarding
-		> .ran-booster-onboarding__launchpad-callout.ran-wp-ui-notice {
+		> .ran-booster-onboarding__launchpad-callout.ran-wp-ui-notice,
+	.ran-booster-admin .ran-booster-portability__landing {
 		border-color: CanvasText;
 		background: Canvas;
 		color: CanvasText;

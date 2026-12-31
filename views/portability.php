@@ -260,50 +260,54 @@ $portability_ajax_url = wp_make_link_relative( admin_url( 'admin-ajax.php' ) );
 
 	<section class="ran-booster-card ran-booster-portability__chooser" data-ran-booster-card="transporter" aria-labelledby="ran-booster-portability-mode-heading"><div class="ran-wp-ui-card ran-wp-ui-box-sizing ran-booster-card__surface"><div class="ran-booster-card__content">
 		<h3 id="ran-booster-portability-mode-heading" class="ran-booster-section__title" tabindex="-1"><?php esc_html_e( 'What do you want to do on this site?', 'ran-booster' ); ?></h3>
-		<div class="ran-booster-portability__mode-options ran-booster-portability__mode-options--<?php echo array() === $portability_migration['modes'] ? 'native' : 'migration'; ?>">
+		<div class="ran-booster-choice-cards ran-booster-portability__mode-options ran-booster-portability__mode-options--<?php echo array() === $portability_migration['modes'] ? 'native' : 'migration'; ?>">
 			<div class="ran-booster-portability__mode-group">
-				<button type="button" class="ran-booster-portability__mode hide-if-no-js" data-portability-mode="export" aria-controls="ran-booster-portability-export" aria-expanded="false">
-					<span class="ran-booster-portability__mode-icon" aria-hidden="true"><?php \RAN\Admin\Component\AdminIcon::print( 'blueprint-export', '', 24 ); ?></span>
-					<span class="ran-booster-portability__mode-text">
-						<span class="ran-booster-portability__mode-title"><?php esc_html_e( 'Create a Blueprint', 'ran-booster' ); ?></span>
-						<span class="ran-booster-portability__mode-description"><?php esc_html_e( 'Capture the packages Booster manages here.', 'ran-booster' ); ?></span>
+				<button type="button" class="ran-booster-choice-card ran-booster-portability__mode hide-if-no-js" data-portability-mode="export" aria-controls="ran-booster-portability-export" aria-expanded="false">
+					<span class="ran-booster-choice-card__icon" aria-hidden="true"><?php \RAN\Admin\Component\AdminIcon::print( 'blueprint-export', '', 22 ); ?></span>
+					<span class="ran-booster-choice-card__body">
+						<span class="ran-booster-choice-card__title"><?php esc_html_e( 'Create a Blueprint', 'ran-booster' ); ?></span>
+						<span class="ran-booster-choice-card__description"><?php esc_html_e( 'Capture the packages Booster manages here.', 'ran-booster' ); ?></span>
 					</span>
 				</button>
-				<a class="ran-booster-portability__mode hide-if-js" href="#ran-booster-portability-export">
-					<span class="ran-booster-portability__mode-icon" aria-hidden="true"><?php \RAN\Admin\Component\AdminIcon::print( 'blueprint-export', '', 24 ); ?></span>
-					<span class="ran-booster-portability__mode-text">
-						<span class="ran-booster-portability__mode-title"><?php esc_html_e( 'Create a Blueprint', 'ran-booster' ); ?></span>
-						<span class="ran-booster-portability__mode-description"><?php esc_html_e( 'Capture the packages Booster manages here.', 'ran-booster' ); ?></span>
+				<a class="ran-booster-choice-card ran-booster-portability__mode hide-if-js" href="#ran-booster-portability-export">
+					<span class="ran-booster-choice-card__icon" aria-hidden="true"><?php \RAN\Admin\Component\AdminIcon::print( 'blueprint-export', '', 22 ); ?></span>
+					<span class="ran-booster-choice-card__body">
+						<span class="ran-booster-choice-card__title"><?php esc_html_e( 'Create a Blueprint', 'ran-booster' ); ?></span>
+						<span class="ran-booster-choice-card__description"><?php esc_html_e( 'Capture the packages Booster manages here.', 'ran-booster' ); ?></span>
 					</span>
 				</a>
-				<button type="button" class="ran-booster-portability__mode hide-if-no-js" data-portability-mode="import" aria-controls="ran-booster-portability-import" aria-expanded="false">
-					<span class="ran-booster-portability__mode-icon" aria-hidden="true"><?php \RAN\Admin\Component\AdminIcon::print( 'blueprint-import', '', 24 ); ?></span>
-					<span class="ran-booster-portability__mode-text">
-						<span class="ran-booster-portability__mode-title"><?php esc_html_e( 'Open a Blueprint', 'ran-booster' ); ?></span>
-						<span class="ran-booster-portability__mode-description"><?php esc_html_e( 'Review a Blueprint from another site before accepting changes.', 'ran-booster' ); ?></span>
+				<button type="button" class="ran-booster-choice-card ran-booster-portability__mode hide-if-no-js" data-portability-mode="import" aria-controls="ran-booster-portability-import" aria-expanded="false">
+					<span class="ran-booster-choice-card__icon" aria-hidden="true"><?php \RAN\Admin\Component\AdminIcon::print( 'blueprint-import', '', 22 ); ?></span>
+					<span class="ran-booster-choice-card__body">
+						<span class="ran-booster-choice-card__title"><?php esc_html_e( 'Open a Blueprint', 'ran-booster' ); ?></span>
+						<span class="ran-booster-choice-card__description"><?php esc_html_e( 'Review a Blueprint from another site before accepting changes.', 'ran-booster' ); ?></span>
 					</span>
 				</button>
-				<a class="ran-booster-portability__mode hide-if-js" href="#ran-booster-portability-import">
-					<span class="ran-booster-portability__mode-icon" aria-hidden="true"><?php \RAN\Admin\Component\AdminIcon::print( 'blueprint-import', '', 24 ); ?></span>
-					<span class="ran-booster-portability__mode-text">
-						<span class="ran-booster-portability__mode-title"><?php esc_html_e( 'Open a Blueprint', 'ran-booster' ); ?></span>
-						<span class="ran-booster-portability__mode-description"><?php esc_html_e( 'Review a Blueprint from another site before accepting changes.', 'ran-booster' ); ?></span>
+				<a class="ran-booster-choice-card ran-booster-portability__mode hide-if-js" href="#ran-booster-portability-import">
+					<span class="ran-booster-choice-card__icon" aria-hidden="true"><?php \RAN\Admin\Component\AdminIcon::print( 'blueprint-import', '', 22 ); ?></span>
+					<span class="ran-booster-choice-card__body">
+						<span class="ran-booster-choice-card__title"><?php esc_html_e( 'Open a Blueprint', 'ran-booster' ); ?></span>
+						<span class="ran-booster-choice-card__description"><?php esc_html_e( 'Review a Blueprint from another site before accepting changes.', 'ran-booster' ); ?></span>
 					</span>
 				</a>
 			</div>
 			<?php if ( array() !== $portability_migration['modes'] ) : ?>
 				<div class="ran-booster-portability__mode-group ran-booster-portability__mode-group--migration"><?php echo implode( '', $portability_migration['modes'] ); // phpcs:ignore WordPress.Security.EscapeOutput.OutputNotEscaped -- Add-ons own and escape their bounded, paired extension markup. ?></div>
 			<?php else : ?>
-				<a class="ran-booster-portability__mode ran-booster-portability__mode--extensions" href="<?php echo esc_url( ( is_multisite() ? network_admin_url( 'admin.php' ) : admin_url( 'admin.php' ) ) . '?page=ran-booster-extensions' ); ?>">
-					<span class="ran-booster-portability__mode-icon" aria-hidden="true"><?php \RAN\Admin\Component\AdminIcon::print( 'extensions', '', 24 ); ?></span>
-					<span class="ran-booster-portability__mode-text">
-						<span class="ran-booster-portability__mode-title"><?php esc_html_e( 'Browse extensions', 'ran-booster' ); ?></span>
-						<span class="ran-booster-portability__mode-description"><?php esc_html_e( 'Extensions add migration from other tools.', 'ran-booster' ); ?></span>
+				<a class="ran-booster-choice-card ran-booster-choice-card--quiet ran-booster-portability__mode ran-booster-portability__mode--extensions" href="<?php echo esc_url( ( is_multisite() ? network_admin_url( 'admin.php' ) : admin_url( 'admin.php' ) ) . '?page=ran-booster-extensions' ); ?>">
+					<span class="ran-booster-choice-card__icon" aria-hidden="true"><?php \RAN\Admin\Component\AdminIcon::print( 'extensions', '', 22 ); ?></span>
+					<span class="ran-booster-choice-card__body">
+						<span class="ran-booster-choice-card__title"><?php esc_html_e( 'Browse extensions', 'ran-booster' ); ?></span>
+						<span class="ran-booster-choice-card__description"><?php esc_html_e( 'Extensions add migration from other tools.', 'ran-booster' ); ?></span>
 					</span>
 				</a>
 			<?php endif; ?>
 		</div>
 	</div></div></section>
+
+	<div class="ran-booster-portability__landing hide-if-no-js" data-portability-landing<?php echo $portability_has_native_import_state ? ' hidden' : ''; ?>>
+		<p><?php esc_html_e( 'Select an option above to continue.', 'ran-booster' ); ?></p>
+	</div>
 
 	<section class="ran-booster-card ran-booster-portability__flow" data-ran-booster-card="transporter" id="ran-booster-portability-export" aria-labelledby="ran-booster-portability-export-heading" hidden><div class="ran-wp-ui-card ran-wp-ui-box-sizing ran-booster-card__surface"><div class="ran-booster-card__content ran-booster-card__content--footed">
 		<header class="ran-booster-portability__flow-header ran-booster-popover-anchor">

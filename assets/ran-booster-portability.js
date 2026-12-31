@@ -425,11 +425,23 @@
 		const flows = Array.from(
 			root.querySelectorAll('.ran-booster-portability__flow')
 		);
+		const landing = root.querySelector('[data-portability-landing]');
+		let activeMode = null;
 
-		function selectMode(mode) {
+		const hasMode = (mode) =>
+			Boolean(mode) &&
+			modeButtons.some(
+				(button) =>
+					button.getAttribute('data-portability-mode') === mode
+			);
+
+		function selectMode(mode, moveFocus = true) {
+			activeMode = hasMode(mode) ? mode : null;
+
 			modeButtons.forEach(function (button) {
 				const selected =
-					button.getAttribute('data-portability-mode') === mode;
+					activeMode !== null &&
+					button.getAttribute('data-portability-mode') === activeMode;
 				button.setAttribute(
 					'aria-expanded',
 					selected ? 'true' : 'false'
@@ -437,36 +449,40 @@
 			});
 
 			flows.forEach(function (flow) {
-				const selected = flow.id === 'ran-booster-portability-' + mode;
+				const selected =
+					activeMode !== null &&
+					flow.id === 'ran-booster-portability-' + activeMode;
 				flow.hidden = !selected;
 
-				if (selected) {
-					const heading = flow.querySelector('h3');
-					if (heading) {
-						heading.focus();
-					}
+				if (selected && moveFocus) {
+					flow.querySelector('h3')?.focus();
 				}
 			});
+
+			if (landing) {
+				landing.hidden = activeMode !== null;
+			}
 		}
 
 		modeButtons.forEach(function (button) {
 			button.addEventListener('click', function () {
-				selectMode(button.getAttribute('data-portability-mode'));
+				const mode = button.getAttribute('data-portability-mode');
+				selectMode(activeMode === mode ? null : mode);
 			});
 		});
 
 		const requestedMode = window.location.hash.match(
 			/^#ran-booster-portability-([a-z0-9][a-z0-9-]{0,63})$/
 		)?.[1];
-		if (
-			requestedMode &&
-			modeButtons.some(
-				(button) =>
-					button.getAttribute('data-portability-mode') ===
-					requestedMode
-			)
-		) {
+		const initialMode = flows
+			.find((flow) => !flow.hidden)
+			?.id?.match(
+				/^ran-booster-portability-([a-z0-9][a-z0-9-]{0,63})$/
+			)?.[1];
+		if (hasMode(requestedMode)) {
 			selectMode(requestedMode);
+		} else if (hasMode(initialMode)) {
+			selectMode(initialMode, false);
 		}
 	}
 

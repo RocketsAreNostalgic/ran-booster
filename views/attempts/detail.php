@@ -60,32 +60,9 @@ $package_settings_label = 'theme' === $package_type
 		<?php \RAN\Admin\Component\AdminNotice::print_text( 'warning', __( 'That deployment record was not found.', 'ran-booster' ) ); ?>
 		<?php
 	} else {
-		$state_tones         = array(
-			'queued'          => 'pending',
-			'running'         => 'pending',
-			'succeeded'       => 'ok',
-			'updated'         => 'ok',
-			'failed'          => 'error',
-			'needs_attention' => 'error',
-		);
-		$state_labels        = array(
-			'queued'          => __( 'Queued', 'ran-booster' ),
-			'running'         => __( 'Running', 'ran-booster' ),
-			'incomplete'      => __( 'Unconfirmed', 'ran-booster' ),
-			'succeeded'       => __( 'Succeeded', 'ran-booster' ),
-			'updated'         => __( 'Updated', 'ran-booster' ),
-			'failed'          => __( 'Failed', 'ran-booster' ),
-			'rejected'        => __( 'Rejected', 'ran-booster' ),
-			'skipped'         => __( 'Skipped', 'ran-booster' ),
-			'needs_attention' => __( 'Needs attention', 'ran-booster' ),
-		);
 		$detail_state        = (string) ( $item['state'] ?? '' );
-		$detail_label        = $state_labels[ $detail_state ] ?? $detail_state;
-		$detail_intent       = \RAN\Admin\Component\StatusBadge::intent_for( $state_tones[ $detail_state ] ?? '' );
-		$origin_labels       = array(
-			'manual'  => __( 'Manual administrator action', 'ran-booster' ),
-			'webhook' => __( 'Repository webhook', 'ran-booster' ),
-		);
+		$detail_label        = DeploymentOutcomeMessage::activity_state_label( $detail_state, $detail_state );
+		$detail_intent       = \RAN\Admin\Component\StatusBadge::intent_for( DeploymentOutcomeMessage::activity_state_tone( $detail_state ) );
 		$outcome_label       = in_array( $item['state'], array( 'failed', 'needs_attention' ), true )
 			? __( 'Failure reason', 'ran-booster' )
 			: __( 'Outcome', 'ran-booster' );
@@ -159,7 +136,7 @@ $package_settings_label = 'theme' === $package_type
 				</dd></div>
 			<?php } ?>
 			<div><dt><?php esc_html_e( 'State', 'ran-booster' ); ?></dt><dd><?php echo \RAN\Admin\Component\StatusBadge::for_intent( (string) $detail_label, $detail_intent, array( 'class' => 'ran-booster-deployment-state ran-booster-deployment-state--' . $detail_state ) ); // phpcs:ignore WordPress.Security.EscapeOutput.OutputNotEscaped -- StatusBadge escapes every value. ?></dd></div>
-			<div><dt><?php esc_html_e( 'Origin', 'ran-booster' ); ?></dt><dd><?php echo esc_html( $origin_labels[ $item['source'] ] ?? (string) $item['source'] ); ?></dd></div>
+			<div><dt><?php esc_html_e( 'Origin', 'ran-booster' ); ?></dt><dd><?php echo esc_html( DeploymentOutcomeMessage::activity_origin_label( (string) $item['source'] ) ); ?></dd></div>
 			<div><dt><?php esc_html_e( 'Package', 'ran-booster' ); ?></dt><dd>
 			<?php
 			if ( '' !== $package_settings_url ) {
@@ -217,30 +194,12 @@ $package_settings_label = 'theme' === $package_type
 		<?php } ?>
 		<?php if ( $attempt instanceof DeploymentAttempt && 'running' === $item['state'] ) { ?>
 			<?php
-			if ( is_array( $deployment_action_error ?? null ) && 'reconcile' === ( $deployment_action_error['target'] ?? null ) ) {
-				\RAN\Admin\Component\AdminNotice::print_text(
-					'error',
-					(string) $deployment_action_error['message'],
-					array(
-						'id'         => 'ran-booster-reconcile-worker-error',
-						'attributes' => array(
-							'data-feedback-key' => (string) $deployment_action_error['feedback'],
-							'role'              => 'alert',
-							'tabindex'          => '-1',
-						),
-					)
-				);
-			}
+			$reconcile_attempt_id     = (string) $item['id'];
+			$reconcile_correlation_id = (string) $item['correlation_id'];
+			$reconcile_error          = is_array( $deployment_action_error ?? null ) && 'reconcile' === ( $deployment_action_error['target'] ?? null ) ? $deployment_action_error : null;
+			$reconcile_error_id       = 'ran-booster-reconcile-worker-error';
+			require __DIR__ . '/reconcile-worker-form.php';
 			?>
-			<form method="post" action="" data-ran-booster-submit-busy>
-				<?php \RAN\Admin\Component\NonceField::print( 'ran-booster-reconcile-deployment-worker' ); ?>
-				<input type="hidden" name="ran_booster[action]" value="reconcile-deployment-worker">
-				<input type="hidden" name="ran_booster[attempt_id]" value="<?php echo esc_attr( (string) $item['id'] ); ?>">
-				<input type="hidden" name="ran_booster[correlation_id]" value="<?php echo esc_attr( (string) $item['correlation_id'] ); ?>">
-				<p><label><input type="checkbox" name="ran_booster[confirm_stopped]" value="1" required> <?php esc_html_e( 'I have confirmed that the deployment worker has stopped.', 'ran-booster' ); ?></label></p>
-				<button type="submit" class="<?php echo esc_attr( \RAN\Admin\Component\ButtonClasses::secondary() ); ?>" data-ran-booster-busy-label="<?php esc_attr_e( 'Reconciling…', 'ran-booster' ); ?>" data-ran-booster-busy-message="<?php esc_attr_e( 'Reconciling the stopped deployment worker. This can take a few seconds.', 'ran-booster' ); ?>"><?php esc_html_e( 'Reconcile stopped worker', 'ran-booster' ); ?></button>
-				<span class="screen-reader-text" role="status" aria-live="polite" data-ran-booster-submit-busy-status></span>
-			</form>
 		<?php } ?>
 		<?php
 		// The presenter offers only a lock whose owner record names this attempt and the current lock row (#1333).

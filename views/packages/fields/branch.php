@@ -173,7 +173,7 @@ $branch_autofocus            = $has_branch_error
 			<?php } ?>
 		</div>
 		<?php if ( $has_branch_error ) { ?>
-			<p id="ran-booster-repository-branch-error" class="ran-wp-ui-reset-p ran-wp-ui-validity-indicator is-invalid" data-ran-booster-field-error="branch"><?php echo \RAN\Admin\Component\NoticeIcon::validity_error_markup(); // phpcs:ignore WordPress.Security.EscapeOutput.OutputNotEscaped -- Static SVG markup from @wordpress/icons error path. ?><span><?php echo esc_html( $branch_error ); ?></span></p>
+			<?php \RAN\Admin\Component\NoticeIcon::print_validity_error( 'ran-booster-repository-branch-error', $branch_error, field: 'branch' ); ?>
 		<?php } ?>
 		<p id="ran-booster-repository-branch-help" class="description"><?php esc_html_e( 'Leave empty to use the repository\'s default branch.', 'ran-booster' ); ?></p>
 		<?php if ( ! $branch_read_only ) { ?>

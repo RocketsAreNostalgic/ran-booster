@@ -1,4 +1,9 @@
 <?php
+/**
+ * Shared decorative SVG icon and static ValidityIndicator field-error renderer.
+ *
+ * @package RAN\Booster
+ */
 
 declare(strict_types=1);
 
@@ -129,6 +134,61 @@ final class NoticeIcon {
 	}
 
 	/**
+	 * Build a static `@wordpress/ui` ValidityIndicator invalid-field message paragraph.
+	 *
+	 * Plain `$message` text is escaped automatically; callers that need inline links inside
+	 * the message pass pre-escaped HTML in `$message_html`.
+	 *
+	 * @param list<string>                    $classes
+	 * @param array<string, string|bool|null> $attributes
+	 * @param array<string, string|bool|null> $span_attributes
+	 */
+	public static function validity_indicator_markup(
+		string $id,
+		string $message = '',
+		string $field = '',
+		bool $hidden = false,
+		?string $message_html = null,
+		array $classes = array(),
+		array $attributes = array(),
+		array $span_attributes = array()
+	): string {
+		$class_list    = array_merge(
+			array( 'ran-wp-ui-reset-p', 'ran-wp-ui-validity-indicator', 'is-invalid' ),
+			array_values( array_filter( array_map( 'trim', $classes ), static fn ( string $token ): bool => '' !== $token ) )
+		);
+		$trimmed_field = trim( $field );
+		$attrs         = ' id="' . esc_attr( $id ) . '" class="' . esc_attr( implode( ' ', $class_list ) ) . '"'
+			. ( '' !== $trimmed_field ? ' data-ran-booster-field-error="' . esc_attr( $trimmed_field ) . '"' : '' )
+			. self::format_attributes( $attributes, array( 'id', 'class', 'data-ran-booster-field-error', 'hidden' ) )
+			. ( $hidden ? ' hidden' : '' );
+		$span_attrs    = self::format_attributes( $span_attributes, array() );
+		$body          = null !== $message_html ? $message_html : esc_html( $message );
+
+		return '<p' . $attrs . '>' . self::validity_error_markup() . '<span' . $span_attrs . '>' . $body . '</span></p>';
+	}
+
+	/**
+	 * Print a static `@wordpress/ui` ValidityIndicator invalid-field message paragraph.
+	 *
+	 * @param list<string>                    $classes
+	 * @param array<string, string|bool|null> $attributes
+	 * @param array<string, string|bool|null> $span_attributes
+	 */
+	public static function print_validity_error(
+		string $id,
+		string $message = '',
+		string $field = '',
+		bool $hidden = false,
+		?string $message_html = null,
+		array $classes = array(),
+		array $attributes = array(),
+		array $span_attributes = array()
+	): void {
+		echo self::validity_indicator_markup( $id, $message, $field, $hidden, $message_html, $classes, $attributes, $span_attributes ); // phpcs:ignore WordPress.Security.EscapeOutput.OutputNotEscaped -- validity_indicator_markup() escapes owned attributes and plain-text messages; callers supply pre-escaped message_html when used.
+	}
+
+	/**
 	 * Prints the icon markup for a Notice intent.
 	 */
 	public static function print_intent( string $intent ): void {
@@ -162,5 +222,22 @@ final class NoticeIcon {
 		}
 
 		return '<svg' . $attributes . ' class="' . esc_attr( $class_name ) . '" xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" width="' . $size . '" height="' . $size . '" fill="none" stroke="currentColor" stroke-width="1.5" aria-hidden="true" focusable="false">' . $paths . '</svg>';
+	}
+
+	/**
+	 * @param array<string, string|bool|null> $attributes
+	 * @param list<string>                    $reserved
+	 */
+	private static function format_attributes( array $attributes, array $reserved ): string {
+		$output = '';
+		foreach ( $attributes as $name => $value ) {
+			$attr = strtolower( trim( $name ) );
+			if ( in_array( $attr, $reserved, true ) || 1 !== preg_match( '/\A[a-z][a-z0-9:-]*\z/', $attr ) ) {
+				continue;
+			}
+			$output .= true === $value ? ' ' . $attr : ( is_string( $value ) ? ' ' . $attr . '="' . esc_attr( $value ) . '"' : '' );
+		}
+
+		return $output;
 	}
 }

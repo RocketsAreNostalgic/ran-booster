@@ -292,4 +292,33 @@ final class DocumentationHookRendererTest extends TestCase {
 			$this->captured_log_lines()
 		);
 	}
+
+	public function test_render_section_and_admin_card_emit_exact_surface_shells_and_strip_reserved_attrs(): void {
+		ob_start();
+		DocumentationHookRenderer::render_section( 'ran-booster-sample', 'Sample <Title>', '<p>Body</p>', true );
+		$section_html = (string) ob_get_clean();
+
+		self::assertStringContainsString( '<div class="ran-booster-card" data-ran-booster-card="documentation"><div class="ran-wp-ui-card ran-wp-ui-box-sizing ran-booster-card__surface"><div class="ran-booster-card__content">', $section_html );
+		self::assertStringContainsString( '<details id="ran-booster-sample" class="ran-booster-documentation__section ran-booster-disclosure" data-ran-booster-documentation-section name="ran-booster-documentation" tabindex="-1" open>', $section_html );
+		self::assertStringContainsString( '<summary>Sample &lt;Title&gt;</summary>', $section_html );
+		self::assertStringContainsString( '<div class="ran-booster-documentation__content ran-booster-disclosure__body"><p>Body</p></div>', $section_html );
+		self::assertStringEndsWith( '</div></div></div>', trim( $section_html ) );
+
+		$open = \RAN\Admin\Component\AdminCard::open_markup(
+			'overview',
+			tag: 'section',
+			id: 'card-1',
+			classes: array( 'ran-booster-panel' ),
+			footed: true,
+			aria_labelledby: 'card-heading',
+			attributes: array(
+				'data-extra' => '1',
+				'class'      => 'ignored',
+			)
+		);
+		self::assertSame(
+			'<section id="card-1" class="ran-booster-panel ran-booster-card" data-ran-booster-card="overview" aria-labelledby="card-heading" data-extra="1"><div class="ran-wp-ui-card ran-wp-ui-box-sizing ran-booster-card__surface"><div class="ran-booster-card__content ran-booster-card__content--footed">',
+			$open
+		);
+	}
 }

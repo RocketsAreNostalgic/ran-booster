@@ -144,7 +144,7 @@ final class RepositoryDetailRenderer {
 		/* translators: %d: number of packages connected to this repository. */
 		$packages_heading = sprintf( __( 'Packages (%d)', 'ran-booster' ), $package_total );
 		?>
-		<section class="ran-booster-settings-section ran-booster-card" data-ran-booster-card="provider" aria-labelledby="ran-booster-repository-packages-heading"><div class="ran-wp-ui-card ran-wp-ui-box-sizing ran-booster-card__surface"><div class="ran-booster-card__content">
+		<?php AdminCard::open( 'provider', tag: 'section', classes: array( 'ran-booster-settings-section' ), aria_labelledby: 'ran-booster-repository-packages-heading' ); ?>
 			<header class="ran-booster-settings-section__header">
 				<h3 id="ran-booster-repository-packages-heading"><span class="ran-booster-inline-label"><?php AdminIcon::print( 'layers', 'ran-booster-icon--muted', 16 ); ?><span><?php echo esc_html( $packages_heading ); ?></span></span></h3>
 				<p class="ran-booster-section__description"><?php esc_html_e( 'Repository relationships are read-only here. Change package-owned settings from the linked plugin or theme.', 'ran-booster' ); ?></p>
@@ -162,20 +162,20 @@ final class RepositoryDetailRenderer {
 				</table>
 				</div>
 			</div>
-		</div></div></section>
+		<?php AdminCard::close( 'section' ); ?>
 		<?php
 	}
 
 	private function render_incomplete_workflow_controls( int $omitted ): void {
 		?>
-		<section class="ran-booster-settings-section ran-booster-card" data-ran-booster-card="provider" aria-labelledby="ran-booster-repository-incomplete-inventory-heading"><div class="ran-wp-ui-card ran-wp-ui-box-sizing ran-booster-card__surface"><div class="ran-booster-card__content">
+		<?php AdminCard::open( 'provider', tag: 'section', classes: array( 'ran-booster-settings-section' ), aria_labelledby: 'ran-booster-repository-incomplete-inventory-heading' ); ?>
 			<header class="ran-booster-settings-section__header"><h3 id="ran-booster-repository-incomplete-inventory-heading"><span class="ran-booster-inline-label"><?php AdminIcon::print( 'alert', 'ran-booster-icon--muted', 16 ); ?><span><?php esc_html_e( 'Package inventory incomplete', 'ran-booster' ); ?></span></span></h3></header>
 			<div class="ran-booster-settings-section__body">
 				<?php /* translators: %d is the number of package summaries omitted from repository inventory. */ ?>
 				<p><?php echo esc_html( sprintf( __( '%d connected package is not shown. Refresh repository inventory before using repository-wide workflow controls.', 'ran-booster' ), $omitted ) ); ?></p>
 				<p><button type="button" class="<?php echo esc_attr( ButtonClasses::secondary() ); ?>" disabled aria-disabled="true"><?php esc_html_e( 'Manage webhook', 'ran-booster' ); ?></button></p>
 			</div>
-		</div></div></section>
+		<?php AdminCard::close( 'section' ); ?>
 		<?php
 	}
 
@@ -213,7 +213,7 @@ final class RepositoryDetailRenderer {
 				);
 			}
 			?>
-			<section class="ran-booster-settings-section ran-booster-repository-webhook-section ran-booster-card" data-ran-booster-card="provider" aria-labelledby="ran-booster-repository-webhook-heading"><div class="ran-wp-ui-card ran-wp-ui-box-sizing ran-booster-card__surface"><div class="ran-booster-card__content">
+			<?php AdminCard::open( 'provider', tag: 'section', classes: array( 'ran-booster-settings-section', 'ran-booster-repository-webhook-section' ), aria_labelledby: 'ran-booster-repository-webhook-heading' ); ?>
 				<header class="ran-booster-settings-section__header">
 					<div id="ran-booster-repository-webhook-automation-heading" class="ran-booster-repository-publishing__heading">
 						<h3 id="ran-booster-repository-webhook-heading"><span class="ran-booster-inline-label"><?php AdminIcon::print( 'broadcast', 'ran-booster-icon--muted', 16 ); ?><span><?php esc_html_e( 'Push-to-Deploy', 'ran-booster' ); ?></span></span></h3>
@@ -223,7 +223,7 @@ final class RepositoryDetailRenderer {
 				<div class="ran-booster-settings-section__body">
 					<p><?php echo wp_kses_post( $message ); ?></p>
 				</div>
-			</div></div></section>
+			<?php AdminCard::close( 'section' ); ?>
 			<?php
 			return;
 		}
@@ -231,7 +231,7 @@ final class RepositoryDetailRenderer {
 			? $receiver_message
 			: esc_html__( 'Booster can\'t manage this webhook here.', 'ran-booster' );
 		?>
-		<section class="ran-booster-settings-section ran-booster-repository-webhook-section ran-booster-card" data-ran-booster-card="provider" aria-labelledby="ran-booster-repository-webhook-heading"><div class="ran-wp-ui-card ran-wp-ui-box-sizing ran-booster-card__surface"><div class="ran-booster-card__content">
+		<?php AdminCard::open( 'provider', tag: 'section', classes: array( 'ran-booster-settings-section', 'ran-booster-repository-webhook-section' ), aria_labelledby: 'ran-booster-repository-webhook-heading' ); ?>
 			<header class="ran-booster-settings-section__header">
 				<div id="ran-booster-repository-webhook-automation-heading" class="ran-booster-repository-publishing__heading">
 					<h3 id="ran-booster-repository-webhook-heading"><span class="ran-booster-inline-label"><?php AdminIcon::print( 'broadcast', 'ran-booster-icon--muted', 16 ); ?><span><?php esc_html_e( 'Push-to-Deploy', 'ran-booster' ); ?></span></span></h3>
@@ -297,7 +297,7 @@ final class RepositoryDetailRenderer {
 					<?php } ?>
 				<?php } ?>
 			</div>
-		</div></div></section>
+		<?php AdminCard::close( 'section' ); ?>
 		<?php
 	}
 
@@ -553,7 +553,7 @@ final class RepositoryDetailRenderer {
 		?>
 		<dl class="ran-booster-repository-detail__facts">
 		<?php foreach ( $details as $detail ) { ?>
-			<div><dt class="ran-booster-repository-detail__fact-label"><?php echo esc_html( (string) ( $detail['label'] ?? '' ) ); ?></dt><dd><?php $this->render_detail_value( $detail ); ?></dd></div>
+			<div><dt class="ran-booster-repository-detail__fact-label"><?php echo esc_html( (string) ( $detail['label'] ?? '' ) ); ?></dt><dd><?php echo RepositoryTableRenderer::detail_value_markup( $detail ); // phpcs:ignore WordPress.Security.EscapeOutput.OutputNotEscaped -- detail_value_markup() escapes every value and attribute. ?></dd></div>
 		<?php } ?>
 		</dl>
 		<?php
@@ -572,10 +572,10 @@ final class RepositoryDetailRenderer {
 			return;
 		}
 		?>
-		<section class="ran-booster-settings-section ran-booster-card" data-ran-booster-card="provider" aria-labelledby="ran-booster-repository-details-heading"><div class="ran-wp-ui-card ran-wp-ui-box-sizing ran-booster-card__surface"><div class="ran-booster-card__content">
+		<?php AdminCard::open( 'provider', tag: 'section', classes: array( 'ran-booster-settings-section' ), aria_labelledby: 'ran-booster-repository-details-heading' ); ?>
 			<header class="ran-booster-settings-section__header"><h3 id="ran-booster-repository-details-heading"><span class="ran-booster-inline-label"><?php AdminIcon::print( 'repo', 'ran-booster-icon--muted', 16 ); ?><span><?php esc_html_e( 'Repository details', 'ran-booster' ); ?></span></span></h3></header>
 			<div class="ran-booster-settings-section__body"><?php $this->render_facts( $details ); ?></div>
-		</div></div></section>
+		<?php AdminCard::close( 'section' ); ?>
 		<?php
 	}
 
@@ -728,65 +728,47 @@ final class RepositoryDetailRenderer {
 		return $panel;
 	}
 
-	/** @param array<string, mixed> $detail */
-	private function render_detail_value( array $detail ): void {
-		$value    = is_string( $detail['value'] ?? null ) ? $detail['value'] : '';
-		$tone     = is_string( $detail['tone'] ?? null ) ? $detail['tone'] : '';
-		$datetime = is_string( $detail['datetime'] ?? null ) ? $detail['datetime'] : '';
-		if ( '' !== $tone ) {
-			?>
-			<?php echo StatusBadge::for_intent( $value, StatusBadge::detail_intent( $tone ) ); // phpcs:ignore WordPress.Security.EscapeOutput.OutputNotEscaped -- StatusBadge escapes every value. ?>
-			<?php
-			return;
-		}
-		if ( '' !== $datetime ) {
-			?>
-			<time datetime="<?php echo esc_attr( $datetime ); ?>"><?php echo esc_html( $value ); ?></time>
-			<?php
-			return;
-		}
-		echo esc_html( $value );
-	}
-
 	/** @param array<string, mixed> $row */
 	private function render_provider_actions( array $row, string $provider_label, ?string $rendered_webhooks_url, bool $has_branch_consumer ): void {
-		$actions = array_values(
-			array_filter(
-				is_array( $row['actions'] ?? null ) ? $row['actions'] : array(),
-				fn ( mixed $action ): bool => is_array( $action )
-					&& ! $this->is_package_or_management_action( $action['key'] ?? null )
-					&& ! ( ! $has_branch_consumer && 'core:provider-webhooks' === ( $action['key'] ?? null ) )
-					&& ! ( null !== $rendered_webhooks_url && '' !== $rendered_webhooks_url && 'core:provider-webhooks' === ( $action['key'] ?? null )
-						&& 'link' === ( $action['type'] ?? null ) && true === ( $action['external'] ?? false ) && true !== ( $action['disabled'] ?? false )
-						&& ( $action['url'] ?? null ) === $rendered_webhooks_url )
-			)
-		);
+		$actions = array();
+		foreach ( is_array( $row['actions'] ?? null ) ? $row['actions'] : array() as $action ) {
+			if (
+				! is_array( $action )
+				|| $this->is_package_or_management_action( $action['key'] ?? null )
+				|| ( ! $has_branch_consumer && 'core:provider-webhooks' === ( $action['key'] ?? null ) )
+				|| ( null !== $rendered_webhooks_url && '' !== $rendered_webhooks_url && 'core:provider-webhooks' === ( $action['key'] ?? null )
+					&& 'link' === ( $action['type'] ?? null ) && true === ( $action['external'] ?? false ) && true !== ( $action['disabled'] ?? false )
+					&& ( $action['url'] ?? null ) === $rendered_webhooks_url )
+			) {
+				continue;
+			}
+			$type     = 'post' === ( $action['type'] ?? null ) ? 'post' : ( 'link' === ( $action['type'] ?? null ) ? 'link' : '' );
+			$disabled = true === ( $action['disabled'] ?? false );
+			if ( '' === $type && ! $disabled ) {
+				continue;
+			}
+			$external      = true === ( $action['external'] ?? false );
+			$webhooks_link = 'link' === $type && 'core:provider-webhooks' === ( $action['key'] ?? null ) && $external && ! $disabled;
+			$actions[]     = array(
+				'type'          => 'post' === $type ? 'post' : 'link',
+				/* translators: %s: repository provider name. */
+				'label'         => $webhooks_link ? sprintf( __( 'Manage repo webhooks on %s', 'ran-booster' ), $provider_label ) : (string) ( $action['label'] ?? '' ),
+				'url'           => (string) ( $action['url'] ?? '' ),
+				'hidden'        => is_array( $action['hidden'] ?? null ) ? $action['hidden'] : array(),
+				'disabled'      => $disabled,
+				'external'      => $external,
+				'described_by'  => is_string( $action['described_by'] ?? null ) ? $action['described_by'] : '',
+				'screen_reader' => is_string( $action['screen_reader'] ?? null ) ? $action['screen_reader'] : '',
+				'busy_label'    => is_string( $action['busy_label'] ?? null ) ? $action['busy_label'] : '',
+				'confirm'       => is_string( $action['confirm'] ?? null ) ? $action['confirm'] : '',
+			);
+		}
 		if ( array() === $actions ) {
 			return;
 		}
 		?>
 		<div class="ran-booster-repository-detail__actions">
-		<?php foreach ( $actions as $action ) { ?>
-			<?php $described_by = is_string( $action['described_by'] ?? null ) ? $action['described_by'] : ''; ?>
-			<?php if ( 'post' === ( $action['type'] ?? null ) ) { ?>
-				<?php $confirm = is_string( $action['confirm'] ?? null ) ? $action['confirm'] : ''; ?>
-				<form method="post" action="<?php echo esc_url( (string) ( $action['url'] ?? '' ) ); ?>">
-				<?php foreach ( is_array( $action['hidden'] ?? null ) ? $action['hidden'] : array() as $name => $value ) { ?>
-					<input type="hidden" name="<?php echo esc_attr( (string) $name ); ?>" value="<?php echo htmlspecialchars( (string) $value, ENT_QUOTES | ENT_SUBSTITUTE, 'UTF-8', true ); // phpcs:ignore WordPress.Security.EscapeOutput.OutputNotEscaped -- Double-encoded with htmlspecialchars() so literal entity-like hidden action values such as my-plugin/a&amp;b.php or repo&#65;id survive browser attribute round-trip. ?>">
-				<?php } ?>
-					<button type="submit" class="<?php echo esc_attr( ButtonClasses::secondary() ); ?>"<?php disabled( true === ( $action['disabled'] ?? false ) ); ?><?php echo '' !== $described_by ? ' aria-describedby="' . esc_attr( $described_by ) . '"' : ''; ?><?php echo '' !== $confirm ? ' data-reinstall-confirm-message="' . esc_attr( $confirm ) . '"' : ''; ?>><?php echo esc_html( (string) ( $action['label'] ?? '' ) ); ?></button>
-				</form>
-			<?php } elseif ( true === ( $action['disabled'] ?? false ) ) { ?>
-				<button type="button" class="<?php echo esc_attr( ButtonClasses::secondary() ); ?>" disabled aria-disabled="true"<?php echo '' !== $described_by ? ' aria-describedby="' . esc_attr( $described_by ) . '"' : ''; ?>><?php echo esc_html( (string) ( $action['label'] ?? '' ) ); ?></button>
-			<?php } elseif ( 'link' === ( $action['type'] ?? null ) ) { ?>
-				<?php $webhooks_link = 'core:provider-webhooks' === ( $action['key'] ?? null ) && true === ( $action['external'] ?? false ); ?>
-				<?php /* translators: %s: repository provider name. */ ?>
-				<a<?php echo $webhooks_link ? '' : ' class="' . esc_attr( ButtonClasses::secondary( false, true ) ) . '"'; ?> href="<?php echo esc_url( (string) ( $action['url'] ?? '' ) ); ?>"<?php echo true === ( $action['external'] ?? false ) ? ' target="_blank" rel="noopener noreferrer"' : ''; ?><?php echo '' !== $described_by ? ' aria-describedby="' . esc_attr( $described_by ) . '"' : ''; ?>><?php echo esc_html( $webhooks_link ? sprintf( __( 'Manage repo webhooks on %s', 'ran-booster' ), $provider_label ) : (string) ( $action['label'] ?? '' ) ); ?>
-				<?php if ( $webhooks_link ) { ?>
-					<?php ExternalLinkMarker::print(); ?>
-				<?php } ?></a>
-			<?php } ?>
-		<?php } ?>
+			<?php ( new AdminActionRenderer() )->render( $actions ); ?>
 		</div>
 		<?php
 	}

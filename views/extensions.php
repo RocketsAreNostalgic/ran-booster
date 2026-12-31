@@ -149,7 +149,7 @@ $result_messages    = array(
 				$extension_title
 			);
 			?>
-			<div class="plugin-card plugin-card-<?php echo esc_attr( $extension['id'] ); ?> ran-booster-extension-card ran-booster-card" data-extension="<?php echo esc_attr( $extension['id'] ); ?>" data-ran-booster-card="extensions"><div class="ran-wp-ui-card ran-wp-ui-box-sizing ran-booster-card__surface"><div class="ran-booster-card__content">
+			<?php \RAN\Admin\Component\AdminCard::open( 'extensions', classes: array( 'plugin-card', 'plugin-card-' . $extension['id'], 'ran-booster-extension-card' ), attributes: array( 'data-extension' => $extension['id'] ) ); ?>
 				<div class="plugin-card-top">
 					<div class="name column-name">
 						<h3>
@@ -248,7 +248,7 @@ $result_messages    = array(
 					</div>
 					<?php endif; ?>
 				</div>
-			</div></div></div>
+			<?php \RAN\Admin\Component\AdminCard::close(); ?>
 		<?php endforeach; ?>
 		</div>
 		<?php

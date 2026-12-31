@@ -405,7 +405,7 @@ final class ProspectiveOneShotInstallWiringTest extends TestCase {
 
 	/** @return array<string, mixed> */
 	private function localized_config( string $message = '' ): array {
-		$localized = $GLOBALS['ran_booster_release_management_test_localized']['ran-booster-release-management']['ranBoosterReleaseManagement'] ?? null;
+		$localized = $GLOBALS['ran_booster_release_management_test_localized']['ran-booster-release-management-create']['ranBoosterReleaseManagement'] ?? null;
 		self::assertIsArray( $localized, $message );
 
 		return $localized;

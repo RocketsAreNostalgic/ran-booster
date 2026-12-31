@@ -953,7 +953,10 @@ final class ReleaseManagementControls {
 
 	public function handle_prospective_install(): never {
 		// This controller selects and validates the exact purpose nonce before reading prospective domain values.
-		$this->redirect_to( $this->process_prospective_install_redirect( $this->post_request() ) );
+		$url = $this->process_prospective_install_redirect( $this->post_request() );
+		// Leaving Create for a managed package screen requires a full redirect so WordPress enqueues the Edit script.
+		$leave_create = 1 !== preg_match( '/[?&]page=ran-booster-(?:plugins|themes)-create(?:&|$)/', $url );
+		$this->redirect_to( $url, htmx_full_redirect: $leave_create );
 	}
 
 	/** @param array{status:int,html:string} $response */
@@ -1048,6 +1051,7 @@ final class ReleaseManagementControls {
 	}
 
 
+	/** Enqueue screen-scoped release management assets: shared + Create script on Create/Connect screens, shared + Managed Edit/Switch script on package screens. */
 	public function enqueue_prospective_assets(): void {
 		$page = isset( $_GET['page'] ) && is_string( $_GET['page'] ) // phpcs:ignore WordPress.Security.NonceVerification.Recommended -- Read-only screen routing.
 			? sanitize_key( wp_unslash( $_GET['page'] ) ) // phpcs:ignore WordPress.Security.NonceVerification.Recommended -- Read-only screen routing.
@@ -1056,20 +1060,29 @@ final class ReleaseManagementControls {
 			return;
 		}
 
-		$package_page = in_array( $page, array( 'ran-booster-plugins', 'ran-booster-themes' ), true );
-		$dependencies = array( 'ran-booster-packages', 'ran-booster-rate-limit', 'wp-i18n', 'ran-booster-dialog' );
-		$type         = str_contains( $page, 'themes' ) ? 'theme' : 'plugin';
-		$plugin_root  = dirname( __DIR__, 3 );
-		$asset_root   = $plugin_root . '/assets';
-		$script_path  = $asset_root . '/ran-booster-release-management.js';
-		wp_enqueue_script(
-			'ran-booster-release-management',
-			plugins_url( 'assets/ran-booster-release-management.js', $plugin_root . '/ran-booster.php' ),
-			$dependencies,
-			is_file( $script_path ) ? (string) filemtime( $script_path ) : '1',
-			true
-		);
-		wp_set_script_translations( 'ran-booster-release-management', 'ran-booster', $plugin_root . '/languages' );
+		$package_page  = in_array( $page, array( 'ran-booster-plugins', 'ran-booster-themes' ), true );
+		$dependencies  = array( 'ran-booster-release-management-shared', 'ran-booster-packages', 'ran-booster-rate-limit', 'wp-i18n', 'ran-booster-dialog' );
+		$type          = str_contains( $page, 'themes' ) ? 'theme' : 'plugin';
+		$plugin_root   = dirname( __DIR__, 3 );
+		$asset_root    = $plugin_root . '/assets';
+		$screen_handle = $package_page ? 'ran-booster-release-management' : 'ran-booster-release-management-create';
+		foreach (
+			array(
+				'ran-booster-release-management-shared' => array( 'wp-i18n', 'ran-booster-dialog' ),
+				$screen_handle                          => $dependencies,
+			) as $handle => $deps
+		) {
+			$file        = $handle . '.js';
+			$script_path = $asset_root . '/' . $file;
+			wp_enqueue_script(
+				$handle,
+				plugins_url( 'assets/' . $file, $plugin_root . '/ran-booster.php' ),
+				$deps,
+				is_file( $script_path ) ? (string) filemtime( $script_path ) : '1',
+				true
+			);
+			wp_set_script_translations( $handle, 'ran-booster', $plugin_root . '/languages' );
+		}
 		$style_path = $asset_root . '/ran-booster-release-management.css';
 		wp_enqueue_style(
 			'ran-booster-release-management',
@@ -1121,7 +1134,7 @@ final class ReleaseManagementControls {
 			}
 		}
 		wp_localize_script(
-			'ran-booster-release-management',
+			'ran-booster-release-management-create',
 			'ranBoosterReleaseManagement',
 			array(
 				'ajaxUrl'            => admin_url( 'admin-post.php' ),
@@ -1186,13 +1199,14 @@ final class ReleaseManagementControls {
 		return (string) ob_get_clean();
 	}
 
-	private function redirect_to( string $url, bool $preserve_scroll = false ): never {
+	private function redirect_to( string $url, bool $preserve_scroll = false, bool $htmx_full_redirect = false ): never {
 		$swap = ( $preserve_scroll || str_contains( $url, '#ran-booster-advanced-source-settings' ) ) ? 'outerHTML show:none' : 'outerHTML show:window:top';
 		AdminHttpTransport::redirect(
 			$url,
-			AdminHttpTransport::htmx_location_header( $url, swap: $swap ),
+			$htmx_full_redirect ? null : AdminHttpTransport::htmx_location_header( $url, swap: $swap ),
 			emit_header: static fn ( string $name, string $value ) => header( $name . ': ' . $value ),
-			redirect: static fn ( string $target ) => wp_safe_redirect( $target )
+			redirect: static fn ( string $target ) => wp_safe_redirect( $target ),
+			htmx_full_redirect: $htmx_full_redirect
 		);
 	}
 

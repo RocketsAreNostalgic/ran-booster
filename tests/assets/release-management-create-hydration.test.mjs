@@ -8,7 +8,7 @@ import {
 	TestCustomEvent,
 } from './helpers.mjs';
 
-const source = readAsset('ran-booster-release-management.js');
+const source = `${readAsset('ran-booster-release-management-shared.js')}\n${readAsset('ran-booster-release-management-create.js')}`;
 const el = (tag, props, attrs) => new FakeElement(tag, props, attrs);
 const badgeOf = (n) =>
 	n.children.map((c) => c.textContent || '').join('') || n.textContent;

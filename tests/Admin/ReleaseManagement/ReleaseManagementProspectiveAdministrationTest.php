@@ -170,7 +170,7 @@ final class ReleaseManagementProspectiveAdministrationTest extends TestCase {
 			self::assert_contains_all( $html, array( 'name="expected_type" value="' . $type . '"', 'name="ran_booster_release_install_another"', 'data-ran-booster-release-select' ), $type );
 		}
 
-		$js_file = new SplFileObject( dirname( __DIR__, 3 ) . '/assets/ran-booster-release-management.js' );
+		$js_file = new SplFileObject( dirname( __DIR__, 3 ) . '/assets/ran-booster-release-management-create.js' );
 		$script  = (string) $js_file->fread( max( 1, (int) $js_file->getSize() ) );
 		self::assert_contains_all( $script, array( "form.elements.namedItem('ran_booster[action]')", 'branchAction.disabled = true', 'branchAction.disabled = branchActionWasDisabled' ) );
 	}
@@ -269,7 +269,7 @@ final class ReleaseManagementProspectiveAdministrationTest extends TestCase {
 		$_GET                                    = array( 'page' => 'ran-booster-plugins-create' );
 
 		$controls->enqueue_prospective_assets();
-		$projection = $GLOBALS['ran_booster_release_management_test_localized']['ran-booster-release-management']['ranBoosterReleaseManagement'] ?? null;
+		$projection = $GLOBALS['ran_booster_release_management_test_localized']['ran-booster-release-management-create']['ranBoosterReleaseManagement'] ?? null;
 		self::assertIsArray( $projection );
 		self::assertSame( array( 'gh', 'acme' ), $projection['supportedProviders'] );
 		self::assertNotContains( 'partial', $projection['supportedProviders'] );
@@ -957,6 +957,47 @@ final class ReleaseManagementProspectiveAdministrationTest extends TestCase {
 			self::assertSame( '1', $ok_q['ran_booster_release_success'] ?? null );
 			foreach ( array( 'provider', 'return_repository', 'return_credential_id', 'return_deployment_policy' ) as $absent ) {
 				self::assertArrayNotHasKey( $absent, $ok_q );
+			}
+		}
+
+		// HTMX prospective install/connect crossing from Create to a managed package Edit screen must emit HX-Redirect (full load) so Edit scripts load, while install_another stays on Create with HX-Location.
+		foreach (
+			array(
+				'install to managed edit'         => array(
+					$base,
+					ProspectiveReleaseResult::success( 'installed', array( 'identifier' => 'example/example.php' ) ),
+					'HX-Redirect: ',
+					'page=ran-booster-plugins&package=example/example.php',
+				),
+				'connect to managed edit'         => array(
+					$base,
+					ProspectiveReleaseResult::success( 'connected', array( 'identifier' => 'example/example.php' ) ),
+					'HX-Redirect: ',
+					'page=ran-booster-plugins&package=example/example.php',
+				),
+				'install another stays on create' => array(
+					$base + array( 'ran_booster_release_install_another' => '1' ),
+					ProspectiveReleaseResult::success( 'installed', array( 'identifier' => 'example/example.php' ) ),
+					'HX-Location: ',
+					'page=ran-booster-plugins-create',
+				),
+			) as $label => list( $htmx_post, $install_result, $expected_prefix, $expected_target )
+		) {
+			$prospective->results['install'] = $install_result;
+			$_POST                           = $htmx_post;
+			$_SERVER['HTTP_HX_REQUEST']      = 'true';
+			unset( $GLOBALS['ran_booster_release_management_test_header'] );
+			try {
+				self::assert_throws( RuntimeException::class, static fn () => $controls->handle_prospective_install(), $label, 'hx-redirect' );
+				$header = (string) ( $GLOBALS['ran_booster_release_management_test_header'] ?? '' );
+				self::assertStringStartsWith( $expected_prefix, $header, $label );
+				self::assertStringContainsString( $expected_target, $header, $label );
+				if ( 'HX-Redirect: ' === $expected_prefix ) {
+					self::assertStringNotContainsString( 'HX-Location:', $header, $label );
+				}
+			} finally {
+				$_POST = array();
+				unset( $_SERVER['HTTP_HX_REQUEST'] );
 			}
 		}
 	}

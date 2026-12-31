@@ -22,6 +22,14 @@ test('release management creates inline error notices via ranBoosterNotice witho
 	assert.match(source, /window\.ranBoosterNotice\.create\('error'/);
 	assert.doesNotMatch(source, handBuilt);
 	assert.doesNotMatch(source, /ui-notice-update/);
+	for (const name of [
+		'ran-booster-release-management-shared.js',
+		'ran-booster-release-management-create.js',
+	]) {
+		const splitSource = read(name);
+		assert.doesNotMatch(splitSource, handBuilt);
+		assert.doesNotMatch(splitSource, /ui-notice-update/);
+	}
 });
 
 test('the lookup error notice is created as a static Notice', () => {

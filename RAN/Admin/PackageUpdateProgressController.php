@@ -1,6 +1,6 @@
 <?php
 /**
- * Read-only AJAX progress polling controller for managed package updates.
+ * Read-only HTMX progress polling controller for managed package updates.
  *
  * @package RAN\Booster
  */
@@ -9,6 +9,8 @@ declare(strict_types=1);
 
 namespace RAN\Admin;
 
+use RAN\Admin\Component\StatusBadge;
+use RAN\Admin\Interaction\AdminHttpTransport;
 use RAN\AdoptionIdentity;
 use RAN\Deployment\DeploymentAttempt;
 use RAN\Deployment\DeploymentAttemptRepository;
@@ -22,12 +24,13 @@ use RAN\Storage\ThemeNotFound;
 use RAN\Storage\ThemeRepository;
 use Throwable;
 
-/** Returns safe, read-only state for attempts already visible on a managed-package page. */
+/** Returns safe, read-only HTMX HTML progress fragments for attempts already visible on a managed-package page. */
 final readonly class PackageUpdateProgressController {
 
 	public const AJAX_ACTION   = 'ran_booster_package_update_progress';
 	public const NONCE_ACTION  = 'ran-booster-package-update-progress';
 	private const MAX_ATTEMPTS = 20;
+	private const NO_STORE     = 'no-store, no-cache, must-revalidate, max-age=0';
 
 	public function __construct(
 		private DeploymentAttemptRepository $attempts,
@@ -37,7 +40,21 @@ final readonly class PackageUpdateProgressController {
 	) {
 	}
 
-	public function handle(): mixed {
+	public function handle(): never {
+		$response = $this->response();
+		AdminHttpTransport::send_htmx_ajax_html(
+			$response['status'],
+			$response['html'],
+			$response['headers']
+		);
+	}
+
+	/**
+	 * Build the read-only HTMX polling response (`200` while in progress, `286` when settled or unmatched).
+	 *
+	 * @return array{status: int, html: string, headers: array<string, string>}
+	 */
+	public function response(): array {
 		if ( ! current_user_can( 'manage_options' ) ) {
 			return $this->error( __( 'You are not allowed to view package update progress.', 'ran-booster' ), 403 );
 		}
@@ -46,21 +63,20 @@ final readonly class PackageUpdateProgressController {
 		}
 
 		// phpcs:ignore WordPress.Security.NonceVerification.Missing -- The dedicated AJAX nonce is checked above.
-		$package_type = isset( $_POST['package_type'] ) && is_string( $_POST['package_type'] )
-			// phpcs:ignore WordPress.Security.NonceVerification.Missing -- The dedicated AJAX nonce is checked above.
-			? wp_unslash( $_POST['package_type'] )
-			: '';
+		$package_type = isset( $_POST['package_type'] ) && is_string( $_POST['package_type'] ) ? wp_unslash( $_POST['package_type'] ) : '';
 		if ( ! in_array( $package_type, array( 'plugin', 'theme' ), true ) ) {
 			return $this->error( __( 'The package type is invalid.', 'ran-booster' ), 400 );
 		}
-		$capability = 'plugin' === $package_type ? 'update_plugins' : 'update_themes';
-		if ( ! current_user_can( $capability ) ) {
+		if ( ! current_user_can( 'plugin' === $package_type ? 'update_plugins' : 'update_themes' ) ) {
 			return $this->error( __( 'You are not allowed to update these packages.', 'ran-booster' ), 403 );
 		}
 
 		// phpcs:ignore WordPress.Security.NonceVerification.Missing -- The dedicated AJAX nonce is checked above.
 		$input = $_POST['attempts'] ?? null;
-		if ( ! is_array( $input ) || array() === $input || count( $input ) > self::MAX_ATTEMPTS ) {
+		// phpcs:ignore WordPress.Security.NonceVerification.Missing -- The dedicated AJAX nonce is checked above.
+		$raw_row    = isset( $_POST['row_number'] ) && ( is_string( $_POST['row_number'] ) || is_int( $_POST['row_number'] ) ) ? (string) wp_unslash( (string) $_POST['row_number'] ) : '';
+		$row_number = ctype_digit( $raw_row ) ? filter_var( $raw_row, FILTER_VALIDATE_INT ) : false;
+		if ( ! is_array( $input ) || array() === $input || count( $input ) > self::MAX_ATTEMPTS || false === $row_number || $row_number < 1 ) {
 			return $this->error( __( 'The progress request is invalid.', 'ran-booster' ), 400 );
 		}
 
@@ -84,24 +100,25 @@ final readonly class PackageUpdateProgressController {
 			return $this->error( __( 'Package update progress is temporarily unavailable.', 'ran-booster' ), 503 );
 		}
 
-		$items     = array();
+		// phpcs:ignore WordPress.Security.NonceVerification.Missing -- The dedicated AJAX nonce is checked above.
+		$submitted = isset( $_POST['ran_booster'] ) && is_array( $_POST['ran_booster'] ) ? wp_unslash( $_POST['ran_booster'] ) : array();
+		$matched   = null;
 		$providers = null;
 		foreach ( $found as $id => $attempt ) {
 			if ( ! hash_equals( $references[ $id ], $attempt->get_correlation_id() ) || $attempt->safe_data()['package_type'] !== $package_type ) {
 				continue;
 			}
-			$item = array(
+			$state   = DeploymentOutcome::display_state( $attempt->get_state()->value, $attempt->get_outcome()?->get_code() );
+			$matched = array(
 				'attempt_id' => $id,
-				'reference'  => $attempt->get_correlation_id(),
-				'state'      => DeploymentOutcome::display_state( $attempt->get_state()->value, $attempt->get_outcome()?->get_code() ),
+				'state'      => $state,
 			);
 			// A settled row needs today's eligibility, which may have changed since the page loaded.
-			if ( ! in_array( $item['state'], array( 'queued', 'running' ), true ) ) {
+			if ( ! in_array( $state, array( 'queued', 'running' ), true ) ) {
 				try {
-					$item += $this->row_eligibility( $attempt, $package_type, $providers );
+					$matched += $this->row_eligibility( $attempt, $package_type, $providers, $submitted );
 				} catch ( Throwable $failure ) {
-					// The run state is still true, but a row nobody could check is not offered Reinstall.
-					$item += array(
+					$matched += array(
 						'can_run'        => false,
 						'settled_reason' => __( 'Could not confirm package status. Reload the page before reinstalling.', 'ran-booster' ),
 					);
@@ -115,20 +132,101 @@ final readonly class PackageUpdateProgressController {
 					);
 				}
 			}
-			$items[ (string) $id ] = $item;
+			break;
 		}
 
-		return wp_send_json_success( array( 'items' => $items ) );
+		$headers = array( 'Cache-Control' => self::NO_STORE );
+		if ( null === $matched ) {
+			return array(
+				'status'  => 286,
+				'html'    => '',
+				'headers' => $headers,
+			);
+		}
+
+		$state       = $matched['state'];
+		$in_progress = in_array( $state, array( 'queued', 'running' ), true );
+		$detail      = array(
+			'attemptId' => (string) $matched['attempt_id'],
+			'state'     => $state,
+			'settled'   => ! $in_progress,
+		);
+		if ( ! $in_progress && array_key_exists( 'can_run', $matched ) ) {
+			$detail += array(
+				'hasEligibility' => true,
+				'canRun'         => (bool) $matched['can_run'],
+				'settledReason'  => (string) ( $matched['settled_reason'] ?? '' ),
+			);
+		}
+		$trigger = wp_json_encode( array( 'ran-booster:package-progress' => $detail ) );
+		if ( is_string( $trigger ) ) {
+			$headers['HX-Trigger-After-Swap'] = $trigger;
+		}
+
+		return array(
+			'status'  => $in_progress ? 200 : 286,
+			'html'    => $this->render_row_fragments( $row_number, $matched ),
+			'headers' => $headers,
+		);
+	}
+
+	/**
+	 * Render OOB HTML fragments for one tracked branch row's badges, button label, and settled live message.
+	 *
+	 * @param array{attempt_id: int, state: string, can_run?: bool, settled_reason?: string} $item
+	 */
+	private function render_row_fragments( int $row_number, array $item ): string {
+		$state = $item['state'];
+		$meta  = match ( $state ) {
+			'queued'          => array( __( 'Queued', 'ran-booster' ), 'informational', __( 'Reinstall queued', 'ran-booster' ), null ),
+			'running'         => array( __( 'Running', 'ran-booster' ), 'informational', __( 'Reinstall in progress…', 'ran-booster' ), null ),
+			'succeeded'       => array( __( 'Succeeded', 'ran-booster' ), 'stable', __( 'Reinstall', 'ran-booster' ), __( 'Package reinstalled.', 'ran-booster' ) ),
+			'failed'          => array( __( 'Failed', 'ran-booster' ), 'high', __( 'Reinstall', 'ran-booster' ), __( 'Package reinstall failed. Review deployment activity.', 'ran-booster' ) ),
+			'skipped'         => array( __( 'Skipped', 'ran-booster' ), 'none', __( 'Reinstall', 'ran-booster' ), null ),
+			'needs_attention' => array( __( 'Needs attention', 'ran-booster' ), 'high', true === ( $item['can_run'] ?? false ) ? __( 'Reinstall', 'ran-booster' ) : __( 'Needs attention', 'ran-booster' ), __( 'Package reinstall needs attention. Review deployment activity before retrying.', 'ran-booster' ) ),
+			default           => null,
+		};
+		if ( null === $meta ) {
+			return '';
+		}
+		[$state_label, $intent, $button_label, $live_message] = $meta;
+		/* translators: %s: deployment state label. */
+		$badge_label = sprintf( __( 'Deployment: %s', 'ran-booster' ), $state_label );
+		$badge_attrs = array(
+			'data-ran-booster-activity-badge' => '',
+			'data-ran-booster-progress-slot'  => 'badge-' . $row_number,
+			'data-hx-swap-oob'                => 'outerHTML:[data-ran-booster-progress-slot="badge-' . $row_number . '"]',
+		) + ( 'skipped' === $state ? array( 'hidden' => '1' ) : array() );
+
+		return StatusBadge::for_intent( $badge_label, $intent, $badge_attrs )
+			. StatusBadge::for_intent(
+				$state_label,
+				$intent,
+				array(
+					'data-ran-booster-activity-state' => '',
+					'data-ran-booster-progress-slot'  => 'state-' . $row_number,
+					'class'                           => 'ran-booster-deployment-state ran-booster-deployment-state--' . $state,
+					'data-hx-swap-oob'                => 'outerHTML:[data-ran-booster-progress-slot="state-' . $row_number . '"]',
+				)
+			)
+			. '<span id="ran-booster-update-label-' . $row_number . '" data-ran-booster-update-label hx-swap-oob="outerHTML">' . esc_html( $button_label ) . '</span>'
+			. ( null !== $live_message ? '<span id="ran-booster-update-message-' . $row_number . '" hx-swap-oob="innerHTML">' . esc_html( $live_message ) . '</span>' : '' );
 	}
 
 	/**
 	 * What the list would now offer on the row this attempt ran against, judged on the newest attempt.
 	 *
-	 * @param array<array-key, array<string, mixed>>|null $providers The provider list, read once per request when first needed.
-	 * @return array{can_run?: bool, settled_reason?: string, expected?: array<string, string>, reload_reason?: string} Empty when the attempt names no row.
+	 * @param array<array-key, array<string, mixed>>|null $providers          The provider list, read once per request when first needed.
+	 * @param array<array-key, mixed>                     $submitted_expected The row's loaded `expected_*` inputs, used to detect stale row forms.
+	 * @return array{can_run?: bool, settled_reason?: string} Empty when the attempt names no row.
 	 * @throws Throwable When the package, its activity or the providers cannot be read.
 	 */
-	private function row_eligibility( DeploymentAttempt $attempt, string $package_type, ?array &$providers ): array {
+	private function row_eligibility(
+		DeploymentAttempt $attempt,
+		string $package_type,
+		?array &$providers,
+		array $submitted_expected
+	): array {
 		$request = $attempt->get_request();
 		if ( null === $request->installed_identifier || $attempt->safe_data()['package_type'] !== $package_type ) {
 			return array();
@@ -158,16 +256,33 @@ final readonly class PackageUpdateProgressController {
 			PackageMutationGuard::is_working_copy_identifier( $package_type, (string) $package->get_identifier() )
 		);
 
+		$can_run        = '' === $current['disabled_reason'];
+		$settled_reason = $current['disabled_reason'];
+		if ( $can_run && array() !== $submitted_expected ) {
+			foreach ( PackagePagePresenter::expected_package_fields( $package ) as $field => $expected_value ) {
+				if ( ! isset( $submitted_expected[ $field ] ) || ! is_string( $submitted_expected[ $field ] ) || ! hash_equals( $expected_value, $submitted_expected[ $field ] ) ) {
+					$can_run        = false;
+					$settled_reason = $reload;
+					break;
+				}
+			}
+		}
+
 		return array(
-			'can_run'        => '' === $current['disabled_reason'],
-			'settled_reason' => $current['disabled_reason'],
-			'expected'       => PackagePagePresenter::expected_package_fields( $package ),
-			'reload_reason'  => $reload,
+			'can_run'        => $can_run,
+			'settled_reason' => $settled_reason,
 		);
 	}
 
-	/** @return mixed */
-	private function error( string $message, int $status ): mixed {
-		return wp_send_json_error( array( 'message' => $message ), $status );
+	/** @return array{status: int, html: string, headers: array<string, string>} */
+	private function error( string $message, int $status ): array {
+		return array(
+			'status'  => $status,
+			'html'    => esc_html( $message ),
+			'headers' => array(
+				'Cache-Control' => self::NO_STORE,
+				'HX-Reswap'     => 'none',
+			),
+		);
 	}
 }

@@ -171,12 +171,35 @@ abstract class WebhookManagementControllerTestCase extends TestCase {
 	}
 
 	/** @return array<string, string> */
-	protected function delivery_request( string $repository_id, string $since, ?string $nonce = null ): array {
-		return array(
-			'provider_code' => 'gh',
-			'repository_id' => $repository_id,
-			'since'         => $since,
-			'_wpnonce'      => $nonce ?? $this->nonce_for_action( WebhookManagementController::delivery_nonce_action( 'gh', $repository_id, $since ) ),
+	protected function delivery_request(
+		string $repository_id,
+		string $since,
+		?string $nonce = null,
+		?int $expires_at = null,
+		string $result = 'configuration_confirmed',
+		string $operation = 'validate',
+		string $state = 'succeeded',
+		?string $ping = 'ping_requested',
+		?string $ping_state = 'succeeded'
+	): array {
+		$deadline = $expires_at ?? ( time() + WebhookManagementController::DELIVERY_POLL_WINDOW_SECONDS );
+
+		return array_filter(
+			array(
+				'provider_code' => 'gh',
+				'repository_id' => $repository_id,
+				'since'         => $since,
+				'expires_at'    => (string) $deadline,
+				'result'        => $result,
+				'operation'     => $operation,
+				'state'         => $state,
+				'ping'          => $ping,
+				'ping_state'    => $ping_state,
+				'_wpnonce'      => $nonce ?? $this->nonce_for_action(
+					WebhookManagementController::delivery_nonce_action( 'gh', $repository_id, $since, $deadline, $result, $operation, $state, $ping, $ping_state )
+				),
+			),
+			static fn ( ?string $value ): bool => null !== $value
 		);
 	}
 

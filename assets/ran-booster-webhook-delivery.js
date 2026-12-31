@@ -1,39 +1,18 @@
 /**
- * Webhook management signed-delivery polling, result settlement, feedback pointer
- * presentation, and client-side validation for #repository-webhook-management-form.
- * Owns `[data-ran-booster-webhook-delivery-poll]` and `[data-ran-booster-webhook-result]` notices.
+ * Webhook management signed-delivery HTMX polling coordination, result settlement,
+ * feedback presentation, and client-side validation for #repository-webhook-management-form.
+ * Owns `[data-ran-booster-poll="webhook-delivery"]` and `[data-ran-booster-webhook-result]` notices.
  */
 (function () {
 	'use strict';
 
-	// After a Set up or Validate whose ping was sent, the webhook
-	// result checks back for the signed delivery: a few reads of the stored
-	// record over about ten seconds, timed from when listening starts, so a
-	// hidden tab never restarts the window. While it listens, a waiting copy
-	// stands in for the server's notice, which is kept untouched. A confirmed
-	// record brings one render of the panel's own page, which swaps in every
-	// part showing this webhook's state. Otherwise the server's notice
-	// returns as it was rendered. Only one result listens at a time.
-	const CHECKS = [1000, 2000, 3000, 5000, 7000, 10000];
-	const END = CHECKS[CHECKS.length - 1];
-	// The waiting state's one intent.
 	const WAITING_INTENT = 'info';
 	const SECTION = '.ran-booster-repository-webhook-section';
-	const RESULT =
-		SECTION + ' .ran-booster-repository-webhook-management__result';
-	// The badge heading, the state line, the result and the sidebar summary.
-	const PARTS = [
-		SECTION + ' #ran-booster-repository-webhook-automation-heading',
-		SECTION + ' [data-ran-booster-repository-webhook-state]',
-		RESULT,
-		'[data-ran-booster-repository-summary]',
-	];
-	const LISTEN = 'data-ran-booster-webhook-listen';
+	const POLL_SELECTOR = '[data-ran-booster-poll="webhook-delivery"]';
 	const SETTLED = 'data-ran-booster-webhook-result';
 	const TAKEN = 'data-ran-booster-feedback-taken';
 	const SPOKEN = 'data-ran-booster-feedback-spoken';
-	let active = null;
-	let confirmingSwap = false;
+	const fallbacks = new WeakMap();
 
 	function normalize(value) {
 		return typeof value === 'string'
@@ -88,7 +67,7 @@
 	function politenessFor(notice, intent, explicitOperation = '') {
 		const operation =
 			explicitOperation ||
-			notice?.getAttribute?.('data-ran-booster-webhook-result') ||
+			notice?.getAttribute?.(SETTLED) ||
 			notice?.getAttribute?.('data-ran-booster-webhook-operation') ||
 			'';
 		if (operation === 'validate' || intent !== 'error') {
@@ -117,242 +96,79 @@
 		return shown;
 	}
 
-	// Ends listening and puts the pending sentence back. A settled warning
-	// gets the feedback host's pointer, which is silent, so it is announced
-	// here, once.
-	function stop(state, settled) {
-		if (state.stopped) {
+	function activatePoll(container, fromSwap) {
+		if (!container || fallbacks.has(container)) {
 			return;
 		}
-		state.stopped = true;
-		window.clearTimeout(state.timer);
-		if (active === state) {
-			active = null;
-		}
-		const doc = state.waiting.ownerDocument || document;
-		const shouldFocus =
-			settled &&
-			(state.waiting.contains?.(doc.activeElement) ||
-				doc.activeElement === state.waiting ||
-				(doc.body && doc.activeElement === doc.body));
-		if (state.waiting.isConnected) {
-			state.waiting.replaceWith(state.notice);
-		}
-		if (!settled || !state.notice.isConnected) {
-			return;
-		}
-		clearBusyStatus(state.notice);
-		const intent = state.notice.getAttribute(
-			'data-ran-booster-ui-notice-intent'
-		);
-		const id =
-			state.notice.getAttribute('data-feedback-key') ||
-			'repository-webhook-management:delivery';
-		if (
-			presentFeedback(state.notice, intent, id, { target: state.notice })
-		) {
-			window.ranBoosterFeedback?.cleanResultUrl?.();
-		}
-		if (shouldFocus) {
-			focusNotice(state.notice);
-		}
-		window.ranBoosterAnnounce?.(
-			announcement(state.notice),
-			politenessFor(state.notice, intent),
-			state.notice
-		);
-	}
-
-	async function confirm(state) {
-		let page = null;
-		try {
-			const response = await window.fetch(state.settleUrl, {
-				credentials: 'same-origin',
-			});
-			if (!response.ok) {
-				throw new Error('Webhook panel unavailable.');
-			}
-			page = new window.DOMParser().parseFromString(
-				await response.text(),
-				'text/html'
-			);
-		} catch {
-			stop(state, true);
-			return;
-		}
-		if (state.stopped) {
-			return;
-		}
-		const doc = state.waiting.ownerDocument;
-		// A part absent from both pages, such as a history card a screen lacks, is skipped.
-		const swaps = PARTS.map((part) => [
-			doc.querySelector(part),
-			page.querySelector(part),
-		]).filter(([current, next]) => current || next);
-		if (
-			typeof window.htmx?.swap !== 'function' ||
-			swaps.some(([current, next]) => !current || !next)
-		) {
-			stop(state, true);
-			return;
-		}
-		state.stopped = true;
-		active = null;
-		const focused = swaps.some(([current]) =>
-			current.contains(doc.activeElement)
-		);
-		confirmingSwap = true;
-		try {
-			swaps.forEach(([current, next]) =>
-				window.htmx.swap(current, next.outerHTML, {
-					swapStyle: 'outerHTML',
-					swapDelay: 0,
-					settleDelay: 0,
-					transition: false,
-					ignoreTitle: true,
-				})
-			);
-		} finally {
-			confirmingSwap = false;
-		}
-		const result = doc.querySelector(
-			RESULT + ' [data-ran-booster-ui-notice]'
-		);
-		if (result) {
-			result.removeAttribute?.(SETTLED);
-		}
-		clearBusyStatus(result);
-		const intent =
-			result?.getAttribute?.('data-ran-booster-ui-notice-intent') ||
-			'success';
-		const id =
-			result?.getAttribute?.('data-feedback-key') ||
-			'repository-webhook-management:delivery';
-		const shown = presentFeedback(result, intent, id);
-		if (shown) {
-			window.ranBoosterFeedback?.cleanResultUrl?.();
-		}
-		// Focus inside a replaced part moves to the result without scrolling.
-		// A shown success toast announces politely through SnackbarList, so
-		// fall back to ranBoosterAnnounce only when no toast was shown.
-		if (
-			result &&
-			(focused || (doc.body && doc.activeElement === doc.body))
-		) {
-			focusNotice(result);
-		}
-		if (
-			result &&
-			!shown &&
-			!focused &&
-			result.hasAttribute?.(SPOKEN) !== true
-		) {
-			window.ranBoosterAnnounce?.(
-				announcement(result),
-				politenessFor(result, intent),
-				result
-			);
-		}
-	}
-
-	async function check(state) {
-		if (state.stopped) {
-			return;
-		}
-		if (!state.waiting.isConnected) {
-			stop(state, false);
-			return;
-		}
-		let delivered = false;
-		try {
-			const response = await window.fetch(state.statusUrl, {
-				credentials: 'same-origin',
-				headers: { Accept: 'application/json' },
-			});
-			const payload = await response.json();
-			if (!response.ok || payload?.success !== true) {
-				throw new Error('Webhook delivery status unavailable.');
-			}
-			delivered = payload.data?.delivered === true;
-		} catch {
-			stop(state, true);
-			return;
-		}
-		if (state.stopped) {
-			return;
-		}
-		if (delivered) {
-			await confirm(state);
-		} else if (
-			++state.index < CHECKS.length &&
-			Date.now() < state.start + END
-		) {
-			schedule(state);
-		} else {
-			stop(state, true);
-		}
-	}
-
-	function schedule(state) {
-		// A check a hidden tab held back skips the slots it missed, and one
-		// held past the window is the last, so a hidden tab costs at most one
-		// late read.
-		while (
-			state.index < CHECKS.length - 1 &&
-			state.start + CHECKS[state.index] <= Date.now()
-		) {
-			state.index++;
-		}
-		state.timer = window.setTimeout(
-			() => check(state),
-			Math.max(0, state.start + CHECKS[state.index] - Date.now())
-		);
-	}
-
-	function listen(notice, fromSwap) {
-		const statusUrl = notice.getAttribute(LISTEN);
-		const settleUrl = notice.getAttribute(
-			'data-ran-booster-webhook-settle'
-		);
-		const label = notice.getAttribute(
+		const label = container.getAttribute?.(
 			'data-ran-booster-webhook-listen-label'
 		);
-		// The marker goes now, so a saved or restored page never listens again.
-		notice.removeAttribute(LISTEN);
-		const waiting = notice.cloneNode(true);
-		const target = waiting.querySelector(
+		const notice = container.querySelector?.(
+			'[data-ran-booster-ui-notice]'
+		);
+		const target = notice?.querySelector?.(
 			'[data-ran-booster-webhook-listen-text]'
 		);
-		if (!target || !statusUrl || !settleUrl || !label) {
+		if (!label || !notice || !target) {
 			return;
 		}
-		if (active) {
-			stop(active, false);
-		}
+		fallbacks.set(container, {
+			intent:
+				notice.getAttribute?.('data-ran-booster-ui-notice-intent') ||
+				'warning',
+			text: target.textContent || '',
+		});
 		target.textContent = label;
-		window.ranBoosterNotice?.setIntent(waiting, WAITING_INTENT);
-		notice.replaceWith(waiting);
-		const doc = waiting.ownerDocument || document;
+		window.ranBoosterNotice?.setIntent(notice, WAITING_INTENT);
+		const doc = notice.ownerDocument || document;
 		if (
 			fromSwap &&
 			(!doc.activeElement || doc.activeElement === doc.body)
 		) {
-			focusNotice(waiting);
+			focusNotice(notice);
 		}
-		active = {
-			notice,
-			waiting,
-			statusUrl,
-			settleUrl,
-			start: Date.now(),
-			index: 0,
-			stopped: false,
-			timer: 0,
-		};
-		schedule(active);
 	}
 
-	function settle(notice, fromSwap) {
+	function settleOnPollError(container) {
+		const saved = fallbacks.get(container);
+		fallbacks.delete(container);
+		const operation =
+			container.getAttribute?.('data-ran-booster-webhook-operation') ||
+			'upsert';
+		const notice = container.querySelector?.(
+			'[data-ran-booster-ui-notice]'
+		);
+		const target = notice?.querySelector?.(
+			'[data-ran-booster-webhook-listen-text]'
+		);
+		if (saved && target) {
+			target.textContent = saved.text;
+		}
+		if (saved && notice) {
+			window.ranBoosterNotice?.setIntent(notice, saved.intent);
+		}
+		const settledContainer = container.cloneNode?.(true) || container;
+		[
+			'data-ran-booster-poll',
+			'hx-get',
+			'hx-trigger',
+			'hx-target',
+			'hx-swap',
+			'hx-sync',
+		].forEach((attr) => settledContainer.removeAttribute?.(attr));
+		if (settledContainer !== container) {
+			container.replaceWith?.(settledContainer);
+		}
+		const settledNotice = settledContainer.querySelector?.(
+			'[data-ran-booster-ui-notice]'
+		);
+		if (settledNotice) {
+			settledNotice.setAttribute?.(SETTLED, operation);
+			settle(settledNotice, true, true);
+		}
+	}
+
+	function settle(notice, fromSwap, fromPoll = false) {
 		if (!notice || !notice.hasAttribute?.(SETTLED)) {
 			return;
 		}
@@ -372,17 +188,25 @@
 			id,
 			timed ? {} : { target: notice }
 		);
+		if (fromPoll && shown) {
+			window.ranBoosterFeedback?.cleanResultUrl?.();
+		}
 		const activeElement = doc.activeElement;
-		const canMoveFocus =
+		const focusLost =
 			!activeElement ||
 			(doc.body && activeElement === doc.body) ||
-			activeElement.isConnected === false ||
-			(fromSwap &&
+			activeElement.isConnected === false;
+		const canMoveFocus =
+			focusLost ||
+			(!fromPoll &&
+				fromSwap &&
 				notice.closest?.(SECTION)?.contains?.(activeElement) === true);
 		if (canMoveFocus) {
 			focusNotice(notice);
 		}
 		const spokenText = announcement(notice);
+		// A shown timed toast announces politely through the shared feedback host;
+		// fall back to ranBoosterAnnounce only when no timed toast was shown.
 		if (
 			spokenText &&
 			(!timed || (!shown && notice.hasAttribute?.(SPOKEN) !== true))
@@ -536,33 +360,57 @@
 		}
 	}
 
-	function scan(root, fromSwap = false) {
-		if (confirmingSwap) {
-			return;
-		}
+	function scan(root, fromSwap = false, fromPoll = false) {
 		focusInvalidField(root, fromSwap);
-		const found = root?.matches?.('[' + LISTEN + ']')
+		const pollers = root?.matches?.(POLL_SELECTOR)
 			? [root]
-			: Array.from(root?.querySelectorAll?.('[' + LISTEN + ']') || []);
-		// Only the newest result listens.
-		if (found.length) {
-			listen(found[found.length - 1], fromSwap);
+			: Array.from(root?.querySelectorAll?.(POLL_SELECTOR) || []);
+		if (pollers.length) {
+			activatePoll(pollers[pollers.length - 1], fromSwap);
 			return;
 		}
 		const settled = root?.matches?.('[' + SETTLED + ']')
 			? [root]
 			: Array.from(root?.querySelectorAll?.('[' + SETTLED + ']') || []);
 		if (settled.length) {
-			settle(settled[settled.length - 1], fromSwap);
+			settle(settled[settled.length - 1], fromSwap, fromPoll);
 		}
 	}
 
-	function leave() {
-		if (active) {
-			stop(active, false);
+	// Visibility gating without HTMX allowEval expressions.
+	document.addEventListener('htmx:beforeRequest', (event) => {
+		const elt = event.detail?.elt;
+		if (
+			elt?.getAttribute?.('data-ran-booster-poll') !== 'webhook-delivery'
+		) {
+			return;
 		}
+		if (document.visibilityState !== 'visible') {
+			event.preventDefault();
+		}
+	});
+
+	document.addEventListener('visibilitychange', () => {
+		if (document.visibilityState !== 'visible') {
+			return;
+		}
+		document.querySelectorAll?.(POLL_SELECTOR)?.forEach((elt) => {
+			window.htmx?.trigger?.(elt, 'ran-booster:poll-refresh');
+		});
+	});
+
+	function handlePollError(event) {
+		const elt = event.detail?.elt;
+		if (
+			elt?.getAttribute?.('data-ran-booster-poll') !== 'webhook-delivery'
+		) {
+			return;
+		}
+		settleOnPollError(elt);
 	}
 
+	document.addEventListener('htmx:responseError', handlePollError);
+	document.addEventListener('htmx:sendError', handlePollError);
 	document.addEventListener('submit', validateWebhookForm, true);
 	document.addEventListener('change', (event) => {
 		if (
@@ -572,25 +420,22 @@
 			clearSelectFieldError(event.target);
 		}
 	});
-	// htmx paints a swap before it settles and fires htmx:load, so a result
-	// is claimed as soon as it is swapped in, before the server's warning
-	// style can be painted. For outerHTML swaps, detail.target is the
-	// detached node and detail.elt is the inserted replacement.
-	document.addEventListener('htmx:afterSwap', (event) =>
-		scan(event.detail?.elt || event.detail?.target || document, true)
-	);
+	// htmx paints a swap before it settles and fires htmx:load, so a polling
+	// or settled result is claimed immediately on swap.
+	document.addEventListener('htmx:afterSwap', (event) => {
+		const fromPoll =
+			event.detail?.requestConfig?.elt?.getAttribute?.(
+				'data-ran-booster-poll'
+			) === 'webhook-delivery';
+		scan(
+			event.detail?.elt || event.detail?.target || document,
+			true,
+			fromPoll
+		);
+	});
 	document.addEventListener('htmx:load', (event) =>
 		scan(event.detail?.elt, true)
 	);
-	document.addEventListener('htmx:beforeCleanupElement', (event) => {
-		if (active && event.detail?.elt?.contains?.(active.waiting)) {
-			stop(active, false);
-		}
-	});
-	document.addEventListener('htmx:beforeHistorySave', leave);
-	window.addEventListener('pagehide', leave);
-	// The script prints in the footer, after the panel, so a loaded page is
-	// claimed at once rather than after the rest of the page has parsed.
 	scan(document);
 	if (document.readyState === 'loading') {
 		window.wp.domReady(() => scan(document));

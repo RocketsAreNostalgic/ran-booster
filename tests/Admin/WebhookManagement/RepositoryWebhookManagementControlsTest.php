@@ -65,7 +65,6 @@ final class RepositoryWebhookManagementControlsTest extends TestCase {
 		$GLOBALS['ran_booster_repository_webhook_management_styles']       = array();
 		$GLOBALS['ran_booster_repository_webhook_management_scripts']      = array();
 		$GLOBALS['ran_booster_repository_webhook_management_capabilities'] = array( 'manage_options' => true );
-		$GLOBALS['ran_booster_repository_webhook_management_json']         = array();
 		$_GET = array();
 	}
 
@@ -186,36 +185,74 @@ final class RepositoryWebhookManagementControlsTest extends TestCase {
 		$this->assert_all_buttons_blocked_by_site_notice( $html );
 	}
 
-	public function test_delivery_status_ajax_endpoint_verifies_nonce_and_capability(): void {
+	public function test_delivery_status_ajax_endpoint_returns_204_286_and_403_with_no_store_and_oob_updates(): void {
 		$since    = '2026-09-05T12:00:00Z';
-		$controls = $this->controls( state_rows: self::state_rows( self::VERIFIED_AT ), use_default_can_manage: true );
+		$now      = 1_700_000_000;
+		$deadline = $now + WebhookManagementController::DELIVERY_POLL_WINDOW_SECONDS;
+		$no_store = 'no-store, no-cache, must-revalidate, max-age=0';
 		$valid    = array(
 			'provider_code' => 'gh',
 			'repository_id' => '101',
 			'since'         => $since,
-			'_wpnonce'      => 'nonce-for-' . hash( 'sha256', WebhookManagementController::delivery_nonce_action( 'gh', '101', $since ) ),
+			'expires_at'    => (string) $deadline,
+			'result'        => 'configuration_confirmed',
+			'operation'     => 'validate',
+			'state'         => 'succeeded',
+			'ping'          => 'ping_requested',
+			'ping_state'    => 'succeeded',
+			'_wpnonce'      => 'nonce-for-' . hash( 'sha256', WebhookManagementController::delivery_nonce_action( 'gh', '101', $since, $deadline, 'configuration_confirmed', 'validate', 'succeeded', 'ping_requested', 'succeeded' ) ),
 		);
 
-		$_GET = $valid;
-		$controls->handle_delivery_status();
-		self::assertTrue( $GLOBALS['ran_booster_repository_webhook_management_json'][0]['success'] ?? false );
-		self::assertSame( array( 'delivered' => true ), $GLOBALS['ran_booster_repository_webhook_management_json'][0]['data'] ?? null );
+		$pending_controls = $this->controls( plugins: array( $this->branch_package( 'cred_1' ) ), use_default_can_manage: true );
+		$pending          = $pending_controls->delivery_status_response( $valid, $now + 2 );
+		self::assertSame( 204, $pending['status'] );
+		self::assertSame( '', $pending['html'] );
+		self::assertSame( $no_store, $pending['headers']['Cache-Control'] ?? null );
 
-		// Forged nonce must be rejected without leaking delivery state.
-		$_GET = array( '_wpnonce' => 'forged' ) + $valid;
-		$controls->handle_delivery_status();
-		self::assertFalse( $GLOBALS['ran_booster_repository_webhook_management_json'][1]['success'] ?? true );
+		// At the 10s deadline without delivery, returns 286 settled warning notice without polling attributes.
+		$expired = $pending_controls->delivery_status_response( $valid, $deadline );
+		self::assertSame( 286, $expired['status'] );
+		self::assertSame( $no_store, $expired['headers']['Cache-Control'] ?? null );
+		self::assert_contains_all( $expired['html'], array( 'data-ran-booster-webhook-result="validate"', 'data-feedback-key="webhook_management_configuration_confirmed"', 'Ping sent. Reload to check that it arrived.' ) );
+		self::assert_omits_all( $expired['html'], array( 'hx-get=', 'hx-trigger=', 'data-ran-booster-poll=' ) );
+
+		// Delivered returns 286 settled success notice plus OOB updates for heading, state line, and sidebar summary.
+		$delivered_controls = $this->controls( state_rows: self::state_rows( self::VERIFIED_AT ), plugins: array( $this->branch_package( 'cred_1' ) ), use_default_can_manage: true );
+		$delivered          = $delivered_controls->delivery_status_response( $valid, $now + 2 );
+		self::assertSame( 286, $delivered['status'] );
+		self::assertSame( $no_store, $delivered['headers']['Cache-Control'] ?? null );
+		self::assert_contains_all(
+			$delivered['html'],
+			array(
+				'data-ran-booster-webhook-result="validate"',
+				'Signed delivery received',
+				'id="ran-booster-repository-webhook-automation-heading"',
+				'hx-swap-oob="outerHTML"',
+				'hx-swap-oob="outerHTML:[data-ran-booster-repository-webhook-state]"',
+				'hx-swap-oob="innerHTML:[data-ran-booster-repository-summary] > div:nth-child(1) > .ran-booster-package-summary__value"',
+				'hx-swap-oob="innerHTML:[data-ran-booster-repository-summary] > div:nth-child(2) > .ran-booster-package-summary__value"',
+			)
+		);
+		self::assert_omits_all( $delivered['html'], array( 'hx-get=', 'hx-trigger=', 'data-ran-booster-poll=' ) );
+
+		// Forged nonce must be rejected with 403 without leaking delivery state.
+		$forged = $delivered_controls->delivery_status_response( array( '_wpnonce' => 'forged' ) + $valid, $now );
+		self::assertSame( 403, $forged['status'] );
+		self::assertSame( '', $forged['html'] );
+		self::assertSame( $no_store, $forged['headers']['Cache-Control'] ?? null );
 
 		// Missing CredentialAuthority (activate_plugins) must be rejected with 403 even with a valid nonce.
+		$unauthorized = null;
 		self::with_globals(
 			array( 'ran_booster_test_capabilities' => self::CAPS_READ_ONLY ),
-			static function () use ( $controls, $valid ): void {
-				$_GET = $valid;
-				$controls->handle_delivery_status();
+			static function () use ( $delivered_controls, $valid, $now, &$unauthorized ): void {
+				$unauthorized = $delivered_controls->delivery_status_response( $valid, $now );
 			}
 		);
-		self::assertFalse( $GLOBALS['ran_booster_repository_webhook_management_json'][2]['success'] ?? true );
-		self::assertSame( 403, $GLOBALS['ran_booster_repository_webhook_management_json'][2]['status'] ?? null );
+		self::assertIsArray( $unauthorized );
+		self::assertSame( 403, $unauthorized['status'] );
+		self::assertSame( '', $unauthorized['html'] );
+		self::assertSame( $no_store, $unauthorized['headers']['Cache-Control'] ?? null );
 	}
 
 	/**
@@ -252,10 +289,15 @@ final class RepositoryWebhookManagementControlsTest extends TestCase {
 			),
 			'not_contains' => array( '<p><strong>Webhook removed</strong></p>' ),
 		);
-		yield 'listening validate notice omits feedback key' => array(
+		yield 'listening validate notice omits feedback key and emits allowEval-safe native HTMX polling' => array(
 			'query'        => self::result_query( 'configuration_confirmed', 'validate', 'succeeded', 'ping_requested', 'succeeded', '2026-09-05T12:00:00Z' ),
-			'contains'     => array( 'data-ran-booster-webhook-listen=', 'data-feedback-summary="Ping sent. Reload to check that it arrived."' ),
-			'not_contains' => array( 'data-feedback-key=' ),
+			'contains'     => array(
+				'data-ran-booster-poll="webhook-delivery"',
+				'hx-get="',
+				'hx-trigger="every 2s, ran-booster:poll-refresh"',
+				'data-feedback-summary="Ping sent. Reload to check that it arrived."',
+			),
+			'not_contains' => array( 'data-feedback-key=', 'visibilityState' ),
 		);
 	}
 

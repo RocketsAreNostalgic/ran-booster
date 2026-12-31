@@ -392,15 +392,24 @@ $package_intro_html = trim( (string) ob_get_clean() );
 			$row_source_icon           = $release_managed
 				? ( 'prerelease' === ( $row['release_channel'] ?? null ) ? 'beaker' : 'tag' )
 				: 'git-branch';
+			$row_attempt_id            = ! $release_managed ? (string) $row['latest_activity_id'] : '';
+			$row_attempt_ref           = ! $release_managed ? (string) $row['latest_activity_reference'] : '';
+			$row_attempt_state         = ! $release_managed ? (string) $row['latest_activity_state'] : '';
+			$row_can_poll              = ! $release_managed
+				&& in_array( $row_attempt_state, array( 'queued', 'running' ), true )
+				&& 1 === preg_match( '/^[1-9][0-9]*$/', $row_attempt_id )
+				&& 1 === preg_match( '/^[a-f0-9]{32}$/', $row_attempt_ref )
+				&& $package_settings_linked
+				&& $can_manage_unavailable;
 			?>
 		<tr
 			class="ran-booster-package-row ran-booster-package-row--primary<?php echo $word_press_package_active ? ' ran-booster-package-row--wordpress-active' : ''; ?>"
 			data-package-source="<?php echo esc_attr( $package->get_source()->value ); ?>"
 			<?php if ( ! $release_managed ) { ?>
 				data-ran-booster-package-progress
-				data-attempt-id="<?php echo esc_attr( (string) $row['latest_activity_id'] ); ?>"
-				data-attempt-reference="<?php echo esc_attr( (string) $row['latest_activity_reference'] ); ?>"
-				data-attempt-state="<?php echo esc_attr( (string) $row['latest_activity_state'] ); ?>"
+				data-attempt-id="<?php echo esc_attr( $row_attempt_id ); ?>"
+				data-attempt-reference="<?php echo esc_attr( $row_attempt_ref ); ?>"
+				data-attempt-state="<?php echo esc_attr( $row_attempt_state ); ?>"
 			<?php } ?>
 		>
 			<th scope="row" rowspan="2" class="check-column hide-if-no-js">
@@ -440,7 +449,15 @@ $package_intro_html = trim( (string) ob_get_clean() );
 			</td>
 			<td class="ran-booster-package-row__summary">
 				<?php if ( is_array( $prominent_status ) ) { ?>
-					<?php echo \RAN\Admin\Component\StatusBadge::for_intent( (string) $prominent_status['label'], \RAN\Admin\Component\StatusBadge::intent_for( (string) $prominent_status['tone'] ), $prominent_status_activity ? array( 'data-ran-booster-activity-badge' => '' ) : array() ); // phpcs:ignore WordPress.Security.EscapeOutput.OutputNotEscaped -- StatusBadge escapes every value. ?>
+					<?php
+					$prominent_badge_attrs = $prominent_status_activity
+						? array(
+							'data-ran-booster-activity-badge' => '',
+							'data-ran-booster-progress-slot'  => 'badge-' . $package_row_number,
+						)
+						: array();
+					echo \RAN\Admin\Component\StatusBadge::for_intent( (string) $prominent_status['label'], \RAN\Admin\Component\StatusBadge::intent_for( (string) $prominent_status['tone'] ), $prominent_badge_attrs ); // phpcs:ignore WordPress.Security.EscapeOutput.OutputNotEscaped -- StatusBadge escapes every value.
+					?>
 				<?php } elseif ( ! $release_managed ) { ?>
 					<?php
 					\RAN\Admin\Component\StatusBadge::print_intent(
@@ -448,6 +465,7 @@ $package_intro_html = trim( (string) ob_get_clean() );
 						'none',
 						array(
 							'data-ran-booster-activity-badge' => '',
+							'data-ran-booster-progress-slot' => 'badge-' . $package_row_number,
 							'hidden' => '1',
 						)
 					);
@@ -494,11 +512,25 @@ $package_intro_html = trim( (string) ob_get_clean() );
 							<?php require __DIR__ . '/expected-package.php'; ?>
 							<span class="ran-booster-reason-tooltip"<?php echo true === $row['reinstall_disabled'] ? ' data-ran-booster-reason-tooltip' : ''; ?>>
 								<button type="submit" class="<?php echo esc_attr( \RAN\Admin\Component\ButtonClasses::primary() . ' button-update-package' . ( true === $row['reinstall_in_progress'] ? ' ran-booster-update-is-active' : '' ) ); ?>" <?php disabled( true === $row['reinstall_disabled'] ); ?> aria-disabled="<?php echo true === $row['reinstall_disabled'] ? 'true' : 'false'; ?>"<?php echo true === $row['reinstall_disabled'] ? ' title="' . esc_attr( (string) $row['reinstall_reason'] ) . '" aria-describedby="' . esc_attr( $reinstall_reason_id ) . '"' : ''; ?> data-ran-booster-update-button data-idle-label="<?php echo esc_attr( $idle_update_label ); ?>" data-update-can-run="<?php echo esc_attr( true === $row['reinstall_can_run'] ? '1' : '0' ); ?>" data-reinstall-confirm-title="<?php echo esc_attr( (string) $row['reinstall_confirm_title'] ); ?>" data-reinstall-confirm-context="<?php echo esc_attr( (string) $row['reinstall_confirm_context'] ); ?>" data-reinstall-confirm-action="<?php esc_attr_e( 'Reinstall', 'ran-booster' ); ?>" data-reinstall-confirm-message="<?php esc_attr_e( 'Reinstalling replaces the files with the latest commit and overwrites local changes.', 'ran-booster' ); ?>"<?php echo true === $row['reinstall_in_progress'] ? ' aria-busy="true" data-ran-booster-settled-reason="' . esc_attr( (string) $row['reinstall_settled_reason'] ) . '"' : ''; ?>>
-									<span data-ran-booster-update-label><?php esc_html_e( 'Reinstall', 'ran-booster' ); ?></span>
+									<span id="ran-booster-update-label-<?php echo esc_attr( (string) $package_row_number ); ?>" data-ran-booster-update-label><?php esc_html_e( 'Reinstall', 'ran-booster' ); ?></span>
 								</button>
 								<span id="<?php echo esc_attr( $reinstall_reason_id ); ?>" class="ran-booster-reason-tooltip__bubble" role="tooltip" hidden><?php echo esc_html( (string) $row['reinstall_reason'] ); ?></span>
 							</span>
-							<span class="screen-reader-text" aria-live="polite" data-ran-booster-update-message></span>
+							<span id="ran-booster-update-message-<?php echo esc_attr( (string) $package_row_number ); ?>" class="screen-reader-text" aria-live="polite" data-ran-booster-update-message></span>
+							<?php if ( $row_can_poll ) { ?>
+								<?php
+								$progress_poll_vals = (string) wp_json_encode(
+									array(
+										'action'       => \RAN\Admin\PackageUpdateProgressController::AJAX_ACTION,
+										'nonce'        => wp_create_nonce( \RAN\Admin\PackageUpdateProgressController::NONCE_ACTION ),
+										'package_type' => $package_view->get_type(),
+										'row_number'   => (string) $package_row_number,
+										'attempts[' . $row_attempt_id . ']' => $row_attempt_ref,
+									)
+								);
+								?>
+								<span hidden data-ran-booster-poll="package-progress" data-ran-booster-poll-remaining="200" hx-post="<?php echo esc_url( wp_make_link_relative( \RAN\Admin\AdminRoutes::admin_url( 'admin-ajax.php' ) ) ); ?>" hx-trigger="every 3s, ran-booster:poll-refresh" hx-swap="none" hx-sync="this:drop" hx-include="closest form" hx-vals="<?php echo esc_attr( $progress_poll_vals ); ?>"></span>
+							<?php } ?>
 						</form>
 					<?php } ?>
 					<a href="<?php echo esc_url( (string) $row['edit_url'] ); ?>" class="<?php echo esc_attr( \RAN\Admin\Component\ButtonClasses::secondary( false, true ) ); ?>"><?php esc_html_e( 'Edit settings', 'ran-booster' ); ?><span class="screen-reader-text">: <?php echo esc_html( $package->get_display_name() ); ?></span></a>
@@ -592,6 +624,7 @@ $package_intro_html = trim( (string) ob_get_clean() );
 											(string) $row['latest_activity_intent'],
 											array(
 												'data-ran-booster-activity-state' => '',
+												'data-ran-booster-progress-slot' => 'state-' . $package_row_number,
 												'class' => 'ran-booster-deployment-state ran-booster-deployment-state--' . (string) $row['latest_activity_state'],
 											)
 										);

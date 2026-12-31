@@ -1906,79 +1906,59 @@
 	}
 
 	function initPackageUpdateProgress() {
-		initPackageUpdateProgress.activePoll?.stop();
-		initPackageUpdateProgress.activePoll = null;
-		const settings = window.ranBoosterPackageProgress || {};
-		if (!settings.ajaxUrl || !settings.action || !settings.nonce) {
-			return;
-		}
-
-		const tracked = new Map();
-		const summary = document.querySelector(
-			'[data-ran-booster-update-summary]'
+		const unavailableMsg = __(
+			'Live reinstall progress is unavailable. Refresh this page to check the latest state.',
+			'ran-booster'
 		);
-		const summaryMessage = summary?.querySelector(
-			'[data-ran-booster-update-summary-message]'
-		);
-		let skipped = Math.max(
-			0,
-			Number(summary?.getAttribute('data-skipped')) || 0
-		);
-		let observedFailure = false;
 
-		function announceSuccess(message) {
-			window.ranBoosterAnnounce?.(message);
-			if (typeof window.CustomEvent !== 'function') {
-				return;
-			}
-
-			document.dispatchEvent(
-				new window.CustomEvent('ran-booster:admin-mutation-success', {
-					detail: { message },
-				})
-			);
-		}
-		document
-			.querySelectorAll?.(
-				'[data-ran-booster-package-progress][data-package-source="branch"]'
-			)
-			?.forEach(function (row) {
-				const id = row.getAttribute('data-attempt-id') || '';
-				const reference =
-					row.getAttribute('data-attempt-reference') || '';
-				const state = row.getAttribute('data-attempt-state') || '';
-				if (
-					/^[1-9][0-9]*$/.test(id) &&
-					/^[a-f0-9]{32}$/.test(reference) &&
+		function activeProgressRows() {
+			return Array.from(
+				document.querySelectorAll?.(
+					'[data-ran-booster-package-progress][data-package-source="branch"]'
+				) || []
+			).filter((row) => {
+				const state = row.getAttribute?.('data-attempt-state');
+				return (
+					row.isConnected !== false &&
 					(state === 'queued' || state === 'running')
-				) {
-					tracked.set(id, { reference, row });
-				}
+				);
 			});
+		}
 
-		function updateSummary() {
-			if (!summary || !summaryMessage) {
+		function updateSummary(incSkipped = false, fail = false) {
+			const summary = document.querySelector?.(
+				'[data-ran-booster-update-summary]'
+			);
+			const msg = summary?.querySelector?.(
+				'[data-ran-booster-update-summary-message]'
+			);
+			if (!summary || !msg) {
 				return;
 			}
-
-			let queued = 0;
-			let running = 0;
-			tracked.forEach(function ({ row }) {
-				const state = row.getAttribute('data-attempt-state');
-				if (state === 'queued') {
-					++queued;
-				} else if (state === 'running') {
-					++running;
-				}
-			});
-
+			const skipped =
+				Math.max(
+					0,
+					Number(summary.getAttribute?.('data-skipped')) || 0
+				) + (incSkipped ? 1 : 0);
+			if (incSkipped) {
+				summary.setAttribute?.('data-skipped', String(skipped));
+			}
+			if (fail) {
+				summary.setAttribute?.('data-ran-booster-observed-failure', '');
+			}
+			const rows = activeProgressRows();
+			const queued = rows.filter(
+				(r) => r.getAttribute?.('data-attempt-state') === 'queued'
+			).length;
+			const running = rows.length - queued;
+			const hadFail =
+				summary.hasAttribute?.('data-ran-booster-observed-failure') ===
+				true;
 			window.ranBoosterNotice.setIntent(
 				summary,
-				tracked.size || observedFailure || skipped
-					? 'warning'
-					: 'success'
+				rows.length || hadFail || skipped ? 'warning' : 'success'
 			);
-			summaryMessage.textContent = tracked.size
+			msg.textContent = rows.length
 				? sprintf(
 						/* translators: 1: number of queued reinstalls, 2: number of running reinstalls, 3: number of skipped reinstalls. */
 						__(
@@ -1999,395 +1979,196 @@
 					);
 		}
 
-		if (!tracked.size) {
-			if (summary && Number(summary.getAttribute('data-queued')) > 0) {
-				observedFailure = true;
-				updateSummary();
-			}
-			return;
-		}
-
-		updateSummary();
-
-		const progressUnavailableMessage = __(
-			'Live reinstall progress is unavailable. Refresh this page to check the latest state.',
-			'ran-booster'
-		);
-		const interval = Math.max(1000, Number(settings.interval) || 3000);
-		const maxPolls = Math.max(1, Number(settings.maxPolls) || 200);
-		let failures = 0;
-		let polls = 0;
-		let stopped = false;
-		let timerId = null;
-		let activeController = null;
-
-		function stopPolling() {
-			stopped = true;
-			if (timerId !== null) {
-				window.clearTimeout?.(timerId);
-				timerId = null;
-			}
-			if (activeController) {
-				activeController.abort();
-				activeController = null;
-			}
-			if (initPackageUpdateProgress.activePoll === poller) {
-				initPackageUpdateProgress.activePoll = null;
-			}
-		}
-
-		const poller = { stop: stopPolling };
-		initPackageUpdateProgress.activePoll = poller;
-
-		function pruneDisconnected() {
-			tracked.forEach(function ({ row }, id) {
-				if (row.isConnected === false) {
-					tracked.delete(id);
-				}
-			});
-		}
-
-		function stopWithMessage(message) {
-			stopPolling();
-			tracked.forEach(function ({ row }) {
-				if (row.isConnected === false) {
-					return;
-				}
-				const status = row.querySelector(
-					'[data-ran-booster-update-message]'
-				);
-				if (status) {
-					status.textContent = message;
-				}
-			});
-			tracked.clear();
-			observedFailure = true;
-			updateSummary();
-		}
-
-		function updateRow(row, item) {
-			const state = item.state;
-			const needsAttentionLabel = __('Needs attention', 'ran-booster');
-			const stateLabels = {
-				queued: __('Queued', 'ran-booster'),
-				running: __('Running', 'ran-booster'),
-				succeeded: __('Succeeded', 'ran-booster'),
-				failed: __('Failed', 'ran-booster'),
-				skipped: __('Skipped', 'ran-booster'),
-				needs_attention: needsAttentionLabel,
-			};
-			const stateIntents = {
-				queued: 'informational',
-				running: 'informational',
-				succeeded: 'stable',
-				failed: 'high',
-				skipped: 'none',
-				needs_attention: 'high',
-			};
-			const intent = stateIntents[state];
-			if (!stateLabels[state] || !intent) {
-				return false;
-			}
-
-			row.setAttribute('data-attempt-state', state);
-			const badge = row.querySelector(
-				'[data-ran-booster-activity-badge]'
+		function stopRowPoller(poller) {
+			const row = poller?.closest?.(
+				'[data-ran-booster-package-progress]'
 			);
-			// A run the source pause refused is not a failure: the row keeps its Paused pill and shows its paused sentence instead of a badge.
-			const pausedStatus = row.querySelector(
-				'[data-ran-booster-paused-status]'
-			);
-			if (pausedStatus) {
-				const statusLine = row.querySelector(
-					'.ran-booster-package-row__status-line:not([data-ran-booster-paused-status])'
-				);
-				if (statusLine) {
-					statusLine.hidden = state === 'skipped';
-				}
-				pausedStatus.hidden = state !== 'skipped';
+			poller?.remove?.();
+			if (!row) {
+				return;
 			}
-			if (badge) {
-				badge.hidden = state === 'skipped';
-				const label = sprintf(
-					/* translators: %s: deployment state label. */
-					__('Deployment: %s', 'ran-booster'),
-					stateLabels[state]
-				);
-				window.ranBoosterBadge?.update(badge, label, intent);
-			}
-
-			const activityState = row.nextElementSibling?.querySelector(
-				'[data-ran-booster-activity-state]'
-			);
-			if (activityState) {
-				window.ranBoosterBadge?.update(
-					activityState,
-					stateLabels[state],
-					intent
-				);
-				activityState.className = activityState.className.replace(
-					/\bran-booster-deployment-state--\S+/,
-					'ran-booster-deployment-state--' + state
-				);
-			}
-
-			const button = row.querySelector(
-				'[data-ran-booster-update-button]'
-			);
-			const buttonLabel = row.querySelector(
-				'[data-ran-booster-update-label]'
-			);
-			const message = row.querySelector(
+			row.setAttribute?.('data-attempt-state', 'unavailable');
+			const msg = row.querySelector?.(
 				'[data-ran-booster-update-message]'
 			);
-			const inProgress = state === 'queued' || state === 'running';
-			const needsAttention = state === 'needs_attention';
-
-			// A settled run reports today's eligibility; without it the row keeps what it loaded with.
-			const current = typeof item.can_run === 'boolean';
-			if (button && current) {
-				const form = button.closest?.('form');
-				// The form still submits what the row loaded with, and a changed package refuses that.
-				const stale =
-					item.can_run &&
-					Object.entries(item.expected ?? {}).some(
-						([name, value]) =>
-							form?.querySelector(
-								`input[name="ran_booster[${name}]"]`
-							)?.value !== value
-					);
-				button.setAttribute(
-					'data-update-can-run',
-					item.can_run && !stale ? '1' : '0'
-				);
-				button.setAttribute(
-					'data-ran-booster-settled-reason',
-					(stale ? item.reload_reason : item.settled_reason) ?? ''
-				);
+			if (msg) {
+				msg.textContent = unavailableMsg;
 			}
-			if (button) {
-				button.disabled =
-					inProgress ||
-					(needsAttention && !current) ||
-					button.getAttribute('data-update-can-run') !== '1';
-				if (inProgress) {
-					button.setAttribute('aria-busy', 'true');
-					button.setAttribute('aria-disabled', 'true');
-				} else {
-					button.removeAttribute('aria-busy');
-					button.removeAttribute('aria-disabled');
-					const wrapper = button.closest?.(
-						'.ran-booster-reason-tooltip'
+			updateSummary(false, true);
+		}
+
+		function syncRow(row, detail) {
+			const state = detail.state || '';
+			const busy = state === 'queued' || state === 'running';
+			row.setAttribute?.('data-attempt-state', state);
+			const paused = row.querySelector?.(
+				'[data-ran-booster-paused-status]'
+			);
+			if (paused) {
+				const line = row.querySelector?.(
+					'.ran-booster-package-row__status-line:not([data-ran-booster-paused-status])'
+				);
+				if (line) {
+					line.hidden = state === 'skipped';
+				}
+				paused.hidden = state !== 'skipped';
+			}
+
+			const btn = row.querySelector?.('[data-ran-booster-update-button]');
+			if (btn) {
+				if (detail.hasEligibility === true) {
+					btn.setAttribute?.(
+						'data-update-can-run',
+						detail.canRun === true ? '1' : '0'
 					);
-					const reason = wrapper?.querySelector?.('[role="tooltip"]');
-					const settledReason = button.getAttribute(
+					btn.setAttribute?.(
+						'data-ran-booster-settled-reason',
+						typeof detail.settledReason === 'string'
+							? detail.settledReason
+							: ''
+					);
+				}
+				btn.disabled =
+					busy ||
+					(state === 'needs_attention' &&
+						detail.hasEligibility !== true) ||
+					btn.getAttribute?.('data-update-can-run') !== '1';
+				btn.classList?.toggle?.('ran-booster-update-is-active', busy);
+				if (busy) {
+					btn.setAttribute?.('aria-busy', 'true');
+					btn.setAttribute?.('aria-disabled', 'true');
+				} else {
+					btn.removeAttribute?.('aria-busy');
+					btn.removeAttribute?.('aria-disabled');
+					const wrap = btn.closest?.('.ran-booster-reason-tooltip');
+					const tip = wrap?.querySelector?.('[role="tooltip"]');
+					const reason = btn.getAttribute?.(
 						'data-ran-booster-settled-reason'
 					);
-					if (button.disabled && reason && settledReason) {
-						// The row loaded mid-reinstall, so its bubble still gives that as the reason.
-						reason.textContent = settledReason;
-						button.setAttribute('aria-disabled', 'true');
-						button.setAttribute('aria-describedby', reason.id);
-						wrapper.setAttribute(
+					if (btn.disabled && tip && reason) {
+						tip.textContent = reason;
+						btn.setAttribute?.('aria-disabled', 'true');
+						btn.setAttribute?.('aria-describedby', tip.id);
+						wrap.setAttribute?.(
 							'data-ran-booster-reason-tooltip',
 							''
 						);
-						if (
-							window.ranBoosterReasonTooltipInitialized === true
-						) {
-							button.disabled = false;
-							button.removeAttribute('title');
-						} else {
-							button.setAttribute('title', settledReason);
-						}
+						btn.setAttribute?.('title', reason);
+						initPackageRowReinstallTooltips();
 					} else {
-						// Enabled, or disabled with no reason to give: drop the in-progress one.
-						button.removeAttribute('title');
-						button.removeAttribute('aria-describedby');
-						wrapper?.removeAttribute(
+						btn.removeAttribute?.('title');
+						btn.removeAttribute?.('aria-describedby');
+						wrap?.removeAttribute?.(
 							'data-ran-booster-reason-tooltip'
 						);
-						if (reason) {
-							reason.textContent = '';
-							reason.hidden = true;
+						if (tip) {
+							tip.textContent = '';
+							tip.hidden = true;
 						}
 					}
 				}
-				button.classList.toggle(
-					'ran-booster-update-is-active',
-					inProgress
+			}
+			if (state === 'succeeded') {
+				window.ranBoosterAnnounce?.(
+					__('Package reinstalled.', 'ran-booster')
 				);
 			}
-			if (buttonLabel) {
-				if (inProgress) {
-					buttonLabel.textContent =
-						state === 'running'
-							? __('Reinstall in progress…', 'ran-booster')
-							: __('Reinstall queued', 'ran-booster');
+			updateSummary(
+				state === 'skipped',
+				state === 'failed' || state === 'needs_attention'
+			);
+		}
+
+		const initSummary = document.querySelector?.(
+			'[data-ran-booster-update-summary]'
+		);
+		if (activeProgressRows().length) {
+			updateSummary();
+		} else if (Number(initSummary?.getAttribute?.('data-queued')) > 0) {
+			updateSummary(false, true);
+		}
+
+		if (initPackageUpdateProgress.bound === true) {
+			return;
+		}
+		initPackageUpdateProgress.bound = true;
+
+		// Visibility gating and poll cap without HTMX allowEval expressions.
+		document.addEventListener('htmx:beforeRequest', (event) => {
+			const elt = event.detail?.elt;
+			if (
+				elt?.getAttribute?.('data-ran-booster-poll') !==
+				'package-progress'
+			) {
+				return;
+			}
+			if (document.visibilityState !== 'visible') {
+				event.preventDefault();
+				return;
+			}
+			const rem = Number(
+				elt.getAttribute?.('data-ran-booster-poll-remaining')
+			);
+			if (Number.isFinite(rem)) {
+				if (rem <= 0) {
+					event.preventDefault();
+					stopRowPoller(elt);
 				} else {
-					let nextLabel =
-						button?.getAttribute('data-idle-label') || '';
-					// Unless eligibility was read and the row is runnable again.
-					if (
-						needsAttention &&
-						!(
-							current &&
-							button?.getAttribute('data-update-can-run') === '1'
-						)
-					) {
-						nextLabel = needsAttentionLabel;
-					}
-					buttonLabel.textContent = nextLabel;
-				}
-			}
-			const successMessage = __('Package reinstalled.', 'ran-booster');
-			if (message) {
-				const stateMessages = {
-					succeeded: successMessage,
-					failed: __(
-						'Package reinstall failed. Review deployment activity.',
-						'ran-booster'
-					),
-					needs_attention: __(
-						'Package reinstall needs attention. Review deployment activity before retrying.',
-						'ran-booster'
-					),
-				};
-				message.textContent = stateMessages[state] || '';
-			}
-			if (state === 'failed' || state === 'needs_attention') {
-				observedFailure = true;
-			} else if (state === 'succeeded') {
-				announceSuccess(successMessage);
-			}
-
-			return !inProgress;
-		}
-
-		function schedule() {
-			if (stopped) {
-				return;
-			}
-			pruneDisconnected();
-			if (tracked.size && polls < maxPolls) {
-				timerId = window.setTimeout(poll, interval);
-			} else if (tracked.size) {
-				stopWithMessage(progressUnavailableMessage);
-			} else {
-				stopPolling();
-			}
-		}
-
-		async function poll() {
-			timerId = null;
-			if (stopped) {
-				return;
-			}
-			pruneDisconnected();
-			if (!tracked.size) {
-				stopPolling();
-				return;
-			}
-			if (document.hidden) {
-				schedule();
-				return;
-			}
-
-			++polls;
-			const entries = Array.from(tracked);
-			for (let offset = 0; offset < entries.length; offset += 20) {
-				if (stopped) {
-					return;
-				}
-				const batch = entries.slice(offset, offset + 20);
-				const body = new window.URLSearchParams();
-				body.set('action', settings.action);
-				body.set('nonce', settings.nonce);
-				body.set(
-					'package_type',
-					document
-						.querySelector('[data-ran-booster-bulk-form]')
-						?.getAttribute('data-package-type-singular') || ''
-				);
-				batch.forEach(function ([id, { reference }]) {
-					body.set('attempts[' + id + ']', reference);
-				});
-
-				try {
-					activeController =
-						typeof window.AbortController === 'function'
-							? new window.AbortController()
-							: null;
-					const fetchOptions = {
-						method: 'POST',
-						credentials: 'same-origin',
-						headers: {
-							'Content-Type':
-								'application/x-www-form-urlencoded; charset=UTF-8',
-						},
-						body: body.toString(),
-					};
-					if (activeController) {
-						fetchOptions.signal = activeController.signal;
-					}
-					const response = await window.fetch(
-						settings.ajaxUrl,
-						fetchOptions
+					elt.setAttribute?.(
+						'data-ran-booster-poll-remaining',
+						String(rem - 1)
 					);
-					const payload = await response.json();
-					activeController = null;
-					if (stopped) {
-						return;
-					}
-					if (
-						!response.ok ||
-						!payload.success ||
-						!payload.data?.items
-					) {
-						throw new Error('Package update progress failed.');
-					}
-
-					batch.forEach(function ([id, entry]) {
-						if (entry.row.isConnected === false) {
-							tracked.delete(id);
-							return;
-						}
-						const item = payload.data.items[id];
-						if (
-							!item ||
-							String(item.attempt_id) !== id ||
-							item.reference !== entry.reference
-						) {
-							return;
-						}
-						if (updateRow(entry.row, item)) {
-							tracked.delete(id);
-							if (item.state === 'skipped') {
-								++skipped;
-							}
-						}
-					});
-					updateSummary();
-				} catch (error) {
-					activeController = null;
-					if (stopped || error?.name === 'AbortError') {
-						return;
-					}
-					++failures;
-					if (failures >= 3) {
-						stopWithMessage(progressUnavailableMessage);
-					}
-					schedule();
-					return;
 				}
 			}
-			if (stopped) {
+		});
+
+		document.addEventListener('visibilitychange', () => {
+			if (document.visibilityState !== 'visible') {
 				return;
 			}
-			failures = 0;
-			schedule();
-		}
+			document
+				.querySelectorAll?.(
+					'[data-ran-booster-poll="package-progress"]'
+				)
+				?.forEach((elt) =>
+					window.htmx?.trigger?.(elt, 'ran-booster:poll-refresh')
+				);
+		});
 
-		schedule();
+		document.addEventListener('ran-booster:package-progress', (event) => {
+			const elt = event.target;
+			const row = elt?.closest?.('[data-ran-booster-package-progress]');
+			if (!row || !event.detail?.state) {
+				return;
+			}
+			if (elt.dataset) {
+				delete elt.dataset.ranBoosterPollFailures;
+			}
+			syncRow(row, event.detail);
+			if (event.detail.settled === true) {
+				elt.remove?.();
+			}
+		});
+
+		const onError = (event) => {
+			const elt = event.detail?.elt;
+			if (
+				elt?.getAttribute?.('data-ran-booster-poll') !==
+				'package-progress'
+			) {
+				return;
+			}
+			const status = Number(event.detail?.xhr?.status || 0);
+			const fails =
+				(Number(elt.dataset?.ranBoosterPollFailures) || 0) + 1;
+			if (elt.dataset) {
+				elt.dataset.ranBoosterPollFailures = String(fails);
+			}
+			if (status === 400 || status === 403 || fails >= 3) {
+				stopRowPoller(elt);
+			}
+		};
+		document.addEventListener('htmx:responseError', onError);
+		document.addEventListener('htmx:sendError', onError);
 	}
 })();

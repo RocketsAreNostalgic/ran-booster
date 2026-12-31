@@ -15,6 +15,7 @@ use RAN\Admin\Component\AdminIcon;
 use RAN\Admin\Component\AdminNotice;
 use RAN\Admin\Component\StatusBadge;
 use RAN\Secrets\CredentialAuthority;
+use RAN\Admin\Interaction\AdminHttpTransport;
 use RAN\Admin\Interaction\AdminInteractionFacade;
 use RAN\Admin\ManagedPackageWebhookAuthorityResolver;
 use RAN\Admin\WebhookManagement\Display\WebhookDisplayModel;
@@ -32,6 +33,7 @@ use RAN\Secrets\SecretsFile;
 final class RepositoryWebhookManagementControls {
 	private const ADMIN_STYLE_HANDLE     = 'ran-booster-repository-webhook-management';
 	private const DELIVERY_SCRIPT_HANDLE = 'ran-booster-webhook-delivery';
+	private const NO_STORE               = 'no-store, no-cache, must-revalidate, max-age=0';
 
 	private readonly WebhookManagementController $controller;
 	private readonly WebhookDisplayModel $display;
@@ -837,16 +839,98 @@ final class RepositoryWebhookManagementControls {
 		exit;
 	}
 
-	/** Answer a result listening for its delivery: whether a signed delivery arrived since its ping, or 403. */
-	public function handle_delivery_status(): void {
-		$get       = $GLOBALS['_GET'] ?? null;
-		$query     = is_array( $get ) ? wp_unslash( $get ) : array(); // phpcs:ignore WordPress.Security.NonceVerification.Recommended -- The controller verifies the delivery-status nonce before reading state.
-		$delivered = $this->controller->delivery_status( $query );
-		if ( null === $delivered ) {
-			wp_send_json_error( array(), 403 );
-		} else {
-			wp_send_json_success( array( 'delivered' => $delivered ) );
+	/** Answer a polling result listening for its delivery with `204` (pending), `286` (settled/expired), or `403`. */
+	public function handle_delivery_status(): never {
+		$get      = $GLOBALS['_GET'] ?? null;
+		$query    = is_array( $get ) ? wp_unslash( $get ) : array(); // phpcs:ignore WordPress.Security.NonceVerification.Recommended -- The controller verifies the delivery-status nonce before reading state.
+		$response = $this->delivery_status_response( $query );
+		AdminHttpTransport::send_htmx_ajax_html(
+			$response['status'],
+			$response['html'],
+			$response['headers']
+		);
+	}
+
+	/**
+	 * Build the HTMX delivery-polling response (`204` while pending, `286` when delivered or past the 10s deadline, `403` when refused).
+	 *
+	 * @param array<string, mixed> $query
+	 * @return array{status: int, html: string, headers: array<string, string>}
+	 */
+	public function delivery_status_response( array $query, ?int $now = null ): array {
+		$no_store = array( 'Cache-Control' => self::NO_STORE );
+		$poll     = $this->controller->delivery_poll( $query, $now );
+		if ( null === $poll ) {
+			return array(
+				'status'  => 403,
+				'html'    => '',
+				'headers' => $no_store + array( 'HX-Reswap' => 'none' ),
+			);
 		}
+		if ( 'pending' === $poll['status'] ) {
+			return array(
+				'status'  => 204,
+				'html'    => '',
+				'headers' => $no_store,
+			);
+		}
+
+		$result = $this->display->panel_result_from_context(
+			$poll['provider_code'],
+			$poll['provider_label'],
+			$poll['repository_id'],
+			$poll['return_url'],
+			$poll['context']
+		);
+		if ( 'expired' === $poll['status'] && is_array( $result ) ) {
+			unset( $result['listen'] );
+		}
+
+		$html = is_array( $result )
+			? $this->render_repository_webhook_panel_model(
+				array(
+					'result'       => $result,
+					'webhooks_url' => null,
+					'secrets_url'  => $this->display->provider_settings_url( $poll['provider_code'], 'signing-secrets' ),
+				),
+				'result'
+			)
+			: '';
+
+		if ( 'delivered' === $poll['status'] ) {
+			$html .= $this->render_delivery_confirmed_oob_fragments( $poll['provider_code'], $poll['repository_id'] );
+		}
+
+		return array(
+			'status'  => 286,
+			'html'    => $html,
+			'headers' => $no_store,
+		);
+	}
+
+	/** Render OOB updates for the Push-to-Deploy card heading, state line, and sidebar summary after signed delivery confirmation. */
+	private function render_delivery_confirmed_oob_fragments( string $provider_code, string $repository_id ): string {
+		$record          = $this->state->find( $provider_code, $repository_id );
+		$verified_at     = is_array( $record ) ? $record['last_verified_at'] : null;
+		$readiness_state = $this->repository_readiness_state( $provider_code, $repository_id, true, $record );
+		$badge_html      = StatusBadge::for_intent( $readiness_state['badge']['label'], $readiness_state['badge']['intent'] );
+		$state_line      = WebhookDisplayModel::state_line_html( true, $verified_at );
+
+		ob_start();
+		?>
+		<div id="ran-booster-repository-webhook-automation-heading" class="ran-booster-repository-publishing__heading" hx-swap-oob="outerHTML">
+			<h3 id="ran-booster-repository-webhook-heading"><span class="ran-booster-inline-label"><?php AdminIcon::print( 'broadcast', 'ran-booster-icon--muted', 16 ); ?><span><?php esc_html_e( 'Push-to-Deploy', 'ran-booster' ); ?></span></span></h3>
+			<?php echo $badge_html; // phpcs:ignore WordPress.Security.EscapeOutput.OutputNotEscaped -- StatusBadge escapes its label. ?>
+		</div>
+		<?php if ( ! $readiness_state['site_blocked'] && '' !== $state_line ) { ?>
+			<p class="ran-booster-repository-webhook-state" data-ran-booster-repository-webhook-state hx-swap-oob="outerHTML:[data-ran-booster-repository-webhook-state]"><?php echo wp_kses( $state_line, array( 'time' => array( 'datetime' => true ) ) ); ?></p>
+		<?php } ?>
+		<p class="ran-booster-package-summary__value" hx-swap-oob="innerHTML:[data-ran-booster-repository-summary] > div:nth-child(1) > .ran-booster-package-summary__value"><span class="ran-booster-inline-label ran-booster-inline-label--tight"><?php AdminIcon::print( 'broadcast', 'ran-booster-icon--muted', 14 ); ?><?php echo $badge_html; // phpcs:ignore WordPress.Security.EscapeOutput.OutputNotEscaped -- StatusBadge escapes its label. ?></span></p>
+		<?php if ( null !== $verified_at ) { ?>
+			<p class="ran-booster-package-summary__value" hx-swap-oob="innerHTML:[data-ran-booster-repository-summary] > div:nth-child(2) > .ran-booster-package-summary__value"><time datetime="<?php echo esc_attr( $verified_at ); ?>"><?php echo esc_html( WebhookDisplayModel::format_verified_at( $verified_at ) ); ?></time></p>
+		<?php } ?>
+		<?php
+		return (string) ob_get_clean();
 	}
 
 	/** Enqueue webhook management styles on registered provider/package screens and the delivery script on managed provider screens. */

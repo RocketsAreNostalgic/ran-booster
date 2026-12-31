@@ -39,7 +39,8 @@ final class WebhookManagementControllerTest extends WebhookManagementControllerT
 
 		$since = $query['webhook_management_since'] ?? null;
 		self::assertIsString( $since );
-		self::assertFalse( $controller->delivery_status( $this->delivery_request( $repository_id, $since ) ) );
+		$poll = $controller->delivery_poll( $this->delivery_request( $repository_id, $since ), time() );
+		self::assertSame( 'pending', $poll['status'] ?? null );
 	}
 
 	public function test_upsert_runs_explicit_ping_and_records_state_and_listen_since(): void {
@@ -181,13 +182,26 @@ final class WebhookManagementControllerTest extends WebhookManagementControllerT
 		self::assertSame( array( 'upsert', 'ping' ), $provider->calls );
 	}
 
-	public function test_delivery_status_verifies_capability_nonce_and_since_without_remote_calls(): void {
+	public function test_delivery_poll_verifies_capability_nonce_since_and_server_10s_deadline_without_remote_calls(): void {
 		$provider   = new ControllerTestLifecycleProvider();
 		$controller = $this->harness( $provider, self::state_rows( '2026-09-05T12:00:05Z' ) )['controller'];
 		$since      = '2026-09-05T12:00:00Z';
+		$now        = 1_700_000_000;
+		$deadline   = $now + WebhookManagementController::DELIVERY_POLL_WINDOW_SECONDS;
 
-		self::assertTrue( $controller->delivery_status( $this->delivery_request( '101', $since ) ) );
-		self::assertNull( $controller->delivery_status( $this->delivery_request( '101', $since, 'bad-nonce' ) ) );
+		self::assertSame( 'delivered', $controller->delivery_poll( $this->delivery_request( '101', $since, expires_at: $deadline ), $now )['status'] ?? null );
+		self::assertNull( $controller->delivery_poll( $this->delivery_request( '101', $since, 'bad-nonce', $deadline ), $now ) );
+		// Tampering with expires_at fails nonce verification.
+		$tampered               = $this->delivery_request( '101', $since, expires_at: $deadline );
+		$tampered['expires_at'] = (string) ( $deadline + 60 );
+		self::assertNull( $controller->delivery_poll( $tampered, $now ) );
+
+		// Undelivered within 10s stays pending; at or past the server deadline expires cleanly.
+		$pending_controller = $this->harness( $provider )['controller'];
+		self::assertSame( 'pending', $pending_controller->delivery_poll( $this->delivery_request( '101', $since, expires_at: $deadline ), $now + 9 )['status'] ?? null );
+		self::assertSame( 'expired', $pending_controller->delivery_poll( $this->delivery_request( '101', $since, expires_at: $deadline ), $deadline )['status'] ?? null );
+		// Even a far-future signed deadline cannot extend beyond the bounded server window.
+		self::assertSame( 'expired', $pending_controller->delivery_poll( $this->delivery_request( '101', $since, expires_at: $now + 3600 ), $now )['status'] ?? null );
 		self::assertSame( array(), $provider->calls );
 	}
 

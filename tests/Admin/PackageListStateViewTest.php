@@ -93,6 +93,11 @@ final class PackageListStateViewTest extends TestCase {
 			if ( null !== $settled ) {
 				self::assertStringContainsString( 'data-ran-booster-settled-reason="' . $settled . '"', $tag, $state );
 			}
+			self::assertSame( $spins, str_contains( $html, 'data-ran-booster-poll="package-progress"' ), $state );
+			if ( $spins ) {
+				self::assertStringContainsString( 'hx-trigger="every 3s, ran-booster:poll-refresh"', $html, $state );
+				self::assertStringNotContainsString( 'visibilityState', $html, $state );
+			}
 		}
 
 		// Resolved needs_attention re-enables reinstall; disabled policy disables reinstall while keeping checkbox enabled.

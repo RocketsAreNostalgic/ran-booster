@@ -157,7 +157,9 @@ messages, branch names, release notes, source, and docs. Editing a post doesn't 
 ## Documentation & inline comments
 
 - **Current-truth docs:** Edit docs in place to describe current truth; never append `#NNN` patch
-  logs, lane assessments, or characterization dumps into `docs/`.
+  logs, lane assessments, or characterization dumps into `docs/`. One page, one reader, one job.
+  Aim for 1,500 words and stop at 3,000 (lookup tables excepted). Replace the sentence that is now
+  wrong; don't append. A doc already over the limit may only shrink.
 - **Inline comments (touched-file rule):** Whenever you touch a file, add missing file
   preambles/docblocks on that file and any modified public/substantive symbols, and update stale
   ones; no bulk cosmetic sweeps across untouched files.

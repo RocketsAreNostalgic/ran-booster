@@ -14,6 +14,7 @@ use PHPUnit\Framework\Attributes\Before;
 use PHPUnit\Framework\Attributes\PreserveGlobalState;
 use PHPUnit\Framework\Attributes\RunInSeparateProcess;
 use PHPUnit\Framework\TestCase;
+use RAN\Admin\Component\NoticeIcon;
 use RAN\Advisories\AdvisoryService;
 use RAN\Advisories\AdvisoryVerifier;
 use RAN\Booster;
@@ -269,10 +270,20 @@ final class AdvisoryTransportAndSurfaceTest extends TestCase {
 		ob_start();
 		$booster->render_dashboard_widget();
 		$widget_html = (string) ob_get_clean();
-		self::assertStringContainsString( 'ran-booster-dash__alert is-error', $widget_html );
-		self::assertStringContainsString( 'Critical Security Fix', $widget_html );
-		self::assertStringContainsString( 'Compatibility Warning', $widget_html );
-		self::assertStringContainsString( 'Maintenance Notice', $widget_html );
+		self::assertSame( 1, substr_count( $widget_html, '<div class="ran-booster-dash__alerts" role="region" aria-label="Booster alerts">' ) );
+		self::assertStringNotContainsString( 'ran-booster-dash__alert is-error', $widget_html );
+		foreach ( array(
+			array( 'error', 'Critical Security Fix' ),
+			array( 'warning', 'Compatibility Warning' ),
+			array( 'info', 'Maintenance Notice' ),
+		) as list( $expected_tone, $expected_title ) ) {
+			self::assertMatchesRegularExpression(
+				'#<li class="ran-booster-dash__alert ran-booster-dash__alert--' . preg_quote( $expected_tone, '#' ) . '">\s*'
+				. preg_quote( NoticeIcon::status_markup( $expected_tone, 'rbd-ai', 18 ), '#' )
+				. '(?:(?!</li>).)*?' . preg_quote( $expected_title, '#' ) . '(?:(?!</li>).)*?</li>#s',
+				$widget_html
+			);
+		}
 		self::assertStringContainsString( 'target="_blank" rel="noopener noreferrer"', $widget_html );
 	}
 

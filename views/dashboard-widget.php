@@ -19,7 +19,6 @@ if ( ! defined( 'WPINC' ) ) {
 }
 
 $alerts       = $dashboard_widget['alerts'];
-$alert_tone   = $dashboard_widget['alert_tone'];
 $plugin_count = $dashboard_widget['inventory']['plugins'];
 $theme_count  = $dashboard_widget['inventory']['themes'];
 $activity     = $dashboard_widget['activity'];
@@ -68,34 +67,31 @@ $state_labels = array(
 );
 ?>
 <div class="ran-booster-dash">
-	<?php if ( array() !== $alerts && null !== $alert_tone ) { ?>
-		<?php
-		$notice_only_alerts = 'warning' === $alert_tone
-			&& array() === array_filter(
-				$alerts,
-				static fn ( array $alert_item ): bool => ! str_starts_with( $alert_item['id'], 'advisory_notice_' )
-			);
-		$alert_icon_status  = $notice_only_alerts ? 'info' : $alert_tone;
-		?>
-		<div class="ran-booster-dash__alert<?php echo 'error' === $alert_tone ? ' is-error' : ''; ?>" role="region" aria-label="<?php esc_attr_e( 'Booster alerts', 'ran-booster' ); ?>">
-			<?php echo \RAN\Admin\Component\NoticeIcon::status_markup( $alert_icon_status, 'rbd-ai', 18 ); // phpcs:ignore WordPress.Security.EscapeOutput.OutputNotEscaped -- NoticeIcon::status_markup() escapes every attribute and path. ?>
+	<?php if ( array() !== $alerts ) { ?>
+		<div class="ran-booster-dash__alerts" role="region" aria-label="<?php esc_attr_e( 'Booster alerts', 'ran-booster' ); ?>">
 			<ul>
 				<?php foreach ( $alerts as $alert ) { ?>
-					<?php $is_external_advisory = \RAN\Advisories\AdvisoryVerifier::is_valid_action_url( $alert['url'] ); ?>
-					<li>
-						<span><?php echo esc_html( $alert['message'] ); ?></span>
-						<a href="<?php echo esc_url( $alert['url'] ); ?>"<?php echo $is_external_advisory ? ' target="_blank" rel="noopener noreferrer"' : ''; ?>>
-							<?php echo esc_html( $alert['action_label'] ); ?>
-							<?php if ( '' !== $alert['action_context'] ) { ?>
-								<span class="screen-reader-text"> <?php echo esc_html( $alert['action_context'] ); ?></span>
-							<?php } ?>
-							<?php
-							if ( $is_external_advisory ) {
-								echo ' ';
-								\RAN\Admin\Component\ExternalLinkMarker::print();
-							}
-							?>
-						</a>
+					<?php
+					$item_tone            = str_starts_with( $alert['id'], 'advisory_notice_' ) ? 'info' : $alert['severity'];
+					$is_external_advisory = \RAN\Advisories\AdvisoryVerifier::is_valid_action_url( $alert['url'] );
+					?>
+					<li class="ran-booster-dash__alert ran-booster-dash__alert--<?php echo esc_attr( $item_tone ); ?>">
+						<?php echo \RAN\Admin\Component\NoticeIcon::status_markup( $item_tone, 'rbd-ai', 18 ); // phpcs:ignore WordPress.Security.EscapeOutput.OutputNotEscaped -- NoticeIcon::status_markup() escapes every attribute and path. ?>
+						<div class="rbd-ab">
+							<span><?php echo esc_html( $alert['message'] ); ?></span>
+							<a href="<?php echo esc_url( $alert['url'] ); ?>"<?php echo $is_external_advisory ? ' target="_blank" rel="noopener noreferrer"' : ''; ?>>
+								<?php echo esc_html( $alert['action_label'] ); ?>
+								<?php if ( '' !== $alert['action_context'] ) { ?>
+									<span class="screen-reader-text"> <?php echo esc_html( $alert['action_context'] ); ?></span>
+								<?php } ?>
+								<?php
+								if ( $is_external_advisory ) {
+									echo ' ';
+									\RAN\Admin\Component\ExternalLinkMarker::print();
+								}
+								?>
+							</a>
+						</div>
 					</li>
 				<?php } ?>
 			</ul>

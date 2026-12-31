@@ -296,6 +296,12 @@
 	.ran-booster-admin .ran-booster-documentation__chapters {
 		grid-template-columns: repeat(2, minmax(0, 1fr));
 	}
+
+	.ran-booster-admin .ran-booster-documentation__search-hint {
+		display: flex;
+		box-sizing: border-box;
+		inline-size: 100%;
+	}
 }
 
 @media screen and (max-width: 600px) {

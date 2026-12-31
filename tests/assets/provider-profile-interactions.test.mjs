@@ -262,6 +262,22 @@ function makeDeleteModal() {
 function makeWebhookModal({ hidden = true } = {}) {
 	const scope = makeEl({ value: 'repository', options: [] });
 	const secret = makeEl({ required: true, placeholder: '' });
+	const secretLabel = makeEl({
+		textContent: 'Webhook secret (required)',
+		dataset: {
+			addLabel: 'Webhook secret (required)',
+			editLabel: 'Webhook secret',
+		},
+	});
+	const secretGuidance = makeEl({
+		textContent: 'Copy before saving — Booster will not reveal it again.',
+		dataset: {
+			addGuidance:
+				'Copy before saving — Booster will not reveal it again.',
+			editGuidance:
+				'Leave unchanged to keep the saved secret; copy any new value before saving.',
+		},
+	});
 	const cancel = makeEl({
 		href: 'https://example.test/wp-admin/admin.php?page=ran-booster&tab=gh&view=signing-secrets',
 	});
@@ -284,6 +300,8 @@ function makeWebhookModal({ hidden = true } = {}) {
 		modalSelectors: {
 			'.ran-booster-dialog__title': { textContent: '' },
 			'.ran-booster-secret-input': secret,
+			'.ran-booster-webhook-secret-label': secretLabel,
+			'#ran-booster-webhook-secret-guidance': secretGuidance,
 			'[data-webhook-secret-input]': secret,
 			'.ran-booster-webhook-scope': scope,
 		},
@@ -292,7 +310,7 @@ function makeWebhookModal({ hidden = true } = {}) {
 			'data-provider-label': 'GitHub',
 		},
 	});
-	return { ...shell, cancel, secret };
+	return { ...shell, cancel, secret, secretLabel, secretGuidance };
 }
 
 test('authoritative provider profile swaps rebind the live post-swap region instead of the detached target', () => {
@@ -691,10 +709,24 @@ test('access, webhook, delete, and swap modals hand off trigger target-bound non
 	);
 	assert.equal(webhook.secret.dataset.saved, 'true');
 	assert.equal(webhook.secret.placeholder, '••••••••••');
+	assert.equal(webhook.secretLabel.textContent, 'Webhook secret');
+	assert.equal(
+		webhook.secretGuidance.textContent,
+		'Leave unchanged to keep the saved secret; copy any new value before saving.'
+	);
 	closeLastDialog();
 	assertHidden(webhook, '', 'nonce-create-webhook-default');
+	assert.equal(webhook.secretLabel.textContent, 'Webhook secret (required)');
+	assert.equal(
+		webhook.secretGuidance.textContent,
+		'Copy before saving — Booster will not reveal it again.'
+	);
 	webhookAdd.click();
 	assert.equal(webhook.secret.dataset.saved, 'false');
+	assert.equal(
+		webhook.secretGuidance.textContent,
+		'Copy before saving — Booster will not reveal it again.'
+	);
 	assertHidden(webhook, '', 'nonce-create-webhook');
 	assert.equal(webhook.cancel.click().defaultPrevented, true);
 	assert.equal(webhook.nonceInput.value, 'nonce-create-webhook-default');

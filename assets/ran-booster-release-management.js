@@ -7212,11 +7212,30 @@ function initializeCreateReleaseWorkflow() {
 		}
 
 		setChoiceState('unavailable');
-		setReleaseCardVisual({ description: staticDescription });
+		setReleaseCardVisual({
+			description:
+				fragment?.getAttribute?.('data-card-description') ||
+				wp.i18n.__(
+					'Published releases could not be checked right now.',
+					'ran-booster'
+				),
+			badge:
+				fragment?.getAttribute?.('data-card-badge') ||
+				wp.i18n.__('Unavailable', 'ran-booster'),
+			badgeIntent:
+				fragment?.getAttribute?.('data-card-badge-intent') || 'none',
+		});
+		if (
+			opts.autoSelect ||
+			(!releaseSelected &&
+				branchChoice.getAttribute('aria-pressed') !== 'true')
+		) {
+			selectSourceCard('branch', false);
+		}
 		setStatus(statusHeading, '', {
 			retry: true,
 			switchBranch: true,
-			hidden: false,
+			hidden: !releaseSelected,
 		});
 		const statusHtmlEl = fragment?.querySelector?.(
 			'[data-ran-booster-prospective-status-html]'

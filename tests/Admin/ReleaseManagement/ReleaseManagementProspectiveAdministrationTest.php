@@ -491,6 +491,53 @@ final class ReleaseManagementProspectiveAdministrationTest extends TestCase {
 		self::assert_contains_all( $response['html'], array( 'data-ran-booster-prospective-list-fragment', 'data-state="available"', 'data-release-tag="v1.2.3"' ) );
 	}
 
+	public function test_unavailable_prospective_list_fragment_emits_provider_agnostic_card_badge_and_descriptions(): void {
+		$plan_prospective                             = new ProspectiveReleaseFacadeDouble();
+		$plan_prospective->results['list_candidates'] = ProspectiveReleaseResult::failure(
+			'unable_to_check',
+			array( 'provider_failure' => 'plan_feature_unavailable' )
+		);
+		$plan_response                                = ReleaseManagementFixture::controls( prospective: $plan_prospective )
+			->process_prospective_list_htmx_request( $this->request( 'list_candidates' ) );
+
+		self::assertSame( 200, $plan_response['status'] );
+		self::assert_contains_all(
+			$plan_response['html'],
+			array(
+				'data-ran-booster-prospective-list-fragment',
+				'data-state="unavailable"',
+				'data-card-badge="Unavailable"',
+				'data-card-badge-intent="none"',
+				'data-card-description="This repository&#039;s provider plan does not include published release downloads."',
+				'The Git provider plan does not include this feature.',
+			)
+		);
+		self::assertStringNotContainsStringIgnoringCase( 'bitbucket', $plan_response['html'] );
+
+		$general_prospective                             = new ProspectiveReleaseFacadeDouble();
+		$general_prospective->results['list_candidates'] = ProspectiveReleaseResult::failure(
+			'unable_to_check',
+			array( 'provider_failure' => 'http_5xx' )
+		);
+		$general_response                                = ReleaseManagementFixture::controls( prospective: $general_prospective )
+			->process_prospective_list_htmx_request( $this->request( 'list_candidates' ) );
+
+		self::assertSame( 200, $general_response['status'] );
+		self::assert_contains_all(
+			$general_response['html'],
+			array(
+				'data-ran-booster-prospective-list-fragment',
+				'data-state="unavailable"',
+				'data-card-badge="Unavailable"',
+				'data-card-badge-intent="none"',
+				'data-card-description="Published releases could not be checked right now."',
+				'The Git provider reported an error.',
+			)
+		);
+		self::assertStringNotContainsStringIgnoringCase( 'bitbucket', $general_response['html'] );
+		self::assertNotSame( $plan_response['html'], $general_response['html'] );
+	}
+
 	public function test_browser_prospective_handoff_decodes_slashed_locator_and_opaque_repository_id_once(): void {
 		$locator      = "owner\\team/repo'name";
 		$provider_id  = "opaque\\id'42";

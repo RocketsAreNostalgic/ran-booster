@@ -93,7 +93,15 @@ final class PackageDangerZoneCapabilityTest extends TestCase {
 
 			ob_start();
 			require dirname( __DIR__, 2 ) . '/views/packages/danger-zone.php';
-			$xpath = self::dom_xpath( (string) ob_get_clean() );
+			$html  = (string) ob_get_clean();
+			$xpath = self::dom_xpath( $html );
+
+			self::assertStringContainsString(
+				'<span id="ran-booster-package-danger-zone-heading" data-ran-booster-ui-disclosure-heading="h3" role="heading" aria-level="3"><span class="ran-booster-inline-label">'
+					. \RAN\Admin\Component\AdminIcon::markup( 'alert', 'ran-booster-icon--danger', 16 )
+					. '<span>Danger zone</span></span></span>',
+				$html
+			);
 
 			// Unlink form remains available regardless of delete gate state.
 			self::assertSame( 1.0, $xpath->evaluate( 'count(//form[@data-ran-booster-unlink-form]//button[@type="submit" and not(@disabled)])' ) );

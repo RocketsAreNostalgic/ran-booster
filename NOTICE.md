@@ -68,13 +68,14 @@ and use-sync-external-store. Their license texts are retained in
 The admin icon set in `RAN/Admin/Component/AdminIcon.php` includes the
 following third-party vector glyphs alongside Booster's own 24x24 stroke icons:
 
-- **GitHub Primer Octicons** (`@primer/octicons`): 31 UI and domain glyphs
+- **GitHub Primer Octicons** (`@primer/octicons`): 33 UI and domain glyphs
   (`repo` via `git-merge`, `broadcast`, `git-branch`, `tag`, `issue-opened`,
   `beaker`, `key`, `lock`, `history`, `pulse`, `checklist`, `download`, `sync`,
   `sliders`, `paintbrush`, `server`, `terminal`, `file-code`, `book`,
   `bookmark`, `home`, `gear`, `tools`, `rocket`, `eye`, `eye-off`, `close`,
-  `copy`, `check`, `chevron-left`, and `chevron-right`) adapted and bundled
-  under the MIT License (Copyright (c) 2026 GitHub Inc.).
+  `copy`, `check`, `chevron-left`, `chevron-right`, `arrow-switch`, and
+  `alert`) adapted and bundled under the MIT License (Copyright (c) 2026 GitHub
+  Inc.).
 
 MIT License text applicable to the bundled GitHub Primer Octicons
 (`@primer/octicons`) icon paths above:

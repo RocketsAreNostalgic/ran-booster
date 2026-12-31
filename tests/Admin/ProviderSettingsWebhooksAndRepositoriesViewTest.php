@@ -594,6 +594,13 @@ final class ProviderSettingsWebhooksAndRepositoriesViewTest extends Troubleshoot
 			self::assertSame( 'Activity log', trim( $links->item( 0 )->textContent ), $case );
 			self::assertSame( 1.0, $xpath->evaluate( 'count(.//svg[@aria-hidden="true" and @focusable="false"])', $links->item( 0 ) ), $case );
 			self::assertSame( 0.0, $xpath->evaluate( 'count(//h3[@id="ran-booster-repository-integrations-heading"]//a)' ), $case );
+			self::assertStringContainsString( '<h3 id="ran-booster-repository-integrations-heading" class="ran-booster-section__title"><span class="ran-booster-inline-label">' . \RAN\Admin\Component\AdminIcon::markup( 'repo', 'ran-booster-icon--muted', 16 ) . '<span>Repository integrations</span></span></h3>', $html, $case );
+			if ( 'repositories tab' === $case ) {
+				self::assertStringContainsString( '<h4 id="ran-booster-managed-webhook-repositories-heading" class="ran-booster-section__title"><span class="ran-booster-inline-label">' . \RAN\Admin\Component\AdminIcon::markup( 'repo', 'ran-booster-icon--muted', 16 ) . '<span>Managed repositories</span></span></h4>', $html );
+			}
+			if ( 'push-to-deploy tab with receiver tabs' === $case ) {
+				self::assertStringContainsString( '<h4 id="ran-booster-webhook-secrets-heading" class="ran-booster-section__title"><span class="ran-booster-inline-label">' . \RAN\Admin\Component\AdminIcon::markup( 'lock', 'ran-booster-icon--muted', 16 ) . '<span>Webhook secrets</span></span></h4>', $html );
+			}
 			self::assertSame( 0.0, $xpath->evaluate( 'count(//*[@id="ran-booster-provider-task-panel"]//p[contains(concat(" ",normalize-space(@class)," ")," ran-booster-standalone-link-row ")])' ), $case );
 			self::assertStringNotContainsString( 'View activity', $html, $case );
 		}

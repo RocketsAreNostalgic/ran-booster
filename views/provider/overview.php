@@ -87,7 +87,7 @@ if ( ! empty( $provider['credential_kinds'] ) ) {
 	?>
 	<section class="ran-booster-provider-section ran-booster-card" data-ran-booster-card="provider" aria-labelledby="ran-booster-access-tokens-heading"><div class="ran-wp-ui-card ran-wp-ui-box-sizing ran-booster-card__surface"><div class="ran-booster-card__content">
 		<header class="ran-booster-provider-section__header">
-			<h3 id="ran-booster-access-tokens-heading" class="ran-booster-section__title"><?php esc_html_e( 'Repository access', 'ran-booster' ); ?></h3>
+			<h3 id="ran-booster-access-tokens-heading" class="ran-booster-section__title"><span class="ran-booster-inline-label"><?php \RAN\Admin\Component\AdminIcon::print( 'key', 'ran-booster-icon--muted', 16 ); ?><span><?php esc_html_e( 'Repository access', 'ran-booster' ); ?></span></span></h3>
 			<p class="ran-booster-section__description"><?php echo esc_html( __( 'Saved credentials are used for repository access.', 'ran-booster' ) ); ?></p>
 		</header>
 		<div class="ran-booster-provider-section__body">
@@ -142,7 +142,7 @@ if ( ! $repository_integration_available ) {
 ?>
 <section class="ran-booster-provider-section ran-booster-card" data-ran-booster-card="provider" aria-labelledby="ran-booster-repository-integrations-heading"><div class="ran-wp-ui-card ran-wp-ui-box-sizing ran-booster-card__surface"><div class="ran-booster-card__content">
 	<header class="ran-booster-provider-section__header ran-booster-provider-section__header--with-action">
-		<h3 id="ran-booster-repository-integrations-heading" class="ran-booster-section__title"><?php esc_html_e( 'Repository integrations', 'ran-booster' ); ?></h3>
+		<h3 id="ran-booster-repository-integrations-heading" class="ran-booster-section__title"><span class="ran-booster-inline-label"><?php \RAN\Admin\Component\AdminIcon::print( 'repo', 'ran-booster-icon--muted', 16 ); ?><span><?php esc_html_e( 'Repository integrations', 'ran-booster' ); ?></span></span></h3>
 		<?php if ( '' !== $activity_url ) { ?>
 			<a class="<?php echo esc_attr( \RAN\Admin\Component\ButtonClasses::for( 'neutral', 'outline', true, true ) ); ?>" href="<?php echo esc_url( $activity_url ); ?>"><?php \RAN\Admin\Component\AdminIcon::print( 'history', 'ran-booster-icon--muted', 15 ); ?><span><?php esc_html_e( 'Activity log', 'ran-booster' ); ?></span></a>
 		<?php } ?>
@@ -464,7 +464,7 @@ if ( ! $repository_integration_available ) {
 					<?php if ( $has_webhook_settings ) { ?>
 						<section class="ran-booster-settings-section ran-booster-card" data-ran-booster-card="provider" aria-labelledby="ran-booster-webhook-secrets-heading"><div class="ran-wp-ui-card ran-wp-ui-box-sizing ran-booster-card__surface"><div class="ran-booster-card__content">
 							<header class="ran-booster-provider-section__header">
-								<h4 id="ran-booster-webhook-secrets-heading" class="ran-booster-section__title"><?php esc_html_e( 'Webhook secrets', 'ran-booster' ); ?></h4>
+								<h4 id="ran-booster-webhook-secrets-heading" class="ran-booster-section__title"><span class="ran-booster-inline-label"><?php \RAN\Admin\Component\AdminIcon::print( 'lock', 'ran-booster-icon--muted', 16 ); ?><span><?php esc_html_e( 'Webhook secrets', 'ran-booster' ); ?></span></span></h4>
 								<p class="ran-booster-section__description"><?php esc_html_e( 'Webhook secrets verify repository webhook deliveries.', 'ran-booster' ); ?></p>
 							</header>
 							<div class="ran-booster-provider-section__body">
@@ -495,7 +495,7 @@ if ( ! $repository_integration_available ) {
 			<section id="ran-booster-provider-task-panel" class="ran-booster-provider-task-panel" data-ran-booster-provider-task="repositories" aria-labelledby="ran-booster-managed-webhook-repositories-heading">
 				<div class="ran-booster-provider-task-panel__heading">
 					<div>
-						<h4 id="ran-booster-managed-webhook-repositories-heading" class="ran-booster-section__title"><?php esc_html_e( 'Managed repositories', 'ran-booster' ); ?></h4>
+						<h4 id="ran-booster-managed-webhook-repositories-heading" class="ran-booster-section__title"><span class="ran-booster-inline-label"><?php \RAN\Admin\Component\AdminIcon::print( 'repo', 'ran-booster-icon--muted', 16 ); ?><span><?php esc_html_e( 'Managed repositories', 'ran-booster' ); ?></span></span></h4>
 						<p class="ran-booster-section__description"><?php echo esc_html( $repository_webhook_description ); ?></p>
 					</div>
 				</div>

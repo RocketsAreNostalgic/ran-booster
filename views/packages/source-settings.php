@@ -5,6 +5,7 @@
  *
  * @var list<string> $package_advanced_sections
  * @var bool $package_mutation_available
+ * @var string|null $package_source_icon
  * @var string $package_source_view
  * @var bool $release_managed
  */
@@ -122,6 +123,7 @@ ob_start();
 					'open'               => $branch_settings_open,
 					'heading_tag'        => 'h4',
 					'heading_id'         => 'ran-booster-branch-settings-heading',
+					'icon'               => 'sliders',
 					'details_id'         => 'ran-booster-branch-settings-disclosure',
 					'details_attributes' => array( 'data-ran-booster-package-disclosure' => true ),
 					'force_open'         => $branch_settings_open,
@@ -141,6 +143,7 @@ ob_start();
 					'open'               => $branch_advanced_open,
 					'heading_tag'        => 'h4',
 					'heading_id'         => 'ran-booster-branch-advanced-heading',
+					'icon'               => 'sliders',
 					'details_id'         => 'ran-booster-branch-advanced-disclosure',
 					'details_attributes' => array( 'data-ran-booster-package-disclosure' => true ),
 					'force_open'         => $branch_advanced_open,
@@ -164,7 +167,7 @@ if ( ! $is_package_edit ) {
 	?>
 	<section id="ran-booster-advanced-source-settings" class="ran-booster-settings-section ran-booster-package-source-section ran-booster-card" data-ran-booster-card="package-create" aria-labelledby="ran-booster-package-source-heading"><div class="ran-wp-ui-card ran-wp-ui-box-sizing ran-booster-card__surface"><div class="ran-booster-card__content">
 		<header class="ran-booster-settings-section__header">
-			<h3 id="ran-booster-package-source-heading" class="ran-booster-section__title"><?php esc_html_e( 'Update source', 'ran-booster' ); ?></h3>
+			<h3 id="ran-booster-package-source-heading" class="ran-booster-section__title"><span class="ran-booster-inline-label"><?php \RAN\Admin\Component\AdminIcon::print( 'git-branch', 'ran-booster-icon--muted', 16 ); ?><span><?php esc_html_e( 'Update source', 'ran-booster' ); ?></span></span></h3>
 		</header>
 		<div class="ran-booster-settings-section__body">
 			<?php echo $package_advanced_body; // phpcs:ignore WordPress.Security.EscapeOutput.OutputNotEscaped -- Core and bounded registered add-ons rendered this body. ?>
@@ -284,9 +287,12 @@ if ( '' !== $update_source_footer_html ) {
 	</div>
 	<?php
 }
+$update_source_icon = isset( $package_source_icon ) && is_string( $package_source_icon ) && '' !== $package_source_icon
+	? $package_source_icon
+	: ( $release_managed ? 'tag' : 'git-branch' );
 \RAN\Admin\Component\AdminDisclosure::print_card(
 	'package-update-source',
-	esc_html__( 'Update source', 'ran-booster' ),
+	'<span class="ran-booster-inline-label">' . \RAN\Admin\Component\AdminIcon::markup( $update_source_icon, 'ran-booster-icon--muted', 16 ) . '<span>' . esc_html__( 'Update source', 'ran-booster' ) . '</span></span>',
 	(string) ob_get_clean(),
 	array(
 		'description_html'       => '' !== $update_source_summary_detail ? wp_kses_post( $update_source_summary_detail ) : '',

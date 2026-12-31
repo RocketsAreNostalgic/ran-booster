@@ -55,6 +55,7 @@ final class RepositoryDetailRendererTest extends TestCase {
 		foreach ( $tones as $tone => $intent ) {
 			self::assertStringContainsString( 'data-ran-booster-badge-intent="' . $intent . '">Exact &lt;' . $tone . '&gt; &quot;q&quot;</span>', $html, $tone );
 		}
+		self::assertStringContainsString( '<h3 id="ran-booster-repository-details-heading"><span class="ran-booster-inline-label">' . \RAN\Admin\Component\AdminIcon::markup( 'repo', 'ran-booster-icon--muted', 16 ) . '<span>Repository details</span></span></h3>', $html );
 		self::assertStringNotContainsString( 'Webhook verification', $html );
 
 		$clean_html = $this->render_detail(
@@ -91,6 +92,8 @@ final class RepositoryDetailRendererTest extends TestCase {
 		self::assertStringContainsString( 'data-ran-booster-badge-intent="stable">Active</span>', RepositoryDetailRenderer::header_markup( $mixed_row, 'GitHub', null, array(), true ) );
 
 		self::assertStringContainsString( 'Conflicting sources.', $mixed_html );
+		self::assertStringContainsString( '<h3 id="ran-booster-repository-packages-heading"><span class="ran-booster-inline-label">' . \RAN\Admin\Component\AdminIcon::markup( 'layers', 'ran-booster-icon--muted', 16 ) . '<span>Packages (2)</span></span></h3>', $mixed_html );
+		self::assertStringContainsString( '<h3 id="ran-booster-repository-webhook-heading"><span class="ran-booster-inline-label">' . \RAN\Admin\Component\AdminIcon::markup( 'broadcast', 'ran-booster-icon--muted', 16 ) . '<span>Push-to-Deploy</span></span></h3>', $mixed_html );
 		self::assertStringContainsString( 'Plugin &lt;script&gt;x&lt;/script&gt;', $mixed_html );
 		self::assertStringContainsString( 'Parent &lt;script&gt;y&lt;/script&gt;', $mixed_html );
 		self::assertStringNotContainsString( '<script>', $mixed_html );
@@ -141,7 +144,7 @@ final class RepositoryDetailRendererTest extends TestCase {
 			}
 		);
 		self::assertFalse( $called );
-		self::assertStringContainsString( 'Package inventory incomplete', $html );
+		self::assertStringContainsString( '<h3 id="ran-booster-repository-incomplete-inventory-heading"><span class="ran-booster-inline-label">' . \RAN\Admin\Component\AdminIcon::markup( 'alert', 'ran-booster-icon--muted', 16 ) . '<span>Package inventory incomplete</span></span></h3>', $html );
 		self::assertStringContainsString( 'disabled aria-disabled="true">Manage webhook</button>', $html );
 
 		foreach ( array( false, true ) as $throws ) {

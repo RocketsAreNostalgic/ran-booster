@@ -73,6 +73,7 @@ final class ProviderSettingsCredentialsViewTest extends TroubleshootingViewTestC
 			)
 		);
 		self::assert_omits_all( $overview_html, array( $profile_canary, '&lt;img src=x onerror=alert(1)&gt;', '/safe/path' ) );
+		self::assertStringContainsString( '<h3 id="ran-booster-access-tokens-heading" class="ran-booster-section__title"><span class="ran-booster-inline-label">' . \RAN\Admin\Component\AdminIcon::markup( 'key', 'ran-booster-icon--muted', 16 ) . '<span>Repository access</span></span></h3>', $overview_html );
 
 		$lookup_html = $this->render_view_data(
 			array(

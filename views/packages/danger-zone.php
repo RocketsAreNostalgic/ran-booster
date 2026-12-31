@@ -164,6 +164,8 @@ ob_start();
 		'open'               => $package_danger_open,
 		'heading_tag'        => 'h3',
 		'heading_id'         => 'ran-booster-package-danger-zone-heading',
+		'icon'               => 'alert',
+		'icon_class'         => 'ran-booster-icon--danger',
 		'id'                 => 'ran-booster-danger-zone',
 		'classes'            => array( 'ran-booster-package-danger-zone' ),
 		'details_id'         => 'ran-booster-package-danger-zone',

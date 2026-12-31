@@ -953,7 +953,10 @@ final class ReleaseManagementControls {
 
 	public function handle_prospective_install(): never {
 		// This controller selects and validates the exact purpose nonce before reading prospective domain values.
-		$this->redirect_to( $this->process_prospective_install_redirect( $this->post_request() ) );
+		$url = $this->process_prospective_install_redirect( $this->post_request() );
+		// Leaving Create for a managed package screen requires a full redirect so WordPress enqueues the Edit script.
+		$leave_create = 1 !== preg_match( '/[?&]page=ran-booster-(?:plugins|themes)-create(?:&|$)/', $url );
+		$this->redirect_to( $url, htmx_full_redirect: $leave_create );
 	}
 
 	/** @param array{status:int,html:string} $response */
@@ -1062,14 +1065,14 @@ final class ReleaseManagementControls {
 		$type          = str_contains( $page, 'themes' ) ? 'theme' : 'plugin';
 		$plugin_root   = dirname( __DIR__, 3 );
 		$asset_root    = $plugin_root . '/assets';
-		$script_handle = $package_page ? 'ran-booster-release-management' : 'ran-booster-release-management-create';
-		$script_file   = $package_page ? 'ran-booster-release-management.js' : 'ran-booster-release-management-create.js';
+		$screen_handle = $package_page ? 'ran-booster-release-management' : 'ran-booster-release-management-create';
 		foreach (
 			array(
-				'ran-booster-release-management-shared' => array( 'ran-booster-release-management-shared.js', array( 'wp-i18n', 'ran-booster-dialog' ) ),
-				$script_handle                          => array( $script_file, $dependencies ),
-			) as $handle => list( $file, $deps )
+				'ran-booster-release-management-shared' => array( 'wp-i18n', 'ran-booster-dialog' ),
+				$screen_handle                          => $dependencies,
+			) as $handle => $deps
 		) {
+			$file        = $handle . '.js';
 			$script_path = $asset_root . '/' . $file;
 			wp_enqueue_script(
 				$handle,
@@ -1196,13 +1199,14 @@ final class ReleaseManagementControls {
 		return (string) ob_get_clean();
 	}
 
-	private function redirect_to( string $url, bool $preserve_scroll = false ): never {
+	private function redirect_to( string $url, bool $preserve_scroll = false, bool $htmx_full_redirect = false ): never {
 		$swap = ( $preserve_scroll || str_contains( $url, '#ran-booster-advanced-source-settings' ) ) ? 'outerHTML show:none' : 'outerHTML show:window:top';
 		AdminHttpTransport::redirect(
 			$url,
-			AdminHttpTransport::htmx_location_header( $url, swap: $swap ),
+			$htmx_full_redirect ? null : AdminHttpTransport::htmx_location_header( $url, swap: $swap ),
 			emit_header: static fn ( string $name, string $value ) => header( $name . ': ' . $value ),
-			redirect: static fn ( string $target ) => wp_safe_redirect( $target )
+			redirect: static fn ( string $target ) => wp_safe_redirect( $target ),
+			htmx_full_redirect: $htmx_full_redirect
 		);
 	}
 

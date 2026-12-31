@@ -1614,6 +1614,12 @@ function initializeCreateReleaseWorkflow() {
 				requestEvent?.detail?.failed === true ||
 				requestEvent?.detail?.successful === false ||
 				(typeof responseStatus === 'number' && responseStatus >= 400);
+			if (
+				!failed &&
+				requestEvent?.detail?.xhr?.getResponseHeader?.('HX-Redirect')
+			) {
+				return;
+			}
 			if (failed) {
 				activeConnectDialog?.teardown?.();
 				activeConnectDialog = null;
@@ -2527,9 +2533,10 @@ if (!createReleaseDocuments.has(document)) {
 			initializeCreateReleaseWorkflow();
 		}
 	});
-	document.addEventListener('htmx:historyRestore', () => {
-		initializeCreateReleaseWorkflow();
-	});
+	document.addEventListener(
+		'htmx:historyRestore',
+		initializeCreateReleaseWorkflow
+	);
 }
 
 initializeCreateReleaseWorkflow();

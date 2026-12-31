@@ -6,6 +6,9 @@
 (() => {
 	'use strict';
 
+	const getTranslator = () =>
+		(typeof wp !== 'undefined' && wp?.i18n?.__) || ((text) => text);
+
 	/**
 	 * Parse an HTML fragment string and return the first element matching `selector`
 	 * when optional `marker` text is present.
@@ -43,8 +46,7 @@
 		fallback = '',
 		{ branch = false } = {}
 	) => {
-		const __ =
-			(typeof wp !== 'undefined' && wp?.i18n?.__) || ((text) => text);
+		const __ = getTranslator();
 		if (status === 400) {
 			return branch
 				? __(
@@ -90,22 +92,17 @@
 	 */
 	const sameOriginPostUrl = (rawUrl) => {
 		const trimmed = typeof rawUrl === 'string' ? rawUrl.trim() : '';
-		if (!trimmed) {
+		const baseHref = trimmed ? window.location?.href : '';
+		if (!baseHref) {
 			return '';
 		}
 		try {
-			const baseHref = window.location?.href;
-			if (!baseHref) {
-				return '';
-			}
 			const parsed = new URL(trimmed, baseHref);
-			if (
-				(parsed.protocol !== 'http:' && parsed.protocol !== 'https:') ||
-				parsed.origin !== window.location?.origin
-			) {
-				return '';
-			}
-			return parsed.href;
+			return (parsed.protocol === 'http:' ||
+				parsed.protocol === 'https:') &&
+				parsed.origin === window.location?.origin
+				? parsed.href
+				: '';
 		} catch {
 			return '';
 		}
@@ -130,23 +127,22 @@
 			let requestBody = body;
 			if (
 				!(body instanceof FormData) &&
-				!(body instanceof URLSearchParams) &&
 				body &&
 				typeof body === 'object'
 			) {
-				const params = new URLSearchParams();
-				Object.entries(body).forEach(([key, value]) => {
-					if (value !== undefined && value !== null) {
-						params.set(key, String(value));
-					}
-				});
+				const params =
+					body instanceof URLSearchParams
+						? body
+						: new URLSearchParams(
+								Object.entries(body)
+									.filter(
+										([, v]) => v !== undefined && v !== null
+									)
+									.map(([k, v]) => [k, String(v)])
+							);
 				headers['Content-Type'] =
 					'application/x-www-form-urlencoded; charset=UTF-8';
 				requestBody = params.toString();
-			} else if (body instanceof URLSearchParams) {
-				headers['Content-Type'] =
-					'application/x-www-form-urlencoded; charset=UTF-8';
-				requestBody = body.toString();
 			}
 			const response = await window.fetch(targetUrl, {
 				method: 'POST',
@@ -227,22 +223,15 @@
 			typeof options.canClose === 'function'
 				? () => options.canClose(body)
 				: undefined;
-		const __ =
-			(typeof wp !== 'undefined' && wp?.i18n?.__) || ((text) => text);
+		const attr = (name) => fragment.getAttribute?.(name) || '';
+		const __ = getTranslator();
 		const handle = window.ranBoosterOpenDialog(trigger, body, {
-			title:
-				options.title ||
-				fragment.getAttribute?.('data-ran-booster-dialog-title') ||
-				'',
+			title: options.title || attr('data-ran-booster-dialog-title'),
 			description:
 				options.description ??
-				(fragment.getAttribute?.(
-					'data-ran-booster-dialog-description'
-				) ||
-					''),
+				attr('data-ran-booster-dialog-description'),
 			headerTone:
-				options.headerTone ??
-				(fragment.getAttribute?.('data-ran-booster-dialog-tone') || ''),
+				options.headerTone ?? attr('data-ran-booster-dialog-tone'),
 			footer: footer || undefined,
 			size: options.size || 'medium',
 			className: options.className || 'ran-booster-switch-dialog',
@@ -286,16 +275,14 @@
 		if (!badge) {
 			return;
 		}
-		const __ =
-			(typeof wp !== 'undefined' && wp?.i18n?.__) || ((text) => text);
-		let label = __('Inactive', 'ran-booster');
-		let intent = 'draft';
+		const __ = getTranslator();
+		let label = checked
+			? __('Active', 'ran-booster')
+			: __('Inactive', 'ran-booster');
+		let intent = checked ? 'stable' : 'draft';
 		if (saving) {
 			label = __('Saving…', 'ran-booster');
 			intent = 'informational';
-		} else if (checked) {
-			label = __('Active', 'ran-booster');
-			intent = 'stable';
 		}
 		if (
 			typeof window !== 'undefined' &&
@@ -312,7 +299,6 @@
 	};
 
 	window.ranBoosterReleaseShared = Object.freeze({
-		parseHtmlFragment,
 		htmxFragmentError,
 		sameOriginPostUrl,
 		postHtmxFragment,

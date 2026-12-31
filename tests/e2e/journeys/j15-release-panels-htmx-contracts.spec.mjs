@@ -534,6 +534,13 @@ test.describe('J15: Release Panels HTMX Regression Contracts', () => {
 		await expect(
 			page.getByRole('heading', { name: CONNECT_NAME })
 		).toBeVisible({ timeout: 20_000 });
+		// Verify HX-Redirect full navigation loaded the Managed Edit script (not an inert HTMX swap).
+		await page.getByRole('button', { name: /Release track/i }).click();
+		await expect(
+			page
+				.locator('input[name="ran_booster_managed_release_candidate"]')
+				.first()
+		).toBeVisible({ timeout: 15_000 });
 
 		assertZeroBlockedOutbound();
 		errors.assertClean();

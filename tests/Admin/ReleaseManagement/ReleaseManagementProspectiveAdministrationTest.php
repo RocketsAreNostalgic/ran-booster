@@ -959,6 +959,47 @@ final class ReleaseManagementProspectiveAdministrationTest extends TestCase {
 				self::assertArrayNotHasKey( $absent, $ok_q );
 			}
 		}
+
+		// HTMX prospective install/connect crossing from Create to a managed package Edit screen must emit HX-Redirect (full load) so Edit scripts load, while install_another stays on Create with HX-Location.
+		foreach (
+			array(
+				'install to managed edit'         => array(
+					$base,
+					ProspectiveReleaseResult::success( 'installed', array( 'identifier' => 'example/example.php' ) ),
+					'HX-Redirect: ',
+					'page=ran-booster-plugins&package=example/example.php',
+				),
+				'connect to managed edit'         => array(
+					$base,
+					ProspectiveReleaseResult::success( 'connected', array( 'identifier' => 'example/example.php' ) ),
+					'HX-Redirect: ',
+					'page=ran-booster-plugins&package=example/example.php',
+				),
+				'install another stays on create' => array(
+					$base + array( 'ran_booster_release_install_another' => '1' ),
+					ProspectiveReleaseResult::success( 'installed', array( 'identifier' => 'example/example.php' ) ),
+					'HX-Location: ',
+					'page=ran-booster-plugins-create',
+				),
+			) as $label => list( $htmx_post, $install_result, $expected_prefix, $expected_target )
+		) {
+			$prospective->results['install'] = $install_result;
+			$_POST                           = $htmx_post;
+			$_SERVER['HTTP_HX_REQUEST']      = 'true';
+			unset( $GLOBALS['ran_booster_release_management_test_header'] );
+			try {
+				self::assert_throws( RuntimeException::class, static fn () => $controls->handle_prospective_install(), $label, 'hx-redirect' );
+				$header = (string) ( $GLOBALS['ran_booster_release_management_test_header'] ?? '' );
+				self::assertStringStartsWith( $expected_prefix, $header, $label );
+				self::assertStringContainsString( $expected_target, $header, $label );
+				if ( 'HX-Redirect: ' === $expected_prefix ) {
+					self::assertStringNotContainsString( 'HX-Location:', $header, $label );
+				}
+			} finally {
+				$_POST = array();
+				unset( $_SERVER['HTTP_HX_REQUEST'] );
+			}
+		}
 	}
 
 	/** @param array{nonce_calls: list<array{operation: string, policy: DeploymentPolicy}>, install_policies: list<DeploymentPolicy>} $captured */

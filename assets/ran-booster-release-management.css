@@ -506,6 +506,13 @@
 	border-block-end-color: #ebd7a7;
 }
 
+/* Danger tone reuses Danger zone error tokens for older downgrade transitions. */
+.ran-booster-ui-dialog-portal
+	.ran-booster-transition-dialog__header.is-tone-danger {
+	background-color: var(--wpds-color-background-surface-error-weak);
+	border-block-end-color: var(--ran-booster-status-error-border);
+}
+
 .ran-booster-ui-dialog-portal
 	.ran-booster-transition-dialog__header
 	~ [data-wp-ui-overlay-scroll-container] {
@@ -558,6 +565,11 @@
 	border-color: #dfc280;
 }
 
+.ran-booster-transition-card.is-tone-danger
+	.ran-booster-transition-card__side--after {
+	border-color: var(--ran-booster-status-error-border);
+}
+
 .ran-booster-transition-card__side-head {
 	display: flex;
 	align-items: center;
@@ -598,6 +610,11 @@
 	background-color: #8a5a00;
 }
 
+.ran-booster-transition-card.is-tone-danger
+	.ran-booster-transition-card__icon--target {
+	background-color: var(--ran-booster-text-danger);
+}
+
 .ran-booster-transition-card__label {
 	font-size: var(--ran-booster-font-size-sm);
 	font-weight: var(--ran-booster-font-weight-semibold);
@@ -621,6 +638,12 @@
 	.ran-booster-transition-card__side--after
 	.ran-booster-transition-card__label {
 	color: #8a5a00;
+}
+
+.ran-booster-transition-card.is-tone-danger
+	.ran-booster-transition-card__side--after
+	.ran-booster-transition-card__label {
+	color: var(--ran-booster-text-danger);
 }
 
 .ran-booster-transition-card__value {
@@ -697,6 +720,12 @@
 	background-color: #fdf7e9;
 }
 
+.ran-booster-transition-card.is-tone-danger
+	.ran-booster-transition-card__choice:has(input:checked) {
+	border-color: var(--ran-booster-status-error-border);
+	background-color: var(--wpds-color-background-surface-error-weak);
+}
+
 .ran-booster-transition-card__choice-body {
 	display: grid;
 	gap: var(--ran-booster-space-2);
@@ -716,7 +745,12 @@
 	color: var(--ran-booster-text-muted);
 }
 
-/* Amber caution CTA for downgrade confirmations and warning AlertDialogs. */
+/* Amber caution CTA for source-switch confirmations (dialog + no-JS inline) and warning AlertDialogs. */
+.ran-booster-admin
+	.ran-wp-ui-button.ran-booster-button--caution.is-solid:not(
+		:disabled,
+		[aria-disabled="true"]
+	),
 .ran-booster-ui-dialog-portal
 	.ran-wp-ui-button.ran-booster-button--caution.is-solid:not(
 		:disabled,
@@ -769,7 +803,11 @@
 
 	/* Match toned checked-choice specificity so the Highlight border beats author border-color. */
 	.ran-booster-transition-card__choice:has(input:checked),
-	.ran-booster-transition-card:is(.is-tone-mist, .is-tone-amber)
+	.ran-booster-transition-card:is(
+			.is-tone-mist,
+			.is-tone-amber,
+			.is-tone-danger
+		)
 		.ran-booster-transition-card__choice:has(input:checked) {
 		background-color: Canvas;
 		border-width: 2px;
@@ -781,6 +819,11 @@
 		border-radius: var(--ran-booster-radius-control);
 	}
 
+	.ran-booster-admin
+		.ran-wp-ui-button.ran-booster-button--caution.is-solid:not(
+			:disabled,
+			[aria-disabled="true"]
+		),
 	.ran-booster-ui-dialog-portal
 		.ran-wp-ui-button.ran-booster-button--caution.is-solid:not(
 			:disabled,

@@ -372,7 +372,10 @@
 			return null;
 		}
 		const normalizeTone = (value) =>
-			value === 'mist' || value === 'sage' || value === 'amber'
+			value === 'mist' ||
+			value === 'sage' ||
+			value === 'amber' ||
+			value === 'danger'
 				? value
 				: '';
 		let tone = normalizeTone(options.headerTone);
@@ -877,7 +880,9 @@
 		if (options.transition && typeof options.transition === 'object') {
 			const spec = options.transition;
 			const tone =
-				spec.tone === 'sage' || spec.tone === 'amber'
+				spec.tone === 'sage' ||
+				spec.tone === 'amber' ||
+				spec.tone === 'danger'
 					? spec.tone
 					: 'mist';
 			const connectorKind = spec.connector === 'lock' ? 'lock' : 'arrow';

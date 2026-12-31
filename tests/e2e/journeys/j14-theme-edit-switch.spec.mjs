@@ -505,7 +505,7 @@ test.describe('J14: Theme Edit & Source Switch (Branch <-> Releases)', () => {
 			);
 			const releaseConsentCheckbox = releaseConfirmDialog
 				.getByRole('checkbox', {
-					name: /I understand this will immediately replace/i,
+					name: /I understand this immediately replaces the installed files\./i,
 				})
 				.first();
 			await expect(releaseConfirmButton).toBeDisabled();
@@ -657,8 +657,9 @@ test.describe('J14: Theme Edit & Source Switch (Branch <-> Releases)', () => {
 			await expect(branchTransitionCard).toContainText(
 				`${TARGET_RETURN_BRANCH} @ ${DEVELOP_SHA.slice(0, 7)}`
 			);
-			await expect(branchTransitionCard).toContainText(
-				'Version 2.1.0 · Updates: Manual'
+			await expect(branchTransitionCard).toContainText('Version 2.1.0');
+			await expect(branchTransitionCard).not.toContainText(
+				'Updates: Manual'
 			);
 			await scanBoosterAccessibility(page, {
 				journey: 'J14',
@@ -682,7 +683,7 @@ test.describe('J14: Theme Edit & Source Switch (Branch <-> Releases)', () => {
 			);
 			const branchConsentCheckbox = branchConfirmDialog
 				.getByRole('checkbox', {
-					name: /I understand this will immediately replace/i,
+					name: /I understand this immediately replaces the installed files\./i,
 				})
 				.first();
 			await expect(branchConfirmButton).toBeDisabled();
@@ -842,7 +843,7 @@ test.describe('J14: Theme Edit & Source Switch (Branch <-> Releases)', () => {
 
 			await releaseConfirmRegion
 				.getByRole('checkbox', {
-					name: /I understand this will immediately replace/i,
+					name: /I understand this immediately replaces the installed files\./i,
 				})
 				.first()
 				.check();
@@ -917,7 +918,7 @@ test.describe('J14: Theme Edit & Source Switch (Branch <-> Releases)', () => {
 
 			await branchConfirmRegion
 				.getByRole('checkbox', {
-					name: /I understand this will immediately replace/i,
+					name: /I understand this immediately replaces the installed files\./i,
 				})
 				.first()
 				.check();

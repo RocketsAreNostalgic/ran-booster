@@ -583,6 +583,177 @@ final class SwitchToReleasesPanelTest extends TestCase {
 		);
 	}
 
+	public function test_switch_confirmation_copy_tones_and_banners_across_releases_and_branch(): void {
+		$display = new ReleaseManagementDisplay();
+		$package = new PackageProjection( 'branch', 'plugin', 3, '', 'main', 'abc1234' );
+		$sha     = str_repeat( 'a', 64 );
+		$base    = array(
+			'channel'                 => 'stable',
+			'installed_version'       => '1.4.0',
+			'release_version'         => '1.4.0',
+			'release_identity'        => 'rel-1.4.0',
+			'release_tag'             => 'v1.4.0',
+			'artifact_identity'       => 'asset-14',
+			'artifact_sha256'         => $sha,
+			'confirmed_release_nonce' => 'nonce-14',
+			'fallback_message'        => '',
+		);
+
+		// Switch to releases (same version, JS dialog): amber tone, caution CTA, empty notice slot, concise copy.
+		$same_dialog = ReleaseManagementTestHelpers::capture_output(
+			static fn () => $display->render_switch_confirmation_dialog( $package, $base + array( 'relationship' => 'same' ), 'enable-nonce' )
+		);
+		self::assert_contains_all(
+			$same_dialog,
+			array(
+				'data-ran-booster-dialog-tone="amber"',
+				'is-tone-amber',
+				'ran-booster-button--caution',
+				'>Built ZIP<',
+				'Replaces installed files with the selected release ZIP.',
+				'Pushes to main are ignored; updates will be set to Manual.',
+				'I understand this immediately replaces the installed files.',
+				'data-ran-booster-switch-notice-slot></div>',
+			)
+		);
+		self::assert_omits_all( $same_dialog, array( 'is-tone-mist', 'is-tone-danger', 'ran-booster-button--danger', 'notice-info', 'Same version:', 'Updates: Manual' ) );
+
+		// Switch to releases (older downgrade, JS dialog): danger tone, solid danger CTA, red error notice, downgrade consent.
+		$older_dialog = ReleaseManagementTestHelpers::capture_output(
+			static fn () => $display->render_switch_confirmation_dialog(
+				$package,
+				array_merge(
+					$base,
+					array(
+						'relationship'     => 'older',
+						'release_version'  => '1.3.0',
+						'release_identity' => 'rel-1.3.0',
+						'release_tag'      => 'v1.3.0',
+					)
+				),
+				'enable-nonce'
+			)
+		);
+		self::assert_contains_all(
+			$older_dialog,
+			array(
+				'data-ran-booster-dialog-tone="danger"',
+				'is-tone-danger',
+				'ran-booster-button--danger',
+				'data-ran-booster-ui-notice-intent="error"',
+				'cannot roll back database changes',
+				'I understand this downgrades and replaces the installed files.',
+			)
+		);
+		self::assert_omits_all( $older_dialog, array( 'ran-booster-button--caution', 'data-ran-booster-ui-notice-intent="warning"', 'notice-info' ) );
+
+		// Switch to releases with fallback_message (non-older): amber tone + warning banner, plus dynamic radio amber/danger choices.
+		$mixed_dialog = ReleaseManagementTestHelpers::capture_output(
+			static fn () => $display->render_switch_confirmation_dialog(
+				$package,
+				array_merge(
+					$base,
+					array(
+						'relationship'     => 'newer',
+						'release_version'  => '2.0.0',
+						'fallback_message' => 'Fallback release selected.',
+						'matching_release' => array(
+							'relationship'                => 'older',
+							'release_version'             => '1.3.0',
+							'release_identity'            => 'rel-1.3.0',
+							'release_tag'                 => 'v1.3.0',
+							'artifact_identity'           => 'asset-13',
+							'artifact_sha256'             => $sha,
+							'confirmed_release_nonce'     => 'nonce-13',
+							'confirmed_installed_version' => '1.4.0',
+						),
+					)
+				),
+				'enable-nonce'
+			)
+		);
+		self::assert_contains_all(
+			$mixed_dialog,
+			array(
+				'data-choice-tone="amber"',
+				'data-choice-tone="danger"',
+				'data-ran-booster-ui-notice-intent="warning"',
+				'Fallback release selected.',
+				'data-ran-booster-ui-notice-intent="error"',
+			)
+		);
+
+		// Switch to branch (newer + older, JS dialog + no-JS inline): amber vs danger tone, no info banner, no Updates: Manual in After card.
+		$release_pkg  = new PackageProjection( 'release_asset', 'plugin', 4 );
+		$return_base  = array(
+			'branch'                 => 'develop',
+			'commit'                 => str_repeat( 'b', 40 ),
+			'short_commit'           => 'bbbbbbb',
+			'installed_version'      => '2.0.0',
+			'return_nonce'           => 'ret-form-nonce',
+			'confirmed_return_nonce' => 'ret-nonce',
+		);
+		$newer_return = $return_base + array(
+			'branch_version'       => '2.1.0',
+			'relationship'         => 'newer',
+			'version_relationship' => 'newer',
+			'is_older'             => false,
+		);
+		$older_return = $return_base + array(
+			'branch_version'       => '1.9.0',
+			'relationship'         => 'older',
+			'version_relationship' => 'older',
+			'is_older'             => true,
+		);
+		$return_newer = ReleaseManagementTestHelpers::capture_output(
+			static fn () => $display->render_return_readiness_step_fragment( $release_pkg, $newer_return, 'return-nonce', $release_pkg->settings_url() )
+		);
+		self::assert_contains_all(
+			$return_newer,
+			array(
+				'data-ran-booster-dialog-tone="amber"',
+				'is-tone-amber',
+				'ran-booster-button--caution',
+				'>Version 2.1.0<',
+				'Replaces installed files with develop @ bbbbbbb.',
+				'New releases are no longer offered; updates will be set to Manual. Existing Push-to-Deploy webhooks stay unchanged.',
+				'I understand this immediately replaces the installed files.',
+				'data-ran-booster-switch-notice-slot></div>',
+			)
+		);
+		self::assert_omits_all( $return_newer, array( 'is-tone-mist', 'notice-info', 'Updates: Manual', 'webhook configuration will not be changed' ) );
+
+		$return_older = ReleaseManagementTestHelpers::capture_output(
+			static fn () => $display->render_return_readiness_step_fragment( $release_pkg, $older_return, 'return-nonce', $release_pkg->settings_url() )
+		);
+		self::assert_contains_all(
+			$return_older,
+			array(
+				'data-ran-booster-dialog-tone="danger"',
+				'is-tone-danger',
+				'ran-booster-button--danger',
+				'data-ran-booster-ui-notice-intent="error"',
+				'I understand this downgrades and replaces the installed files.',
+			)
+		);
+		self::assert_omits_all( $return_older, array( 'ran-booster-button--caution', 'notice-info' ) );
+
+		// No-JS inline Switch to branch (newer + older) carries the same button tones and zero info banners.
+		$release_status    = ReleaseManagementFixture::status( 'release_asset', 'plugin' );
+		$return_nonces     = self::DEFAULT_NONCES + array( 'return_to_branch' => 'return-nonce' );
+		$return_nojs_newer = ReleaseManagementTestHelpers::capture_output(
+			static fn () => $display->render_settings( $release_pkg, $release_status, $release_pkg->settings_url(), 'stable', $return_nonces, return_confirmation: $newer_return )
+		);
+		self::assert_contains_all( $return_nojs_newer, array( 'ran-booster-button--caution', 'Replaces installed files with develop @ bbbbbbb.', 'I understand this immediately replaces the installed files.' ) );
+		self::assert_omits_all( $return_nojs_newer, array( 'notice-info', 'ran-booster-button--danger' ) );
+
+		$return_nojs_older = ReleaseManagementTestHelpers::capture_output(
+			static fn () => $display->render_settings( $release_pkg, $release_status, $release_pkg->settings_url(), 'stable', $return_nonces, return_confirmation: $older_return )
+		);
+		self::assert_contains_all( $return_nojs_older, array( 'ran-booster-button--danger', 'data-ran-booster-ui-notice-intent="error"', 'I understand this downgrades and replaces the installed files.' ) );
+		self::assert_omits_all( $return_nojs_older, array( 'ran-booster-button--caution', 'notice-info' ) );
+	}
+
 	private static function assert_enable_call( ReleaseTrackingFacadeDouble $tracking, int $index, string $release_id, string $older_id = '', string $older_tag = '' ): void {
 		self::assertCount( $index + 1, $tracking->calls );
 		$call = $tracking->calls[ $index ];

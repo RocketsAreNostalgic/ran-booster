@@ -352,10 +352,10 @@ final class RAN_Booster_ReleaseSwitchProof {
 	private function standard_confirmation( ReleaseManagementControls $controls, array $request ): array {
 		$url = $controls->process_admin_post_request( 'enable', $request );
 		parse_str( (string) wp_parse_url( $url, PHP_URL_QUERY ), $query );
-		$html        = $this->source_settings( $controls, $query );
-		$has_consent = str_contains( $html, 'name="confirm_older_release" value="1" required' );
-		$same_notice = str_contains( $html, 'Same version: this replaces the installed files with the release.' );
-		if ( $has_consent || ! $same_notice ) {
+		$html                = $this->source_settings( $controls, $query );
+		$has_consent         = str_contains( $html, 'name="confirm_older_release" value="1" required' );
+		$has_routine_consent = str_contains( $html, 'I understand this immediately replaces the installed files.' );
+		if ( $has_consent || ! $has_routine_consent ) {
 			throw new RuntimeException( 'The standard form showed the wrong relationship or consent.' );
 		}
 		$dom = new DOMDocument();

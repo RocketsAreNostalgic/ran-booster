@@ -766,3 +766,72 @@ test('checked Switch WPDS blue and flat Active/Inactive status pills meet WCAG 2
 	);
 	assert.match(settingsJs, /state\.confirmed\s*\?\s*'stable'\s*:\s*'draft'/);
 });
+
+test('switch confirmation amber/danger tones meet WCAG 2.2 AA contrast, forced-colors, and dialog tone contracts', () => {
+	const dialogJs = readCss('../../assets/ran-booster-dialog.js');
+	const releaseJs = readCss('../../assets/ran-booster-release-management.js');
+	const dangerText = resolveColorToken(
+		foundations,
+		'--ran-booster-text-danger'
+	);
+	const dangerBorder = resolveColorToken(
+		foundations,
+		'--ran-booster-status-error-border'
+	);
+	const errorSurface = '#fff6f5';
+	const amberInk = '#8a5a00';
+	const amberSurface = '#fdf7e9';
+
+	assert.ok(
+		contrastRatio(dangerText, '#ffffff') >= 4.5,
+		`Danger label/icon (${dangerText}) must meet 4.5:1 against white`
+	);
+	assert.ok(
+		contrastRatio(dangerText, errorSurface) >= 4.5,
+		`Danger text (${dangerText}) must meet 4.5:1 on error tint (${errorSurface})`
+	);
+	assert.ok(
+		contrastRatio(dangerBorder, '#ffffff') >= 3.0 &&
+			contrastRatio(dangerBorder, errorSurface) >= 3.0,
+		`Danger border (${dangerBorder}) must meet 3.0:1 UI contrast`
+	);
+	assert.ok(
+		contrastRatio(amberInk, '#ffffff') >= 4.5 &&
+			contrastRatio(amberInk, amberSurface) >= 4.5,
+		`Amber caution (${amberInk}) must meet 4.5:1 on white and amber tint`
+	);
+
+	matchPairs([
+		[
+			releaseManagement,
+			/\.ran-booster-transition-dialog__header\.is-tone-danger\s*\{[^}]*background-color:\s*var\(--wpds-color-background-surface-error-weak\);[^}]*border-block-end-color:\s*var\(--ran-booster-status-error-border\);/,
+		],
+		[
+			releaseManagement,
+			/\.ran-booster-transition-card\.is-tone-danger\s+\.ran-booster-transition-card__side--after\s*\{[^}]*border-color:\s*var\(--ran-booster-status-error-border\);/,
+		],
+		[
+			releaseManagement,
+			/\.ran-booster-transition-card\.is-tone-danger\s+\.ran-booster-transition-card__icon--target\s*\{[^}]*background-color:\s*var\(--ran-booster-text-danger\);/,
+		],
+		[
+			releaseManagement,
+			/\.ran-booster-transition-card\.is-tone-danger\s+\.ran-booster-transition-card__side--after\s+\.ran-booster-transition-card__label\s*\{[^}]*color:\s*var\(--ran-booster-text-danger\);/,
+		],
+		[
+			releaseManagement,
+			/\.ran-booster-transition-card\.is-tone-danger\s+\.ran-booster-transition-card__choice:has\(input:checked\)\s*\{[^}]*border-color:\s*var\(--ran-booster-status-error-border\);/,
+		],
+		[
+			releaseManagement,
+			/\.ran-booster-transition-card:is\(\s*\.is-tone-mist,\s*\.is-tone-amber,\s*\.is-tone-danger\s*\)\s+\.ran-booster-transition-card__choice:has\(input:checked\)/,
+		],
+		[
+			releaseManagement,
+			/\.ran-booster-admin\s+\.ran-wp-ui-button\.ran-booster-button--caution\.is-solid:not\(/,
+		],
+		[dialogJs, /value === 'amber'\s*\|\|\s*value === 'danger'/],
+		[releaseJs, /'ran-booster-button--danger',\s*tone === 'danger'/],
+		[releaseJs, /'is-tone-amber',\s*'is-tone-danger'/],
+	]);
+});

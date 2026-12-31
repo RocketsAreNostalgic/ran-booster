@@ -102,23 +102,8 @@ $package_actions_html = $package_list_total > 0
 ob_start();
 require dirname( __DIR__ ) . '/notices.php';
 if ( ! empty( $package_list_unavailable ) ) {
-	?>
-	<p class="description"><?php esc_html_e( 'Booster could not safely identify the affected management record. Review Troubleshooting before making management changes.', 'ran-booster' ); ?>
-		<a href="
-		<?php
-		echo esc_url(
-			add_query_arg(
-				array(
-					'page' => 'ran-booster',
-					'tab'  => 'troubleshooting',
-				),
-				$package_admin_url
-			)
-		);
-		?>
-					"><?php esc_html_e( 'Open Troubleshooting', 'ran-booster' ); ?></a>
-	</p>
-	<?php
+	$troubleshooting_url = $package_settings_linked ? $package_admin_url . '?page=ran-booster&tab=troubleshooting' : '';
+	echo '<p class="description">' . wp_kses( sprintf( /* translators: 1: opening link tag to Troubleshooting, or empty string; 2: closing link tag, or empty string. */ esc_html__( 'Booster could not safely identify the affected management record. Review %1$sTroubleshooting%2$s before making management changes.', 'ran-booster' ), '' !== $troubleshooting_url ? '<a href="' . esc_url( $troubleshooting_url ) . '">' : '', '' !== $troubleshooting_url ? '</a>' : '' ), array( 'a' => array( 'href' => true ) ) ) . '</p>';
 }
 $package_intro_html = trim( (string) ob_get_clean() );
 
@@ -475,11 +460,18 @@ $package_intro_html = trim( (string) ob_get_clean() );
 				</p>
 				<p class="ran-booster-package-row__status-line"><?php echo true === $row['status_line_html'] ? wp_kses_post( (string) $row['status_line'] ) : esc_html( (string) $row['status_line'] ); ?></p>
 				<?php if ( $release_managed && is_array( $row['release_not_immutable_warning'] ?? null ) ) { ?>
-					<?php if ( false !== ( $row['release_not_immutable_warning']['docs_external'] ?? true ) ) { ?>
-						<p class="ran-booster-package-row__status-line" data-ran-booster-release-not-immutable-warning><?php echo esc_html( (string) $row['release_not_immutable_warning']['message'] ); ?> <a href="<?php echo esc_url( (string) $row['release_not_immutable_warning']['docs_url'] ); ?>" target="_blank" rel="noopener noreferrer"><?php echo esc_html( (string) $row['release_not_immutable_warning']['docs_label'] ); ?> <?php \RAN\Admin\Component\ExternalLinkMarker::print(); ?></a></p>
-					<?php } else { ?>
-						<p class="ran-booster-package-row__status-line" data-ran-booster-release-not-immutable-warning><?php echo esc_html( (string) $row['release_not_immutable_warning']['message'] ); ?> <a href="<?php echo esc_url( (string) $row['release_not_immutable_warning']['docs_url'] ); ?>"><?php echo esc_html( (string) $row['release_not_immutable_warning']['docs_label'] ); ?></a></p>
-					<?php } ?>
+					<?php
+					$immutability_warning_url   = (string) ( $row['release_not_immutable_warning']['docs_url'] ?? '' );
+					$immutability_warning_label = (string) ( $row['release_not_immutable_warning']['docs_label'] ?? '' );
+					$immutability_warning_ext   = false !== ( $row['release_not_immutable_warning']['docs_external'] ?? true );
+					$immutability_warning_link  = '' !== $immutability_warning_url && '' !== $immutability_warning_label && ( $immutability_warning_ext || $package_settings_linked );
+					$immutability_warning_a     = ! $immutability_warning_link
+						? ''
+						: ( $immutability_warning_ext
+							? ' <a href="' . esc_url( $immutability_warning_url ) . '" target="_blank" rel="noopener noreferrer">' . esc_html( $immutability_warning_label ) . ' ' . \RAN\Admin\Component\ExternalLinkMarker::markup() . '</a>'
+							: ' <a href="' . esc_url( $immutability_warning_url ) . '">' . esc_html( $immutability_warning_label ) . '</a>' );
+					?>
+					<p class="ran-booster-package-row__status-line" data-ran-booster-release-not-immutable-warning><?php echo esc_html( (string) $row['release_not_immutable_warning']['message'] ) . $immutability_warning_a; // phpcs:ignore WordPress.Security.EscapeOutput.OutputNotEscaped -- $immutability_warning_a escapes URL, label, and ExternalLinkMarker markup above. ?></p>
 				<?php } ?>
 				<?php if ( ! $release_managed && '' !== (string) $row['paused_status_line'] ) { ?>
 					<p class="ran-booster-package-row__status-line" data-ran-booster-paused-status hidden><?php echo wp_kses_post( (string) $row['paused_status_line'] ); ?></p>

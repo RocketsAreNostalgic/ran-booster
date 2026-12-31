@@ -10,6 +10,7 @@ declare(strict_types=1);
 namespace RAN\Admin;
 
 use RAN\Admin\Interaction\AdminHttpTransport;
+use RAN\Admin\WebhookManagement\Display\WebhookDisplayModel;
 use RAN\PackageConnectionEligibility;
 use RAN\PackageRepositoryRequestResolver;
 use RAN\Settings\PublicRepositoryLookupProfileStore;
@@ -872,7 +873,7 @@ final class PackageAdminController {
 				)
 			);
 			if ( 'unavailable' === $result->runner_status && $result->queued > 0 ) {
-				$message .= ' ' . __( 'The updates remain queued, but WordPress could not schedule the deployment runner. Open Troubleshooting to request it.', 'ran-booster' );
+				$message .= ' ' . __( 'The updates remain queued, but WordPress could not schedule the deployment runner; request it in Activity.', 'ran-booster' );
 			}
 
 			$skipped_count = $result->skipped();
@@ -1650,10 +1651,11 @@ final class PackageAdminController {
 					$error_html .= ' ' . esc_html( $suffix );
 				}
 			} else {
-				$raw_message = is_string( $result['data']['message'] ?? null ) && '' !== trim( $result['data']['message'] )
-					? trim( $result['data']['message'] )
-					: __( 'The target branch could not be checked. No package was installed and no package settings were changed.', 'ran-booster' );
-				$error_html  = ProviderTabLinks::message_with_credential_link_html( $raw_message, $result['data']['credential_link'] ?? null );
+				$error_data = $result['data'];
+				if ( ! is_string( $error_data['message'] ?? null ) || '' === trim( $error_data['message'] ) ) {
+					$error_data['message'] = __( 'The target branch could not be checked. No package was installed and no package settings were changed.', 'ran-booster' );
+				}
+				$error_html = self::branch_switch_error_html( $error_data );
 			}
 
 			return array(
@@ -2502,10 +2504,10 @@ final class PackageAdminController {
 			: (string) $stored_package->get_provider_code();
 		$provider_meta = '' !== $provider_code ? ( $this->providers?->metadata()[ $provider_code ] ?? null ) : null;
 		if ( null === $provider_meta || 2 !== $provider_meta->archive_api_version ) {
-			return self::branch_error( 400, 'provider_unavailable', __( 'This Git provider does not support commit-pinned branch switching. Update the provider plugin to a compatible version and try again.', 'ran-booster' ) );
+			return self::branch_error( 400, 'provider_unavailable', WebhookDisplayModel::link_sentence( self::branch_switch_blocker_template( 'provider_unavailable' ), null, false ) );
 		}
 		if ( PackageSourceGate::pauses( PackageSource::BRANCH, fresh: true ) ) {
-			return self::branch_error( 409, 'source_paused', __( 'Updates are paused by a site setting. No files can be changed until branch sources are resumed.', 'ran-booster' ) );
+			return self::branch_error( 409, 'source_paused', WebhookDisplayModel::link_sentence( self::branch_switch_blocker_template( 'source_paused' ), null, false ) );
 		}
 		if ( $this->is_package_working_copy( $package_type, (string) $stored_package->get_identifier() ) ) {
 			return self::branch_error( 409, 'working_copy', __( 'Booster will not overwrite a local Git working copy.', 'ran-booster' ) );
@@ -2522,6 +2524,40 @@ final class PackageAdminController {
 		}
 
 		return null;
+	}
+
+	/**
+	 * Render a branch-switch preflight error as escaped HTML with one inline capability-gated link
+	 * for actionable blockers (`source_paused`, `provider_unavailable`), falling back to credential links.
+	 *
+	 * @internal
+	 * @param array<string, mixed> $data
+	 */
+	public static function branch_switch_error_html( array $data ): string {
+		$message = is_string( $data['message'] ?? null ) ? trim( $data['message'] ) : '';
+		if ( '' === $message ) {
+			return '';
+		}
+		$reason   = is_string( $data['reason'] ?? null ) ? $data['reason'] : '';
+		$template = self::branch_switch_blocker_template( $reason );
+		if ( '' !== $template && WebhookDisplayModel::link_sentence( $template, null, false ) === $message ) {
+			$url = 'source_paused' === $reason
+				? ( current_user_can( 'manage_options' ) ? AdminRoutes::admin_url( 'admin.php?page=ran-booster-settings#ran-booster-general-branch_sources' ) : null )
+				: ( current_user_can( is_multisite() ? 'manage_network_plugins' : 'activate_plugins' ) ? AdminRoutes::admin_url( 'plugins.php' ) : null );
+			return WebhookDisplayModel::link_sentence( $template, $url, true, false );
+		}
+
+		return ProviderTabLinks::message_with_credential_link_html( $message, $data['credential_link'] ?? null );
+	}
+
+	private static function branch_switch_blocker_template( string $reason ): string {
+		return match ( $reason ) {
+			/* translators: 1: opening link tag to branch source Settings, or empty string; 2: closing link tag, or empty string. */
+			'source_paused'        => __( 'Updates are paused by a %1$ssite setting%2$s. No files can be changed until branch sources are resumed.', 'ran-booster' ),
+			/* translators: 1: opening link tag to WordPress Plugins, or empty string; 2: closing link tag, or empty string. */
+			'provider_unavailable' => __( 'This Git provider does not support commit-pinned branch switching. Update the %1$sprovider plugin%2$s to a compatible version and try again.', 'ran-booster' ),
+			default                => '',
+		};
 	}
 
 	private function log_branch_exception( string $message, Throwable $failure, string $operation, string $step, string $provider = '' ): void {
@@ -2969,22 +3005,21 @@ final class PackageAdminController {
 					: __( 'The selected credential has expired.', 'ran-booster' ),
 				__( 'Replace or update it.', 'ran-booster' ),
 			),
-			'credential_unavailable' => array(
-				null !== $label
-					/* translators: %s: saved credential name. */
-					? sprintf( __( 'Booster could not read the saved credential "%s".', 'ran-booster' ), $label )
-					: DeploymentOutcome::message_for_code( 'provider_credential_unavailable' ),
-			),
-			'access_denied' => null !== $label
+			'credential_unavailable' => null !== $label
 				? array(
 					/* translators: %s: saved credential name. */
-					sprintf( __( 'The Git provider denied access for the credential "%s".', 'ran-booster' ), $label ),
-					__( 'Check its permissions and repository access.', 'ran-booster' ),
+					sprintf( __( 'Booster could not read the saved credential "%s".', 'ran-booster' ), $label ),
+					/* translators: %s: the Secure credential storage section in Booster Settings. */
+					sprintf( __( 'Check %s, confirm the credential is still saved, then retry.', 'ran-booster' ), DeploymentOutcome::credential_storage_label() ),
 				)
-				: array(
-					__( 'The Git provider denied access.', 'ran-booster' ),
-					__( 'Check the credential permissions and repository access.', 'ran-booster' ),
-				),
+				: array( DeploymentOutcome::message_for_code( 'provider_credential_unavailable' ) ),
+			'access_denied' => array(
+				null !== $label
+					/* translators: %s: saved credential name. */
+					? sprintf( __( 'The Git provider denied access for the credential "%s".', 'ran-booster' ), $label )
+					: __( 'The Git provider denied access.', 'ran-booster' ),
+				__( 'Check the credential permissions and repository access.', 'ran-booster' ),
+			),
 			'not_found_or_no_access' => match ( true ) {
 				null !== $label => array(
 					/* translators: %s: saved credential name. */
@@ -3014,6 +3049,39 @@ final class PackageAdminController {
 			),
 			default => null,
 		};
+	}
+
+	/**
+	 * Render the Branch readiness check failure notice as escaped HTML with one inline
+	 * capability-gated link for actionable outcomes; plain-text callers stay on
+	 * repository_branch_check_sentences().
+	 *
+	 * @internal
+	 * @param array<string, string>|null $provider_restore_args Explicit Booster restore query args, or null to infer.
+	 */
+	public static function repository_branch_check_notice_html( ?string $outcome, ?string $credential_label = null, bool $uses_credential = true, string $provider_code = '', bool $provider_unavailable = false, ?array $provider_restore_args = null ): ?string {
+		$sentences = self::repository_branch_check_sentences( $outcome, $credential_label, $uses_credential );
+		if ( null === $sentences ) {
+			return null;
+		}
+		$label = is_string( $credential_label ) && '' !== trim( $credential_label ) ? trim( $credential_label ) : null;
+		if ( in_array( $outcome, array( 'credential_rejected', 'credential_expired', 'access_denied' ), true ) ) {
+			$link = ! $provider_unavailable && '' !== $provider_code ? ProviderTabLinks::credential_link( null, $provider_code ) : null;
+			/* translators: 1: opening link tag to provider Credentials, or empty string; 2: closing link tag, or empty string. */
+			$action = 'access_denied' === $outcome ? __( 'Check the %1$scredential permissions%2$s and repository access.', 'ran-booster' ) : __( '%1$sReplace or update it%2$s.', 'ran-booster' );
+			return esc_html( $sentences[0] ) . ' ' . WebhookDisplayModel::link_sentence( $action, is_array( $link ) ? $link['url'] : null, true, false );
+		}
+		if ( 'credential_unavailable' === $outcome ) {
+			/* translators: 1: opening link tag to Secure credential storage in Settings, or empty string; 2: closing link tag, or empty string. */
+			return null === $label ? DeploymentOutcomeMessage::for_code_html( 'provider_credential_unavailable' ) : esc_html( $sentences[0] ) . ' ' . WebhookDisplayModel::link_sentence( __( 'Check %1$sSecure credential storage in Settings%2$s, confirm the credential is still saved, then retry.', 'ran-booster' ), WebhookDisplayModel::storage_settings_url(), true, false );
+		}
+		if ( 'provider_unavailable' === $outcome ) {
+			$target = PackageStatusProjection::unavailable_provider_restore_target( $provider_code, $provider_restore_args, AdminRoutes::admin_url(), current_user_can( 'manage_options' ) );
+			/* translators: 1: opening link tag to restore the Git provider, or empty string; 2: closing link tag, or empty string. */
+			return WebhookDisplayModel::link_sentence( __( 'The saved %1$sGit provider%2$s is unavailable, so Booster could not check the repository and branch.', 'ran-booster' ), '' !== $target['url'] ? $target['url'] : null, true, false );
+		}
+
+		return esc_html( implode( ' ', $sentences ) );
 	}
 
 	public static function repository_branch_check_action( Package $package, string $type ): string {

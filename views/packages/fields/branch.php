@@ -141,10 +141,11 @@ $branch_list_status_html     = \RAN\Admin\ProviderTabLinks::message_with_credent
 $branch_switch_error_message = 'switch_error' === $branch_field_mode && is_string( $branch_field_data['message'] ?? null )
 	? trim( $branch_field_data['message'] )
 	: '';
-$branch_switch_error_html    = \RAN\Admin\ProviderTabLinks::message_with_credential_link_html(
-	$branch_switch_error_message,
-	'switch_error' === $branch_field_mode && ! $branch_field_ok ? ( $branch_field_data['credential_link'] ?? null ) : null
-);
+$branch_switch_error_html    = 'switch_error' === $branch_field_mode
+	? \RAN\Admin\PackageAdminController::branch_switch_error_html(
+		$branch_field_ok ? array( 'message' => $branch_switch_error_message ) : $branch_field_data
+	)
+	: '';
 $branch_switch_confirm_open  = $show_branch_change_preview && 'switch_confirm' === $branch_field_mode && $branch_field_ok;
 $branch_error_context        = isset( $package_source_mode ) && 'edit' === $package_source_mode ? 'edit' : 'create';
 $branch_error                = ! $branch_read_only
@@ -231,7 +232,7 @@ $branch_autofocus            = $has_branch_error
 			);
 			\RAN\Admin\Component\AdminNotice::print(
 				'error',
-				'<p data-ran-booster-branch-switch-error-message>' . $branch_switch_error_html . '</p>',
+				'<p data-ran-booster-branch-switch-error-message>' . wp_kses( $branch_switch_error_html, array( 'a' => array( 'href' => true ) ) ) . '</p>',
 				array(
 					'attributes' => array(
 						'data-ran-booster-branch-switch-error' => true,

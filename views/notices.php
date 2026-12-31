@@ -81,8 +81,8 @@ foreach ( $notice_messages as $message ) {
 			? wp_kses( \RAN\Admin\ProviderProfileAdminController::storage_error_html( $message['message'] ), array( 'a' => array( 'href' => true ) ) )
 			: wp_kses_post( $message['message'] );
 		$description = '<p' . ( $is_bulk_queue_notice ? ' aria-live="polite" data-ran-booster-update-summary-message' : '' ) . '>' . $notice_body . '</p>';
-		$actions     = $is_bulk_queue_notice
-			? '<a class="ran-wp-ui-text is-body-md ran-wp-ui-notice__action-link ran-booster-feedback__activity" href="' . esc_url( ( is_multisite() ? network_admin_url( 'admin.php' ) : admin_url( 'admin.php' ) ) . '?page=ran-booster&tab=troubleshooting&panel=activity' ) . '">' . esc_html__( 'View activity', 'ran-booster' ) . '</a>'
+		$actions     = $is_bulk_queue_notice && current_user_can( 'manage_options' )
+			? '<a class="ran-wp-ui-text is-body-md ran-wp-ui-notice__action-link ran-booster-feedback__activity" href="' . esc_url( \RAN\Admin\AdminRoutes::admin_url( 'admin.php?page=ran-booster&tab=troubleshooting&panel=activity' ) ) . '">' . esc_html__( 'View activity', 'ran-booster' ) . '</a>'
 			: '';
 		\RAN\Admin\Component\AdminNotice::print(
 			$notice_intent,

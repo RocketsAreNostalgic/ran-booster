@@ -143,9 +143,9 @@ $branch_check_credential_label    = isset( $saved_branch_check_credential_label 
 	? trim( $saved_branch_check_credential_label )
 	: null;
 $branch_check_uses_credential     = isset( $saved_branch_check_uses_credential ) ? true === $saved_branch_check_uses_credential : true;
-$branch_check_sentences           = \RAN\Admin\PackageAdminController::repository_branch_check_sentences( $branch_check_evidence_projection['notice_outcome'], $branch_check_credential_label, $branch_check_uses_credential );
-$repository_branch_check_message  = null !== $branch_check_sentences ? implode( ' ', $branch_check_sentences ) : null;
-$repository_branch_check_intent   = null !== $repository_branch_check_message ? 'warning' : 'error';
+$branch_check_restore_args        = isset( $package_provider_settings ) && is_array( $package_provider_settings['restore_args'] ?? null ) ? array_filter( $package_provider_settings['restore_args'], 'is_string' ) : null;
+$repository_branch_check_html     = \RAN\Admin\PackageAdminController::repository_branch_check_notice_html( $branch_check_evidence_projection['notice_outcome'], $branch_check_credential_label, $branch_check_uses_credential, $provider_code, ! empty( $provider_unavailable ), $branch_check_restore_args );
+$repository_branch_check_intent   = null !== $repository_branch_check_html ? 'warning' : 'error';
 $repository_state_class           = match ( true ) {
 	! $identity_ready             => 'is-warning',
 	$repository_branch_verified   => 'is-ok',
@@ -180,7 +180,7 @@ $branch_repository_changed_state     = $published_release_source
 $branch_repository_changed_blocked   = $branch_repository_changed_state['blocked'];
 $branch_repository_changed_notice_id = $branch_repository_changed_state['notice_id'];
 if ( $branch_repository_changed_state['suppress_generic_error'] ) {
-	$repository_branch_check_message = null;
+	$repository_branch_check_html = null;
 }
 $branch_checked_ts   = $branch_check_evidence_projection['branch_checked_ts'];
 $branch_checked_time = null !== $branch_checked_ts
@@ -380,18 +380,18 @@ $webhook_action_label = __( 'Manage webhooks', 'ran-booster' );
 					echo $branch_check_flash_html; // phpcs:ignore WordPress.Security.EscapeOutput.OutputNotEscaped -- FeedbackFlash::container() escapes every dynamic value; the key is a closed code.
 				}
 				$branch_check_notice_attrs = array(
-					'role'     => null !== $repository_branch_check_message ? 'alert' : null,
+					'role'     => null !== $repository_branch_check_html ? 'alert' : null,
 					'tabindex' => '-1',
-					'data-ran-booster-repository-branch-check' => null !== $repository_branch_check_message,
-					'hidden'   => null === $repository_branch_check_message,
+					'data-ran-booster-repository-branch-check' => null !== $repository_branch_check_html,
+					'hidden'   => null === $repository_branch_check_html,
 				);
-				if ( $is_standalone_branch_check && null !== $repository_branch_check_message ) {
+				if ( $is_standalone_branch_check && null !== $repository_branch_check_html ) {
 					$branch_check_notice_attrs['data-feedback-key']     = 'package_branch_check';
 					$branch_check_notice_attrs['data-feedback-summary'] = __( 'Branch check needs attention.', 'ran-booster' );
 				}
 				\RAN\Admin\Component\AdminNotice::print(
 					$repository_branch_check_intent,
-					'<p data-ran-booster-ui-notice-primary>' . esc_html( $repository_branch_check_message ?? '' ) . '</p>',
+					'<p data-ran-booster-ui-notice-primary>' . wp_kses( $repository_branch_check_html ?? '', array( 'a' => array( 'href' => true ) ) ) . '</p>',
 					array(
 						'id'         => 'ran-booster-repository-branch-check-error',
 						'attributes' => $branch_check_notice_attrs,
@@ -404,7 +404,7 @@ $webhook_action_label = __( 'Manage webhooks', 'ran-booster' );
 					);
 					if ( $is_standalone_branch_check
 						&& ! $is_standalone_branch_check_verified
-						&& null === $repository_branch_check_message
+						&& null === $repository_branch_check_html
 						&& in_array( $repository_confirm_notice['intent'], array( 'warning', 'error' ), true ) ) {
 						$confirm_notice_attrs['data-feedback-key']     = 'package_branch_check';
 						$confirm_notice_attrs['data-feedback-summary'] = __( 'Branch check needs attention.', 'ran-booster' );

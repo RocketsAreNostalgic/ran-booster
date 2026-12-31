@@ -295,7 +295,10 @@ export class FakeElement {
 		);
 	}
 	matches(selector) {
-		return Boolean(this._matchers?.[selector]?.(this));
+		const matcher = this._matchers?.[selector];
+		return matcher
+			? Boolean(matcher(this))
+			: matchSimpleSelector(this, selector);
 	}
 	closest(selector) {
 		if (this._closestMap) {
@@ -315,10 +318,9 @@ export class FakeElement {
 		return this.querySelectorAll(selector)[0] ?? null;
 	}
 	querySelectorAll(selector) {
-		const match = this._matchers?.[selector];
-		if (!match) {
-			return [];
-		}
+		const match =
+			this._matchers?.[selector] ??
+			((child) => matchSimpleSelector(child, selector));
 		const out = [];
 		const walk = (node) => {
 			for (const child of node.children) {
@@ -331,6 +333,21 @@ export class FakeElement {
 		walk(this);
 		return out;
 	}
+}
+
+function matchSimpleSelector(node, selector) {
+	return selector
+		.split(',')
+		.map((part) => part.trim())
+		.some((part) => {
+			if (/^\.[A-Za-z0-9_-]+$/.test(part)) {
+				return node.classList?.contains?.(part.slice(1)) ?? false;
+			}
+			if (/^[A-Za-z][A-Za-z0-9-]*$/.test(part)) {
+				return node.tagName === part.toUpperCase();
+			}
+			return false;
+		});
 }
 
 export const makeEl = (props = {}, attrs = {}) =>

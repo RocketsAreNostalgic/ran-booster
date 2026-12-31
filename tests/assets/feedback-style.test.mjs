@@ -22,9 +22,7 @@ const rules = [...hostCss.matchAll(/([^{}]+)\{([^{}]*)\}/g)].map((match) => ({
 }));
 const rule = (pattern) =>
 	rules.filter(({ selector }) => pattern.test(selector));
-const listRules = rule(
-	/^\.ran-booster-snackbar-host \.components-snackbar-list$/
-);
+const listRules = rule(/^\.ran-booster-snackbar-list$/);
 // The base list rule and the one inside the 782px media query, told apart by content, not by order.
 const list = listRules.find(({ body }) => /position:\s*fixed/.test(body));
 const mobileList = listRules.find(({ body }) => /inset-inline:/.test(body));
@@ -67,9 +65,11 @@ const page = foundations.match(
 function toneTokens(tone) {
 	const selectorPattern =
 		tone === 'default'
-			? /^\.ran-booster-snackbar-host \.components-snackbar$/
-			: new RegExp(`\\.ran-booster-snackbar--${tone}$`);
-	const block = rule(selectorPattern)[0].body;
+			? /^\.ran-booster-snackbar$/
+			: new RegExp(`^\\.ran-booster-snackbar--${tone}$`);
+	const block = rule(selectorPattern).find(({ body }) =>
+		/--ran-booster-snackbar-surface:/.test(body)
+	).body;
 	const used = (name) =>
 		block.match(
 			new RegExp(
@@ -84,7 +84,12 @@ function toneTokens(tone) {
 	};
 }
 
-test('the host uses logical properties only, so the layout mirrors in RTL', () => {
+test('the host retires wp-components selectors and uses logical properties only for RTL mirroring', () => {
+	assert.doesNotMatch(css, /\.components-snackbar|!important/);
+	assert.doesNotMatch(
+		hostSource,
+		/wp\.components|SnackbarList|components-snackbar/
+	);
 	const physical =
 		/(^|[\s;{])(left|right|margin-left|margin-right|padding-left|padding-right|border-left|border-right|border-top-left-radius|border-top-right-radius)\s*:|text-align:\s*(left|right)|float:/;
 	for (const { selector, body } of rules) {
@@ -99,7 +104,6 @@ test('the host uses logical properties only, so the layout mirrors in RTL', () =
 
 test('the list sits at the bottom of the viewport, centres in the Booster frame, and stacks at 782px', () => {
 	const [host] = rule(/^\.ran-booster-snackbar-host$/);
-	const [container] = rule(/__notice-container$/);
 
 	// The host measures the frame as a size container; a start margin centres the fixed list with no JS measurement.
 	matchAll(host.body, [
@@ -114,6 +118,8 @@ test('the list sits at the bottom of the viewport, centres in the Booster frame,
 
 	matchAll(list.body, [
 		/position:\s*fixed/,
+		/display:\s*flex/,
+		/justify-content:\s*center/,
 		/inset-block-end:/,
 		/env\(safe-area-inset-bottom\)/,
 		/--ran-booster-snackbar-size:\s*min\(\s*600px,\s*100cqi\s*-\s*2\s*\*\s*var\(--ran-booster-snackbar-gutter\)/,
@@ -133,10 +139,6 @@ test('the list sits at the bottom of the viewport, centres in the Booster frame,
 		/inset-inline(-start)?\s*:/,
 		/(^|[\s;])(top|bottom)\s*:/,
 	]);
-
-	// Each toast is centred in the list, so a short one is not start-aligned.
-	assert.match(container.body, /justify-content:\s*center/);
-	assert.doesNotMatch(container.body, /flex-start/);
 
 	// The host mounts in the per-screen width frame; no fixed frame width is copied into the toast rules.
 	assert.match(
@@ -194,16 +196,14 @@ test('each intent maps to bundled WPDS tokens with zero literals and matches hos
 	for (const { selector, body } of rules) {
 		assert.doesNotMatch(body, /#[0-9a-f]{3,8}\b|rgba?\(/i, selector);
 	}
-	const [base] = rule(/^\.ran-booster-snackbar-host \.components-snackbar$/);
+	const base = rule(/^\.ran-booster-snackbar$/).find(({ body }) =>
+		/--ran-booster-snackbar-surface:/.test(body)
+	);
 	matchAll(base.body, [
 		/background:\s*var\(--ran-booster-snackbar-surface\)/,
 		/color:\s*var\(--ran-booster-snackbar-text\)/,
+		/pointer-events:\s*auto/,
 	]);
-	assert.doesNotMatch(
-		base.body,
-		/rgba\(0,\s*0,\s*0/,
-		'The black default is gone.'
-	);
 	for (const name of new Set(hostCss.match(/--wpds-[a-z-]+/g))) {
 		assert.match(tokens, new RegExp(`${name}:`), `${name} is bundled`);
 	}
@@ -222,7 +222,6 @@ test('text, icon, border and focus meet WCAG AA on default and every intent', ()
 			focus: contrast(token('color-stroke-focus'), background),
 		};
 		assert.ok(measured[tone].text >= 4.5, `${tone} text`);
-		// The action and dismiss controls take the text colour.
 		assert.ok(measured[tone].icon >= 3, `${tone} icon`);
 		assert.ok(measured[tone].boundaryOnPage >= 3, `${tone} border`);
 		assert.ok(measured[tone].boundaryOnSurface >= 3, `${tone} border`);
@@ -231,42 +230,49 @@ test('text, icon, border and focus meet WCAG AA on default and every intent', ()
 	assert.ok(measured.success.text > 15 && measured.warning.text > 15);
 });
 
-test('reduced motion, forced colours, focus rings, 24px targets, and icon layout hold', () => {
-	for (const { selector, body } of rules) {
-		assert.doesNotMatch(body, /transition|animation/, selector);
-	}
-	// Forced colours keep real borders and text, not shadows or backgrounds.
-	const [base] = rule(/^\.ran-booster-snackbar-host \.components-snackbar$/);
+test('reduced motion, zero opacity animation, forced colours, focus rings, 24px targets, and icon layout hold', () => {
+	// Never animate opacity so contrast stays >= 4.5:1 from first paint.
+	assert.doesNotMatch(hostCss, /opacity\s*:/);
+	assert.match(
+		css,
+		/@media\s*\(prefers-reduced-motion:\s*reduce\)\s*\{\s*\.ran-booster-snackbar\s*\{[^}]*animation:\s*none;[^}]*transition:\s*none;/s
+	);
+
+	const base = rule(/^\.ran-booster-snackbar$/).find(({ body }) =>
+		/border:\s*1px/.test(body)
+	);
 	assert.match(
 		base.body,
 		/border:\s*1px solid var\(--ran-booster-snackbar-stroke\)/
 	);
 
 	const forcedBlock = css.match(
-		/@media \(forced-colors: active\)\s*\{\s*\.ran-booster-snackbar-host \.components-snackbar\s*\{([^}]*)\}/
+		/@media \(forced-colors: active\)\s*\{\s*\.ran-booster-snackbar\s*\{([\s\S]*?)\n\}/
 	);
 	assert.ok(forcedBlock, 'A forced-colors block exists.');
-	assert.match(forcedBlock[1], /border-color:\s*CanvasText/);
-	assert.doesNotMatch(forcedBlock[1], /background/);
-
-	matchAll(rule(/components-snackbar:focus-visible/)[0].body, [
-		/outline:\s*var\(--wpds-border-width-focus\)\s*solid\s*var\(--wpds-color-stroke-focus\)/,
-		/outline-offset:\s*2px/,
+	matchAll(forcedBlock[1], [
+		/border-color:\s*CanvasText/,
+		/background:\s*Canvas/,
+		/color:\s*CanvasText/,
+		/color:\s*LinkText/,
+		/outline-color:\s*Highlight/,
 	]);
-	matchAll(rule(/components-snackbar__action\.components-button/)[0].body, [
+
+	matchAll(
+		rule(/^\.ran-booster-snackbar :is\(a, button\):focus-visible$/)[0].body,
+		[
+			/outline:\s*var\(--wpds-border-width-focus\)\s*solid\s*var\(--wpds-color-stroke-focus\)/,
+			/outline-offset:\s*2px/,
+		]
+	);
+	matchAll(rule(/^\.ran-booster-snackbar :is\(a, button\)$/)[0].body, [
 		/min-inline-size:\s*var\(--wpds-dimension-size-sm\)/,
 		/min-block-size:\s*var\(--wpds-dimension-size-sm\)/,
 		/color:\s*var\(--ran-booster-snackbar-text\)/,
 	]);
 	assert.match(tokens, /--wpds-dimension-size-sm:\s*24px/);
 
-	matchAll(rule(/\.components-snackbar__content$/)[0].body, [
-		/align-items:\s*flex-start/,
-		/padding:\s*0/,
-		/line-height:\s*var\(--wpds-dimension-size-sm\)/,
-	]);
-	matchAll(rule(/\.components-snackbar__icon$/)[0].body, [
-		/position:\s*static/,
+	matchAll(rule(/^\.ran-booster-snackbar__icon$/)[0].body, [
 		/color:\s*var\(--ran-booster-snackbar-icon\)/,
 	]);
 	matchAll(rule(/\.ran-wp-ui-notice__icon$/)[0].body, [
@@ -322,4 +328,19 @@ test('static FeedbackFlash holds first paint under body.js with a zero-motion fa
 		primitives,
 		/prefers-reduced-motion[\s\S]*ran-booster-feedback/
 	);
+});
+
+test('dialog portal sets --wp-ui-tooltip-z-index above the modal layer without wp-components', () => {
+	const primitives = read('ran-booster/25-admin-primitives.css').replace(
+		/\/\*[\s\S]*?\*\//g,
+		''
+	);
+	const portalRule = primitives.match(
+		/\.ran-booster-ui-dialog-portal\s*\{([^}]*)\}/
+	);
+	assert.ok(portalRule, '.ran-booster-ui-dialog-portal rule must exist.');
+	matchAll(portalRule[1], [
+		/--wp-ui-dialog-z-index:\s*var\(--ran-booster-layer-modal\)/,
+		/--wp-ui-tooltip-z-index:\s*calc\(var\(--ran-booster-layer-modal\)\s*\+\s*1\)/,
+	]);
 });

@@ -238,27 +238,25 @@ final class AdminAssetControlsAndFormsContractTest extends AdminAssetContractTes
 	}
 
 	/**
-	 * The snackbar host pins full mount opacity over Framer Motion fade-ins,
-	 * supplies neutral WPDS defaults, and keeps action/link contrast across states.
+	 * The snackbar host styles Booster's WPDS toast directly with zero legacy
+	 * wp-components overrides or Framer Motion opacity hacks, supplies neutral
+	 * WPDS defaults, keeps action/link contrast across states, and honors reduced motion.
 	 */
-	public function test_snackbar_host_pins_mount_opacity_neutral_defaults_and_action_contrast(): void {
+	public function test_snackbar_host_uses_wpds_tokens_neutral_defaults_and_action_contrast(): void {
 		$css = $this->asset( 'ran-booster/15-enhanced-mutations.css' );
 
+		self::assertStringNotContainsString( '.components-snackbar', $css );
+		self::assertStringNotContainsString( '!important', $css );
 		self::assertMatchesRegularExpression(
-			'/\.ran-booster-snackbar-host\s+\.components-snackbar-list\s+:has\(\.components-snackbar-list__notice-container\)\s*\{[^}]*opacity:\s*1\s*!important;/s',
+			'/\.ran-booster-snackbar \{[^}]*--ran-booster-snackbar-surface:\s*var\(\s*--wpds-color-background-surface-neutral-strong\s*\);[^}]*--ran-booster-snackbar-text:\s*var\(--wpds-color-foreground-content-neutral\);/s',
 			$css
 		);
 		self::assertMatchesRegularExpression(
-			'/\.ran-booster-snackbar-host \.components-snackbar \{[^}]*--ran-booster-snackbar-surface:\s*var\(\s*--wpds-color-background-surface-neutral-strong\s*\);[^}]*--ran-booster-snackbar-text:\s*var\(--wpds-color-foreground-content-neutral\);/s',
+			'/\.ran-booster-snackbar :is\(a, button\):is\(:hover, :active, :focus-visible\)\s*\{\s*color:\s*var\(--ran-booster-snackbar-text\);/s',
 			$css
 		);
 		self::assertMatchesRegularExpression(
-			'/\.ran-booster-snackbar-host \.components-snackbar \.components-snackbar__content \{[^}]*color:\s*var\(--ran-booster-snackbar-text\);/s',
-			$css
-		);
-		self::assertStringContainsString( '.components-snackbar__action.components-external-link,', $css );
-		self::assertMatchesRegularExpression(
-			'/:is\(:hover,\s*:active,\s*:focus-visible\)\s*\{\s*color:\s*var\(--ran-booster-snackbar-text\);/s',
+			'/@media\s*\(prefers-reduced-motion:\s*reduce\)\s*\{\s*\.ran-booster-snackbar\s*\{[^}]*animation:\s*none;/s',
 			$css
 		);
 	}

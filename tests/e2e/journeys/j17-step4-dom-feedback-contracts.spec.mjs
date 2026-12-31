@@ -274,7 +274,7 @@ test.describe('J17: Step 4 DOM/feedback contracts (#1607, #1283, #1289, #1293, #
 
 		// #755: Confirmed success Snackbar uses green semantic tokens + SVG icon + readable contrast.
 		const successSnackbar = page
-			.locator('.components-snackbar.ran-booster-snackbar--success')
+			.locator('.ran-booster-snackbar.ran-booster-snackbar--success')
 			.first();
 		await expect(successSnackbar).toBeVisible({ timeout: 15_000 });
 		const snackbarStyles = await successSnackbar.evaluate((el) => {
@@ -321,7 +321,7 @@ test.describe('J17: Step 4 DOM/feedback contracts (#1607, #1283, #1289, #1293, #
 		// Dismiss any existing success snackbars before the partial-save check.
 		await page.evaluate(() => {
 			document
-				.querySelectorAll('.components-snackbar button')
+				.querySelectorAll('.ran-booster-snackbar button')
 				.forEach((btn) => btn.click());
 		});
 
@@ -349,12 +349,12 @@ test.describe('J17: Step 4 DOM/feedback contracts (#1607, #1283, #1289, #1293, #
 			// Warning pointer appears; NO success Snackbar (R12).
 			await expect(
 				page.locator(
-					'.components-snackbar.ran-booster-snackbar--warning'
+					'.ran-booster-snackbar.ran-booster-snackbar--warning'
 				)
 			).toHaveCount(1, { timeout: 15_000 });
 			await expect(
 				page.locator(
-					'.components-snackbar.ran-booster-snackbar--success'
+					'.ran-booster-snackbar.ran-booster-snackbar--success'
 				)
 			).toHaveCount(0);
 
@@ -386,7 +386,7 @@ test.describe('J17: Step 4 DOM/feedback contracts (#1607, #1283, #1289, #1293, #
 		);
 		await toggleSwitch.click();
 		await expect(
-			page.locator('.components-snackbar.ran-booster-snackbar--error')
+			page.locator('.ran-booster-snackbar.ran-booster-snackbar--error')
 		).toHaveCount(1, { timeout: 15_000 });
 		await page.unrouteAll({ behavior: 'ignoreErrors' });
 		expect(errors.pageErrors).toEqual([]);
@@ -461,7 +461,7 @@ test.describe('J17: Step 4 DOM/feedback contracts (#1607, #1283, #1289, #1293, #
 			'public_lookup_profile_error'
 		);
 		await expect(
-			page.locator('.components-snackbar.ran-booster-snackbar--error')
+			page.locator('.ran-booster-snackbar.ran-booster-snackbar--error')
 		).toHaveCount(1, { timeout: 15_000 });
 
 		// 2c. Open GitHub Credentials: test open aria-modal dialog exception (#1283 R4) -> ZERO Snackbar pointer!
@@ -515,7 +515,7 @@ test.describe('J17: Step 4 DOM/feedback contracts (#1607, #1283, #1289, #1293, #
 			dialog.contains(dialog.ownerDocument.activeElement)
 		);
 		expect(focusInsideDialog).toBe(true);
-		await expect(page.locator('.components-snackbar')).toHaveCount(0);
+		await expect(page.locator('.ran-booster-snackbar')).toHaveCount(0);
 
 		await scanBoosterAccessibility(page, {
 			journey: 'J17',
@@ -540,7 +540,7 @@ test.describe('J17: Step 4 DOM/feedback contracts (#1607, #1283, #1289, #1293, #
 		// Dismiss the save success snackbar so we cleanly assert the Validate row failure pointer.
 		await page.evaluate(() => {
 			document
-				.querySelectorAll('.components-snackbar button')
+				.querySelectorAll('.ran-booster-snackbar button')
 				.forEach((btn) => btn.click());
 		});
 
@@ -559,7 +559,7 @@ test.describe('J17: Step 4 DOM/feedback contracts (#1607, #1283, #1289, #1293, #
 			.first();
 		await expect(validateRowError).toBeVisible({ timeout: 15_000 });
 		await expect(
-			page.locator('.components-snackbar.ran-booster-snackbar--error')
+			page.locator('.ran-booster-snackbar.ran-booster-snackbar--error')
 		).toHaveCount(1, { timeout: 15_000 });
 
 		// 2d. Webhook Signing Secret modal exception + signed-flow row Delete failure pointer (#1283).
@@ -624,7 +624,7 @@ test.describe('J17: Step 4 DOM/feedback contracts (#1607, #1283, #1289, #1293, #
 		await expect(
 			webhookDialog.locator('#ran-booster-webhook-profile-error')
 		).toBeVisible({ timeout: 10_000 });
-		await expect(page.locator('.components-snackbar')).toHaveCount(0);
+		await expect(page.locator('.ran-booster-snackbar')).toHaveCount(0);
 		await page.unrouteAll({ behavior: 'ignoreErrors' });
 
 		// Save the webhook secret, then trigger a real signed-flow Delete row failure -> error Snackbar pointer!
@@ -634,7 +634,7 @@ test.describe('J17: Step 4 DOM/feedback contracts (#1607, #1283, #1289, #1293, #
 		});
 		await page.evaluate(() => {
 			document
-				.querySelectorAll('.components-snackbar button')
+				.querySelectorAll('.ran-booster-snackbar button')
 				.forEach((btn) => btn.click());
 			const delInput = document.querySelector(
 				'form[data-ran-booster-error-target="#ran-booster-delete-webhook-profile-error"] input[name="ran_booster[id]"]'
@@ -663,7 +663,7 @@ test.describe('J17: Step 4 DOM/feedback contracts (#1607, #1283, #1289, #1293, #
 			/^interaction_/
 		);
 		await expect(
-			page.locator('.components-snackbar.ran-booster-snackbar--error')
+			page.locator('.ran-booster-snackbar.ran-booster-snackbar--error')
 		).toHaveCount(1, { timeout: 15_000 });
 
 		// 2e. Troubleshooting Diagnostics partial-result notice & Logging capture failure pointers (#1283).
@@ -673,7 +673,7 @@ test.describe('J17: Step 4 DOM/feedback contracts (#1607, #1283, #1289, #1293, #
 		);
 		await page.evaluate(() => {
 			document
-				.querySelectorAll('.components-snackbar button')
+				.querySelectorAll('.ran-booster-snackbar button')
 				.forEach((btn) => btn.click());
 			const providerSelect = document.querySelector(
 				'.ran-booster-troubleshooting__provider'
@@ -705,7 +705,7 @@ test.describe('J17: Step 4 DOM/feedback contracts (#1607, #1283, #1289, #1293, #
 		);
 		await expect(partialNotice).toBeVisible({ timeout: 15_000 });
 		await expect(
-			page.locator('.components-snackbar.ran-booster-snackbar--warning')
+			page.locator('.ran-booster-snackbar.ran-booster-snackbar--warning')
 		).toHaveCount(1, { timeout: 15_000 });
 
 		// Logging Start capture HTTP 500 failure -> #ran-booster-debug-capture-error triggers Snackbar pointer.
@@ -715,7 +715,7 @@ test.describe('J17: Step 4 DOM/feedback contracts (#1607, #1283, #1289, #1293, #
 		).toBeVisible({ timeout: 15_000 });
 		await page.evaluate(() => {
 			document
-				.querySelectorAll('.components-snackbar button')
+				.querySelectorAll('.ran-booster-snackbar button')
 				.forEach((btn) => btn.click());
 		});
 		await page.route('**/wp-admin/admin.php*', async (route) => {
@@ -739,7 +739,7 @@ test.describe('J17: Step 4 DOM/feedback contracts (#1607, #1283, #1289, #1293, #
 			page.locator('#ran-booster-debug-capture-error')
 		).toBeVisible({ timeout: 15_000 });
 		await expect(
-			page.locator('.components-snackbar.ran-booster-snackbar--error')
+			page.locator('.ran-booster-snackbar.ran-booster-snackbar--error')
 		).toHaveCount(1, { timeout: 15_000 });
 
 		await page.unrouteAll({ behavior: 'ignoreErrors' });
@@ -895,7 +895,7 @@ test.describe('J17: Step 4 DOM/feedback contracts (#1607, #1283, #1289, #1293, #
 
 		// Snackbar shows ONLY the short title + Show details (NOT the full paragraph!).
 		const warningSnackbar = page
-			.locator('.components-snackbar.ran-booster-snackbar--warning')
+			.locator('.ran-booster-snackbar.ran-booster-snackbar--warning')
 			.first();
 		await expect(warningSnackbar).toBeVisible({ timeout: 15_000 });
 		await expect(warningSnackbar).toContainText('2 plugins skipped.');
@@ -1067,7 +1067,7 @@ test.describe('J17: Step 4 DOM/feedback contracts (#1607, #1283, #1289, #1293, #
 			).toHaveValue(originalToken);
 			await expect(
 				page.locator(
-					'.components-snackbar.ran-booster-snackbar--success'
+					'.ran-booster-snackbar.ran-booster-snackbar--success'
 				)
 			).toHaveCount(0);
 		}
@@ -1147,7 +1147,7 @@ test.describe('J17: Step 4 DOM/feedback contracts (#1607, #1283, #1289, #1293, #
 			numericForm.locator('[data-ran-booster-unsaved]')
 		).toHaveText('Unsaved numeric changes.');
 		await expect(
-			page.locator('.components-snackbar.ran-booster-snackbar--success')
+			page.locator('.ran-booster-snackbar.ran-booster-snackbar--success')
 		).toHaveCount(0);
 
 		// 5d. Late response after a timeout cannot turn an unconfirmed save into success.
@@ -1244,7 +1244,7 @@ test.describe('J17: Step 4 DOM/feedback contracts (#1607, #1283, #1289, #1293, #
 			timeoutForm.locator('[data-ran-booster-toggle-status]')
 		).toHaveText(timeoutFixture.initialBadge);
 		await expect(
-			page.locator('.components-snackbar.ran-booster-snackbar--success')
+			page.locator('.ran-booster-snackbar.ran-booster-snackbar--success')
 		).toHaveCount(0);
 
 		// 5e. Malformed response body, missing token, malformed Notice/baseline/save-button,
@@ -1337,7 +1337,7 @@ test.describe('J17: Step 4 DOM/feedback contracts (#1607, #1283, #1289, #1293, #
 			await expect(form).toHaveClass(/ran-booster-settings--pending/);
 			await expect(
 				page.locator(
-					'.components-snackbar.ran-booster-snackbar--success'
+					'.ran-booster-snackbar.ran-booster-snackbar--success'
 				)
 			).toHaveCount(0);
 		}
@@ -1746,7 +1746,7 @@ test.describe('J17: Step 4 DOM/feedback contracts (#1607, #1283, #1289, #1293, #
 			conflictToggleForm.locator('input[name="ran_booster[token]"]')
 		).toHaveValue('newer-toggle-conflict-token');
 		await expect(
-			page.locator('.components-snackbar.ran-booster-snackbar--success')
+			page.locator('.ran-booster-snackbar.ran-booster-snackbar--success')
 		).toHaveCount(0);
 
 		await page.unrouteAll({ behavior: 'ignoreErrors' });

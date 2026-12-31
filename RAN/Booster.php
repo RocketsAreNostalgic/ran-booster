@@ -1704,8 +1704,7 @@ class Booster {
 			$this->register_style( 'ran-booster-admin-shell-transitions', 'assets/ran-admin-shell-transitions.css', array( 'ran-booster-admin-shell' ), enqueue: true );
 		}
 		$this->register_style( 'ran-booster-wp-ui-static', 'assets/lib/ran-booster-wp-ui-static.css', array( $this->design_tokens_handle() ) );
-		wp_enqueue_style( 'wp-components' );
-		$style_dependencies = array( 'ran-booster-admin-shell', 'ran-booster-wp-ui-static', 'wp-components' );
+		$style_dependencies = array( 'ran-booster-admin-shell', 'ran-booster-wp-ui-static' );
 		foreach ( self::ADMIN_STYLE_COMPONENTS as $style_component ) {
 			$style_handle = '80-responsive.css' === $style_component
 				? 'ran-booster-styles'
@@ -1994,7 +1993,7 @@ class Booster {
 
 	/** The one snackbar host, shared by the package screens and the Extensions result. */
 	private function register_feedback_script(): void {
-		$this->register_script( 'ran-booster-feedback', 'assets/ran-booster-feedback.js', array( 'wp-a11y', 'wp-dom-ready', 'wp-i18n', 'wp-element', 'wp-components' ), translated: true );
+		$this->register_script( 'ran-booster-feedback', 'assets/ran-booster-feedback.js', array( 'wp-a11y', 'wp-dom-ready', 'wp-i18n' ), translated: true );
 	}
 
 	/** Register the one announcement path for Booster status and error messages. */

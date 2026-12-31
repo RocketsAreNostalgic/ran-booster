@@ -971,7 +971,7 @@ test.describe('J15: Release Panels HTMX Regression Contracts', () => {
 		await loginAsAdmin(page);
 
 		const runtime = readRuntimeState();
-		const snackbars = page.locator('.components-snackbar');
+		const snackbars = page.locator('.ran-booster-snackbar');
 
 		// Case 1: Qualified release save whose post-save check includes an Activity link (`refresh_rejected`)
 		// renders strictly 1 amber Snackbar with the View activity action and 0 duplicate static inline notices.

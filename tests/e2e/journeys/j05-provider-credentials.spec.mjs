@@ -390,7 +390,7 @@ test.describe('J05: Provider Credentials & First-Run Secure Storage', () => {
 			.getByRole('button', { name: 'Validate', exact: true })
 			.click();
 		await expect(
-			page.locator('.components-snackbar').filter({
+			page.locator('.ran-booster-snackbar').filter({
 				hasText: 'Repository credential validated successfully.',
 			})
 		).toBeVisible({ timeout: 15_000 });

@@ -1,8 +1,9 @@
-// Non-E2E origin-filtering, tamper-resistance, and stylesheet/static contracts
-// for assets/ran-booster-feedback.js (live toast display is covered by J05, J16, J17).
+// Non-E2E origin-filtering, tamper-resistance, single-slot WPDS toast, timer/pause,
+// keyboard dismiss, announcement, and progressive-enhancement contracts for
+// assets/ran-booster-feedback.js (live toast display is covered by J05, J16, J17).
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { readAsset } from './helpers.mjs';
+import { FakeElement, readAsset } from './helpers.mjs';
 
 const source = readAsset('ran-booster-feedback.js');
 
@@ -17,40 +18,30 @@ function resolve(href) {
 
 function boot(options = {}) {
 	const containers = [];
-	const bodyClasses = new Set();
 	const docListeners = new Map();
 	const spoken = [];
-	let notices = [];
+	const timers = new Map();
+	let nextTimerId = 1;
+	let now = 0;
 	let readyCallback = null;
-	const node = () => ({
-		className: '',
-		style: {},
-		append() {},
-		remove() {},
-		addEventListener() {},
-		querySelector: () => (notices.length > 0 ? {} : null),
-	});
-	const body = {
-		...node(),
-		classList: {
-			add: (name) => bodyClasses.add(name),
-			contains: (name) => bodyClasses.has(name),
-		},
-	};
+
 	const document = {
 		readyState: options.readyState ?? 'complete',
-		body,
+		activeElement: null,
+		body: null,
 		querySelectorAll: (sel) => {
 			if (options.onQuerySelectorAll) {
 				options.onQuerySelectorAll(sel);
 			}
-			return sel === '[data-ran-booster-feedback]'
-				? containers.filter((c) => !c.removed)
-				: [];
+			if (sel === '[data-ran-booster-feedback]') {
+				return containers.filter((c) => !c.removed);
+			}
+			return document.body?.querySelectorAll(sel) ?? [];
 		},
-		getElementById: () => node(),
-		querySelector: () => null,
-		createElement: () => node(),
+		getElementById: () => null,
+		querySelector: (sel) => document.body?.querySelector(sel) ?? null,
+		createElement: (tag) =>
+			new FakeElement(tag, { ownerDocument: document }),
 		addEventListener(type, fn) {
 			if (!docListeners.has(type)) {
 				docListeners.set(type, []);
@@ -58,6 +49,10 @@ function boot(options = {}) {
 			docListeners.get(type).push(fn);
 		},
 	};
+
+	const body = new FakeElement('body', { ownerDocument: document });
+	document.body = body;
+
 	const wp =
 		options.wp === null
 			? undefined
@@ -73,58 +68,66 @@ function boot(options = {}) {
 									cb();
 								},
 							}),
+					i18n: { __: (text) => text },
 					a11y: {
 						speak: (text, politeness) =>
 							spoken.push({ text, politeness }),
 					},
-					element: {
-						createElement: (component, props) => ({
-							component,
-							props,
-						}),
-						flushSync: (cb) => cb(),
-						createRoot: () => ({
-							render(tree) {
-								notices = tree.props.notices;
-								options.onRender?.(notices);
-							},
-							unmount() {
-								notices = [];
-							},
-						}),
-					},
-					components:
-						options.snackbarList === false
-							? {}
-							: { SnackbarList() {} },
 				};
+
 	const window = {
 		location: {
 			href: 'https://example.test/wp-admin/admin.php?page=ran-booster',
 			origin: 'https://example.test',
 		},
-		getComputedStyle: () => ({
-			paddingLeft: '20px',
-			backgroundColor: 'rgba(0, 0, 0, 0.85)',
-		}),
+		innerWidth: 1280,
+		innerHeight: 800,
+		getComputedStyle: () =>
+			options.stylesReady === false
+				? { containerType: 'normal' }
+				: { containerType: 'inline-size' },
 		addEventListener() {},
-		setTimeout: () => 1,
-		clearTimeout() {},
+		setTimeout(fn, delay) {
+			const id = nextTimerId++;
+			timers.set(id, { fn, runAt: now + delay, delay });
+			return id;
+		},
+		clearTimeout(id) {
+			timers.delete(id);
+		},
 		wp,
 	};
+
 	Function(
 		'window',
 		'document',
 		'Date',
 		'URL',
 		source
-	)(window, document, { now: () => 0 }, URL);
+	)(window, document, { now: () => now }, URL);
+
+	function snackbars() {
+		return body.querySelectorAll('.ran-booster-snackbar');
+	}
 
 	return {
 		window,
 		document,
-		bodyClasses,
+		body,
+		bodyClasses: {
+			has: (name) => body.classList.contains(name),
+		},
 		spoken,
+		timers,
+		advance(ms) {
+			now += ms;
+			for (const [id, entry] of [...timers.entries()]) {
+				if (entry.runAt <= now) {
+					timers.delete(id);
+					entry.fn();
+				}
+			}
+		},
 		runDomReady() {
 			readyCallback?.();
 		},
@@ -134,8 +137,14 @@ function boot(options = {}) {
 		get feedback() {
 			return window.ranBoosterFeedback;
 		},
-		get notices() {
-			return notices;
+		get snackbars() {
+			return snackbars();
+		},
+		get host() {
+			return body.querySelector('.ran-booster-snackbar-host');
+		},
+		get toast() {
+			return snackbars()[0] ?? null;
 		},
 		staticItem(spec) {
 			const attrs = new Set();
@@ -151,6 +160,9 @@ function boot(options = {}) {
 					({
 						'data-feedback-key': spec.key,
 						'data-intent': spec.intent,
+						'data-feedback-standalone': spec.standalone
+							? '1'
+							: null,
 					})[name] ?? null,
 				querySelector: (sel) =>
 					sel === 'a.ran-booster-feedback__activity' ? link : null,
@@ -179,7 +191,7 @@ function consumeItem(spec, search = '') {
 	}
 	env.staticItem({ key: 'k', intent: 'success', ...spec });
 	env.feedback.consume();
-	return env.notices[0];
+	return env.toast;
 }
 
 test('Activity actions accept same-origin http/https links and drop cross-origin, script, or non-HTTP URLs', () => {
@@ -190,11 +202,15 @@ test('Activity actions accept same-origin http/https links and drop cross-origin
 		'blob:https://example.test/abc',
 		'ftp://example.test/x',
 	]) {
-		const notice = consumeItem({
+		const toast = consumeItem({
 			text: 'Done.',
 			link: { text: 'Open', href },
 		});
-		assert.deepEqual(notice.actions, [], href);
+		assert.equal(
+			toast.querySelector('.ran-booster-snackbar__action'),
+			null,
+			href
+		);
 	}
 
 	const activityHref =
@@ -203,7 +219,21 @@ test('Activity actions accept same-origin http/https links and drop cross-origin
 		text: 'Done.',
 		link: { text: 'Open', href: activityHref },
 	});
-	assert.deepEqual(allowed.actions, [{ label: 'Open', url: activityHref }]);
+	const action = allowed.querySelector('.ran-booster-snackbar__action');
+	assert.ok(action);
+	assert.equal(action.tagName, 'A');
+	assert.equal(action.textContent, 'Open');
+	assert.equal(action.href, activityHref);
+
+	// Direct show() callers are also guarded against unsafe URLs.
+	const direct = boot();
+	direct.feedback.show('Done.', {
+		action: { label: 'Injected', url: 'javascript:alert(1)' },
+	});
+	assert.equal(
+		direct.toast.querySelector('.ran-booster-snackbar__action'),
+		null
+	);
 });
 
 test('the message is only the fixed item text, not the URL, storage or any other source', () => {
@@ -216,8 +246,9 @@ test('the message is only the fixed item text, not the URL, storage or any other
 		),
 		/location\.(search|hash)|URLSearchParams|document\.cookie|localStorage|sessionStorage|innerHTML|insertAdjacentHTML|fetch\(|XMLHttpRequest/
 	);
+	const toast = consumeItem({ text: 'Fixed copy.' }, '?message=Injected');
 	assert.equal(
-		consumeItem({ text: 'Fixed copy.' }, '?message=Injected').content,
+		toast.querySelector('.ran-booster-snackbar__content').textContent,
 		'Fixed copy.'
 	);
 });
@@ -261,16 +292,8 @@ test('no stylesheet rule hides a feedback result and package/apply flows never c
 	);
 });
 
-test('consumeLoaded removes consumed static feedback before releasing body.ran-booster-feedback-ready', () => {
-	let readyDuringRender = null;
-	const env = boot({
-		deferDomReady: true,
-		onRender() {
-			readyDuringRender = env.bodyClasses.has(
-				'ran-booster-feedback-ready'
-			);
-		},
-	});
+test('consumeLoaded removes consumed static feedback, speaks once via wp.a11y.speak without duplicate live-region roles, and releases body.ran-booster-feedback-ready', () => {
+	const env = boot({ deferDomReady: true });
 	const container = env.staticItem({
 		key: 'extension_activated',
 		intent: 'success',
@@ -280,52 +303,103 @@ test('consumeLoaded removes consumed static feedback before releasing body.ran-b
 
 	env.runDomReady();
 
-	assert.equal(readyDuringRender, false);
 	assert.equal(container.removed, true);
-	assert.equal(env.notices.length, 1);
-	assert.equal(env.notices[0].content, 'Extension activated.');
+	assert.equal(env.snackbars.length, 1);
+	assert.equal(
+		env.toast.querySelector('.ran-booster-snackbar__content').textContent,
+		'Extension activated.'
+	);
+	// Announcements flow exclusively through wp.a11y.speak (no duplicate role="status"/aria-live).
+	assert.equal(env.toast.getAttribute('role'), null);
+	assert.equal(env.toast.getAttribute('aria-live'), null);
+	assert.deepEqual(env.spoken, [
+		{ text: 'Extension activated.', politeness: 'polite' },
+	]);
 	assert.equal(env.bodyClasses.has('ran-booster-feedback-ready'), true);
-	assert.deepEqual(env.spoken, []);
 });
 
-test('consumeLoaded still releases body.ran-booster-feedback-ready when host is unavailable, slots are full, wp.domReady is absent, or consume throws', () => {
-	// 1. SnackbarList unavailable: static item stays, spoken once, and ready class reveals it.
-	const noHost = boot({ deferDomReady: true, snackbarList: false });
-	const unmountedContainer = noHost.staticItem({
-		key: 'general_saved',
-		intent: 'success',
-		text: 'Settings saved.',
-	});
-	noHost.runDomReady();
-	assert.equal(unmountedContainer.removed, false);
-	assert.equal(noHost.notices.length, 0);
-	assert.equal(noHost.bodyClasses.has('ran-booster-feedback-ready'), true);
-	assert.deepEqual(noHost.spoken, [
-		{ text: 'Settings saved.', politeness: 'polite' },
-	]);
+test('single-slot WPDS toast replaces active toast cleanly, pauses 10s timer on hover/focus, and supports button + Escape dismiss', () => {
+	const env = boot();
 
-	// 2. Snackbar slots full of 3 persistent error pointers: static success item stays and reveals.
-	const full = boot({ deferDomReady: true });
+	// 1. Newest result replaces active toast cleanly (solving LIMIT=3 overflow).
 	for (let i = 1; i <= 3; i += 1) {
 		assert.equal(
-			full.feedback.show(`Error ${i}`, {
+			env.feedback.show(`Error ${i}`, {
 				intent: 'error',
 				target: { isConnected: true },
 			}),
 			true
 		);
 	}
-	const overflowContainer = full.staticItem({
+	assert.equal(env.snackbars.length, 1);
+	assert.equal(
+		env.toast.querySelector('.ran-booster-snackbar__content').textContent,
+		'Error 3'
+	);
+	// Error pointers are silent and never auto-dismiss.
+	assert.deepEqual(env.spoken, []);
+	assert.equal(env.timers.size, 0);
+
+	// A new success replaces the error pointer cleanly in the single slot.
+	assert.equal(env.feedback.show('Settings saved.'), true);
+	assert.equal(env.snackbars.length, 1);
+	assert.equal(
+		env.toast.querySelector('.ran-booster-snackbar__content').textContent,
+		'Settings saved.'
+	);
+	assert.deepEqual(env.spoken, [
+		{ text: 'Settings saved.', politeness: 'polite' },
+	]);
+
+	// 2. 10s timer pauses on pointer hover AND keyboard focus, then resumes with remaining time.
+	env.advance(4000);
+	assert.equal(env.snackbars.length, 1);
+	env.toast.fire('mouseenter');
+	env.advance(10000);
+	assert.equal(env.snackbars.length, 1, 'Hover pauses auto-dismiss.');
+
+	env.host.fire('focusin');
+	env.toast.fire('mouseleave');
+	env.advance(10000);
+	assert.equal(env.snackbars.length, 1, 'Focus keeps auto-dismiss paused.');
+
+	env.host.fire('focusout', { relatedTarget: null });
+	env.advance(5999);
+	assert.equal(env.snackbars.length, 1);
+	env.advance(1);
+	assert.equal(env.snackbars.length, 0, 'Remaining 6s expires cleanly.');
+
+	// 3. Explicit dismiss button and Escape key both dismiss cleanly.
+	assert.equal(env.feedback.show('Saved again.'), true);
+	const dismissBtn = env.toast.querySelector(
+		'.ran-booster-snackbar__dismiss'
+	);
+	assert.equal(dismissBtn.getAttribute('aria-label'), 'Dismiss notice');
+	dismissBtn.fire('click');
+	assert.equal(env.snackbars.length, 0);
+
+	assert.equal(env.feedback.show('Saved a third time.'), true);
+	env.host.fire('keydown', { key: 'Escape' });
+	assert.equal(env.snackbars.length, 0);
+});
+
+test('consumeLoaded still releases body.ran-booster-feedback-ready when styles are unavailable, wp.domReady is absent, or consume throws', () => {
+	// 1. Stylesheet unavailable: static item stays, spoken once, and ready class reveals it.
+	const noStyles = boot({ deferDomReady: true, stylesReady: false });
+	const unmountedContainer = noStyles.staticItem({
 		key: 'general_saved',
 		intent: 'success',
 		text: 'Settings saved.',
 	});
-	full.runDomReady();
-	assert.equal(overflowContainer.removed, false);
-	assert.equal(full.notices.length, 3);
-	assert.equal(full.bodyClasses.has('ran-booster-feedback-ready'), true);
+	noStyles.runDomReady();
+	assert.equal(unmountedContainer.removed, false);
+	assert.equal(noStyles.snackbars.length, 0);
+	assert.equal(noStyles.bodyClasses.has('ran-booster-feedback-ready'), true);
+	assert.deepEqual(noStyles.spoken, [
+		{ text: 'Settings saved.', politeness: 'polite' },
+	]);
 
-	// 3. Missing wp.domReady falls back to DOMContentLoaded when loading, or runs immediately when already loaded.
+	// 2. Missing wp.domReady falls back to DOMContentLoaded when loading, or runs immediately when already loaded.
 	const loadingFallback = boot({ wp: null, readyState: 'loading' });
 	assert.equal(
 		loadingFallback.bodyClasses.has('ran-booster-feedback-ready'),
@@ -342,7 +416,7 @@ test('consumeLoaded still releases body.ran-booster-feedback-ready when host is 
 		true
 	);
 
-	// 4. Unexpected consume() error still releases the ready class via finally.
+	// 3. Unexpected consume() error still releases the ready class via finally.
 	const throwing = boot({
 		deferDomReady: true,
 		onQuerySelectorAll() {
@@ -353,7 +427,7 @@ test('consumeLoaded still releases body.ran-booster-feedback-ready when host is 
 	assert.equal(throwing.bodyClasses.has('ran-booster-feedback-ready'), true);
 });
 
-test('HTMX afterSwap consumes swapped feedback synchronously after ready without duplicate speech', () => {
+test('HTMX afterSwap consumes swapped feedback synchronously after ready and announces politely once', () => {
 	const env = boot();
 	assert.equal(env.bodyClasses.has('ran-booster-feedback-ready'), true);
 
@@ -365,7 +439,12 @@ test('HTMX afterSwap consumes swapped feedback synchronously after ready without
 	env.dispatchDocument('htmx:afterSwap');
 
 	assert.equal(swapped.removed, true);
-	assert.equal(env.notices.length, 1);
-	assert.equal(env.notices[0].content, 'Release check complete.');
-	assert.deepEqual(env.spoken, []);
+	assert.equal(env.snackbars.length, 1);
+	assert.equal(
+		env.toast.querySelector('.ran-booster-snackbar__content').textContent,
+		'Release check complete.'
+	);
+	assert.deepEqual(env.spoken, [
+		{ text: 'Release check complete.', politeness: 'polite' },
+	]);
 });

@@ -1048,6 +1048,7 @@ final class ReleaseManagementControls {
 	}
 
 
+	/** Enqueue screen-scoped release management assets: shared + Create script on Create/Connect screens, shared + Managed Edit/Switch script on package screens. */
 	public function enqueue_prospective_assets(): void {
 		$page = isset( $_GET['page'] ) && is_string( $_GET['page'] ) // phpcs:ignore WordPress.Security.NonceVerification.Recommended -- Read-only screen routing.
 			? sanitize_key( wp_unslash( $_GET['page'] ) ) // phpcs:ignore WordPress.Security.NonceVerification.Recommended -- Read-only screen routing.
@@ -1056,20 +1057,29 @@ final class ReleaseManagementControls {
 			return;
 		}
 
-		$package_page = in_array( $page, array( 'ran-booster-plugins', 'ran-booster-themes' ), true );
-		$dependencies = array( 'ran-booster-packages', 'ran-booster-rate-limit', 'wp-i18n', 'ran-booster-dialog' );
-		$type         = str_contains( $page, 'themes' ) ? 'theme' : 'plugin';
-		$plugin_root  = dirname( __DIR__, 3 );
-		$asset_root   = $plugin_root . '/assets';
-		$script_path  = $asset_root . '/ran-booster-release-management.js';
-		wp_enqueue_script(
-			'ran-booster-release-management',
-			plugins_url( 'assets/ran-booster-release-management.js', $plugin_root . '/ran-booster.php' ),
-			$dependencies,
-			is_file( $script_path ) ? (string) filemtime( $script_path ) : '1',
-			true
-		);
-		wp_set_script_translations( 'ran-booster-release-management', 'ran-booster', $plugin_root . '/languages' );
+		$package_page  = in_array( $page, array( 'ran-booster-plugins', 'ran-booster-themes' ), true );
+		$dependencies  = array( 'ran-booster-release-management-shared', 'ran-booster-packages', 'ran-booster-rate-limit', 'wp-i18n', 'ran-booster-dialog' );
+		$type          = str_contains( $page, 'themes' ) ? 'theme' : 'plugin';
+		$plugin_root   = dirname( __DIR__, 3 );
+		$asset_root    = $plugin_root . '/assets';
+		$script_handle = $package_page ? 'ran-booster-release-management' : 'ran-booster-release-management-create';
+		$script_file   = $package_page ? 'ran-booster-release-management.js' : 'ran-booster-release-management-create.js';
+		foreach (
+			array(
+				'ran-booster-release-management-shared' => array( 'ran-booster-release-management-shared.js', array( 'wp-i18n', 'ran-booster-dialog' ) ),
+				$script_handle                          => array( $script_file, $dependencies ),
+			) as $handle => list( $file, $deps )
+		) {
+			$script_path = $asset_root . '/' . $file;
+			wp_enqueue_script(
+				$handle,
+				plugins_url( 'assets/' . $file, $plugin_root . '/ran-booster.php' ),
+				$deps,
+				is_file( $script_path ) ? (string) filemtime( $script_path ) : '1',
+				true
+			);
+			wp_set_script_translations( $handle, 'ran-booster', $plugin_root . '/languages' );
+		}
 		$style_path = $asset_root . '/ran-booster-release-management.css';
 		wp_enqueue_style(
 			'ran-booster-release-management',
@@ -1121,7 +1131,7 @@ final class ReleaseManagementControls {
 			}
 		}
 		wp_localize_script(
-			'ran-booster-release-management',
+			'ran-booster-release-management-create',
 			'ranBoosterReleaseManagement',
 			array(
 				'ajaxUrl'            => admin_url( 'admin-post.php' ),

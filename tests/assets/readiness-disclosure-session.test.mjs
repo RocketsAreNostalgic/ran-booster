@@ -5,6 +5,7 @@ import test from 'node:test';
 import vm from 'node:vm';
 import { createWpStub, FakeElement, readAsset } from './helpers.mjs';
 
+const sharedSource = readAsset('ran-booster-release-management-shared.js');
 const source = readAsset('ran-booster-release-management.js');
 const KEY_ATTR = 'data-ran-booster-readiness-session-key';
 const KEY_SEL = `[${KEY_ATTR}]`;
@@ -80,7 +81,10 @@ function createHarness(
 	return {
 		root,
 		documentObj,
-		run: () => vm.runInContext(source, context),
+		run: () => {
+			vm.runInContext(sharedSource, context);
+			return vm.runInContext(source, context);
+		},
 		evaluate: (expr) => vm.runInContext(expr, context),
 	};
 }
@@ -201,7 +205,9 @@ test('sameOriginPostUrl returns normalized same-origin http/https href and fails
 			location
 		);
 		harness.run();
-		return harness.evaluate('sameOriginPostUrl');
+		return harness.evaluate(
+			'window.ranBoosterReleaseShared.sameOriginPostUrl'
+		);
 	};
 
 	const sameOriginHttps = loadSameOrigin({

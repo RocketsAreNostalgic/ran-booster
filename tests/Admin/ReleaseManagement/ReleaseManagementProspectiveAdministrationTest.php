@@ -170,7 +170,7 @@ final class ReleaseManagementProspectiveAdministrationTest extends TestCase {
 			self::assert_contains_all( $html, array( 'name="expected_type" value="' . $type . '"', 'name="ran_booster_release_install_another"', 'data-ran-booster-release-select' ), $type );
 		}
 
-		$js_file = new SplFileObject( dirname( __DIR__, 3 ) . '/assets/ran-booster-release-management.js' );
+		$js_file = new SplFileObject( dirname( __DIR__, 3 ) . '/assets/ran-booster-release-management-create.js' );
 		$script  = (string) $js_file->fread( max( 1, (int) $js_file->getSize() ) );
 		self::assert_contains_all( $script, array( "form.elements.namedItem('ran_booster[action]')", 'branchAction.disabled = true', 'branchAction.disabled = branchActionWasDisabled' ) );
 	}
@@ -269,7 +269,7 @@ final class ReleaseManagementProspectiveAdministrationTest extends TestCase {
 		$_GET                                    = array( 'page' => 'ran-booster-plugins-create' );
 
 		$controls->enqueue_prospective_assets();
-		$projection = $GLOBALS['ran_booster_release_management_test_localized']['ran-booster-release-management']['ranBoosterReleaseManagement'] ?? null;
+		$projection = $GLOBALS['ran_booster_release_management_test_localized']['ran-booster-release-management-create']['ranBoosterReleaseManagement'] ?? null;
 		self::assertIsArray( $projection );
 		self::assertSame( array( 'gh', 'acme' ), $projection['supportedProviders'] );
 		self::assertNotContains( 'partial', $projection['supportedProviders'] );

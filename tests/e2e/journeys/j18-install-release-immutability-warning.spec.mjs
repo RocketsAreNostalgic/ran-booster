@@ -1,7 +1,8 @@
 /**
  * Browser contract for Install form release immutability warnings (#2133).
  *
- * Executes the real `assets/ran-booster-release-management.js` client in
+ * Executes the real `assets/ran-booster-release-management-shared.js` and
+ * `assets/ran-booster-release-management-create.js` clients in
  * Chromium against the exact markup contract rendered by
  * `views/packages/fields/deployment-policy.php`, verifying:
  * - Warning visibility and `aria-describedby` management when
@@ -22,9 +23,13 @@ const REPO_ROOT = path.resolve(
 	path.dirname(fileURLToPath(import.meta.url)),
 	'../../..'
 );
-const RELEASE_MANAGEMENT_SCRIPT = path.join(
+const RELEASE_MANAGEMENT_SHARED_SCRIPT = path.join(
 	REPO_ROOT,
-	'assets/ran-booster-release-management.js'
+	'assets/ran-booster-release-management-shared.js'
+);
+const RELEASE_MANAGEMENT_CREATE_SCRIPT = path.join(
+	REPO_ROOT,
+	'assets/ran-booster-release-management-create.js'
 );
 
 const GITHUB_DOCS_URL =
@@ -284,7 +289,8 @@ async function mountInstallForm(
 		};
 	}, AJAX_URL);
 
-	await page.addScriptTag({ path: RELEASE_MANAGEMENT_SCRIPT });
+	await page.addScriptTag({ path: RELEASE_MANAGEMENT_SHARED_SCRIPT });
+	await page.addScriptTag({ path: RELEASE_MANAGEMENT_CREATE_SCRIPT });
 
 	return {
 		ajaxPosts,

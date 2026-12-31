@@ -183,31 +183,72 @@ final class ReleaseManagementControlsTest extends TestCase {
 		self::assertArrayNotHasKey( 'meta', $hydrated['release_asset'] );
 		self::assertStringNotContainsString( 'Release Deployments', implode( ' ', array_filter( $hydrated['release_asset'], 'is_string' ) ) );
 
-		$expected_deps = array( 'ran-booster-packages', 'ran-booster-rate-limit', 'wp-i18n', 'ran-booster-dialog' );
-		foreach ( array( 'ran-booster-plugins-create', 'ran-booster-themes-create', 'ran-booster-plugins', 'ran-booster-themes' ) as $page ) {
+		$shared_deps = array( 'wp-i18n', 'ran-booster-dialog' );
+		$screen_deps = array( 'ran-booster-release-management-shared', 'ran-booster-packages', 'ran-booster-rate-limit', 'wp-i18n', 'ran-booster-dialog' );
+		$screens     = array(
+			'ran-booster-plugins-create' => array(
+				'handle'       => 'ran-booster-release-management-create',
+				'file'         => 'assets/ran-booster-release-management-create.js',
+				'absent'       => 'ran-booster-release-management',
+				'is_localized' => true,
+			),
+			'ran-booster-themes-create'  => array(
+				'handle'       => 'ran-booster-release-management-create',
+				'file'         => 'assets/ran-booster-release-management-create.js',
+				'absent'       => 'ran-booster-release-management',
+				'is_localized' => true,
+			),
+			'ran-booster-plugins'        => array(
+				'handle'       => 'ran-booster-release-management',
+				'file'         => 'assets/ran-booster-release-management.js',
+				'absent'       => 'ran-booster-release-management-create',
+				'is_localized' => false,
+			),
+			'ran-booster-themes'         => array(
+				'handle'       => 'ran-booster-release-management',
+				'file'         => 'assets/ran-booster-release-management.js',
+				'absent'       => 'ran-booster-release-management-create',
+				'is_localized' => false,
+			),
+		);
+		foreach ( $screens as $page => $expected ) {
 			ReleaseManagementFixture::reset_word_press();
 			$_GET = array( 'page' => $page );
 			$controls->enqueue_prospective_assets();
 
-			self::assertSame( array( 'ran-booster-release-management' ), array_keys( $GLOBALS['ran_booster_release_management_test_scripts'] ?? array() ), $page );
+			$scripts = $GLOBALS['ran_booster_release_management_test_scripts'] ?? array();
+			self::assertSame( array( 'ran-booster-release-management-shared', $expected['handle'] ), array_keys( $scripts ), $page );
+			self::assertArrayNotHasKey( $expected['absent'], $scripts, $page );
+			self::assertStringEndsWith( 'assets/ran-booster-release-management-shared.js', $scripts['ran-booster-release-management-shared']['source'], $page );
+			self::assertStringEndsWith( $expected['file'], $scripts[ $expected['handle'] ]['source'], $page );
+			self::assertSame( $shared_deps, $scripts['ran-booster-release-management-shared']['dependencies'], $page );
+			self::assertSame( $screen_deps, $scripts[ $expected['handle'] ]['dependencies'], $page );
 			self::assertSame( array( 'ran-booster-release-management' ), array_keys( $GLOBALS['ran_booster_release_management_test_styles'] ?? array() ), $page );
-			self::assertSame( $expected_deps, $GLOBALS['ran_booster_release_management_test_scripts']['ran-booster-release-management']['dependencies'], $page );
+			self::assertSame(
+				array(
+					array(
+						'handle' => 'ran-booster-release-management-shared',
+						'domain' => 'ran-booster',
+						'path'   => dirname( __DIR__, 3 ) . '/languages',
+					),
+					array(
+						'handle' => $expected['handle'],
+						'domain' => 'ran-booster',
+						'path'   => dirname( __DIR__, 3 ) . '/languages',
+					),
+				),
+				$GLOBALS['ran_booster_release_management_test_script_translations'] ?? array(),
+				$page
+			);
+			if ( ! $expected['is_localized'] ) {
+				self::assertSame( array(), $GLOBALS['ran_booster_release_management_test_localized'] ?? array(), $page );
+			}
 		}
 
 		ReleaseManagementFixture::reset_word_press();
 		$_GET = array( 'page' => 'ran-booster-themes-create' );
 		$controls->enqueue_prospective_assets();
-		self::assertSame(
-			array(
-				array(
-					'handle' => 'ran-booster-release-management',
-					'domain' => 'ran-booster',
-					'path'   => dirname( __DIR__, 3 ) . '/languages',
-				),
-			),
-			$GLOBALS['ran_booster_release_management_test_script_translations'] ?? array()
-		);
-		$projection = $GLOBALS['ran_booster_release_management_test_localized']['ran-booster-release-management']['ranBoosterReleaseManagement'] ?? null;
+		$projection = $GLOBALS['ran_booster_release_management_test_localized']['ran-booster-release-management-create']['ranBoosterReleaseManagement'] ?? null;
 		self::assertIsArray( $projection );
 		self::assertSame( 'theme', $projection['type'] );
 		self::assertSame( array( 'gh', 'acme' ), $projection['supportedProviders'] );
@@ -397,7 +438,7 @@ final class ReleaseManagementControlsTest extends TestCase {
 	}
 
 	public function test_connect_inspect_fragment_renders_working_copy_and_replace_modes_with_provider_metadata(): void {
-		$js_file = new SplFileObject( dirname( __DIR__, 3 ) . '/assets/ran-booster-release-management.js' );
+		$js_file = new SplFileObject( dirname( __DIR__, 3 ) . '/assets/ran-booster-release-management-create.js' );
 		$js      = (string) $js_file->fread( max( 1, (int) $js_file->getSize() ) );
 		self::assertSame( 1, preg_match( "/postProspectiveFragment\(\s*'inspect',\s*\{(?P<fields>[^}]+)\}/s", $js, $js_match ) );
 		foreach ( array( 'release_id', 'release_tag', 'release_version', 'connect_package_name', 'connect_provider_label', 'connect_working_copy_marker' ) as $field ) {

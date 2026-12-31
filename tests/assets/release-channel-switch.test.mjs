@@ -10,7 +10,7 @@ import {
 	TestCustomEvent,
 } from './helpers.mjs';
 
-const source = readAsset('ran-booster-release-management.js');
+const source = `${readAsset('ran-booster-release-management-shared.js')}\n${readAsset('ran-booster-release-management.js')}`;
 const MATCHERS = {
 	'form.ran-booster-release-channel-form': (el) =>
 		el.tagName === 'FORM' &&

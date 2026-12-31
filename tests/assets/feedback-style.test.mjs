@@ -329,3 +329,18 @@ test('static FeedbackFlash holds first paint under body.js with a zero-motion fa
 		/prefers-reduced-motion[\s\S]*ran-booster-feedback/
 	);
 });
+
+test('dialog portal sets --wp-ui-tooltip-z-index above the modal layer without wp-components', () => {
+	const primitives = read('ran-booster/25-admin-primitives.css').replace(
+		/\/\*[\s\S]*?\*\//g,
+		''
+	);
+	const portalRule = primitives.match(
+		/\.ran-booster-ui-dialog-portal\s*\{([^}]*)\}/
+	);
+	assert.ok(portalRule, '.ran-booster-ui-dialog-portal rule must exist.');
+	matchAll(portalRule[1], [
+		/--wp-ui-dialog-z-index:\s*var\(--ran-booster-layer-modal\)/,
+		/--wp-ui-tooltip-z-index:\s*calc\(var\(--ran-booster-layer-modal\)\s*\+\s*1\)/,
+	]);
+});

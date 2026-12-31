@@ -800,6 +800,7 @@
 	z-index: var(--ran-booster-layer-modal);
 	isolation: isolate;
 	--wp-ui-dialog-z-index: var(--ran-booster-layer-modal);
+	--wp-ui-tooltip-z-index: calc(var(--ran-booster-layer-modal) + 1);
 }
 
 .ran-booster-confirm-dialog__context,

@@ -3,7 +3,7 @@
 // assets/ran-booster-feedback.js (live toast display is covered by J05, J16, J17).
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { readAsset } from './helpers.mjs';
+import { FakeElement, readAsset } from './helpers.mjs';
 
 const source = readAsset('ran-booster-feedback.js');
 
@@ -16,121 +16,8 @@ function resolve(href) {
 	}
 }
 
-function makeElement(tagName, ownerDocument) {
-	const attrs = new Map();
-	const listeners = new Map();
-	const el = {
-		tagName: tagName.toUpperCase(),
-		ownerDocument,
-		parentNode: null,
-		children: [],
-		className: '',
-		style: {},
-		textContent: '',
-		href: '',
-		type: '',
-		setAttribute(name, value) {
-			attrs.set(name, String(value));
-		},
-		getAttribute(name) {
-			return attrs.has(name) ? attrs.get(name) : null;
-		},
-		hasAttribute(name) {
-			return attrs.has(name);
-		},
-		removeAttribute(name) {
-			attrs.delete(name);
-		},
-		append(...nodes) {
-			for (const child of nodes) {
-				if (!child) {
-					continue;
-				}
-				if (child.parentNode && child.parentNode !== el) {
-					child.remove();
-				}
-				child.parentNode = el;
-				el.children.push(child);
-			}
-		},
-		replaceChildren(...nodes) {
-			el.children.forEach((child) => {
-				child.parentNode = null;
-			});
-			el.children = [];
-			el.append(...nodes);
-		},
-		remove() {
-			if (!el.parentNode) {
-				return;
-			}
-			const list = el.parentNode.children;
-			const index = list.indexOf(el);
-			if (index !== -1) {
-				list.splice(index, 1);
-			}
-			el.parentNode = null;
-		},
-		contains(target) {
-			if (!target) {
-				return false;
-			}
-			if (target === el) {
-				return true;
-			}
-			return el.children.some((child) => child.contains?.(target));
-		},
-		addEventListener(type, fn) {
-			if (!listeners.has(type)) {
-				listeners.set(type, []);
-			}
-			listeners.get(type).push(fn);
-		},
-		dispatch(type, event = {}) {
-			(listeners.get(type) ?? []).forEach((fn) => fn(event));
-		},
-		matches(selector) {
-			return selector
-				.split(',')
-				.map((part) => part.trim())
-				.some((part) => {
-					if (part.startsWith('.')) {
-						return el.className
-							.split(/\s+/)
-							.includes(part.slice(1));
-					}
-					return el.tagName.toLowerCase() === part.toLowerCase();
-				});
-		},
-		querySelector(selector) {
-			for (const child of el.children) {
-				if (child.matches(selector)) {
-					return child;
-				}
-				const nested = child.querySelector(selector);
-				if (nested) {
-					return nested;
-				}
-			}
-			return null;
-		},
-		querySelectorAll(selector) {
-			const found = [];
-			for (const child of el.children) {
-				if (child.matches(selector)) {
-					found.push(child);
-				}
-				found.push(...child.querySelectorAll(selector));
-			}
-			return found;
-		},
-	};
-	return el;
-}
-
 function boot(options = {}) {
 	const containers = [];
-	const bodyClasses = new Set();
 	const docListeners = new Map();
 	const spoken = [];
 	const timers = new Map();
@@ -153,7 +40,8 @@ function boot(options = {}) {
 		},
 		getElementById: () => null,
 		querySelector: (sel) => document.body?.querySelector(sel) ?? null,
-		createElement: (tag) => makeElement(tag, document),
+		createElement: (tag) =>
+			new FakeElement(tag, { ownerDocument: document }),
 		addEventListener(type, fn) {
 			if (!docListeners.has(type)) {
 				docListeners.set(type, []);
@@ -162,11 +50,7 @@ function boot(options = {}) {
 		},
 	};
 
-	const body = makeElement('body', document);
-	body.classList = {
-		add: (name) => bodyClasses.add(name),
-		contains: (name) => bodyClasses.has(name),
-	};
+	const body = new FakeElement('body', { ownerDocument: document });
 	document.body = body;
 
 	const wp =
@@ -230,7 +114,9 @@ function boot(options = {}) {
 		window,
 		document,
 		body,
-		bodyClasses,
+		bodyClasses: {
+			has: (name) => body.classList.contains(name),
+		},
 		spoken,
 		timers,
 		advance(ms) {
@@ -468,16 +354,16 @@ test('single-slot WPDS toast replaces active toast cleanly, pauses 10s timer on 
 	// 2. 10s timer pauses on pointer hover AND keyboard focus, then resumes with remaining time.
 	env.advance(4000);
 	assert.equal(env.snackbars.length, 1);
-	env.toast.dispatch('mouseenter');
+	env.toast.fire('mouseenter');
 	env.advance(10000);
 	assert.equal(env.snackbars.length, 1, 'Hover pauses auto-dismiss.');
 
-	env.host.dispatch('focusin');
-	env.toast.dispatch('mouseleave');
+	env.host.fire('focusin');
+	env.toast.fire('mouseleave');
 	env.advance(10000);
 	assert.equal(env.snackbars.length, 1, 'Focus keeps auto-dismiss paused.');
 
-	env.host.dispatch('focusout', { relatedTarget: null });
+	env.host.fire('focusout', { relatedTarget: null });
 	env.advance(5999);
 	assert.equal(env.snackbars.length, 1);
 	env.advance(1);
@@ -489,11 +375,11 @@ test('single-slot WPDS toast replaces active toast cleanly, pauses 10s timer on 
 		'.ran-booster-snackbar__dismiss'
 	);
 	assert.equal(dismissBtn.getAttribute('aria-label'), 'Dismiss notice');
-	dismissBtn.dispatch('click');
+	dismissBtn.fire('click');
 	assert.equal(env.snackbars.length, 0);
 
 	assert.equal(env.feedback.show('Saved a third time.'), true);
-	env.host.dispatch('keydown', { key: 'Escape' });
+	env.host.fire('keydown', { key: 'Escape' });
 	assert.equal(env.snackbars.length, 0);
 });
 

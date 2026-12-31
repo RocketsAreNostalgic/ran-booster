@@ -335,8 +335,20 @@
 		};
 	}
 
-	// Show one confirmed result in the single toast slot; newest result
-	// replaces any active toast cleanly while persistent errors stay inline.
+	/**
+	 * Show one confirmed result in the single toast slot; newest result
+	 * replaces any active toast cleanly while persistent errors stay inline.
+	 *
+	 * @param {string}                                            message                 Fixed Core feedback copy.
+	 * @param {Object}                                            [options]               Presentation options.
+	 * @param {'success'|'info'|'error'|'warning'}                [options.intent]        Visual/timer intent (default 'success').
+	 * @param {string}                                            [options.id]            Stable deduplication key.
+	 * @param {Element|null}                                      [options.target]        Connected inline notice for error/warning pointers.
+	 * @param {{label:string,url?:string,onClick?:Function}|null} [options.action]        Optional same-origin link or click action.
+	 * @param {boolean}                                           [options.standalone]    Allow warning toast without an inline target.
+	 * @param {Element|null}                                      [options.returnControl] Preferred focus-return control on dismiss.
+	 * @return {boolean} True when a toast was displayed; false so callers keep static fallback.
+	 */
 	function show(message, options = {}) {
 		const {
 			intent = 'success',

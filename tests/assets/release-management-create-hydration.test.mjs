@@ -45,14 +45,28 @@ function bootCreateHydration(attempted, options = {}) {
 		id: 'ran-booster-release-desc',
 		textContent: 'Install published release ZIPs.',
 	});
-	const mkBtn = (badge, pressed, desc = null) => {
-		const selectors = { '[data-ran-booster-source-badge]': badge };
-		if (desc) {
-			selectors['[data-ran-booster-source-description]'] = desc;
-		}
+	const rNote = el('span', {
+		id: 'ran-booster-source-tab-release_asset-note',
+		hidden: false,
+		textContent: 'Installs verified release ZIPs (built assets).',
+	});
+	const rMeta = el('span', {
+		id: 'ran-booster-source-tab-release_asset-meta',
+		hidden: true,
+		textContent: '',
+	});
+	const mkBtn = (badge, pressed, extras = {}) => {
+		const selectors = {
+			'[data-ran-booster-source-badge]': badge,
+			...extras,
+		};
 		return el('button', { selectors }, { 'aria-pressed': pressed });
 	};
-	const rBtn = mkBtn(rBadge, initialReleasePressed, rDesc);
+	const rBtn = mkBtn(rBadge, initialReleasePressed, {
+		'[data-ran-booster-source-description]': rDesc,
+		'[data-ran-booster-source-note]': rNote,
+		'[data-ran-booster-source-meta]': rMeta,
+	});
 	const bBtn = mkBtn(bBadge, initialBranchPressed);
 	const fieldSpecs = [
 		['select', 'ran_booster[provider]', 'select-one', 'gh'],
@@ -371,6 +385,8 @@ function bootCreateHydration(attempted, options = {}) {
 		rBtn,
 		rBadge,
 		rDesc,
+		rNote,
+		rMeta,
 		status,
 		statusHeading,
 		statusMessage,
@@ -707,4 +723,38 @@ test('edit form 200 HX-Redirect suppresses beforeunload, pageshow resets it, and
 	win.fire('pageshow', { persisted: true });
 	assert.equal(ask(), true);
 	assert.equal(nav.listenerCount('navigateerror'), 1);
+});
+
+test('Releases card hydration keeps static companion note visible and wires aria-describedby strictly to visible elements (#2865)', async () => {
+	const env = bootCreateHydration(false);
+	await env.flush();
+
+	assert.equal(env.rNote.hidden, false);
+	assert.equal(
+		env.rNote.textContent,
+		'Installs verified release ZIPs (built assets).'
+	);
+	assert.equal(env.rMeta.hidden, true);
+	assert.equal(env.rMeta.textContent, '');
+	assert.equal(
+		env.rBtn.getAttribute('aria-describedby'),
+		'ran-booster-release-desc ran-booster-source-tab-release_asset-note'
+	);
+
+	// Waiting state after clearing repository also preserves the companion note and omits hidden meta.
+	env.form.setAttribute('data-ran-booster-repository-found', '0');
+	env.doc.fire('ran-booster:repository-context-changed', {
+		detail: { reason: 'clear', found: false },
+	});
+	await env.flush();
+	assert.equal(env.rNote.hidden, false);
+	assert.equal(
+		env.rNote.textContent,
+		'Installs verified release ZIPs (built assets).'
+	);
+	assert.equal(env.rMeta.hidden, true);
+	assert.equal(
+		env.rBtn.getAttribute('aria-describedby'),
+		'ran-booster-release-desc ran-booster-source-tab-release_asset-note'
+	);
 });

@@ -1053,7 +1053,8 @@ test('provider modal click waits briefly for async UI overlay module readiness i
 });
 
 test('unused delete AlertDialog omits Popover text, dialog close dispatches cleanup, and popover mounts on htmx:afterProcessNode', async () => {
-	const runDelete = async (dialogMode, { hostProps = {}, setupEnv } = {}) => {
+	const runDelete = async (dialogMode) => {
+		const events = [];
 		const del = makeDeleteFragmentModal({
 			dialogMode,
 			publicLookupDefault: dialogMode === 'alert' ? '1' : '0',
@@ -1071,8 +1072,8 @@ test('unused delete AlertDialog omits Popover text, dialog close dispatches clea
 		const host = makeEl({
 			hidden: true,
 			selectors: { '[data-provider-modal]': del.modal },
-			replaceChildren() {},
-			...hostProps,
+			dispatchEvent: (ev) => events.push(ev.type),
+			replaceChildren: () => events.push('replaceChildren'),
 		});
 		const region = makeModalRegion(host);
 		const trigger = makeTrigger(
@@ -1097,39 +1098,38 @@ test('unused delete AlertDialog omits Popover text, dialog close dispatches clea
 					`<div id="ran-booster-delete-access-modal" data-provider-modal="delete-access" data-dialog-mode="${dialogMode}"></div>`,
 			}),
 		});
-		setupEnv?.(env);
+		env.win.CustomEvent = class {
+			constructor(type, init) {
+				this.type = type;
+				this.detail = init?.detail;
+			}
+		};
 		env.doc.fire('click', makeEvent({ target: trigger, button: 0 }));
 		await new Promise((r) => setTimeout(r, 0));
-		return env;
+		return { env, events };
 	};
 
-	const alertEnv = await runDelete('alert');
+	const alertRun = await runDelete('alert');
 	assert.deepEqual(
-		[...(alertEnv.confirmCalls[0]?.opts.details || [])],
+		[...(alertRun.env.confirmCalls[0]?.opts.details || [])],
 		[
 			'No managed package uses this credential.',
 			'Public lookup reverts to Anonymous.',
 		]
 	);
+	alertRun.env.confirmCalls[0].onCancel();
+	assert.deepEqual(alertRun.events, [
+		'htmx:beforeCleanupElement',
+		'replaceChildren',
+	]);
 
-	const events = [];
-	const dialogEnv = await runDelete('dialog', {
-		hostProps: {
-			dispatchEvent: (ev) => events.push(ev.type),
-			replaceChildren: () => events.push('replaceChildren'),
-		},
-		setupEnv(env) {
-			env.win.CustomEvent = class {
-				constructor(type, init) {
-					this.type = type;
-					this.detail = init?.detail;
-				}
-			};
-		},
-	});
-	assert.equal(dialogEnv.openDialogCalls.length, 1);
-	dialogEnv.closeLastDialog();
-	assert.deepEqual(events, ['htmx:beforeCleanupElement', 'replaceChildren']);
+	const dialogRun = await runDelete('dialog');
+	assert.equal(dialogRun.env.openDialogCalls.length, 1);
+	dialogRun.env.closeLastDialog();
+	assert.deepEqual(dialogRun.events, [
+		'htmx:beforeCleanupElement',
+		'replaceChildren',
+	]);
 
 	// Popover runtime mounts <details data-ran-booster-popover> inside on-demand fragments on htmx:afterProcessNode.
 	const listeners = new Map();

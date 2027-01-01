@@ -1587,6 +1587,17 @@
 			form.getAttribute?.('data-ran-booster-error-target') || ''
 		).replace(/^#/, '');
 		let dialog = null;
+		const clearHost = () => {
+			if (host && typeof window.CustomEvent === 'function') {
+				host.dispatchEvent?.(
+					new window.CustomEvent('htmx:beforeCleanupElement', {
+						bubbles: true,
+						detail: { elt: host },
+					})
+				);
+			}
+			host?.replaceChildren?.();
+		};
 		const openDialog = (focusErr = false) => {
 			const focus = () => {
 				if (focusErr && errId) {
@@ -1603,15 +1614,7 @@
 			};
 			dialog = openDialogShell(trigger, form, node, focus, () => {
 				dialog = null;
-				if (host && typeof window.CustomEvent === 'function') {
-					host.dispatchEvent?.(
-						new window.CustomEvent('htmx:beforeCleanupElement', {
-							bubbles: true,
-							detail: { elt: host },
-						})
-					);
-				}
-				host?.replaceChildren?.();
+				clearHost();
 			});
 			if (dialog && focusErr) {
 				revealError(form, errId);
@@ -1695,7 +1698,7 @@
 							form.submit?.();
 						}
 					},
-					() => host?.replaceChildren?.(),
+					clearHost,
 					{
 						confirmButtonText: __('Delete', 'ran-booster'),
 						intent: 'irreversible',

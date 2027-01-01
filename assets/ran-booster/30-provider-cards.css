@@ -1120,23 +1120,6 @@
 		outline: 2px solid Highlight;
 		outline-offset: -2px;
 	}
-
-	.ran-booster-delete-credential-impact,
-	.ran-booster-credential-modal__form
-		> .ran-booster-delete-credential-packages {
-		border-color: CanvasText;
-		background: Canvas;
-	}
-
-	.ran-booster-delete-credential-package-link {
-		border-color: LinkText;
-		color: LinkText;
-	}
-
-	.ran-booster-delete-credential-package-link--unavailable {
-		border-color: GrayText;
-		color: GrayText;
-	}
 }
 
 .ran-booster-admin
@@ -1226,8 +1209,7 @@
 	display: none;
 }
 
-:is(.ran-booster-admin, .ran-booster-ui-dialog-portal)
-	:is(.ran-booster-credential-editor, .ran-booster-credential-dialog-host)
+:is(.ran-booster-credential-editor, .ran-booster-credential-dialog-host)
 	.ran-booster-dialog__header {
 	gap: var(--ran-booster-space-8);
 }
@@ -1255,11 +1237,6 @@
 
 :is(.ran-booster-admin, .ran-booster-ui-dialog-portal)
 	.ran-booster-credential-modal__form {
-	& > :is(p, .ran-booster-credential-modal__field) {
-		margin-block: 0 var(--ran-booster-space-18);
-		margin-inline: 0;
-	}
-
 	&
 		:is(
 			.ran-booster-credential-modal__field,
@@ -1298,6 +1275,15 @@
 	display: block;
 }
 
+:is(
+		.ran-booster-credential-modal__form,
+		.ran-booster-credential-modal__field-row
+	)
+	> :is(p, .ran-booster-credential-modal__field) {
+	margin-block: 0 var(--ran-booster-space-18);
+	margin-inline: 0;
+}
+
 .ran-booster-credential-modal__field-row {
 	display: grid;
 	grid-template-columns: minmax(0, 1fr) minmax(180px, 0.7fr);
@@ -1305,11 +1291,6 @@
 
 	& > * {
 		min-inline-size: 0;
-	}
-
-	& > :is(p, .ran-booster-credential-modal__field) {
-		margin-block: 0 var(--ran-booster-space-18);
-		margin-inline: 0;
 	}
 }
 
@@ -1383,6 +1364,7 @@
 	&:is(a):focus-visible {
 		outline: 2px solid var(--ran-booster-focus-color);
 		outline-offset: 1px;
+		box-shadow: none;
 	}
 }
 
@@ -1391,6 +1373,25 @@
 	background: transparent;
 	color: var(--ran-booster-text-muted);
 	text-decoration: none;
+}
+
+@media (forced-colors: active) {
+	.ran-booster-delete-credential-impact,
+	.ran-booster-credential-modal__form
+		> .ran-booster-delete-credential-packages {
+		border-color: CanvasText;
+		background: Canvas;
+	}
+
+	.ran-booster-delete-credential-package-link {
+		border-color: LinkText;
+		color: LinkText;
+	}
+
+	.ran-booster-delete-credential-package-link--unavailable {
+		border-color: GrayText;
+		color: GrayText;
+	}
 }
 
 .ran-booster-credential-modal__actions {
@@ -1409,11 +1410,7 @@
 .ran-booster-admin
 	.ran-booster-credential-editor
 	.ran-booster-credential-modal__actions {
-	display: flex;
-	flex-wrap: wrap;
-	align-items: center;
 	justify-content: flex-start;
-	gap: var(--ran-booster-space-8);
 	margin-block-start: var(--ran-booster-space-20);
 }
 

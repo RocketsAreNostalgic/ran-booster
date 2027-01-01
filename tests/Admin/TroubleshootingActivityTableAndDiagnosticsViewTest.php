@@ -186,26 +186,32 @@ final class TroubleshootingActivityTableAndDiagnosticsViewTest extends Troublesh
 		}
 	}
 
-	public function test_troubleshooting_sub_tabs_render_standard_links_without_htmx_swap_chrome(): void {
+	public function test_troubleshooting_sub_tabs_swap_panel_region_without_replacing_page_header(): void {
 		$html = self::render_troubleshooting( 'installation', array( 'providers' => array() ) );
 		self::assert_contains_all(
 			$html,
 			array(
+				'id="ran-booster-troubleshooting-diagnostics-region"',
+				'id="ran-booster-troubleshooting-panel-region"',
 				'aria-label="Troubleshooting views"',
 				'aria-current="page"',
-				'panel=installation',
-				'panel=diagnostics',
-				'panel=activity',
-			)
-		);
-		self::assert_omits_all(
-			$html,
-			array(
 				'hx-boost="true"',
+				'hx-target="#ran-booster-troubleshooting-panel-region"',
+				'hx-select="#ran-booster-troubleshooting-panel-region"',
+				'hx-swap="outerHTML transition:false show:none"',
+				'hx-push-url="true"',
+				'hx-history="false"',
+				'hx-sync="#ran-booster-troubleshooting-panel-region:replace"',
+				'hx-get="admin.php?page=ran-booster&amp;tab=troubleshooting&amp;panel=diagnostics"',
 				'data-ran-booster-provider-task-progress',
 				'data-ran-booster-provider-task-error',
 			)
 		);
+		$header_pos = strpos( $html, 'class="ran-booster-identity-header"' );
+		$panel_pos  = strpos( $html, 'id="ran-booster-troubleshooting-panel-region"' );
+		self::assertIsInt( $header_pos );
+		self::assertIsInt( $panel_pos );
+		self::assertLessThan( $panel_pos, $header_pos, 'PageHeader must remain outside the HTMX sub-tab swap target.' );
 	}
 
 	public function test_activity_id_filter_renders_accessible_input_auto_expands_single_match_and_shows_pruned_empty_state(): void {

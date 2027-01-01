@@ -10,8 +10,9 @@
  * - Human click-path navigation (WP admin sidebar -> Booster -> Troubleshooting).
  * - Semantic `<nav aria-label="Troubleshooting views"><ul><li><a aria-current="page">`
  *   navigation (explicitly asserting zero ARIA `role="tab"` / `role="tablist"`),
- *   keyboard `Tab` + `Enter` traversal across Troubleshooting views via standard
- *   WordPress page links.
+ *   keyboard `Tab` + `Enter` traversal across Troubleshooting views via declarative
+ *   HTMX partial swaps preserving `.ran-booster-identity-header` identity (zero
+ *   header FOUC) and post-swap focus retention on the active `aria-current="page"` link.
  * - Declarative HTMX Activity "Load older" append UX (zero full-page reload,
  *   row preservation, focus movement without dropping to `document.body`, scroll
  *   stability, polite status announcement, plus native `@nojs` fallback).
@@ -386,7 +387,14 @@ test.describe('J10: Troubleshooting Support Workflow', () => {
 		);
 		await page.setViewportSize(VIEWPORTS.desktop);
 
-		// Keyboard Tab + Enter navigation: Installation -> Diagnostics (standard WordPress page link).
+		// Tag PageHeader DOM identity before HTMX sub-tab swaps to prove zero header detach/FOUC.
+		await page.evaluate(() => {
+			window.__j10HeaderNode = document.querySelector(
+				'.ran-booster-identity-header'
+			);
+		});
+
+		// Keyboard Tab + Enter navigation: Installation -> Diagnostics (declarative HTMX swap preserving PageHeader + focus).
 		await installationLink.focus();
 		await page.keyboard.press('Tab');
 		await expect(diagnosticsLink).toBeFocused();
@@ -396,11 +404,20 @@ test.describe('J10: Troubleshooting Support Workflow', () => {
 			page.getByRole('heading', { name: 'Run diagnostics', level: 3 })
 		).toBeVisible({ timeout: 15_000 });
 		await expect(page).toHaveURL(/panel=diagnostics/);
-		await expect(
-			page
-				.getByRole('navigation', { name: 'Troubleshooting views' })
-				.getByRole('link', { name: 'Diagnostics', exact: true })
-		).toHaveAttribute('aria-current', 'page');
+		const diagTab = page
+			.getByRole('navigation', { name: 'Troubleshooting views' })
+			.getByRole('link', { name: 'Diagnostics', exact: true });
+		await expect(diagTab).toHaveAttribute('aria-current', 'page');
+		await expect(diagTab).toBeFocused();
+		expect(
+			await page.evaluate(
+				() =>
+					Boolean(window.__j10HeaderNode?.isConnected) &&
+					document.querySelector('.ran-booster-identity-header') ===
+						window.__j10HeaderNode
+			),
+			'Troubleshooting sub-tab swap must keep the same connected PageHeader node (zero header FOUC).'
+		).toBe(true);
 
 		// Execute safe read-only Diagnostics run via UI (no credential or repository selected).
 		await page
@@ -432,10 +449,17 @@ test.describe('J10: Troubleshooting Support Workflow', () => {
 			media: 'default',
 		});
 
+		// Re-tag PageHeader after Diagnostics POST replaced #ran-booster-troubleshooting-diagnostics-region.
+		await page.evaluate(() => {
+			window.__j10HeaderNode = document.querySelector(
+				'.ran-booster-identity-header'
+			);
+		});
+
 		// Seed >25 Activity rows so Activity pagination exercises declarative HTMX "Load older".
 		seedTroubleshootingActivityRows(28);
 
-		// Keyboard Tab + Enter navigation: Diagnostics -> Activity (standard WordPress page link).
+		// Keyboard Tab + Enter navigation: Diagnostics -> Activity (declarative HTMX swap preserving PageHeader + focus).
 		const diagNav = page.getByRole('navigation', {
 			name: 'Troubleshooting views',
 		});
@@ -452,11 +476,20 @@ test.describe('J10: Troubleshooting Support Workflow', () => {
 			page.getByRole('heading', { name: 'Activity', level: 3 })
 		).toBeVisible({ timeout: 15_000 });
 		await expect(page).toHaveURL(/panel=activity/);
-		await expect(
-			page
-				.getByRole('navigation', { name: 'Troubleshooting views' })
-				.getByRole('link', { name: 'Activity', exact: true })
-		).toHaveAttribute('aria-current', 'page');
+		const activityTab = page
+			.getByRole('navigation', { name: 'Troubleshooting views' })
+			.getByRole('link', { name: 'Activity', exact: true });
+		await expect(activityTab).toHaveAttribute('aria-current', 'page');
+		await expect(activityTab).toBeFocused();
+		expect(
+			await page.evaluate(
+				() =>
+					Boolean(window.__j10HeaderNode?.isConnected) &&
+					document.querySelector('.ran-booster-identity-header') ===
+						window.__j10HeaderNode
+			),
+			'Diagnostics -> Activity sub-tab swap must keep the same connected PageHeader node.'
+		).toBe(true);
 
 		const activityRows = page.locator('[data-ran-booster-activity-row]');
 		await expect(activityRows).toHaveCount(25);
@@ -547,7 +580,7 @@ test.describe('J10: Troubleshooting Support Workflow', () => {
 			media: 'default',
 		});
 
-		// Keyboard Tab + Enter navigation: Activity -> Logging (standard WordPress page link).
+		// Keyboard Tab + Enter navigation: Activity -> Logging (declarative HTMX swap preserving PageHeader + focus).
 		const activityNav = page.getByRole('navigation', {
 			name: 'Troubleshooting views',
 		});
@@ -564,11 +597,20 @@ test.describe('J10: Troubleshooting Support Workflow', () => {
 			page.getByRole('heading', { name: 'Logging', level: 3 })
 		).toBeVisible({ timeout: 15_000 });
 		await expect(page).toHaveURL(/panel=logging/);
-		await expect(
-			page
-				.getByRole('navigation', { name: 'Troubleshooting views' })
-				.getByRole('link', { name: 'Logging', exact: true })
-		).toHaveAttribute('aria-current', 'page');
+		const loggingTab = page
+			.getByRole('navigation', { name: 'Troubleshooting views' })
+			.getByRole('link', { name: 'Logging', exact: true });
+		await expect(loggingTab).toHaveAttribute('aria-current', 'page');
+		await expect(loggingTab).toBeFocused();
+		expect(
+			await page.evaluate(
+				() =>
+					Boolean(window.__j10HeaderNode?.isConnected) &&
+					document.querySelector('.ran-booster-identity-header') ===
+						window.__j10HeaderNode
+			),
+			'Activity -> Logging sub-tab swap must keep the same connected PageHeader node.'
+		).toBe(true);
 
 		// Exercise Temporary Debug Capture lifecycle: Start -> Active -> Stop -> Retained -> Delete.
 		const startCaptureButton = page.getByRole('button', {
@@ -634,7 +676,14 @@ test.describe('J10: Troubleshooting Support Workflow', () => {
 		expect(deletedCapture.state).toBe('inactive');
 		expect(deletedCapture.exists).toBe(false);
 
-		// Keyboard Tab + Enter navigation: Logging -> Diagnostic report (standard WordPress page link).
+		// Re-tag PageHeader after Logging capture form POSTs refreshed the page before the next HTMX sub-tab swap.
+		await page.evaluate(() => {
+			window.__j10HeaderNode = document.querySelector(
+				'.ran-booster-identity-header'
+			);
+		});
+
+		// Keyboard Tab + Enter navigation: Logging -> Diagnostic report (declarative HTMX swap preserving PageHeader + focus).
 		const loggingNav = page.getByRole('navigation', {
 			name: 'Troubleshooting views',
 		});
@@ -654,11 +703,20 @@ test.describe('J10: Troubleshooting Support Workflow', () => {
 			page.getByRole('heading', { name: 'Diagnostic report', level: 3 })
 		).toBeVisible({ timeout: 15_000 });
 		await expect(page).toHaveURL(/panel=support-report/);
-		await expect(
-			page
-				.getByRole('navigation', { name: 'Troubleshooting views' })
-				.getByRole('link', { name: 'Diagnostic report', exact: true })
-		).toHaveAttribute('aria-current', 'page');
+		const supportTab = page
+			.getByRole('navigation', { name: 'Troubleshooting views' })
+			.getByRole('link', { name: 'Diagnostic report', exact: true });
+		await expect(supportTab).toHaveAttribute('aria-current', 'page');
+		await expect(supportTab).toBeFocused();
+		expect(
+			await page.evaluate(
+				() =>
+					Boolean(window.__j10HeaderNode?.isConnected) &&
+					document.querySelector('.ran-booster-identity-header') ===
+						window.__j10HeaderNode
+			),
+			'Logging -> Diagnostic report sub-tab swap must keep the same connected PageHeader node.'
+		).toBe(true);
 
 		const reportTextarea = page.getByLabel('Sanitized JSON preview');
 		const downloadButton = page.getByRole('button', {

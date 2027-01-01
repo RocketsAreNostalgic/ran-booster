@@ -198,7 +198,8 @@ test('modified clicks on View older activity bypass HTMX without preventing nati
 	const fx = setup();
 	const linkTarget = {
 		closest: (sel) =>
-			sel === '[data-ran-booster-activity-load-older]'
+			sel === 'a[href][hx-get]' ||
+			sel.includes('[data-ran-booster-activity-load-older]')
 				? fx.loadOlder
 				: null,
 	};

@@ -450,14 +450,8 @@ class Dashboard {
 				$data['troubleshooting'] = array();
 				$data['debug_capture']   = $this->debug_capture_payload();
 			} elseif ( 'activity' === $panel ) {
-				$data['troubleshooting'] = array();
-				$provider_labels         = array();
-				foreach ( $this->admin_tabs->all() as $tab ) {
-					if ( $tab->is_provider() ) {
-						$provider_labels[ $tab->get_key() ] = $tab->get_label();
-					}
-				}
-				$data['deployment_activity'] = $this->deployment_admin->activity( $provider_labels );
+				$data['troubleshooting']     = array();
+				$data['deployment_activity'] = $this->deployment_admin->activity( $this->provider_labels() );
 			} else {
 				$data = array_merge( $data, $this->troubleshooting_view_data() );
 			}
@@ -707,15 +701,7 @@ class Dashboard {
 	 * @return array{status: int, html: string}
 	 */
 	public function render_activity_older_fragment(): array {
-		$provider_labels = array();
-		if ( null !== $this->admin_tabs ) {
-			foreach ( $this->admin_tabs->all() as $tab ) {
-				if ( $tab->is_provider() ) {
-					$provider_labels[ $tab->get_key() ] = $tab->get_label();
-				}
-			}
-		}
-		$deployment_activity = $this->deployment_admin->activity( $provider_labels );
+		$deployment_activity = $this->deployment_admin->activity( $this->provider_labels() );
 		if ( true === ( $deployment_activity['unavailable'] ?? false ) ) {
 			return array(
 				'status' => 503,
@@ -738,6 +724,18 @@ class Dashboard {
 			'status' => 200,
 			'html'   => trim( (string) ob_get_clean() ),
 		);
+	}
+
+	/** @return array<string, string> */
+	private function provider_labels(): array {
+		$labels = array();
+		foreach ( $this->admin_tabs?->all() ?? array() as $tab ) {
+			if ( $tab->is_provider() ) {
+				$labels[ $tab->get_key() ] = $tab->get_label();
+			}
+		}
+
+		return $labels;
 	}
 
 	/** @return array{troubleshooting:array<string,mixed>} */

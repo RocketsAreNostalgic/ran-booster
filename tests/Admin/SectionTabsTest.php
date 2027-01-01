@@ -26,6 +26,7 @@ final class SectionTabsTest extends TestCase {
 					'url'        => 'https://example.test/wp-admin/admin.php?page=ran-booster&tab=gh&panel=repositories',
 					'current'    => true,
 					'attributes' => array(
+						'hx-get'      => 'admin.php?page=ran-booster&tab=gh&panel=repositories',
 						'data-custom' => 'val"ue',
 						'href'        => 'https://evil.example/',
 						'class'       => 'hijack',
@@ -44,7 +45,8 @@ final class SectionTabsTest extends TestCase {
 				'data-ran-booster-ui-navigation' => 'thin',
 				'aria-label'                     => 'ignored',
 				'bad name'                       => 'ignored',
-			)
+			),
+			progress_label: 'Loading <view>…'
 		);
 
 		self::assertStringContainsString(
@@ -52,13 +54,14 @@ final class SectionTabsTest extends TestCase {
 			$html
 		);
 		self::assertStringContainsString(
-			'id="tab-&quot;one&quot;" class="' . SectionTabs::TAB_CLASS . ' current" href="https://example.test/wp-admin/admin.php?page=ran-booster&amp;tab=gh&amp;panel=repositories" aria-current="page" data-custom="val&quot;ue">Repositories &amp; &lt;more&gt;</a>',
+			'id="tab-&quot;one&quot;" class="' . SectionTabs::TAB_CLASS . ' current" href="https://example.test/wp-admin/admin.php?page=ran-booster&amp;tab=gh&amp;panel=repositories" aria-current="page" hx-get="admin.php?page=ran-booster&amp;tab=gh&amp;panel=repositories" data-custom="val&quot;ue">Repositories &amp; &lt;more&gt;</a>',
 			$html
 		);
 		self::assertStringContainsString(
 			'class="' . SectionTabs::TAB_CLASS . '" href="https://example.test/wp-admin/admin.php?page=ran-booster&amp;tab=troubleshooting&amp;panel=diagnostics" data-flag>' . AdminIcon::markup( 'pulse', 'ran-booster-icon--muted', 14 ) . '<span>Diagnostics</span></a>',
 			$html
 		);
+		self::assertStringEndsWith( '</ul><p class="ran-booster-provider-task-progress" data-ran-booster-provider-task-progress hidden><span class="spinner is-active" aria-hidden="true"></span><span class="screen-reader-text">Loading &lt;view&gt;…</span></p></nav>', $html );
 		self::assertStringNotContainsString( 'evil.example', $html );
 		self::assertStringNotContainsString( 'hijack', $html );
 		self::assertStringNotContainsString( 'bad attr', $html );

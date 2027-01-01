@@ -34,27 +34,20 @@ final class SectionTabs {
 		string $aria_label,
 		array $items,
 		array $classes = array(),
-		array $attributes = array()
+		array $attributes = array(),
+		string $progress_label = ''
 	): string {
-		$nav_classes = array( self::STRIP_CLASS );
-		foreach ( $classes as $class_name ) {
-			$trimmed = trim( $class_name );
-			if ( '' !== $trimmed && ! in_array( $trimmed, $nav_classes, true ) ) {
-				$nav_classes[] = $trimmed;
-			}
-		}
-
-		$nav_attrs = ' class="' . esc_attr( implode( ' ', $nav_classes ) ) . '"'
+		$nav_classes = array_values( array_unique( array_filter( array_merge( array( self::STRIP_CLASS ), array_map( 'trim', $classes ) ) ) ) );
+		$nav_attrs   = ' class="' . esc_attr( implode( ' ', $nav_classes ) ) . '"'
 			. ' aria-label="' . esc_attr( $aria_label ) . '"'
 			. self::format_attributes( $attributes, array( 'class', 'aria-label' ) );
 
 		$list_items = '';
 		foreach ( $items as $item ) {
 			$is_current  = true === ( $item['current'] ?? false );
-			$tab_class   = self::TAB_CLASS . ( $is_current ? ' current' : '' );
 			$item_id     = is_string( $item['id'] ?? null ) ? trim( $item['id'] ) : '';
 			$link_attrs  = ( '' !== $item_id ? ' id="' . esc_attr( $item_id ) . '"' : '' )
-				. ' class="' . esc_attr( $tab_class ) . '"'
+				. ' class="' . esc_attr( self::TAB_CLASS . ( $is_current ? ' current' : '' ) ) . '"'
 				. ' href="' . esc_url( $item['url'] ) . '"'
 				. ( $is_current ? ' aria-current="page"' : '' )
 				. self::format_attributes(
@@ -68,7 +61,11 @@ final class SectionTabs {
 			$list_items .= '<li><a' . $link_attrs . '>' . $content . '</a></li>';
 		}
 
-		return '<nav' . $nav_attrs . '><ul class="' . esc_attr( self::LIST_CLASS ) . '">' . $list_items . '</ul></nav>';
+		$progress = '' !== trim( $progress_label )
+			? '<p class="ran-booster-provider-task-progress" data-ran-booster-provider-task-progress hidden><span class="spinner is-active" aria-hidden="true"></span><span class="screen-reader-text">' . esc_html( $progress_label ) . '</span></p>'
+			: '';
+
+		return '<nav' . $nav_attrs . '><ul class="' . esc_attr( self::LIST_CLASS ) . '">' . $list_items . '</ul>' . $progress . '</nav>';
 	}
 
 	/**
@@ -82,9 +79,10 @@ final class SectionTabs {
 		string $aria_label,
 		array $items,
 		array $classes = array(),
-		array $attributes = array()
+		array $attributes = array(),
+		string $progress_label = ''
 	): void {
-		echo self::markup( $aria_label, $items, $classes, $attributes ); // phpcs:ignore WordPress.Security.EscapeOutput.OutputNotEscaped -- markup() escapes all attributes, URLs, icons, and labels.
+		echo self::markup( $aria_label, $items, $classes, $attributes, $progress_label ); // phpcs:ignore WordPress.Security.EscapeOutput.OutputNotEscaped -- markup() escapes every attribute, URL, icon, label, and progress text.
 	}
 
 	/**
@@ -101,7 +99,8 @@ final class SectionTabs {
 			if ( true === $value ) {
 				$html .= ' ' . $name;
 			} elseif ( is_string( $value ) ) {
-				$html .= ' ' . $name . '="' . esc_attr( $value ) . '"';
+				$escaped = in_array( $lower, array( 'hx-get', 'hx-post' ), true ) ? esc_url( $value ) : esc_attr( $value );
+				$html   .= ' ' . $name . '="' . $escaped . '"';
 			}
 		}
 

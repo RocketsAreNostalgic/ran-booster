@@ -861,12 +861,85 @@ test.describe('J09: Overview Activity Geometry & Failure Notices', () => {
 			// 1. Login and provision Secure Storage + webhook signing secret via UI.
 			await loginAsAdmin(page, runtime);
 			await navigateToBoosterSection(page, 'GitHub');
-			await page
-				.getByRole('navigation', {
-					name: 'Repository integration views',
-				})
-				.getByRole('link', { name: 'Push-to-Deploy', exact: true })
-				.click();
+
+			// Prove Provider sub-tab swap (Repositories <-> Push-to-Deploy) preserves scrollY and updates URL + aria-current without page reload.
+			const providerNav = page.getByRole('navigation', {
+				name: 'Repository integration views',
+			});
+			const repositoriesTab = providerNav.getByRole('link', {
+				name: 'Repositories',
+				exact: true,
+			});
+			const pushToDeployTab = providerNav.getByRole('link', {
+				name: 'Push-to-Deploy',
+				exact: true,
+			});
+			await expect(repositoriesTab).toHaveAttribute(
+				'aria-current',
+				'page'
+			);
+			const scrollBeforeSwap = await page.evaluate(() => {
+				window.__j09ProviderSentinel = 'alive';
+				const targetY = Math.max(
+					120,
+					Math.min(
+						240,
+						document.documentElement.scrollHeight -
+							window.innerHeight
+					)
+				);
+				window.scrollTo(0, targetY);
+				return window.scrollY;
+			});
+			expect(
+				scrollBeforeSwap,
+				'Expected scrolled GitHub Provider page before switching sub-tabs.'
+			).toBeGreaterThan(0);
+
+			await pushToDeployTab.click();
+			await expect(page).toHaveURL(/panel=push-to-deploy/);
+			await expect(pushToDeployTab).toHaveAttribute(
+				'aria-current',
+				'page'
+			);
+			await expect(repositoriesTab).not.toHaveAttribute(
+				'aria-current',
+				'page'
+			);
+			const afterPushSwap = await page.evaluate(() => ({
+				sentinel: window.__j09ProviderSentinel,
+				scrollY: window.scrollY,
+			}));
+			expect(
+				afterPushSwap.sentinel,
+				'Provider sub-tab switch must swap via HTMX without full page reload.'
+			).toBe('alive');
+			expect(
+				afterPushSwap.scrollY,
+				'Provider sub-tab switch must not yank scroll position back to y = 0.'
+			).toBeGreaterThan(0);
+			expect(
+				Math.abs(afterPushSwap.scrollY - scrollBeforeSwap),
+				'Provider sub-tab switch must preserve scroll position.'
+			).toBeLessThanOrEqual(40);
+
+			await repositoriesTab.click();
+			await expect(page).toHaveURL(/panel=repositories/);
+			await expect(repositoriesTab).toHaveAttribute(
+				'aria-current',
+				'page'
+			);
+			expect(
+				await page.evaluate(() => window.scrollY),
+				'Switching back to Repositories must preserve scroll position.'
+			).toBeGreaterThan(0);
+
+			await pushToDeployTab.click();
+			await expect(page).toHaveURL(/panel=push-to-deploy/);
+			await expect(pushToDeployTab).toHaveAttribute(
+				'aria-current',
+				'page'
+			);
 			await page
 				.getByRole('link', { name: 'Add webhook secret', exact: true })
 				.first()

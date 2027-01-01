@@ -2,7 +2,7 @@
 
 /**
  * Provider overview surface (repository access summary, public lookup profile,
- * and repository integration panels) included by views/provider.php.
+ * and HTMX-swapped repository integration panels) included by views/provider.php.
  *
  * @var string $activity_url
  * @var string $add_webhook_url
@@ -38,6 +38,7 @@
  * @var string $secrets_url
  * @var \RAN\Admin\Component\AdminStatusSummaryRenderer $status_summary_renderer
  * @var bool $storage_unavailable
+ * @var array<string, string> $task_request_urls
  * @var array<string, string> $task_urls
  * @var int|null $verified_branch_repository_count
  * @var bool $webhook_assistance_provider_capable
@@ -147,25 +148,60 @@ if ( ! $repository_integration_available ) {
 		<?php } ?>
 	</header>
 	<div class="ran-booster-provider-section__body">
-		<div id="ran-booster-provider-tasks" class="ran-booster-provider-tasks">
+		<div
+			id="ran-booster-provider-tasks"
+			class="ran-booster-provider-tasks"
+			hx-target="#ran-booster-provider-task-panel"
+			hx-select="#ran-booster-provider-task-panel"
+			hx-swap="outerHTML transition:false show:none"
+			hx-push-url="true"
+			hx-history="false"
+			hx-sync="this:replace"
+		>
 			<?php
 			\RAN\Admin\Component\SectionTabs::print(
 				__( 'Repository integration views', 'ran-booster' ),
 				array(
 					array(
-						'id'      => 'ran-booster-provider-task-tab-repositories',
-						'label'   => __( 'Repositories', 'ran-booster' ),
-						'url'     => $task_urls['repositories'],
-						'current' => 'repositories' === $provider_task,
+						'id'         => 'ran-booster-provider-task-tab-repositories',
+						'label'      => __( 'Repositories', 'ran-booster' ),
+						'url'        => $task_urls['repositories'],
+						'current'    => 'repositories' === $provider_task,
+						'attributes' => array(
+							'hx-get'        => $task_request_urls['repositories'],
+							'data-ran-booster-provider-task' => 'repositories',
+							'aria-controls' => 'ran-booster-provider-task-panel',
+						),
 					),
 					array(
-						'id'      => 'ran-booster-provider-task-tab-push-to-deploy',
-						'label'   => __( 'Push-to-Deploy', 'ran-booster' ),
-						'url'     => $task_urls['push-to-deploy'],
-						'current' => 'push-to-deploy' === $provider_task,
+						'id'         => 'ran-booster-provider-task-tab-push-to-deploy',
+						'label'      => __( 'Push-to-Deploy', 'ran-booster' ),
+						'url'        => $task_urls['push-to-deploy'],
+						'current'    => 'push-to-deploy' === $provider_task,
+						'attributes' => array(
+							'hx-get'        => $task_request_urls['push-to-deploy'],
+							'data-ran-booster-provider-task' => 'push-to-deploy',
+							'aria-controls' => 'ran-booster-provider-task-panel',
+						),
 					),
 				),
-				attributes: array( 'data-ran-booster-ui-navigation' => 'thin' )
+				attributes: array(
+					'hx-boost'                       => 'true',
+					'data-ran-booster-ui-navigation' => 'thin',
+				),
+				progress_label: __( 'Loading Git provider details…', 'ran-booster' )
+			);
+			\RAN\Admin\Component\AdminNotice::print_text(
+				'error',
+				__( 'Booster could not load that Git provider view. The current view is unchanged; choose the task again to retry.', 'ran-booster' ),
+				array(
+					'classes'    => array( 'ran-booster-provider-task-error' ),
+					'attributes' => array(
+						'data-ran-booster-provider-task-error' => true,
+						'tabindex' => '-1',
+						'hidden'   => true,
+					),
+				)
 			);
 			if ( 'push-to-deploy' === $provider_task ) {
 				?>
@@ -434,7 +470,7 @@ if ( ! $repository_integration_available ) {
 					<p><?php esc_html_e( 'Keep the webhook receiver URL reachable: do not cache, challenge or transform its requests on this route.', 'ran-booster' ); ?></p>
 					<p><?php esc_html_e( 'For timeouts and failed responses, compare Git provider delivery history with the Git provider request ID in Booster Activity.', 'ran-booster' ); ?></p>
 					<p><a href="<?php echo esc_url( $webhook_operations_url ); ?>" target="_blank" rel="noopener noreferrer"><?php esc_html_e( 'Read the webhook operations guide', 'ran-booster' ); ?> <?php \RAN\Admin\Component\ExternalLinkMarker::print(); ?></a></p>
-					<p><a href="<?php echo esc_url( $task_urls['repositories'] ); ?>"><?php esc_html_e( 'Manage repositories', 'ran-booster' ); ?></a></p>
+					<p><a href="<?php echo esc_url( $task_urls['repositories'] ); ?>" hx-get="<?php echo esc_url( $task_request_urls['repositories'] ); ?>" hx-boost="true"><?php esc_html_e( 'Manage repositories', 'ran-booster' ); ?></a></p>
 				<?php } ?>
 					</div>
 					<?php if ( $receiver_tabs ) { ?>

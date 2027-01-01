@@ -16,36 +16,43 @@ $admin_base            = is_multisite()
 	? network_admin_url( 'admin.php' )
 	: admin_url( 'admin.php' );
 $troubleshooting_base  = $admin_base . '?page=ran-booster&tab=troubleshooting';
-$secondary_navigation  = array(
+// The boosted tabs request a relative URL, so a swap stays on the admin host and path the page was served from.
+$troubleshooting_request = 'admin.php?page=ran-booster&tab=troubleshooting';
+$secondary_navigation    = array(
 	array(
-		'key'   => 'installation',
-		'label' => __( 'Installation', 'ran-booster' ),
-		'icon'  => 'server',
-		'url'   => $troubleshooting_base . '&panel=installation',
+		'key'         => 'installation',
+		'label'       => __( 'Installation', 'ran-booster' ),
+		'icon'        => 'server',
+		'url'         => $troubleshooting_base . '&panel=installation',
+		'request_url' => $troubleshooting_request . '&panel=installation',
 	),
 	array(
-		'key'   => 'diagnostics',
-		'label' => __( 'Diagnostics', 'ran-booster' ),
-		'icon'  => 'pulse',
-		'url'   => $troubleshooting_base . '&panel=diagnostics',
+		'key'         => 'diagnostics',
+		'label'       => __( 'Diagnostics', 'ran-booster' ),
+		'icon'        => 'pulse',
+		'url'         => $troubleshooting_base . '&panel=diagnostics',
+		'request_url' => $troubleshooting_request . '&panel=diagnostics',
 	),
 	array(
-		'key'   => 'activity',
-		'label' => __( 'Activity', 'ran-booster' ),
-		'icon'  => 'history',
-		'url'   => $troubleshooting_base . '&panel=activity',
+		'key'         => 'activity',
+		'label'       => __( 'Activity', 'ran-booster' ),
+		'icon'        => 'history',
+		'url'         => $troubleshooting_base . '&panel=activity',
+		'request_url' => $troubleshooting_request . '&panel=activity',
 	),
 	array(
-		'key'   => 'logging',
-		'label' => __( 'Logging', 'ran-booster' ),
-		'icon'  => 'terminal',
-		'url'   => $troubleshooting_base . '&panel=logging',
+		'key'         => 'logging',
+		'label'       => __( 'Logging', 'ran-booster' ),
+		'icon'        => 'terminal',
+		'url'         => $troubleshooting_base . '&panel=logging',
+		'request_url' => $troubleshooting_request . '&panel=logging',
 	),
 	array(
-		'key'   => 'support-report',
-		'label' => __( 'Diagnostic report', 'ran-booster' ),
-		'icon'  => 'file-code',
-		'url'   => $troubleshooting_base . '&panel=support-report',
+		'key'         => 'support-report',
+		'label'       => __( 'Diagnostic report', 'ran-booster' ),
+		'icon'        => 'file-code',
+		'url'         => $troubleshooting_base . '&panel=support-report',
+		'request_url' => $troubleshooting_request . '&panel=support-report',
 	),
 );
 
@@ -112,20 +119,46 @@ $repository_placeholder = array() === $locator_examples
 <section id="ran-booster-troubleshooting-diagnostics-region" class="ran-booster-page-shell ran-booster-troubleshooting" aria-labelledby="ran-booster-troubleshooting-heading">
 	<?php \RAN\Admin\Component\PageHeader::print( 'tools', __( 'Troubleshooting', 'ran-booster' ), 'ran-booster-troubleshooting-heading', __( 'Run protected checks, temporarily capture Booster events, or review recent update activity.', 'ran-booster' ) ); ?>
 
-	<div class="ran-booster-page-shell__body">
+	<div id="ran-booster-troubleshooting-panel-region" class="ran-booster-page-shell__body">
 		<?php
+		\RAN\Admin\Component\AdminNotice::print_text(
+			'error',
+			__( 'Booster could not load that Troubleshooting view. The current view is unchanged; choose the view again to retry.', 'ran-booster' ),
+			array(
+				'classes'    => array( 'ran-booster-provider-task-error' ),
+				'attributes' => array(
+					'data-ran-booster-provider-task-error' => true,
+					'tabindex'                             => '-1',
+					'hidden'                               => true,
+				),
+			)
+		);
 		\RAN\Admin\Component\SectionTabs::print(
 			__( 'Troubleshooting views', 'ran-booster' ),
 			array_map(
 				static fn ( array $item ): array => array(
-					'label'   => $item['label'],
-					'url'     => $item['url'],
-					'icon'    => $item['icon'],
-					'current' => $troubleshooting_panel === $item['key'],
+					'label'      => $item['label'],
+					'url'        => $item['url'],
+					'icon'       => $item['icon'],
+					'current'    => $troubleshooting_panel === $item['key'],
+					'attributes' => array(
+						'hx-get'        => $item['request_url'],
+						'aria-controls' => 'ran-booster-troubleshooting-panel-region',
+					),
 				),
 				$secondary_navigation
 			),
-			classes: array( 'ran-booster-troubleshooting__tabs' )
+			classes: array( 'ran-booster-troubleshooting__tabs' ),
+			attributes: array(
+				'hx-boost'    => 'true',
+				'hx-target'   => '#ran-booster-troubleshooting-panel-region',
+				'hx-select'   => '#ran-booster-troubleshooting-panel-region',
+				'hx-swap'     => 'outerHTML transition:false show:none',
+				'hx-push-url' => 'true',
+				'hx-history'  => 'false',
+				'hx-sync'     => '#ran-booster-troubleshooting-panel-region:replace',
+			),
+			progress_label: __( 'Loading Troubleshooting view…', 'ran-booster' )
 		);
 		?>
 

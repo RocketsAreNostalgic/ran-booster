@@ -300,9 +300,17 @@ final class BoosterPluginRowTest extends TestCase {
 			'Migrator Settings link remains available when Bitbucket provider tab is absent.'
 		);
 		self::assertSame( array(), $GLOBALS['ran_booster_plugin_row_reads'], 'Provider tab verification must perform zero storage reads.' );
+	}
 
-		// Add-on tab extensions resolve their registered AdminAddOnRegistry tab key across single-site and multisite without reading storage.
-		$this->reset_row_state();
+	/**
+	 * Verify the extension_settings_action_link() / extension_settings_path() AdminAddOnRegistry fallback directly.
+	 *
+	 * Booster::extension_declarations() currently contains provider and migrator entries only (both covered end-to-end
+	 * through filter_plugin_action_links() above), so this test locks in the add-on tab resolution contract directly.
+	 */
+	#[RunInSeparateProcess]
+	#[PreserveGlobalState( false )]
+	public function test_extension_settings_action_link_helper_deep_links_add_on_tab_fallback(): void {
 		$addon_plugin    = 'ran-booster-sample-addon/ran-booster-sample-addon.php';
 		$addon_extension = array(
 			'id'     => 'ran-booster-sample-addon',

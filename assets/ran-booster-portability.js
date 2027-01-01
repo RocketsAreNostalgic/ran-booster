@@ -477,6 +477,7 @@
 					function () {
 						const active = doc.activeElement;
 						if (
+							root.isConnected !== false &&
 							activeMode === requestedMode &&
 							(!active || active === doc.body)
 						) {

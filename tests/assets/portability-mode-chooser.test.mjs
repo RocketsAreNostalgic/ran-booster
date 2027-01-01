@@ -134,7 +134,17 @@ function mountChooser({
 			loadListeners.shift()();
 		}
 	};
-	return { landing, buttons, flows, headings, doc, body, fireLoad, cleanup };
+	return {
+		root,
+		landing,
+		buttons,
+		flows,
+		headings,
+		doc,
+		body,
+		fireLoad,
+		cleanup,
+	};
 }
 
 test('selecting a mode hides the neutral landing strip, switches cleanly across migrators, and restores neutral on second click', () => {
@@ -253,5 +263,21 @@ test('hash deep-link restores focus on window load only when fragment scrolling 
 		assert.equal(third.headings.export.focusCount, 1);
 	} finally {
 		third.cleanup();
+	}
+
+	// If the root was detached before load, do not attempt to focus a stale heading.
+	const fourth = mountChooser({
+		modes: ['export', 'import', 'wp-pusher'],
+		hash: '#ran-booster-portability-wp-pusher',
+		readyState: 'interactive',
+		keepGlobals: true,
+	});
+	try {
+		fourth.root.isConnected = false;
+		fourth.doc.activeElement = fourth.body;
+		fourth.fireLoad();
+		assert.equal(fourth.headings['wp-pusher'].focusCount, 1);
+	} finally {
+		fourth.cleanup();
 	}
 });

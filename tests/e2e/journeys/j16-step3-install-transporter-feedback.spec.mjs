@@ -867,7 +867,7 @@ test.describe('J16: Step 3 HTMX fragments, #954/#998/#1977/#1284 & no-JS fallbac
 			await page.goto('about:blank');
 			await page.goto(
 				`${runtime.baseUrl}/wp-admin/admin.php?page=ran-booster-transporter#ran-booster-portability-export`,
-				{ waitUntil: 'domcontentloaded' }
+				{ waitUntil: 'load' }
 			);
 			await expect(
 				page.locator('[data-portability-landing]')

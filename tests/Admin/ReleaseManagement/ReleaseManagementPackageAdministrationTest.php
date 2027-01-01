@@ -1721,4 +1721,66 @@ final class ReleaseManagementPackageAdministrationTest extends TestCase {
 			self::assertSame( $expect_suffix, str_contains( $html, 'Or choose a dedicated lookup credential in <a href="https://example.test/wp-admin/admin.php?page=ran-booster&amp;tab=gh">provider settings</a>.' ) );
 		}
 	}
+
+	public function test_package_page_readiness_shows_four_metadata_gates_zip_note_conditional_link_and_fail_loud_zip_errors(): void {
+		$package = new PackageProjection( 'release_asset', 'plugin' );
+		$status  = ReleaseManagementFixture::status( 'release_asset', 'plugin' );
+		$display = new ReleaseManagementDisplay();
+		$nonces  = array(
+			'refresh'           => 'nonce-refresh',
+			'change_channel'    => 'nonce-channel',
+			'list_candidates'   => 'nonce-list',
+			'inspect_candidate' => 'nonce-inspect',
+		);
+		$checked = array(
+			'id'         => 19,
+			'status'     => 'succeeded',
+			'reason'     => 'no_newer_candidate',
+			'checked_at' => 1795000000,
+		);
+
+		$ready_html  = $this->render_display_settings( $package, $status, 'stable', $nonces, last_check: $checked );
+		$ready_xpath = self::dom_xpath( $ready_html );
+		self::assert_xpath_count( 4, $ready_xpath, '//ul[@aria-label="Release readiness checks"]/li[@data-ran-booster-readiness-gate]' );
+		self::assert_xpath_count( 1, $ready_xpath, '//div[@data-ran-booster-readiness-zip-note]' );
+		self::assert_xpath_count( 0, $ready_xpath, '//ul[@aria-label="Release readiness checks"]//*[@data-ran-booster-readiness-zip-note]' );
+		self::assert_xpath_count( 1, $ready_xpath, '//div[@data-ran-booster-readiness-zip-note]//a[@href="#ran-booster-release-track-heading" and @data-ran-booster-review-release-link and normalize-space(.)="Review a release"]' );
+		self::assert_xpath_count( 1, $ready_xpath, '//*[@id="ran-booster-release-track-heading"]' );
+		self::assert_xpath_count( 1, $ready_xpath, '//h4[@id="ran-booster-managed-release-browser-heading" and @tabindex="-1"]' );
+		self::assert_contains_all( $ready_html, array( '4 of 4 ready', 'is-stable-intent', 'Check now verifies release metadata and readiness.' ) );
+		self::assertStringNotContainsString( 'Checked when the latest release ZIP is inspected.', $ready_html );
+
+		// Degraded / disabled browser states omit the Review a release link while keeping the ZIP note intact.
+		$disabled_cases = array(
+			'missing nonces'     => ReleaseManagementTestHelpers::capture_output( static fn () => $display->render_settings( $package, $status, $package->settings_url(), 'stable', array( 'refresh' => 'nonce-refresh' ), last_check: $checked ) ),
+			'working copy'       => ReleaseManagementTestHelpers::capture_output( static fn () => $display->render_settings( $package, $status, $package->settings_url(), 'stable', $nonces, last_check: $checked, working_copy_blocked: true, working_copy_notice_id: 'ran-booster-working-copy-reason' ) ),
+			'repository changed' => ReleaseManagementTestHelpers::capture_output( static fn () => $display->render_settings( $package, $status, $package->settings_url(), 'stable', $nonces, last_check: $checked, repository_state: array( 'blocked' => true ) ) ),
+			'repository blocked' => ReleaseManagementTestHelpers::capture_output( static fn () => $display->render_settings( $package, ReleaseManagementFixture::status( 'release_asset', 'plugin', failure_code: 'release_repository_conflict' ), $package->settings_url(), 'stable', $nonces, last_check: $checked ) ),
+		);
+		foreach ( $disabled_cases as $label => $html ) {
+			$xpath = self::dom_xpath( $html );
+			self::assert_xpath_count( 1, $xpath, '//div[@data-ran-booster-readiness-zip-note]', $label );
+			self::assert_xpath_count( 0, $xpath, '//a[@data-ran-booster-review-release-link]', $label );
+		}
+
+		// Recorded ZIP-content gate failure stays visible in red and prevents a 4 of 4 ready summary.
+		$zip_fail_html  = $this->render_display_settings(
+			$package,
+			$status,
+			'stable',
+			$nonces,
+			last_check: array(
+				'id'         => 20,
+				'status'     => 'rejected',
+				'reason'     => 'release_version_mismatch',
+				'checked_at' => 1795000000,
+			)
+		);
+		$zip_fail_xpath = self::dom_xpath( $zip_fail_html );
+		self::assert_xpath_count( 5, $zip_fail_xpath, '//ul[@aria-label="Release readiness checks"]/li[@data-ran-booster-readiness-gate]' );
+		self::assert_xpath_count( 1, $zip_fail_xpath, '//li[contains(@class,"is-error") and @data-ran-booster-readiness-gate="version_header"]' );
+		self::assertStringContainsString( '4 of 5 ready', $zip_fail_html );
+		self::assertStringNotContainsString( '4 of 4 ready', $zip_fail_html );
+		self::assertStringNotContainsString( 'data-ran-booster-readiness-gate="zip_folder"', $zip_fail_html );
+	}
 }

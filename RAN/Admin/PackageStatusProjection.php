@@ -2183,6 +2183,9 @@ final class PackageStatusProjection {
 		$update_uri_missing = $resolved['update_uri_missing'];
 
 		foreach ( $order as $index => $key ) {
+			if ( false !== $through_index && $index > $through_index && ( null !== $remote_blocker || ! isset( $failures[ $key ] ) ) ) {
+				continue;
+			}
 			$definition = $definitions[ $key ];
 
 			if ( 'installed_identity' === $key ) {
@@ -2242,14 +2245,6 @@ final class PackageStatusProjection {
 						$definitions['repository_access']['waiting']
 					);
 				}
-			} elseif ( false !== $through_index && $index > $through_index ) {
-				$row = self::release_readiness_row(
-					$key,
-					$definition['label'],
-					'is-pending',
-					false,
-					__( 'Checked when the latest release ZIP is inspected.', 'ran-booster' )
-				);
 			} elseif ( 'zip_folder' === $key && $group_six_failed && ! $layout_verified ) {
 				$row = self::release_readiness_row(
 					$key,
@@ -2336,7 +2331,7 @@ final class PackageStatusProjection {
 		$total_count = count( $gates );
 		$is_ready    = $passed_count === $total_count && array() === $warnings;
 		$badge_label = sprintf(
-			/* translators: 1: number of passing release readiness gates, 2: total number of shown gates (7 or 8). */
+			/* translators: 1: number of passing release readiness gates, 2: total number of shown gates (4 to 8). */
 			__( '%1$d of %2$d ready', 'ran-booster' ),
 			$passed_count,
 			$total_count

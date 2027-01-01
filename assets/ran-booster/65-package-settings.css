@@ -666,6 +666,13 @@
 	border-block-end: 0;
 }
 
+/* Informational row below counted readiness gates (e.g. deferred ZIP checks); declared after .ran-booster-readiness-item so border-block-end: 0 wins without extra specificity. */
+.ran-booster-admin .ran-booster-readiness-note {
+	border-block-start: 1px solid var(--ran-booster-border);
+	border-block-end: 0;
+	background: var(--ran-booster-surface-subtle);
+}
+
 .ran-booster-admin
 	.ran-booster-switch-releases-step
 	> .ran-booster-readiness-list {
@@ -1613,6 +1620,11 @@
 		input:focus-visible
 		+ .ran-booster-settings__switch-control {
 		outline-color: Highlight;
+	}
+
+	.ran-booster-admin .ran-booster-readiness-note {
+		border-block-start-color: CanvasText;
+		background: Canvas;
 	}
 
 	.ran-booster-admin .ran-booster-switch-disclosure--disabled,

@@ -11,6 +11,8 @@ namespace RAN\AddOn\Portability;
 
 use InvalidArgumentException;
 use JsonException;
+use RAN\Admin\Component\AdminIcon;
+use RAN\Extension\ExtensionMetadata;
 
 /**
  * Stateless adoption-only boundary published to trusted source bridges.
@@ -87,6 +89,16 @@ abstract class PortabilityFacade {
 	public function report_failure( string $addon_slug, string $reason, mixed $error_code = null ): bool {
 		unset( $addon_slug, $reason, $error_code );
 		return false;
+	}
+
+	/**
+	 * Return decorative SVG icon HTML for a migration mode choice card from optional extension metadata.
+	 *
+	 * Renders contrast-guarded branding via Core's validated path renderer and falls back to
+	 * Core's source-agnostic migrator glyph when metadata, custom paths, or valid colors are omitted.
+	 */
+	final public function mode_icon_html( ?ExtensionMetadata $extension = null ): string {
+		return AdminIcon::extension_markup( $extension, AdminIcon::FALLBACK_MIGRATOR, 'ran-booster-icon', 22, true );
 	}
 
 	private function candidate_digest( PortabilityCandidate $candidate ): string {

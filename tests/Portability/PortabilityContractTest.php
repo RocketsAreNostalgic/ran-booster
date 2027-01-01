@@ -13,6 +13,8 @@ use RAN\AddOn\Portability\PortabilityApplyResult;
 use RAN\AddOn\Portability\PortabilityCandidate;
 use RAN\AddOn\Portability\PortabilityFacade;
 use RAN\AddOn\Portability\PortabilityReviewResult;
+use RAN\Admin\Component\AdminIcon;
+use RAN\Extension\ExtensionMetadata;
 use RAN\Portability\TargetPackageReason;
 use RAN\Tests\Support\AssertsExceptions;
 use ReflectionClass;
@@ -50,6 +52,10 @@ final class PortabilityContractTest extends TestCase {
 		self::assertSame(
 			$facade->nonce_action( 'apply', $candidate, $review->fingerprint ),
 			$facade->nonce_action( operation: 'apply', candidate: $candidate, expected_fingerprint: $review->fingerprint )
+		);
+		self::assertSame(
+			$facade->mode_icon_html(),
+			$facade->mode_icon_html( extension: null )
 		);
 
 		foreach ( array( PortabilityFacade::class, PortabilityCandidate::class, PortabilityReviewResult::class, PortabilityApplyResult::class, NativePortabilityFacade::class ) as $class ) {
@@ -170,12 +176,59 @@ final class PortabilityContractTest extends TestCase {
 		sort( $methods );
 
 		self::assertSame( 6, PortabilityFacade::API_VERSION );
-		self::assertSame( array( 'apply', 'available_credentials', 'is_package_managed', 'nonce_action', 'report_failure', 'review' ), $methods );
+		self::assertSame( array( 'apply', 'available_credentials', 'is_package_managed', 'mode_icon_html', 'nonce_action', 'report_failure', 'review' ), $methods );
+		self::assertTrue( $reflection->getMethod( 'mode_icon_html' )->isFinal() );
 		self::assertSame( array(), $facade->available_credentials( 'gh' ) );
 		self::assertFalse( $facade->report_failure( 'wp-pusher-migrator', 'addon.source_tables_missing' ) );
 		self::assertNull( $facade->is_package_managed( 'plugin', 'example/example.php' ) );
 		self::assertFalse( $reflection->hasMethod( 'prepare' ) );
 		self::assertFalse( $reflection->hasMethod( 'cancel' ) );
+	}
+
+	public function test_mode_icon_html_renders_contrast_guarded_migrator_marks_and_neutral_fallback(): void {
+		$facade = $this->facade();
+
+		$neutral = $facade->mode_icon_html();
+		self::assertSame( AdminIcon::markup( AdminIcon::FALLBACK_MIGRATOR, 'ran-booster-icon', 22 ), $neutral );
+		self::assertSame( $neutral, $facade->mode_icon_html( null ) );
+		self::assertStringContainsString( 'width="22" height="22" fill="currentColor" aria-hidden="true" focusable="false"', $neutral );
+		self::assertStringNotContainsString( 'ran-booster-icon--branded', $neutral );
+
+		$two_tone_fallback = new ExtensionMetadata(
+			icon_paths: null,
+			primary_color: '#428bca',
+			secondary_color: '#10364e',
+		);
+		$branded_fallback  = $facade->mode_icon_html( $two_tone_fallback );
+		self::assertSame(
+			AdminIcon::extension_markup( $two_tone_fallback, AdminIcon::FALLBACK_MIGRATOR, 'ran-booster-icon', 22, true ),
+			$branded_fallback
+		);
+		self::assertStringContainsString( 'class="ran-booster-icon ran-booster-icon--branded"', $branded_fallback );
+		self::assertStringContainsString( 'style="--ran-booster-icon-brand-color: #428bca; --ran-booster-icon-secondary-color: #10364e;"', $branded_fallback );
+		self::assertStringContainsString( 'class="ran-booster-icon__secondary"', $branded_fallback );
+		self::assertStringContainsString( 'aria-hidden="true" focusable="false"', $branded_fallback );
+
+		$custom_paths   = new ExtensionMetadata(
+			icon_paths: array( 'M2 2h20v20H2z' ),
+			icon_view_box: '0 0 24 24',
+			primary_color: '#1868db',
+		);
+		$branded_custom = $facade->mode_icon_html( $custom_paths );
+		self::assertSame(
+			AdminIcon::extension_markup( $custom_paths, AdminIcon::FALLBACK_MIGRATOR, 'ran-booster-icon', 22, true ),
+			$branded_custom
+		);
+		self::assertStringContainsString( 'class="ran-booster-icon ran-booster-icon--branded"', $branded_custom );
+		self::assertStringContainsString( 'style="--ran-booster-icon-brand-color: #1868db;"', $branded_custom );
+		self::assertStringContainsString( '<path d="M2 2h20v20H2z"></path>', $branded_custom );
+
+		$low_contrast = new ExtensionMetadata(
+			icon_paths: null,
+			primary_color: '#facc15',
+			secondary_color: '#f2efe5',
+		);
+		self::assertSame( $neutral, $facade->mode_icon_html( $low_contrast ) );
 	}
 
 	public function test_nonce_scopes_bind_only_digests_and_the_expected_review(): void {

@@ -38,6 +38,7 @@ final class CoreAdminBoundaryTest extends TestCase {
 	 * RAN\Admin\*, RAN\Dashboard, or RAN\Dispatcher.
 	 */
 	private const ADMIN_REFERENCE_ALLOWLIST = array(
+		'RAN/AddOn/Portability/PortabilityFacade.php',
 		'RAN/Booster.php',
 		'RAN/BoosterServiceProvider.php',
 		'RAN/Troubleshooting/InstallationFacts.php',

@@ -179,13 +179,12 @@ final class ReleaseManagementDisplay {
 		$refresh_enabled            = null !== $refresh_nonce_action && ! $repository_blocked;
 		$browser_enabled            = ! $repository_changed_blocked && ! $working_copy_blocked && self::managed_browser_enabled( $status, $nonce_actions, $repository_blocker );
 		$status_notice_visible      = $status_available && '' !== $failure_code && ! $repository_blocked && ! $this->diagnostics->eligibility_explains_failure( $status );
-		$metadata_gates             = array( 'repository_access', 'installed_identity', 'published_releases', 'single_zip' );
 		$readiness_context          = array(
 			'repository_blocker'     => $repository_blocker,
 			'updates_forced_off'     => $updates_forced_off,
 			'manage_credentials_url' => $manage_credentials_url,
-			// Check now inspects release metadata only; ZIP folder, header, and compatibility gates stay pending until ZIP inspection runs.
-			'checked_through'        => $metadata_gates[ count( $metadata_gates ) - 1 ],
+			// Check now inspects release metadata only; omit unchecked ZIP-content gates unless a failure was recorded.
+			'checked_through'        => 'single_zip',
 		);
 		$package_policy             = $status_available
 			? $status->deployment_policy()
@@ -200,18 +199,7 @@ final class ReleaseManagementDisplay {
 			$release_immutable,
 			$readiness_context
 		);
-		$passed_metadata_gates      = array_filter(
-			$readiness['gates'],
-			static fn ( array $gate ): bool => $gate['passed'] && in_array( $gate['key'], $metadata_gates, true )
-		);
-		$has_gate_issue             = array() !== array_filter(
-			$readiness['gates'],
-			static fn ( array $gate ): bool => in_array( $gate['state'], array( 'is-error', 'is-warning' ), true )
-		);
-		$checked_gates_ready        = array() === $readiness['warnings']
-			&& ! $has_gate_issue
-			&& count( $passed_metadata_gates ) === count( $metadata_gates );
-		$readiness_open             = ! $checked_gates_ready || null !== $repository_confirm_notice || $repository_changed_blocked;
+		$readiness_open             = ! $readiness['is_ready'] || null !== $repository_confirm_notice || $repository_changed_blocked;
 		$readiness_session_key      = 'release:' . $package->type() . ':' . $package->identifier();
 		$checked_html               = $this->checked_time_html( $readiness['checked_at'] );
 		$subdirectory_status_notice = $status_notice_visible && $subdirectory_incompatible && 'subdirectory_not_supported' === $failure_code;
@@ -335,6 +323,18 @@ final class ReleaseManagementDisplay {
 					'key_attr'   => 'data-ran-booster-readiness-gate',
 				)
 			);
+			?>
+			<div class="ran-booster-readiness-item ran-booster-readiness-note is-info" data-ran-booster-readiness-zip-note>
+				<?php \RAN\Admin\Component\NoticeIcon::print_status( 'info' ); ?>
+				<strong><?php esc_html_e( 'Release ZIP checks', 'ran-booster' ); ?></strong>
+				<span class="ran-booster-readiness-item__message">
+					<?php esc_html_e( 'Check now verifies release metadata and readiness. ZIP folder, headers, and compatibility are checked when inspecting a release or installing an update.', 'ran-booster' ); ?>
+					<?php if ( $browser_enabled ) { ?>
+						<a href="#ran-booster-release-track-heading" data-ran-booster-review-release-link><?php esc_html_e( 'Review a release', 'ran-booster' ); ?></a>
+					<?php } ?>
+				</span>
+			</div>
+			<?php
 			if ( array() !== $readiness['warnings'] ) {
 				\RAN\Admin\Component\ReadinessList::print(
 					$readiness['warnings'],
@@ -384,7 +384,7 @@ final class ReleaseManagementDisplay {
 							<input type="hidden" name="return_to_settings" value="1">
 						<?php } ?>
 						<span class="ran-booster-reason-tooltip">
-							<button type="submit" id="ran-booster-release-readiness-check" class="<?php echo esc_attr( \RAN\Admin\Component\ButtonClasses::primary() ); ?>"<?php disabled( ! $refresh_enabled ); ?> aria-disabled="<?php echo $refresh_enabled ? 'false' : 'true'; ?>"<?php echo $refresh_enabled ? ' data-ran-booster-save-and-check data-ran-booster-release-check-now' : ''; ?> data-ran-booster-busy-label="<?php echo esc_attr( __( 'Checking…', 'ran-booster' ) ); ?>" data-ran-booster-busy-message="<?php echo esc_attr( __( 'Checking published releases and readiness. This can take a few seconds.', 'ran-booster' ) ); ?>"><?php esc_html_e( 'Check now', 'ran-booster' ); ?></button>
+							<button type="submit" id="ran-booster-release-readiness-check" class="<?php echo esc_attr( \RAN\Admin\Component\ButtonClasses::primary() ); ?>"<?php disabled( ! $refresh_enabled ); ?> aria-disabled="<?php echo $refresh_enabled ? 'false' : 'true'; ?>"<?php echo $refresh_enabled ? ' data-ran-booster-save-and-check data-ran-booster-release-check-now' : ''; ?> data-ran-booster-busy-label="<?php echo esc_attr( __( 'Checking…', 'ran-booster' ) ); ?>" data-ran-booster-busy-message="<?php echo esc_attr( __( 'Checking release metadata and readiness. This can take a few seconds.', 'ran-booster' ) ); ?>"><?php esc_html_e( 'Check now', 'ran-booster' ); ?></button>
 							<span id="ran-booster-release-readiness-check-reason" class="ran-booster-reason-tooltip__bubble" role="tooltip" data-ran-booster-release-check-reason hidden></span>
 						</span>
 						<span class="screen-reader-text" role="status" aria-live="polite" data-ran-booster-submit-busy-status></span>
@@ -489,6 +489,7 @@ final class ReleaseManagementDisplay {
 			array(
 				'open'               => $release_track_open,
 				'heading_tag'        => 'h4',
+				'heading_id'         => 'ran-booster-release-track-heading',
 				'icon'               => 'tag',
 				'details_id'         => 'ran-booster-release-track-settings',
 				'details_attributes' => array( 'data-ran-booster-package-disclosure' => true ),
@@ -1524,7 +1525,7 @@ final class ReleaseManagementDisplay {
 			<?php } ?>
 		>
 			<div class="ran-booster-managed-release-browser__header">
-				<h4><?php esc_html_e( 'Releases on the saved track', 'ran-booster' ); ?></h4>
+				<h4 id="ran-booster-managed-release-browser-heading" tabindex="-1"><?php esc_html_e( 'Releases on the saved track', 'ran-booster' ); ?></h4>
 			</div>
 			<?php if ( $enabled && null !== $status && '' !== $list_nonce && '' !== $inspect_nonce ) { ?>
 				<form

@@ -480,8 +480,9 @@ final class BuiltInGitHubRegistrationTest extends TestCase {
 		self::assert_readiness_gate( $readiness, 3, 'single_zip', 'is-error', null, 'The latest release does not have one valid package ZIP asset.' );
 		self::assert_readiness_gate( $readiness, 4, 'zip_folder', 'is-pending', false );
 		$html = self::render_release_settings( 'release_asset', $status, last_check: $last_check );
-		self::assertStringContainsString( '3 of 8 ready', $html );
-		self::assert_rendered_readiness_gates( $html, self::assoc( single_zip: 'is-error', zip_folder: 'is-pending' ) );
+		self::assertStringContainsString( '3 of 4 ready', $html );
+		self::assert_rendered_readiness_gates( $html, self::assoc( single_zip: 'is-error' ) );
+		self::assertStringNotContainsString( 'data-ran-booster-readiness-gate="zip_folder"', $html );
 		self::assertStringContainsString( 'The latest release does not have one valid package ZIP asset.', $html );
 		self::assertCount( 3, $GLOBALS['ran_booster_test_safe_http_requests'] );
 
@@ -538,8 +539,16 @@ final class BuiltInGitHubRegistrationTest extends TestCase {
 		$header_readiness = self::project_release_readiness( 'package_page', $header_status, $header_check );
 		self::assert_header_multi_rejection_readiness( $header_readiness );
 		$header_html = self::render_release_settings( 'release_asset', $header_status, last_check: $header_check );
-		self::assertStringContainsString( '4 of 8 ready', $header_html );
-		self::assert_rendered_readiness_gates( $header_html, self::HEADER_MULTI_REJECTION_HTML_GATES );
+		self::assertStringContainsString( '4 of 7 ready', $header_html );
+		self::assert_rendered_readiness_gates(
+			$header_html,
+			self::assoc(
+				update_uri_header: 'is-error',
+				version_header: 'is-error',
+				site_compatibility: 'is-error'
+			)
+		);
+		self::assertStringNotContainsString( 'data-ran-booster-readiness-gate="zip_folder"', $header_html );
 		self::assertStringContainsString( 'The release ZIP requires a different WordPress and PHP version.', $header_html );
 		self::assertSame( array( 4, 2 ), array( count( $GLOBALS['ran_booster_test_safe_http_requests'] ), $adapter->calls ) );
 	}

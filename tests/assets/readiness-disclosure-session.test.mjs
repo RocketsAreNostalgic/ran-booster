@@ -12,6 +12,13 @@ const KEY_SEL = `[${KEY_ATTR}]`;
 const TRIGGER_SEL = '[role="button"][aria-expanded]';
 const FALLBACK_SEL =
 	':scope > details[data-ran-booster-ui-disclosure-fallback]';
+const REVIEW_LINK_SEL = '[data-ran-booster-review-release-link]';
+const TRACK_HOST_SEL =
+	'[data-ran-booster-ui-disclosure="package-release-track"]';
+const BROWSER_SEL = '[data-ran-booster-managed-release-browser]';
+const BROWSER_HEADING_SEL = '#ran-booster-managed-release-browser-heading';
+const CANDIDATE_RADIO_SEL =
+	'input[name="ran_booster_managed_release_candidate"]:checked, input[name="ran_booster_managed_release_candidate"]:not(:disabled)';
 
 const MATCHERS = {
 	[KEY_SEL]: (el) => el.hasAttribute(KEY_ATTR),
@@ -20,6 +27,19 @@ const MATCHERS = {
 		el.hasAttribute('aria-expanded'),
 	[`${KEY_SEL} ${TRIGGER_SEL}`]: (el) =>
 		el.matches(TRIGGER_SEL) && Boolean(el.closest(KEY_SEL)),
+	[REVIEW_LINK_SEL]: (el) =>
+		el.hasAttribute('data-ran-booster-review-release-link'),
+	[TRACK_HOST_SEL]: (el) =>
+		el.getAttribute('data-ran-booster-ui-disclosure') ===
+		'package-release-track',
+	[BROWSER_SEL]: (el) =>
+		el.hasAttribute('data-ran-booster-managed-release-browser'),
+	[BROWSER_HEADING_SEL]: (el) =>
+		el.getAttribute('id') === 'ran-booster-managed-release-browser-heading',
+	[CANDIDATE_RADIO_SEL]: (el) =>
+		el.tagName === 'INPUT' &&
+		el.getAttribute('name') === 'ran_booster_managed_release_candidate' &&
+		!el.disabled,
 };
 
 function makeNode(tag, attrs = {}) {
@@ -269,4 +289,93 @@ test('sameOriginPostUrl returns normalized same-origin http/https href and fails
 			''
 		);
 	}
+});
+
+test('review release link opens closed Release track disclosure and focuses heading or candidate radio', () => {
+	const harness = createHarness({ getItem: () => null, setItem() {} });
+	const opened = [];
+	const scrolled = [];
+	const focused = [];
+	const link = makeNode('a', {
+		href: '#ran-booster-release-track-heading',
+		'data-ran-booster-review-release-link': '',
+	});
+	const trackHost = makeNode('div', {
+		'data-ran-booster-ui-disclosure': 'package-release-track',
+	});
+	const browser = makeNode('div', {
+		'data-ran-booster-managed-release-browser': '',
+		'data-ran-booster-managed-release-browser-disabled': 'true',
+	});
+	browser.scrollIntoView = (opts) =>
+		scrolled.push({ behavior: opts?.behavior, block: opts?.block });
+	const heading = makeNode('h4', {
+		id: 'ran-booster-managed-release-browser-heading',
+		tabindex: '-1',
+	});
+	heading.focus = (opts) =>
+		focused.push({
+			target: 'heading',
+			preventScroll: opts?.preventScroll,
+		});
+	browser.append(heading);
+	trackHost.append(browser);
+	harness.root.append(link, trackHost);
+	harness.run();
+	const win = harness.evaluate('window');
+	win.matchMedia = () => ({ matches: true });
+	win.ranBoosterDisclosure = {
+		setOpen(host, open) {
+			opened.push({
+				kind: host.getAttribute('data-ran-booster-ui-disclosure'),
+				open,
+			});
+			return true;
+		},
+	};
+
+	// Modified clicks (e.g. ctrlKey) are ignored.
+	let prevented = false;
+	harness.documentObj.fire('click', {
+		target: link,
+		ctrlKey: true,
+		button: 0,
+		preventDefault() {
+			prevented = true;
+		},
+	});
+	assert.equal(prevented, false);
+	assert.deepEqual(opened, []);
+
+	// Plain click opens Release track, scrolls with reduced motion, and focuses heading when candidates are not loaded.
+	harness.documentObj.fire('click', {
+		target: link,
+		button: 0,
+		preventDefault() {
+			prevented = true;
+		},
+	});
+	assert.equal(prevented, true);
+	assert.deepEqual(opened, [{ kind: 'package-release-track', open: true }]);
+	assert.deepEqual(scrolled, [{ behavior: 'auto', block: 'nearest' }]);
+	assert.deepEqual(focused, [{ target: 'heading', preventScroll: true }]);
+
+	// When an enabled candidate radio is present, focus moves directly to it.
+	const radio = makeNode('input', {
+		type: 'radio',
+		name: 'ran_booster_managed_release_candidate',
+	});
+	radio.disabled = false;
+	radio.focus = (opts) =>
+		focused.push({
+			target: 'radio',
+			preventScroll: opts?.preventScroll,
+		});
+	browser.append(radio);
+	harness.documentObj.fire('click', {
+		target: link,
+		button: 0,
+		preventDefault() {},
+	});
+	assert.equal(focused.at(-1).target, 'radio');
 });

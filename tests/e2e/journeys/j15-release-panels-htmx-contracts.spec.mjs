@@ -567,6 +567,91 @@ test.describe('J15: Release Panels HTMX Regression Contracts', () => {
 			page.locator('[data-ran-booster-managed-release-results]')
 		).toContainText('2.0.0');
 
+		// #2861: Release readiness shows 4 metadata gates + 1 informational ZIP note + Review a release anchor.
+		const readinessHost = page.locator(
+			'[data-ran-booster-ui-disclosure="package-release-readiness"]'
+		);
+		const readinessTrigger = readinessHost
+			.locator('.ran-booster-ui-disclosure__header > [role="button"]')
+			.first();
+		if ((await readinessTrigger.getAttribute('aria-expanded')) !== 'true') {
+			await readinessTrigger.click();
+		}
+		const checkNowBtn = page.locator(
+			'#ran-booster-release-readiness-check'
+		);
+		await expect(checkNowBtn).toBeVisible();
+		await checkNowBtn.click();
+		await expect(
+			page.locator('#ran-booster-release-readiness-status')
+		).toContainText('4 of 4 ready', { timeout: 15_000 });
+		if ((await readinessTrigger.getAttribute('aria-expanded')) !== 'true') {
+			await readinessTrigger.click();
+		}
+		await expect(
+			readinessHost.locator('[data-ran-booster-readiness-gate]')
+		).toHaveCount(4);
+		const zipNote = readinessHost.locator(
+			'[data-ran-booster-readiness-zip-note]'
+		);
+		await expect(zipNote).toBeVisible();
+		const reviewReleaseLink = zipNote.getByRole('link', {
+			name: 'Review a release',
+		});
+		await expect(reviewReleaseLink).toHaveAttribute(
+			'href',
+			'#ran-booster-release-track-heading'
+		);
+		await expect(
+			page.locator('#ran-booster-release-track-heading')
+		).toHaveCount(1);
+
+		// Pointer click AND keyboard Enter on Review a release both open closed Release track & move focus cleanly.
+		const trackHost = page.locator(
+			'[data-ran-booster-ui-disclosure="package-release-track"]'
+		);
+		const trackTrigger = trackHost
+			.locator('.ran-booster-ui-disclosure__header > [role="button"]')
+			.first();
+		for (const mode of ['pointer', 'keyboard']) {
+			if ((await trackTrigger.getAttribute('aria-expanded')) === 'true') {
+				await trackTrigger.click();
+			}
+			await expect(trackTrigger).toHaveAttribute(
+				'aria-expanded',
+				'false'
+			);
+			if (mode === 'pointer') {
+				await reviewReleaseLink.click();
+			} else {
+				await reviewReleaseLink.focus();
+				await page.keyboard.press('Enter');
+			}
+			await expect(trackTrigger).toHaveAttribute('aria-expanded', 'true');
+			await expect
+				.poll(() =>
+					page.evaluate(() => {
+						const doc = document.documentElement?.ownerDocument;
+						const active = doc?.activeElement || null;
+						const browser = doc?.querySelector(
+							'[data-ran-booster-managed-release-browser]'
+						);
+						return Boolean(
+							browser &&
+							active &&
+							active !== doc?.body &&
+							browser.contains(active)
+						);
+					})
+				)
+				.toBe(true);
+		}
+		await scanBoosterAccessibility(page, {
+			journey: 'J15',
+			state: 'release-readiness-four-gates-review-link',
+			media: 'reduced-motion',
+		});
+
 		// C2 (after HTMX region swap): navigate away via Plugins and back via HTMX Edit settings link.
 		await navigateToBoosterSection(page, 'Plugins');
 		await page

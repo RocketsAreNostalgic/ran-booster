@@ -232,4 +232,82 @@ final class PackageReleaseReadinessProjectionTest extends PackageStatusProjectio
 			self::assertSame( array( array(), true, 'stable' ), array( $clean['warnings'], $clean['is_ready'], $clean['badge_intent'] ) );
 		}
 	}
+
+	public function test_package_page_checked_through_single_zip_counts_four_metadata_gates_and_preserves_zip_failures(): void {
+		$status  = $this->release_status( 'plugin', 'example/example.php' );
+		$checked = array(
+			'id'         => 21,
+			'status'     => 'succeeded',
+			'reason'     => 'no_newer_candidate',
+			'checked_at' => 1795000000,
+		);
+		$ctx     = array( 'checked_through' => 'single_zip' );
+
+		$ready = PackageStatusProjection::release_readiness( 'package_page', 'plugin', $status->eligibility(), $status, $checked, DeploymentPolicy::MANUAL, null, $ctx );
+		self::assertSame(
+			array( 'repository_access', 'installed_identity', 'published_releases', 'single_zip' ),
+			array_column( $ready['gates'], 'key' )
+		);
+		self::assertSame( array( 4, 4, true, '4 of 4 ready', 'stable' ), array( $ready['passed_count'], $ready['total_count'], $ready['is_ready'], $ready['badge_label'], $ready['badge_intent'] ) );
+
+		$unchecked = PackageStatusProjection::release_readiness( 'package_page', 'plugin', $status->eligibility(), $status, null, DeploymentPolicy::MANUAL, null, $ctx );
+		self::assertSame( array( 1, 4, false, '1 of 4 ready', 'medium' ), array( $unchecked['passed_count'], $unchecked['total_count'], $unchecked['is_ready'], $unchecked['badge_label'], $unchecked['badge_intent'] ) );
+
+		$meta_fail = PackageStatusProjection::release_readiness(
+			'package_page',
+			'plugin',
+			$status->eligibility(),
+			$status,
+			null,
+			DeploymentPolicy::MANUAL,
+			null,
+			$ctx + array(
+				'checked'        => true,
+				'failure_reason' => 'package_asset_missing',
+			)
+		);
+		self::assertSame( array( 3, 4, false, '3 of 4 ready', 'high' ), array( $meta_fail['passed_count'], $meta_fail['total_count'], $meta_fail['is_ready'], $meta_fail['badge_label'], $meta_fail['badge_intent'] ) );
+
+		$zip_folder_fail = PackageStatusProjection::release_readiness(
+			'package_page',
+			'plugin',
+			$status->eligibility(),
+			$status,
+			null,
+			DeploymentPolicy::MANUAL,
+			null,
+			$ctx + array(
+				'checked'        => true,
+				'failure_reason' => 'release_identity_mismatch',
+			)
+		);
+		self::assertSame(
+			array( 'repository_access', 'installed_identity', 'published_releases', 'single_zip', 'zip_folder' ),
+			array_column( $zip_folder_fail['gates'], 'key' )
+		);
+		self::assertSame( array( 4, 5, false, '4 of 5 ready', 'high', 'is-error' ), array( $zip_folder_fail['passed_count'], $zip_folder_fail['total_count'], $zip_folder_fail['is_ready'], $zip_folder_fail['badge_label'], $zip_folder_fail['badge_intent'], $zip_folder_fail['gates'][4]['state'] ) );
+
+		$header_fail = PackageStatusProjection::release_readiness(
+			'package_page',
+			'plugin',
+			$status->eligibility(),
+			$status,
+			null,
+			DeploymentPolicy::MANUAL,
+			null,
+			$ctx + array(
+				'checked'         => true,
+				'failure_reason'  => 'package_update_uri_invalid',
+				'failure_reasons' => array( 'package_update_uri_invalid', 'release_version_mismatch', 'archive_php_requirement_incompatible' ),
+			)
+		);
+		self::assertSame(
+			array( 'repository_access', 'installed_identity', 'published_releases', 'single_zip', 'update_uri_header', 'version_header', 'site_compatibility' ),
+			array_column( $header_fail['gates'], 'key' )
+		);
+		self::assertSame( array( 4, 7, false, '4 of 7 ready', 'high' ), array( $header_fail['passed_count'], $header_fail['total_count'], $header_fail['is_ready'], $header_fail['badge_label'], $header_fail['badge_intent'] ) );
+
+		$warned = PackageStatusProjection::release_readiness( 'package_page', 'plugin', $status->eligibility(), $status, $checked, DeploymentPolicy::AUTOMATIC, false, $ctx );
+		self::assertSame( array( 4, 4, false, '4 of 4 ready', 'medium', 'release_not_immutable' ), array( $warned['passed_count'], $warned['total_count'], $warned['is_ready'], $warned['badge_label'], $warned['badge_intent'], $warned['warnings'][0]['key'] ?? null ) );
+	}
 }

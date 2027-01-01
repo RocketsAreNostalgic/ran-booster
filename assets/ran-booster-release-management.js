@@ -25,6 +25,7 @@ const switchToBranchDocuments = new WeakSet();
 const switchToReleasesPanels = new WeakSet();
 const switchToReleasesDocuments = new WeakSet();
 const releaseSetupGuideDocuments = new WeakSet();
+const reviewReleaseShortcutDocuments = new WeakSet();
 const switchLockedControls = new WeakMap();
 const directBranchPreflightSeq = new WeakMap();
 const reviewButtonStates = new WeakMap();
@@ -5501,6 +5502,58 @@ const initializeManagedReleaseBrowser = (managedBrowser) => {
 		});
 	}
 
+	function initializeReviewReleaseShortcut() {
+		if (!document || reviewReleaseShortcutDocuments.has(document)) {
+			return;
+		}
+		reviewReleaseShortcutDocuments.add(document);
+		document.addEventListener('click', (event) => {
+			if (
+				event.metaKey ||
+				event.ctrlKey ||
+				event.shiftKey ||
+				event.altKey ||
+				(typeof event.button === 'number' && event.button > 0)
+			) {
+				return;
+			}
+			const link = event.target?.closest?.(
+				'[data-ran-booster-review-release-link]'
+			);
+			if (!link) {
+				return;
+			}
+			const trackHost = document.querySelector?.(
+				'[data-ran-booster-ui-disclosure="package-release-track"]'
+			);
+			if (!trackHost) {
+				return;
+			}
+			event.preventDefault();
+			setDisclosureOpen?.(trackHost, true);
+			const browser = trackHost.querySelector?.(
+				'[data-ran-booster-managed-release-browser]'
+			);
+			const reducedMotion = Boolean(
+				window.matchMedia?.('(prefers-reduced-motion: reduce)')?.matches
+			);
+			(browser || trackHost).scrollIntoView?.({
+				behavior: reducedMotion ? 'auto' : 'smooth',
+				block: 'nearest',
+			});
+			const focusTarget =
+				browser?.querySelector?.(
+					'input[name="ran_booster_managed_release_candidate"]:checked, input[name="ran_booster_managed_release_candidate"]:not(:disabled)'
+				) ||
+				browser?.querySelector?.(
+					'#ran-booster-managed-release-browser-heading'
+				) ||
+				findDisclosureTrigger(trackHost) ||
+				trackHost.querySelector?.('summary');
+			focusTarget?.focus?.({ preventScroll: true });
+		});
+	}
+
 	function registerSwitchDialogHandler() {
 		if (!document || boundSwitchDocuments.has(document)) {
 			return;
@@ -5517,6 +5570,7 @@ const initializeManagedReleaseBrowser = (managedBrowser) => {
 	initializeSwitchToBranchPanel(document);
 	initializeSwitchToReleasesPanel(document);
 	initializeReleaseSetupGuideDialog();
+	initializeReviewReleaseShortcut();
 
 	const managedBrowser = document.querySelector(
 		'[data-ran-booster-managed-release-browser]'

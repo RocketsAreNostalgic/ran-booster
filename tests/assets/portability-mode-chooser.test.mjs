@@ -64,11 +64,15 @@ function mountChooser({
 	modes = ['export', 'import', 'wp-pusher'],
 	hash = '',
 	initiallyVisible = null,
+	readyState = 'complete',
+	keepGlobals = false,
 } = {}) {
 	const landing = makeEl({ hidden: initiallyVisible !== null });
 	const buttons = {};
 	const flows = {};
 	const headings = {};
+	const body = makeEl();
+	const loadListeners = [];
 
 	for (const mode of modes) {
 		buttons[mode] = makeEl(
@@ -96,18 +100,41 @@ function mountChooser({
 			})[selector] ?? [],
 	};
 
-	globalThis.document = {
+	const doc = {
+		readyState,
+		body,
+		activeElement: body,
 		querySelector: (selector) =>
 			selector === '.ran-booster-portability' ? root : null,
 	};
-	globalThis.window = { location: { hash } };
+	root.ownerDocument = doc;
+	globalThis.document = doc;
+	globalThis.window = {
+		location: { hash },
+		addEventListener(type, fn) {
+			if (type === 'load') {
+				loadListeners.push(fn);
+			}
+		},
+	};
 	try {
 		initPortabilityModeChooser();
 	} finally {
+		if (!keepGlobals) {
+			delete globalThis.document;
+			delete globalThis.window;
+		}
+	}
+	const cleanup = () => {
 		delete globalThis.document;
 		delete globalThis.window;
-	}
-	return { landing, buttons, flows, headings };
+	};
+	const fireLoad = () => {
+		while (loadListeners.length) {
+			loadListeners.shift()();
+		}
+	};
+	return { landing, buttons, flows, headings, doc, body, fireLoad, cleanup };
 }
 
 test('selecting a mode hides the neutral landing strip, switches cleanly across migrators, and restores neutral on second click', () => {
@@ -145,4 +172,86 @@ test('server-rendered visible flow syncs active card state without moving focus'
 	assert.equal(flows.import.hidden, false);
 	assert.equal(buttons.import.getAttribute('aria-expanded'), 'true');
 	assert.equal(headings.import.focusCount, 0);
+});
+
+test('hash deep-link opens the target migrator flow on load, hides the neutral landing strip, and moves focus to its heading', () => {
+	const { landing, buttons, flows, headings } = mountChooser({
+		modes: ['export', 'import', 'wp-pusher'],
+		hash: '#ran-booster-portability-wp-pusher',
+	});
+
+	assert.equal(landing.hidden, true);
+	assert.equal(flows['wp-pusher'].hidden, false);
+	assert.equal(flows.export.hidden, true);
+	assert.equal(flows.import.hidden, true);
+	assert.equal(buttons['wp-pusher'].getAttribute('aria-expanded'), 'true');
+	assert.equal(buttons.export.getAttribute('aria-expanded'), 'false');
+	assert.equal(buttons.import.getAttribute('aria-expanded'), 'false');
+	assert.equal(headings['wp-pusher'].focusCount, 1);
+	assert.equal(headings.export.focusCount, 0);
+	assert.equal(headings.import.focusCount, 0);
+});
+
+test('hash deep-link for an unavailable migrator mode falls back safely to the neutral chooser without stealing focus', () => {
+	const { landing, buttons, flows, headings } = mountChooser({
+		modes: ['export', 'import'],
+		hash: '#ran-booster-portability-wp-pusher',
+	});
+
+	assert.equal(landing.hidden, false);
+	assert.equal(flows.export.hidden, true);
+	assert.equal(flows.import.hidden, true);
+	assert.equal(buttons.export.getAttribute('aria-expanded'), 'false');
+	assert.equal(buttons.import.getAttribute('aria-expanded'), 'false');
+	assert.equal(headings.export.focusCount, 0);
+	assert.equal(headings.import.focusCount, 0);
+});
+
+test('hash deep-link restores focus on window load only when fragment scrolling blurred focus back to body', () => {
+	const first = mountChooser({
+		modes: ['export', 'import', 'wp-pusher'],
+		hash: '#ran-booster-portability-wp-pusher',
+		readyState: 'interactive',
+		keepGlobals: true,
+	});
+	try {
+		assert.equal(first.headings['wp-pusher'].focusCount, 1);
+		first.doc.activeElement = first.body;
+		first.fireLoad();
+		assert.equal(first.headings['wp-pusher'].focusCount, 2);
+	} finally {
+		first.cleanup();
+	}
+
+	// If the user focused another control before load, do not steal focus.
+	const second = mountChooser({
+		modes: ['export', 'import', 'wp-pusher'],
+		hash: '#ran-booster-portability-wp-pusher',
+		readyState: 'interactive',
+		keepGlobals: true,
+	});
+	try {
+		second.doc.activeElement = second.buttons.export;
+		second.fireLoad();
+		assert.equal(second.headings['wp-pusher'].focusCount, 1);
+	} finally {
+		second.cleanup();
+	}
+
+	// If the user switched modes before load, do not move focus back to the hash target.
+	const third = mountChooser({
+		modes: ['export', 'import', 'wp-pusher'],
+		hash: '#ran-booster-portability-wp-pusher',
+		readyState: 'interactive',
+		keepGlobals: true,
+	});
+	try {
+		third.buttons.export.fire('click');
+		third.doc.activeElement = third.body;
+		third.fireLoad();
+		assert.equal(third.headings['wp-pusher'].focusCount, 1);
+		assert.equal(third.headings.export.focusCount, 1);
+	} finally {
+		third.cleanup();
+	}
 });

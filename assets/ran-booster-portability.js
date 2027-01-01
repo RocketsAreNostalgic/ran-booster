@@ -417,6 +417,12 @@
 					button.getAttribute('data-portability-mode') === mode
 			);
 
+		const focusFlowHeading = (mode) =>
+			flows
+				.find((flow) => flow.id === 'ran-booster-portability-' + mode)
+				?.querySelector('h3')
+				?.focus();
+
 		function selectMode(mode, moveFocus = true) {
 			activeMode = hasMode(mode) ? mode : null;
 
@@ -435,14 +441,14 @@
 					activeMode !== null &&
 					flow.id === 'ran-booster-portability-' + activeMode;
 				flow.hidden = !selected;
-
-				if (selected && moveFocus) {
-					flow.querySelector('h3')?.focus();
-				}
 			});
 
 			if (landing) {
 				landing.hidden = activeMode !== null;
+			}
+
+			if (activeMode !== null && moveFocus) {
+				focusFlowHeading(activeMode);
 			}
 		}
 
@@ -463,6 +469,23 @@
 			)?.[1];
 		if (hasMode(requestedMode)) {
 			selectMode(requestedMode);
+			const doc = root.ownerDocument || document;
+			if (doc.readyState !== 'complete') {
+				// Browser fragment scrolling can blur the newly unhidden heading after DOMContentLoaded; restore focus on load unless the user moved it.
+				window.addEventListener?.(
+					'load',
+					function () {
+						const active = doc.activeElement;
+						if (
+							activeMode === requestedMode &&
+							(!active || active === doc.body)
+						) {
+							focusFlowHeading(requestedMode);
+						}
+					},
+					{ once: true }
+				);
+			}
 		} else if (hasMode(initialMode)) {
 			selectMode(initialMode, false);
 		}

@@ -1,6 +1,6 @@
 <?php
 /**
- * Process-isolated tests for native Plugins screen Manage, Connect, and Export row action links.
+ * Process-isolated tests for native Plugins screen Manage, Connect, Export, and extension Settings row action links.
  *
  * @package RAN\Booster\Tests
  */
@@ -13,13 +13,14 @@ use PHPUnit\Framework\Attributes\PreserveGlobalState;
 use PHPUnit\Framework\Attributes\RunInSeparateProcess;
 use PHPUnit\Framework\TestCase;
 use RAN\{Booster, Plugin};
-use RAN\Admin\{AdminTabRegistry, ProviderTabLinks};
+use RAN\Admin\{AdminAddOnRegistry, AdminAddOnTab, AdminTabRegistry, ProviderTabLinks};
 use RAN\Internal\CoreContainer;
 use RAN\RepositoryProvider\{ProviderCode, ProviderMetadata, ProviderRegistry, RepositoryProvider};
 use RAN\RepositoryProvider\Admin\ProviderAdminMetadata;
 use RAN\Storage\{Database, DatabaseCompatibilityFailure, PluginRepository};
+use ReflectionMethod;
 
-/** Verifies Plugins screen hook registration, lazy reads, capability gating, Connect rules, and filename encoding. */
+/** Verifies Plugins screen hook registration, lazy reads, capability gating, Connect rules, extension Settings deep-links, and filename encoding. */
 final class BoosterPluginRowTest extends TestCase {
 	private const string EXPORT     = '<a href="https://example.test/wp-admin/admin.php?page=ran-booster-transporter#ran-booster-portability-export">Export settings before deleting</a>';
 	private const string MANAGE_URL = 'https://example.test/wp-admin/admin.php?page=ran-booster-plugins';
@@ -238,11 +239,12 @@ final class BoosterPluginRowTest extends TestCase {
 		);
 		self::assertSame(
 			array(
-				'settings'   => '<a href="https://example.test/wp-admin/admin.php?page=ran-booster-transporter" aria-label="Settings for RAN Booster Migrator for WP Pusher">Settings</a>',
+				'settings'   => '<a href="https://example.test/wp-admin/admin.php?page=ran-booster-transporter#ran-booster-portability-wp-pusher" aria-label="Settings for RAN Booster Migrator for WP Pusher">Settings</a>',
 				'deactivate' => $deact['deactivate'],
 			),
 			$this->row( $migrator, 'https://github.com/RocketsAreNostalgic/ran-booster-wp-pusher-migrator', $deact )
 		);
+		self::assertContains( 'admin.php?page=ran-booster-transporter#ran-booster-portability-wp-pusher', $GLOBALS['ran_booster_plugin_row_admin_url_inputs'] );
 		// Preserve an existing settings link without duplicating.
 		$custom_settings = array( 'settings' => '<a href="https://example.test/custom">Custom</a>' ) + $deact;
 		self::assertSame( $custom_settings, $this->row( $bitbucket, 'false', $custom_settings ) );
@@ -273,7 +275,7 @@ final class BoosterPluginRowTest extends TestCase {
 		);
 		self::assertSame(
 			array(
-				'settings'   => '<a href="https://example.test/wp-admin/network/admin.php?page=ran-booster-transporter" aria-label="Settings for RAN Booster Migrator for WP Pusher">Settings</a>',
+				'settings'   => '<a href="https://example.test/wp-admin/network/admin.php?page=ran-booster-transporter#ran-booster-portability-wp-pusher" aria-label="Settings for RAN Booster Migrator for WP Pusher">Settings</a>',
 				'deactivate' => $deact['deactivate'],
 			),
 			$this->row( $migrator, 'false', $deact, 'network_admin_plugin_action_links' )
@@ -291,13 +293,54 @@ final class BoosterPluginRowTest extends TestCase {
 		self::assertSame( $deact, $this->row( $bitbucket, 'false', $deact ), 'Unregistered provider tab must omit Settings link.' );
 		self::assertSame(
 			array(
-				'settings'   => '<a href="https://example.test/wp-admin/admin.php?page=ran-booster-transporter" aria-label="Settings for RAN Booster Migrator for WP Pusher">Settings</a>',
+				'settings'   => '<a href="https://example.test/wp-admin/admin.php?page=ran-booster-transporter#ran-booster-portability-wp-pusher" aria-label="Settings for RAN Booster Migrator for WP Pusher">Settings</a>',
 				'deactivate' => $deact['deactivate'],
 			),
 			$this->row( $migrator, 'false', $deact ),
 			'Migrator Settings link remains available when Bitbucket provider tab is absent.'
 		);
 		self::assertSame( array(), $GLOBALS['ran_booster_plugin_row_reads'], 'Provider tab verification must perform zero storage reads.' );
+
+		// Add-on tab extensions resolve their registered AdminAddOnRegistry tab key across single-site and multisite without reading storage.
+		$this->reset_row_state();
+		$addon_plugin    = 'ran-booster-sample-addon/ran-booster-sample-addon.php';
+		$addon_extension = array(
+			'id'     => 'ran-booster-sample-addon',
+			'title'  => 'RAN Booster Sample Add-on',
+			'plugin' => $addon_plugin,
+		);
+		$add_ons         = new AdminAddOnRegistry( AdminAddOnRegistry::API_VERSION );
+		$add_ons->register( new AdminAddOnTab( 'ran-booster-sample-addon', 'sample-tab', 'Sample Add-on', static function (): void {} ) );
+		$add_ons->seal();
+		$addon_booster = $this->booster( 'unready', true, $add_ons );
+		$settings_link = new ReflectionMethod( Booster::class, 'extension_settings_action_link' );
+
+		self::assertNull( $settings_link->invoke( $addon_booster, $addon_extension, $addon_plugin ), 'Inactive add-on tab extension must omit Settings link.' );
+		$GLOBALS['ran_booster_plugin_row_active_plugins'] = array( $addon_plugin );
+		self::assertSame(
+			'<a href="https://example.test/wp-admin/admin.php?page=ran-booster&amp;tab=sample-tab" aria-label="Settings for RAN Booster Sample Add-on">Settings</a>',
+			$settings_link->invoke( $addon_booster, $addon_extension, $addon_plugin )
+		);
+		self::assertNull(
+			$settings_link->invoke(
+				$addon_booster,
+				array(
+					'id'    => 'ran-booster-unregistered',
+					'title' => 'Unregistered Add-on',
+				),
+				$addon_plugin
+			),
+			'Add-on without a registered tab must omit Settings link.'
+		);
+
+		$GLOBALS['ran_booster_plugin_row_multisite']                              = true;
+		$GLOBALS['ran_booster_plugin_row_capabilities']['manage_network_options'] = true;
+		$GLOBALS['ran_booster_plugin_row_network_active_plugins']                 = array( $addon_plugin );
+		self::assertSame(
+			'<a href="https://example.test/wp-admin/network/admin.php?page=ran-booster&amp;tab=sample-tab" aria-label="Settings for RAN Booster Sample Add-on">Settings</a>',
+			$settings_link->invoke( $addon_booster, $addon_extension, $addon_plugin )
+		);
+		self::assertSame( array(), $GLOBALS['ran_booster_plugin_row_reads'], 'Add-on tab resolution must perform zero storage reads.' );
 	}
 
 	private function assert_decoded_link( string $file, string $update_uri, string $base_url, string $param, string $encoded, string $label ): void {
@@ -375,7 +418,7 @@ final class BoosterPluginRowTest extends TestCase {
 		return $this->hook( $filter )['callback']( $links, $file, $headers, $context );
 	}
 
-	private function booster( string $storage, bool $bitbucket = true ): Booster {
+	private function booster( string $storage, bool $bitbucket = true, ?AdminAddOnRegistry $add_ons = null ): Booster {
 		$container = new CoreContainer();
 		$container->bind(
 			Database::class,
@@ -449,6 +492,9 @@ final class BoosterPluginRowTest extends TestCase {
 			ProviderTabLinks::class,
 			new ProviderTabLinks( static fn (): AdminTabRegistry => $tab_registry )
 		);
+		if ( null !== $add_ons ) {
+			$container->bind( AdminAddOnRegistry::class, $add_ons );
+		}
 
 		return new Booster( $container );
 	}

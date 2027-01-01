@@ -848,17 +848,37 @@ test.describe('J16: Step 3 HTMX fragments, #954/#998/#1977/#1284 & no-JS fallbac
 				media: 'reduced-motion',
 			});
 
-			// 4b. Transporter Download Blueprint emits success Snackbar (no inline export notice), then HTMX review renders cleanly.
-			await page.goto(
-				`${runtime.baseUrl}/wp-admin/admin.php?page=ran-booster-transporter`,
-				{ waitUntil: 'domcontentloaded' }
-			);
-			await page
-				.getByRole('button', { name: /Create a Blueprint/i })
-				.click();
+			// 4b. Transporter hash deep-link safe fallback & expand/focus (#2879), Download Blueprint Snackbar, and HTMX review.
 			const exportSection = page.locator(
 				'#ran-booster-portability-export'
 			);
+			await page.goto(
+				`${runtime.baseUrl}/wp-admin/admin.php?page=ran-booster-transporter#ran-booster-portability-wp-pusher`,
+				{ waitUntil: 'domcontentloaded' }
+			);
+			await expect(
+				page.locator('[data-portability-landing]')
+			).toBeVisible();
+			await expect(exportSection).toBeHidden();
+			await expect(
+				page.locator('#ran-booster-portability-import')
+			).toBeHidden();
+
+			await page.goto('about:blank');
+			await page.goto(
+				`${runtime.baseUrl}/wp-admin/admin.php?page=ran-booster-transporter#ran-booster-portability-export`,
+				{ waitUntil: 'domcontentloaded' }
+			);
+			await expect(
+				page.locator('[data-portability-landing]')
+			).toBeHidden();
+			await expect(exportSection).toBeVisible();
+			await expect(
+				page.locator('[data-portability-mode="export"]')
+			).toHaveAttribute('aria-expanded', 'true');
+			await expect(
+				page.locator('#ran-booster-portability-export-heading')
+			).toBeFocused();
 			const [download] = await Promise.all([
 				page.waitForEvent('download'),
 				exportSection

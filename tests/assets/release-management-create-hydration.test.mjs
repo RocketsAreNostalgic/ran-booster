@@ -401,11 +401,13 @@ function bootCreateHydration(attempted, options = {}) {
 		},
 		respondInstall(statusCode, headers = {}, failed = statusCode >= 400) {
 			const xhr = mkXhr(statusCode, headers);
-			doc.fire('htmx:beforeOnLoad', {
+			const loadEvt = {
 				defaultPrevented: false,
 				target: form,
 				detail: { elt: form, xhr },
-			});
+			};
+			form.fire('htmx:beforeOnLoad', loadEvt);
+			doc.fire('htmx:beforeOnLoad', loadEvt);
 			return () =>
 				form.fire('htmx:afterRequest', {
 					type: 'htmx:afterRequest',
@@ -417,13 +419,10 @@ function bootCreateHydration(attempted, options = {}) {
 			return win.fire('beforeunload', makeEvent()).defaultPrevented;
 		},
 		installSnapshot() {
+			const c = primarySubmit.classList;
 			return [
-				primarySubmit.classList.contains(
-					'ran-booster-update-is-active'
-				),
-				primarySubmit.classList.contains(
-					'ran-booster-enhanced-mutation__submitter--busy'
-				),
+				c.contains('ran-booster-update-is-active'),
+				c.contains('ran-booster-enhanced-mutation__submitter--busy'),
 				primarySubmit.getAttribute('aria-busy'),
 				primarySubmit.disabled,
 				secondarySubmit.disabled,
@@ -596,6 +595,7 @@ test('unavailable Releases check keeps status visible when Releases is already s
 });
 
 const CLEAN_INSTALL = 'false|false||false|false|false|Install plugin||||false';
+const BUSY_INSTALL = `true|true|true|true|true|true|Installing…|Installing…|${U}/p|none|true`;
 const bootLeaveGuard = () =>
 	bootCreateHydration(false, {
 		withPackages: true,
@@ -611,16 +611,13 @@ test('dirty create form Release install with 200 HX-Redirect suppresses beforeun
 
 	await env.submitInstall();
 	assert.equal(env.htmxSubmits, 1);
-	assert.equal(
-		env.installSnapshot(),
-		`true|true|true|true|true|true|Installing…|Installing…|${U}/p|none|true`
-	);
+	assert.equal(env.installSnapshot(), BUSY_INSTALL);
 
 	// HTMX 2.0.10 fires htmx:beforeOnLoad synchronously before setting location.href.
 	const finish = env.respondInstall(200, { 'HX-Redirect': `${U}/done` });
 	assert.equal(env.beforeUnloadPrevented(), false);
 	finish();
-	assert.equal(env.installSnapshot().startsWith('true|true|true|'), true);
+	assert.equal(env.installSnapshot(), BUSY_INSTALL);
 });
 
 test('failed Release install (5xx, no HX-Redirect, sendError) keeps beforeunload active and restores form', async () => {
@@ -647,10 +644,17 @@ test('failed Release install (5xx, no HX-Redirect, sendError) keeps beforeunload
 	}
 });
 
-test('navigateerror after HX-Redirect restores busy state, form mutations, submitting flag, and leave guard', async () => {
+test('navigateerror ignores unrelated pre-redirect aborts and restores full state after HX-Redirect', async () => {
 	const env = bootLeaveGuard();
 	await env.lookup('owner/plugin-repo');
 	await env.submitInstall();
+
+	// Unrelated navigateerror while install XHR is still pending must keep busy lock and outcome listeners intact.
+	env.nav.fire('navigateerror', {});
+	assert.equal(env.installSnapshot(), BUSY_INSTALL);
+	assert.equal(env.form.listenerCount('htmx:afterRequest'), 1);
+	assert.equal(env.form.listenerCount('htmx:sendError'), 1);
+
 	env.respondInstall(200, { 'HX-Redirect': `${U}/done` })();
 	assert.equal(env.beforeUnloadPrevented(), false);
 

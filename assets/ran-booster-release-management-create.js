@@ -174,6 +174,7 @@ function initializeCreateReleaseWorkflow() {
 	let activeInspectBusy = null;
 	let submittingProspectiveInstall = false;
 	let handoffSubmitPending = false;
+	let installRedirectPending = false;
 	let activeInstallRestore = null;
 	let activeConnectDialog = null;
 	let lastClickedInstallButton = null;
@@ -1271,6 +1272,7 @@ function initializeCreateReleaseWorkflow() {
 			restored = true;
 			submittingProspectiveInstall = false;
 			handoffSubmitPending = false;
+			installRedirectPending = false;
 			if (activeInstallRestore === restoreForm) {
 				activeInstallRestore = null;
 			}
@@ -1300,6 +1302,7 @@ function initializeCreateReleaseWorkflow() {
 			}
 			oneShotOptions?.onRestore?.();
 			for (const [evt, fn] of [
+				['htmx:beforeOnLoad', markInstallRedirectPending],
 				['htmx:afterRequest', handleInstallOutcome],
 				['htmx:sendError', handleInstallOutcome],
 				['htmx:timeout', handleInstallOutcome],
@@ -1314,6 +1317,23 @@ function initializeCreateReleaseWorkflow() {
 			);
 			ownerWin?.removeEventListener?.('pageshow', restoreOnPageShow);
 		};
+		function markInstallRedirectPending(requestEvent) {
+			const target = requestEvent?.detail?.elt || requestEvent?.target;
+			const xhr = requestEvent?.detail?.xhr;
+			const redirectUrl = xhr?.getResponseHeader?.('HX-Redirect');
+			if (
+				!requestEvent?.defaultPrevented &&
+				(!target || target === form) &&
+				xhr &&
+				xhr.status >= 200 &&
+				xhr.status < 300 &&
+				!xhr.getResponseHeader?.('HX-Location')?.trim() &&
+				typeof redirectUrl === 'string' &&
+				redirectUrl.trim() !== ''
+			) {
+				installRedirectPending = true;
+			}
+		}
 		function handleInstallOutcome(requestEvent) {
 			const target = requestEvent?.detail?.elt || requestEvent?.target;
 			if (target && target !== form) {
@@ -1341,6 +1361,7 @@ function initializeCreateReleaseWorkflow() {
 				typeof redirectUrl === 'string' &&
 				redirectUrl.trim() !== ''
 			) {
+				installRedirectPending = true;
 				return;
 			}
 			if (failed) {
@@ -1387,6 +1408,7 @@ function initializeCreateReleaseWorkflow() {
 		form.setAttribute('hx-swap', 'none');
 		window.htmx?.process?.(form);
 		for (const [evt, fn] of [
+			['htmx:beforeOnLoad', markInstallRedirectPending],
 			['htmx:afterRequest', handleInstallOutcome],
 			['htmx:sendError', handleInstallOutcome],
 			['htmx:timeout', handleInstallOutcome],
@@ -1397,6 +1419,7 @@ function initializeCreateReleaseWorkflow() {
 		}
 		ownerDoc?.addEventListener?.('htmx:beforeRequest', restoreOnCancel);
 		ownerWin?.addEventListener?.('pageshow', restoreOnPageShow);
+		installRedirectPending = false;
 		activeInstallRestore = restoreForm;
 		submittingProspectiveInstall = true;
 		handoffSubmitPending = true;
@@ -1968,6 +1991,7 @@ function initializeCreateReleaseWorkflow() {
 		cancelPendingInspect();
 		activeConnectDialog?.teardown?.();
 		activeConnectDialog = null;
+		installRedirectPending = false;
 		activeInstallRestore?.();
 		setReleaseSelectBusy(false);
 		if (discoveryTimer) {
@@ -1991,15 +2015,16 @@ function initializeCreateReleaseWorkflow() {
 			activeCreateReleaseCleanup = null;
 		}
 	};
-	// Restore busy buttons and temporary HTMX form mutations if an HX-Redirect navigation aborts.
+	// Restore busy buttons and temporary HTMX form mutations if an authoritative HX-Redirect aborts.
 	function handleNavigateError() {
 		if (form.isConnected === false) {
 			cleanupCreateWorkflow();
 			return;
 		}
-		if (!activeInstallRestore && !submittingProspectiveInstall) {
+		if (!installRedirectPending) {
 			return;
 		}
+		installRedirectPending = false;
 		activeInstallRestore?.();
 		if (activeInspectBusy) {
 			activeInspectBusy.restore();
@@ -2021,6 +2046,7 @@ function initializeCreateReleaseWorkflow() {
 		cancelPendingInspect();
 		activeConnectDialog?.teardown?.();
 		activeConnectDialog = null;
+		installRedirectPending = false;
 		activeInstallRestore?.();
 		submittingProspectiveInstall = false;
 		handoffSubmitPending = false;

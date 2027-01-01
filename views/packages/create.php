@@ -350,7 +350,7 @@ $create_form_action_url = add_query_arg(
 
 ?>
 
-<div class="ran-booster-package-settings ran-booster-package-settings--create">
+<div id="ran-booster-package-create-region" class="ran-booster-package-settings ran-booster-package-settings--create">
 	<div class="ran-booster-package-settings__main">
 		<?php if ( ! empty( $install_local_development_notice ) ) { ?>
 			<?php
@@ -420,7 +420,10 @@ $create_form_action_url = add_query_arg(
 					<h3 id="ran-booster-package-operation-heading" class="ran-booster-section__title"><span class="ran-booster-inline-label"><?php \RAN\Admin\Component\AdminIcon::print( 'sync', 'ran-booster-icon--muted', 16 ); ?><span><?php esc_html_e( 'Updates', 'ran-booster' ); ?></span></span></h3>
 				</header>
 				<div class="ran-booster-settings-section__body ran-booster-settings-section__body--footed">
-					<fieldset <?php disabled( ! $package_mutation_available ); ?>>
+					<?php if ( '' !== $connect_working_copy ) { ?>
+						<input type="hidden" name="ran_booster[deployment_policy]" value="<?php echo esc_attr( \RAN\Deployment\DeploymentPolicy::DISABLED->value ); ?>">
+					<?php } ?>
+					<fieldset <?php disabled( ! $package_mutation_available || '' !== $connect_working_copy ); ?>>
 						<div class="ran-booster-settings-fields">
 							<?php
 							// The Updates field uses the same layout as the Edit Package operation card; the hint and the pause warning follow the active source.

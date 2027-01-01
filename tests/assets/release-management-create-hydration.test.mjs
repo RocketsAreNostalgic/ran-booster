@@ -149,10 +149,10 @@ function bootCreateHydration(attempted, options = {}) {
 	dSel['[data-ran-booster-source-choice="release_asset"]'] = rBtn;
 	dSel['[data-ran-booster-source-choice="branch"]'] = bBtn;
 	dSel['[data-ran-booster-release-setup]'] = el('div', { selectors: sSel });
-	const tpl = { innerHTML: '', content: { querySelector: makeFrag } };
-	const createElement = (t) => (t === 'template' ? tpl : el(t));
+	const createElement = (t) => el(t);
 	const createTextNode = (text) => el('#text', { textContent: text });
 	const doc = el('document', {
+		body: el('body'),
 		selectors: dSel,
 		createElement,
 		createTextNode,
@@ -162,17 +162,29 @@ function bootCreateHydration(attempted, options = {}) {
 	const fetches = [];
 	const fetchBodies = [];
 	const wp = createWpStub();
-	const body = async () => 'data-ran-booster-prospective-list-fragment';
-	const fetch = async (url, init) => (
-		fetches.push(url),
-		fetchBodies.push(init?.body),
-		{ ok: true, status: 200, text: body }
-	);
+	const htmx = {
+		async ajax(_verb, url, ctx) {
+			fetches.push(url);
+			fetchBodies.push(ctx?.values);
+			const detail = {
+				xhr: { status: 200 },
+				serverResponse: 'data-ran-booster-prospective-list-fragment',
+				shouldSwap: true,
+				isError: false,
+			};
+			ctx?.target?.fire?.('htmx:beforeSwap', { detail });
+			if (detail.shouldSwap && ctx?.target) {
+				const frag = makeFrag();
+				ctx.target.querySelector = () => frag;
+				ctx.target.append(frag);
+			}
+		},
+	};
 	const cfg = { ajaxUrl: `${U}/a`, adminPostUrl: `${U}/p`, type: 'plugin' };
 	cfg.supportedProviders = ['gh'];
 	cfg.actions = { listCandidates: 'l' };
 	cfg.nonces = { listCandidates: '1' };
-	const win = { wp, location: { href: `${U}/`, origin: U }, fetch };
+	const win = { wp, location: { href: `${U}/`, origin: U }, htmx };
 	win.setTimeout = (fn) => timers.push(fn);
 	win.clearTimeout = NOOP;
 	win.ranBoosterReleaseManagement = cfg;

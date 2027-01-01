@@ -298,3 +298,66 @@ test('earlier releases disclosure inside release candidates keeps logical top sp
 		}
 	);
 });
+
+test('transition choice cards converge onto shared .ran-booster-choice-card primitives and tone tokens (#2846)', () => {
+	const displaySource = fs.readFileSync(
+		new URL(
+			'../../RAN/Admin/ReleaseManagement/ReleaseManagementDisplay.php',
+			import.meta.url
+		),
+		'utf8'
+	);
+	assert.match(
+		displaySource,
+		/<label class="ran-booster-choice-card ran-booster-transition-card__choice">/
+	);
+	assert.match(displaySource, /class="ran-booster-choice-card__body"/);
+	assert.match(displaySource, /class="ran-booster-choice-card__title"/);
+	assert.match(displaySource, /class="ran-booster-choice-card__description"/);
+	assert.doesNotMatch(
+		displaySource,
+		/ran-booster-transition-card__choice-(?:body|version|meta)/
+	);
+
+	assertRule(
+		releaseManagementRules,
+		'.ran-booster-choice-card.ran-booster-transition-card__choice',
+		{
+			label: 'converged transition choice card',
+			match: [
+				/--_cc-check:\s*none;/,
+				/--_cc-pad-end:\s*var\(--ran-booster-space-8\);/,
+				/min-block-size:\s*24px;/,
+			],
+		}
+	);
+	for (const retired of [
+		'.ran-booster-transition-card__choice-body',
+		'.ran-booster-transition-card__choice-version',
+		'.ran-booster-transition-card__choice-meta',
+	]) {
+		assert.equal(
+			releaseManagementRules.some((rule) => rule.selector === retired),
+			false,
+			`${retired} should be retired in favor of .ran-booster-choice-card__*`
+		);
+	}
+	for (const [tone, token] of [
+		['mist', /var\(--ran-booster-brand-surface\)/],
+		['amber', /#8a5a00/],
+		['danger', /var\(--ran-booster-status-error-border\)/],
+	]) {
+		assertRule(
+			releaseManagementRules,
+			`.ran-booster-transition-card.is-tone-${tone} .ran-booster-transition-card__choice:has(input:checked)`,
+			{
+				label: `${tone} checked choice card`,
+				match: [
+					new RegExp(
+						`--ran-booster-choice-accent:\\s*${token.source};`
+					),
+				],
+			}
+		);
+	}
+});

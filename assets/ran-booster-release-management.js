@@ -6,10 +6,13 @@
  */
 const {
 	htmxFragmentError,
+	isDisclosureOpen,
 	openFragmentDialog,
 	postHtmxFragment,
 	replaceWithFragmentChildren,
+	setDisclosureOpen,
 	syncPreviewToggleBadge,
+	updateDescribedBy,
 } = window.ranBoosterReleaseShared || {};
 const managedReleaseBrowsers = new WeakSet();
 const managedReleaseDocuments = new WeakSet();
@@ -40,19 +43,8 @@ const switchToReleasesLockReason = () => {
 const DIALOG_CANCEL_BUTTON_CLASS =
 	'ran-wp-ui-reset-button ran-wp-ui-box-sizing ran-wp-ui-outset-ring--focus-except-active ran-wp-ui-button is-neutral is-outline';
 
-const hasExpectedFragment = (html, selector, marker) => {
-	if (!html || (marker && !html.includes(marker))) {
-		return false;
-	}
-	if (typeof document.createElement === 'function') {
-		const tpl = document.createElement('template');
-		if ('innerHTML' in tpl && tpl.content?.querySelector) {
-			tpl.innerHTML = html;
-			return Boolean(tpl.content.querySelector(selector));
-		}
-	}
-	return true;
-};
+const hasExpectedFragment = (html, _selector, marker) =>
+	Boolean(html && (!marker || html.includes(marker)));
 
 const restoreSwappedPanelFocus = (
 	panel,
@@ -129,19 +121,72 @@ const findDisclosureTrigger = (host, selector = '[aria-expanded]') => {
 	);
 };
 
-const isDisclosureHostOpen = (scope, name) => {
-	const host = scope?.querySelector?.(
-		`[data-ran-booster-ui-disclosure="${name}"]`
-	);
-	if (!host) {
-		return false;
+const isDisclosureHostOpen = (scope, name) =>
+	isDisclosureOpen?.(
+		scope?.querySelector?.(`[data-ran-booster-ui-disclosure="${name}"]`)
+	) ?? false;
+
+// Guard a disabled disclosure trigger and observe open/close state transitions.
+const watchSwitchDisclosure = (host, onChange) => {
+	const syncDisabled = () => {
+		if (
+			host.getAttribute('data-ran-booster-disclosure-disabled') !== 'true'
+		) {
+			return;
+		}
+		const describedBy =
+			host.getAttribute('data-ran-booster-disclosure-describedby') || '';
+		const detailsEl = findDisclosureFallbackDetails(host);
+		if (detailsEl) {
+			detailsEl.open = false;
+			detailsEl.removeAttribute?.('open');
+		}
+		[
+			detailsEl?.querySelector?.('summary') || null,
+			findDisclosureTrigger(host),
+		].forEach((trigger) => {
+			if (!trigger) {
+				return;
+			}
+			trigger.setAttribute('aria-disabled', 'true');
+			if (describedBy) {
+				trigger.setAttribute('aria-describedby', describedBy);
+			}
+		});
+	};
+	if (host.getAttribute('data-ran-booster-disclosure-disabled') === 'true') {
+		const block = (event) => {
+			const trigger = event.target?.closest?.('summary, [aria-expanded]');
+			if (!trigger || !host.contains(trigger)) {
+				return;
+			}
+			if (
+				event.type === 'keydown' &&
+				!['Enter', ' ', 'Spacebar'].includes(event.key)
+			) {
+				return;
+			}
+			event.preventDefault();
+			event.stopImmediatePropagation?.();
+			syncDisabled();
+		};
+		host.addEventListener('click', block, true);
+		host.addEventListener('keydown', block, true);
+		syncDisabled();
 	}
-	const details = findDisclosureFallbackDetails(host);
-	if (details) {
-		return Boolean(details.open || details.hasAttribute?.('open'));
+	const handle = () => {
+		syncDisabled();
+		onChange();
+	};
+	findDisclosureFallbackDetails(host)?.addEventListener?.('toggle', handle);
+	if (typeof window.MutationObserver === 'function') {
+		new window.MutationObserver(handle).observe(host, {
+			attributes: true,
+			attributeFilter: ['open', 'aria-expanded'],
+			childList: true,
+			subtree: true,
+		});
 	}
-	const trigger = findDisclosureTrigger(host);
-	return trigger?.getAttribute?.('aria-expanded') === 'true';
 };
 
 const isSwitchToBranchPanelOpen = (scope = document) =>
@@ -288,6 +333,17 @@ const releaseSwitchToBranchOpenLocks = (scope = document) => {
 	});
 };
 
+const setSwitchLock = (control, open, reasonSelector, reasonText = '') => {
+	if (!control) {
+		return;
+	}
+	if (open) {
+		lockControlForSwitchPanel(control, reasonSelector, reasonText);
+	} else {
+		unlockControlForSwitchPanel(control);
+	}
+};
+
 const syncSwitchToBranchOpenLocks = (scope = document) => {
 	if (!scope) {
 		return;
@@ -296,45 +352,29 @@ const syncSwitchToBranchOpenLocks = (scope = document) => {
 	const review = scope.querySelector?.(
 		'[data-ran-booster-managed-release-review]'
 	);
-	if (review) {
-		const reapply = reviewButtonReappliers.get(review);
-		if (typeof reapply === 'function' && reviewButtonStates.has(review)) {
-			reapply(reviewButtonStates.get(review));
-		} else if (open) {
-			lockControlForSwitchPanel(
-				review,
-				'[data-ran-booster-managed-release-review-reason]'
-			);
-		} else {
-			unlockControlForSwitchPanel(review);
-		}
+	const reapply = review ? reviewButtonReappliers.get(review) : null;
+	if (typeof reapply === 'function' && reviewButtonStates.has(review)) {
+		reapply(reviewButtonStates.get(review));
+	} else {
+		setSwitchLock(
+			review,
+			open,
+			'[data-ran-booster-managed-release-review-reason]'
+		);
 	}
-	const nativeUpdate = scope.querySelector?.(
-		'[data-ran-booster-managed-release-native-update]'
+	setSwitchLock(
+		scope.querySelector?.(
+			'[data-ran-booster-managed-release-native-update]'
+		),
+		open,
+		'[data-ran-booster-managed-release-native-update-reason]'
 	);
-	if (nativeUpdate) {
-		if (open) {
-			lockControlForSwitchPanel(
-				nativeUpdate,
-				'[data-ran-booster-managed-release-native-update-reason]'
-			);
-		} else {
-			unlockControlForSwitchPanel(nativeUpdate);
-		}
-	}
-	const checkNow =
+	setSwitchLock(
 		scope.getElementById?.('ran-booster-release-readiness-check') ||
-		scope.querySelector?.('#ran-booster-release-readiness-check');
-	if (checkNow) {
-		if (open) {
-			lockControlForSwitchPanel(
-				checkNow,
-				'[data-ran-booster-release-check-reason]'
-			);
-		} else {
-			unlockControlForSwitchPanel(checkNow);
-		}
-	}
+			scope.querySelector?.('#ran-booster-release-readiness-check'),
+		open,
+		'[data-ran-booster-release-check-reason]'
+	);
 };
 
 const syncSwitchToReleasesOpenLocks = (scope = document) => {
@@ -343,30 +383,19 @@ const syncSwitchToReleasesOpenLocks = (scope = document) => {
 	}
 	const open = isSwitchToReleasesPanelOpen(scope);
 	const reasonText = switchToReleasesLockReason();
-	const reinstall = scope.querySelector?.(
-		'[data-ran-booster-settings-reinstall]'
+	setSwitchLock(
+		scope.querySelector?.('[data-ran-booster-settings-reinstall]'),
+		open,
+		'#ran-booster-reinstall-reason',
+		reasonText
 	);
-	if (reinstall) {
-		if (open) {
-			lockControlForSwitchPanel(
-				reinstall,
-				'#ran-booster-reinstall-reason',
-				reasonText
-			);
-		} else {
-			unlockControlForSwitchPanel(reinstall);
-		}
-	}
-	const branchCheckNow =
+	setSwitchLock(
 		scope.getElementById?.('ran-booster-branch-readiness-check') ||
-		scope.querySelector?.('#ran-booster-branch-readiness-check');
-	if (branchCheckNow) {
-		if (open) {
-			lockControlForSwitchPanel(branchCheckNow, null, reasonText);
-		} else {
-			unlockControlForSwitchPanel(branchCheckNow);
-		}
-	}
+			scope.querySelector?.('#ran-booster-branch-readiness-check'),
+		open,
+		null,
+		reasonText
+	);
 };
 
 const READINESS_SESSION_PREFIX = 'ran-booster:readiness-open:';
@@ -1056,44 +1085,31 @@ const initializeManagedReleaseBrowser = (managedBrowser) => {
 		onReviewError: showReviewError,
 	});
 
-	const triggerList = async () => {
-		if (loadedOnce || !listForm.isConnected) {
+	const triggerList = () => {
+		if (
+			loadedOnce ||
+			!listForm.isConnected ||
+			typeof window.htmx?.trigger !== 'function'
+		) {
 			return;
 		}
-		if (typeof window.htmx?.trigger === 'function') {
-			if (document.readyState === 'loading') {
-				if (!loadScheduled) {
-					loadScheduled = true;
-					document.addEventListener(
-						'DOMContentLoaded',
-						() => {
-							loadScheduled = false;
-							triggerList();
-						},
-						{ once: true }
-					);
-				}
-				return;
+		if (document.readyState === 'loading') {
+			if (!loadScheduled) {
+				loadScheduled = true;
+				document.addEventListener(
+					'DOMContentLoaded',
+					() => {
+						loadScheduled = false;
+						triggerList();
+					},
+					{ once: true }
+				);
 			}
-			window.htmx.process?.(listForm);
-			loadedOnce = true;
-			window.htmx.trigger(listForm, 'submit');
 			return;
 		}
+		window.htmx.process?.(listForm);
 		loadedOnce = true;
-		setBusy(true);
-		const result = await postHtmxFragment(
-			listForm.getAttribute('hx-post') || listForm.action,
-			new FormData(listForm),
-			'[data-ran-booster-managed-release-results-fragment]',
-			'data-ran-booster-managed-release-results-fragment'
-		);
-		if (result.ok && result.fragment) {
-			resultsHost.replaceChildren(result.fragment);
-			applyListFragment(result.fragment);
-		} else {
-			showListError(result.status);
-		}
+		window.htmx.trigger(listForm, 'submit');
 	};
 
 	resultsHost.addEventListener('change', (event) => {
@@ -1206,30 +1222,15 @@ const initializeManagedReleaseBrowser = (managedBrowser) => {
 		if (typeof window.htmx?.trigger === 'function') {
 			window.htmx.process?.(inspectForm);
 			window.htmx.trigger(inspectForm, 'submit');
-			return;
-		}
-		const result = await postHtmxFragment(
-			inspectForm.getAttribute('hx-post') || inspectForm.action,
-			new FormData(inspectForm),
-			'[data-ran-booster-managed-review-fragment]',
-			'data-ran-booster-managed-review-fragment'
-		);
-		if (result.ok && result.fragment) {
-			applyReviewFragment(result.fragment);
 		} else {
-			showReviewError(result.status);
+			showReviewError(0);
 		}
 	});
 
 	const host = managedBrowser.closest('[data-ran-booster-ui-disclosure]');
 	if (host && window.MutationObserver) {
 		const loadWhenOpen = () => {
-			const native = findDisclosureFallbackDetails(host);
-			const open = native
-				? Boolean(native.open || native.hasAttribute?.('open'))
-				: findDisclosureTrigger(host)?.getAttribute('aria-expanded') ===
-					'true';
-			if (open) {
+			if (isDisclosureOpen?.(host)) {
 				observer.disconnect();
 				if (!loadedOnce) {
 					triggerList();
@@ -2500,7 +2501,18 @@ const initializeManagedReleaseBrowser = (managedBrowser) => {
 		};
 	}
 
-	function cleanSwitchConfirmationUrl() {
+	const RELEASE_RESULT_QUERY_PARAMS = [
+		'ran_booster_release_result',
+		'ran_booster_release_success',
+		'ran_booster_release_type',
+		'ran_booster_release_package',
+		'ran_booster_release_channel',
+		'ran_booster_release_reason',
+		'ran_booster_release_detail',
+		'ran_booster_release_result_nonce',
+	];
+
+	function cleanReleaseConfirmationUrl(expectedResult, extraParam) {
 		if (
 			typeof window.history?.replaceState !== 'function' ||
 			!window.location?.href
@@ -2511,26 +2523,27 @@ const initializeManagedReleaseBrowser = (managedBrowser) => {
 			const url = new URL(window.location.href);
 			if (
 				url.searchParams.get('ran_booster_release_result') !==
-					'switch_choose' &&
-				url.searchParams.get('ran_booster_switch_releases_open') !== '1'
+					expectedResult &&
+				url.searchParams.get(extraParam) !== '1'
 			) {
 				return;
 			}
-			[
-				'ran_booster_release_result',
-				'ran_booster_release_success',
-				'ran_booster_release_type',
-				'ran_booster_release_package',
-				'ran_booster_release_channel',
-				'ran_booster_release_reason',
-				'ran_booster_release_detail',
-				'ran_booster_release_result_nonce',
-				'ran_booster_switch_releases_open',
-			].forEach((param) => url.searchParams.delete(param));
+			[...RELEASE_RESULT_QUERY_PARAMS, extraParam].forEach((param) => {
+				if (param) {
+					url.searchParams.delete(param);
+				}
+			});
 			window.history.replaceState(window.history.state, '', url);
 		} catch {
 			// Ignore non-hierarchical locations in synthetic test environments.
 		}
+	}
+
+	function cleanSwitchConfirmationUrl() {
+		cleanReleaseConfirmationUrl(
+			'switch_choose',
+			'ran_booster_switch_releases_open'
+		);
 	}
 
 	function resetSwitchReleasesStepToCheck(panel, options = {}) {
@@ -2560,39 +2573,43 @@ const initializeManagedReleaseBrowser = (managedBrowser) => {
 		cleanSwitchConfirmationUrl();
 	}
 
-	function closeSwitchToReleasesDisclosure(panel, options = {}) {
-		resetSwitchReleasesStepToCheck(panel);
+	function closeSwitchDisclosure(
+		panel,
+		name,
+		resetStep,
+		syncLocks,
+		options = {}
+	) {
+		resetStep(panel);
 		const host =
-			panel?.closest?.(
-				'[data-ran-booster-ui-disclosure="package-switch-to-releases"]'
-			) ||
+			panel?.closest?.(`[data-ran-booster-ui-disclosure="${name}"]`) ||
 			document.querySelector?.(
-				'[data-ran-booster-ui-disclosure="package-switch-to-releases"]'
+				`[data-ran-booster-ui-disclosure="${name}"]`
 			);
-		if (!host) {
-			syncSwitchToReleasesOpenLocks(document);
+		if (host) {
+			const details = findDisclosureFallbackDetails(host);
+			const trigger = details
+				? details.querySelector?.('summary')
+				: findDisclosureTrigger(host);
+			setDisclosureOpen?.(host, false);
+			details?.removeAttribute?.('open');
+			syncLocks(document);
+			if (options.focusTrigger) {
+				trigger?.focus?.();
+			}
 			return;
 		}
-		const details = findDisclosureFallbackDetails(host);
-		let trigger = null;
-		if (details) {
-			details.open = false;
-			details.removeAttribute?.('open');
-			trigger = details.querySelector?.('summary') || null;
-		} else {
-			const expandedTrigger = findDisclosureTrigger(
-				host,
-				'[aria-expanded="true"]'
-			);
-			trigger = expandedTrigger || findDisclosureTrigger(host);
-			if (expandedTrigger) {
-				expandedTrigger.click?.();
-			}
-		}
-		syncSwitchToReleasesOpenLocks(document);
-		if (options.focusTrigger) {
-			trigger?.focus?.();
-		}
+		syncLocks(document);
+	}
+
+	function closeSwitchToReleasesDisclosure(panel, options = {}) {
+		closeSwitchDisclosure(
+			panel,
+			'package-switch-to-releases',
+			resetSwitchReleasesStepToCheck,
+			syncSwitchToReleasesOpenLocks,
+			options
+		);
 	}
 
 	function gateSwitchConsent(checkbox, button) {
@@ -2830,7 +2847,7 @@ const initializeManagedReleaseBrowser = (managedBrowser) => {
 			return;
 		}
 		spec.beforePreflight?.(form);
-		if (typeof window.fetch !== 'function') {
+		if (typeof window.htmx?.ajax !== 'function') {
 			return;
 		}
 		const request = spec.buildRequest(form);
@@ -3030,21 +3047,7 @@ const initializeManagedReleaseBrowser = (managedBrowser) => {
 		}
 		if (branchInput) {
 			branchInput.removeAttribute?.('aria-invalid');
-			if (indicator?.id) {
-				const ids = (
-					branchInput.getAttribute?.('aria-describedby') || ''
-				)
-					.split(/\s+/)
-					.filter((token) => token && token !== indicator.id);
-				if (ids.length) {
-					branchInput.setAttribute?.(
-						'aria-describedby',
-						ids.join(' ')
-					);
-				} else {
-					branchInput.removeAttribute?.('aria-describedby');
-				}
-			}
+			updateDescribedBy?.(branchInput, indicator?.id, false);
 		}
 	}
 
@@ -3084,19 +3087,7 @@ const initializeManagedReleaseBrowser = (managedBrowser) => {
 		const branchInput = getReturnBranchInput(panel);
 		if (branchInput) {
 			branchInput.setAttribute?.('aria-invalid', 'true');
-			if (indicator.id) {
-				const ids = (
-					branchInput.getAttribute?.('aria-describedby') || ''
-				)
-					.split(/\s+/)
-					.filter(Boolean);
-				if (!ids.includes(indicator.id)) {
-					branchInput.setAttribute?.(
-						'aria-describedby',
-						[indicator.id, ...ids].join(' ')
-					);
-				}
-			}
+			updateDescribedBy?.(branchInput, indicator.id, true, true);
 			branchInput.focus?.();
 		}
 	}
@@ -3161,35 +3152,10 @@ const initializeManagedReleaseBrowser = (managedBrowser) => {
 	}
 
 	function cleanReturnConfirmationUrl() {
-		if (
-			typeof window.history?.replaceState !== 'function' ||
-			!window.location?.href
-		) {
-			return;
-		}
-		try {
-			const url = new URL(window.location.href);
-			if (
-				url.searchParams.get('ran_booster_release_result') !==
-				'return_choose'
-			) {
-				return;
-			}
-			[
-				'ran_booster_release_result',
-				'ran_booster_release_success',
-				'ran_booster_release_type',
-				'ran_booster_release_package',
-				'ran_booster_release_channel',
-				'ran_booster_release_reason',
-				'ran_booster_release_detail',
-				'ran_booster_return_branch',
-				'ran_booster_release_result_nonce',
-			].forEach((param) => url.searchParams.delete(param));
-			window.history.replaceState(window.history.state, '', url);
-		} catch {
-			// Ignore non-hierarchical locations in synthetic test environments.
-		}
+		cleanReleaseConfirmationUrl(
+			'return_choose',
+			'ran_booster_return_branch'
+		);
 	}
 
 	const RETURN_CONFIRMATION_FIELDS = [
@@ -3358,38 +3324,13 @@ const initializeManagedReleaseBrowser = (managedBrowser) => {
 	}
 
 	function closeSwitchToBranchDisclosure(panel, options = {}) {
-		resetReturnStepToChoose(panel);
-		const host =
-			panel?.closest?.(
-				'[data-ran-booster-ui-disclosure="package-switch-to-branch"]'
-			) ||
-			document.querySelector?.(
-				'[data-ran-booster-ui-disclosure="package-switch-to-branch"]'
-			);
-		if (!host) {
-			syncSwitchToBranchOpenLocks(document);
-			return;
-		}
-		const details = host.querySelector?.('details');
-		let trigger = null;
-		if (details) {
-			details.open = false;
-			details.removeAttribute?.('open');
-			trigger = details.querySelector?.('summary') || null;
-		} else {
-			const expandedTrigger = findDisclosureTrigger(
-				host,
-				'[aria-expanded="true"]'
-			);
-			trigger = expandedTrigger || findDisclosureTrigger(host);
-			if (expandedTrigger) {
-				expandedTrigger.click?.();
-			}
-		}
-		syncSwitchToBranchOpenLocks(document);
-		if (options.focusTrigger) {
-			trigger?.focus?.();
-		}
+		closeSwitchDisclosure(
+			panel,
+			'package-switch-to-branch',
+			resetReturnStepToChoose,
+			syncSwitchToBranchOpenLocks,
+			options
+		);
 	}
 
 	function wireReturnConfirmation(panel, confirmContainer) {
@@ -3470,7 +3411,7 @@ const initializeManagedReleaseBrowser = (managedBrowser) => {
 			!panel ||
 			!url ||
 			!nonce ||
-			typeof window.fetch !== 'function' ||
+			typeof window.htmx?.ajax !== 'function' ||
 			form.dataset?.ranBoosterReturnChecking === '1'
 		) {
 			return false;
@@ -3685,7 +3626,7 @@ const initializeManagedReleaseBrowser = (managedBrowser) => {
 		if (
 			event.submitter?.matches?.('[data-ran-booster-return-lookup]') &&
 			form.matches?.(RETURN_PREFLIGHT_SPEC.formSelector) &&
-			typeof window.fetch === 'function'
+			typeof window.htmx?.ajax === 'function'
 		) {
 			event.preventDefault();
 			event.stopPropagation();
@@ -3696,7 +3637,7 @@ const initializeManagedReleaseBrowser = (managedBrowser) => {
 				'[data-ran-booster-return-branch-list]'
 			) &&
 			form.matches?.(RETURN_PREFLIGHT_SPEC.formSelector) &&
-			typeof window.fetch === 'function'
+			typeof window.htmx?.ajax === 'function'
 		) {
 			event.preventDefault();
 			event.stopPropagation();
@@ -3734,7 +3675,7 @@ const initializeManagedReleaseBrowser = (managedBrowser) => {
 		// Without either, the server renders Step 2 on the next page.
 		if (
 			typeof window.ranBoosterOpenDialog === 'function' &&
-			typeof window.fetch === 'function' &&
+			typeof window.htmx?.ajax === 'function' &&
 			RETURN_PREFLIGHT_SPEC.buildRequest(form)
 		) {
 			return runTransitionPreflightSubmit(event, RETURN_PREFLIGHT_SPEC);
@@ -3873,99 +3814,15 @@ const initializeManagedReleaseBrowser = (managedBrowser) => {
 				'[data-ran-booster-ui-disclosure="package-switch-to-branch"]'
 			);
 			if (host) {
-				const syncDisabledDisclosureTrigger = () => {
-					if (
-						host.getAttribute(
-							'data-ran-booster-disclosure-disabled'
-						) !== 'true'
-					) {
-						return;
-					}
-					const describedBy =
-						host.getAttribute(
-							'data-ran-booster-disclosure-describedby'
-						) || '';
-					const detailsEl = host.querySelector?.('details');
-					if (detailsEl) {
-						detailsEl.open = false;
-						detailsEl.removeAttribute?.('open');
-					}
-					const triggers = [
-						host.querySelector?.('details > summary'),
-						host.querySelector?.('[aria-expanded]'),
-					];
-					triggers.forEach((trigger) => {
-						if (!trigger) {
-							return;
-						}
-						trigger.setAttribute('aria-disabled', 'true');
-						if (describedBy) {
-							trigger.setAttribute(
-								'aria-describedby',
-								describedBy
-							);
-						}
-					});
-				};
-				if (
-					host.getAttribute(
-						'data-ran-booster-disclosure-disabled'
-					) === 'true'
-				) {
-					const blockDisabledDisclosure = (event) => {
-						const trigger = event.target?.closest?.(
-							'summary, [aria-expanded]'
-						);
-						if (!trigger || !host.contains(trigger)) {
-							return;
-						}
-						if (
-							event.type === 'keydown' &&
-							event.key !== 'Enter' &&
-							event.key !== ' ' &&
-							event.key !== 'Spacebar'
-						) {
-							return;
-						}
-						event.preventDefault();
-						event.stopImmediatePropagation?.();
-						syncDisabledDisclosureTrigger();
-					};
-					host.addEventListener(
-						'click',
-						blockDisabledDisclosure,
-						true
-					);
-					host.addEventListener(
-						'keydown',
-						blockDisabledDisclosure,
-						true
-					);
-					syncDisabledDisclosureTrigger();
-				}
 				let wasOpen = isSwitchToBranchPanelOpen(document);
-				const handleDisclosureChange = () => {
-					syncDisabledDisclosureTrigger();
+				watchSwitchDisclosure(host, () => {
 					const nowOpen = isSwitchToBranchPanelOpen(document);
 					if (wasOpen && !nowOpen) {
 						resetReturnStepToChoose(panel);
 					}
 					wasOpen = nowOpen;
 					syncSwitchToBranchOpenLocks(document);
-				};
-				const details = host.querySelector?.('details');
-				details?.addEventListener?.('toggle', handleDisclosureChange);
-				if (typeof window.MutationObserver === 'function') {
-					const observer = new window.MutationObserver(
-						handleDisclosureChange
-					);
-					observer.observe(host, {
-						attributes: true,
-						attributeFilter: ['open', 'aria-expanded'],
-						childList: true,
-						subtree: true,
-					});
-				}
+				});
 			}
 		});
 		syncSwitchToBranchOpenLocks(document);
@@ -4328,7 +4185,7 @@ const initializeManagedReleaseBrowser = (managedBrowser) => {
 			!config?.ajaxUrl ||
 			!config?.branchSwitchPreflightAction ||
 			!config?.branchNonce ||
-			typeof window.fetch !== 'function'
+			typeof window.htmx?.ajax !== 'function'
 		) {
 			setDirectBranchSwitchError(
 				field,
@@ -4375,56 +4232,56 @@ const initializeManagedReleaseBrowser = (managedBrowser) => {
 				__('Checking branch…', 'ran-booster');
 		}
 
-		const params = new URLSearchParams();
-		params.set('action', config.branchSwitchPreflightAction);
-		params.set('nonce', config.branchNonce);
-		params.set('context', 'edit');
-		params.set(
-			'package_type',
-			field.getAttribute?.('data-ran-booster-branch-package-type') ||
-				'plugin'
-		);
-		const copy = (name, selector) => {
+		const params = {
+			action: config.branchSwitchPreflightAction,
+			nonce: config.branchNonce,
+			context: 'edit',
+			package_type:
+				field.getAttribute?.('data-ran-booster-branch-package-type') ||
+				'plugin',
+			branch: String(branchInput.value || '').trim(),
+		};
+		for (const [name, selector] of [
+			[
+				'provider',
+				'.ran-booster-provider-input, [name="ran_booster[provider]"]',
+			],
+			[
+				'repository',
+				'.ran-booster-repository-input, [name="ran_booster[repository]"]',
+			],
+			[
+				'credential_id',
+				'.ran-booster-credential-input, [name="ran_booster[credential_id]"]',
+			],
+			[
+				'expected_credential_id',
+				'input[name="ran_booster[expected_credential_id]"]',
+			],
+			[
+				'provider_repository_id',
+				'.ran-booster-provider-repository-id-input, input[name="ran_booster[provider_repository_id]"]',
+			],
+			[
+				'expected_source_revision',
+				'input[name="ran_booster[expected_source_revision]"]',
+			],
+			['file', 'input[name="ran_booster[file]"]'],
+			['stylesheet', 'input[name="ran_booster[stylesheet]"]'],
+			[
+				'subdirectory',
+				'.ran-booster-subdirectory-input, input[name="ran_booster[subdirectory]"]',
+			],
+			[
+				'deployment_policy',
+				'.ran-booster-deployment-policy-input, select[name="ran_booster[deployment_policy]"]',
+			],
+		]) {
 			const el = readDirectBranchFormField(form, selector);
 			if (el && typeof el.value === 'string') {
-				params.set(name, el.value);
+				params[name] = el.value;
 			}
-		};
-		copy(
-			'provider',
-			'.ran-booster-provider-input, [name="ran_booster[provider]"]'
-		);
-		copy(
-			'repository',
-			'.ran-booster-repository-input, [name="ran_booster[repository]"]'
-		);
-		copy(
-			'credential_id',
-			'.ran-booster-credential-input, [name="ran_booster[credential_id]"]'
-		);
-		copy(
-			'expected_credential_id',
-			'input[name="ran_booster[expected_credential_id]"]'
-		);
-		copy(
-			'provider_repository_id',
-			'.ran-booster-provider-repository-id-input, input[name="ran_booster[provider_repository_id]"]'
-		);
-		copy(
-			'expected_source_revision',
-			'input[name="ran_booster[expected_source_revision]"]'
-		);
-		copy('file', 'input[name="ran_booster[file]"]');
-		copy('stylesheet', 'input[name="ran_booster[stylesheet]"]');
-		copy(
-			'subdirectory',
-			'.ran-booster-subdirectory-input, input[name="ran_booster[subdirectory]"]'
-		);
-		copy(
-			'deployment_policy',
-			'.ran-booster-deployment-policy-input, select[name="ran_booster[deployment_policy]"]'
-		);
-		params.set('branch', String(branchInput.value || '').trim());
+		}
 
 		let result;
 		try {
@@ -4855,75 +4712,47 @@ const initializeManagedReleaseBrowser = (managedBrowser) => {
 				}
 			});
 
+			const interceptDirectBranchSave = (event, saveBtn) => {
+				if (!saveBtn || saveBtn.disabled) {
+					return;
+				}
+				const form =
+					saveBtn.form ||
+					document.getElementById?.(
+						saveBtn.getAttribute?.('form') ||
+							'ran-booster-package-edit-form'
+					);
+				const busy =
+					saveBtn.getAttribute?.('aria-disabled') === 'true' ||
+					form?.dataset?.ranBoosterBranchSwitchChecking === '1';
+				if (!busy && !shouldInterceptDirectBranchSave(form)) {
+					return;
+				}
+				event.preventDefault();
+				event.stopPropagation();
+				event.stopImmediatePropagation?.();
+				if (!busy) {
+					runDirectBranchSwitchPreflight(form, saveBtn);
+				}
+			};
+			const saveSel =
+				'#ran-booster-package-settings-save, [data-ran-booster-package-settings-save]';
 			document.addEventListener(
 				'click',
-				(event) => {
-					const saveBtn = event.target?.closest?.(
-						'#ran-booster-package-settings-save, [data-ran-booster-package-settings-save]'
-					);
-					if (!saveBtn || saveBtn.disabled) {
-						return;
-					}
-					const form =
-						saveBtn.form ||
-						document.getElementById?.(
-							saveBtn.getAttribute?.('form') ||
-								'ran-booster-package-edit-form'
-						);
-					if (
-						saveBtn.getAttribute?.('aria-disabled') === 'true' ||
-						form?.dataset?.ranBoosterBranchSwitchChecking === '1'
-					) {
-						event.preventDefault();
-						event.stopPropagation();
-						event.stopImmediatePropagation?.();
-						return;
-					}
-					if (!shouldInterceptDirectBranchSave(form)) {
-						return;
-					}
-					event.preventDefault();
-					event.stopPropagation();
-					event.stopImmediatePropagation?.();
-					runDirectBranchSwitchPreflight(form, saveBtn);
-				},
+				(event) =>
+					interceptDirectBranchSave(
+						event,
+						event.target?.closest?.(saveSel)
+					),
 				true
 			);
-
 			document.addEventListener(
 				'htmx:beforeRequest',
 				(event) => {
 					const elt = event.detail?.elt || event.target;
-					const saveBtn = elt?.matches?.(
-						'#ran-booster-package-settings-save, [data-ran-booster-package-settings-save]'
-					)
-						? elt
-						: null;
-					if (!saveBtn) {
-						return;
+					if (elt?.matches?.(saveSel)) {
+						interceptDirectBranchSave(event, elt);
 					}
-					const form =
-						saveBtn.form ||
-						document.getElementById?.(
-							saveBtn.getAttribute?.('form') ||
-								'ran-booster-package-edit-form'
-						);
-					if (
-						saveBtn.getAttribute?.('aria-disabled') === 'true' ||
-						form?.dataset?.ranBoosterBranchSwitchChecking === '1'
-					) {
-						event.preventDefault();
-						event.stopPropagation();
-						event.stopImmediatePropagation?.();
-						return;
-					}
-					if (!shouldInterceptDirectBranchSave(form)) {
-						return;
-					}
-					event.preventDefault();
-					event.stopPropagation();
-					event.stopImmediatePropagation?.();
-					runDirectBranchSwitchPreflight(form, saveBtn);
 				},
 				true
 			);
@@ -5557,65 +5386,6 @@ const initializeManagedReleaseBrowser = (managedBrowser) => {
 				return;
 			}
 			switchToReleasesPanels.add(host);
-			const syncDisabledDisclosureTrigger = () => {
-				if (
-					host.getAttribute(
-						'data-ran-booster-disclosure-disabled'
-					) !== 'true'
-				) {
-					return;
-				}
-				const describedBy =
-					host.getAttribute(
-						'data-ran-booster-disclosure-describedby'
-					) || '';
-				const detailsEl = findDisclosureFallbackDetails(host);
-				if (detailsEl) {
-					detailsEl.open = false;
-					detailsEl.removeAttribute?.('open');
-				}
-				const triggers = [
-					detailsEl?.querySelector?.('summary') || null,
-					findDisclosureTrigger(host),
-				];
-				triggers.forEach((trigger) => {
-					if (!trigger) {
-						return;
-					}
-					trigger.setAttribute('aria-disabled', 'true');
-					if (describedBy) {
-						trigger.setAttribute('aria-describedby', describedBy);
-					}
-				});
-			};
-			if (
-				host.getAttribute('data-ran-booster-disclosure-disabled') ===
-				'true'
-			) {
-				const blockDisabledDisclosure = (event) => {
-					const trigger = event.target?.closest?.(
-						'summary, [aria-expanded]'
-					);
-					if (!trigger || !host.contains(trigger)) {
-						return;
-					}
-					if (
-						event.type === 'keydown' &&
-						event.key !== 'Enter' &&
-						event.key !== ' ' &&
-						event.key !== 'Spacebar'
-					) {
-						return;
-					}
-					event.preventDefault();
-					event.stopImmediatePropagation?.();
-					syncDisabledDisclosureTrigger();
-				};
-				host.addEventListener('click', blockDisabledDisclosure, true);
-				host.addEventListener('keydown', blockDisabledDisclosure, true);
-				syncDisabledDisclosureTrigger();
-			}
-
 			const maybeAutoCheckOnOpen = () => {
 				if (
 					host.getAttribute(
@@ -5662,8 +5432,7 @@ const initializeManagedReleaseBrowser = (managedBrowser) => {
 			if (wasOpen) {
 				maybeAutoCheckOnOpen();
 			}
-			const handleDisclosureChange = () => {
-				syncDisabledDisclosureTrigger();
+			watchSwitchDisclosure(host, () => {
 				const nowOpen = isSwitchToReleasesPanelOpen(document);
 				if (!wasOpen && nowOpen) {
 					maybeAutoCheckOnOpen();
@@ -5676,20 +5445,7 @@ const initializeManagedReleaseBrowser = (managedBrowser) => {
 				}
 				wasOpen = nowOpen;
 				syncSwitchToReleasesOpenLocks(document);
-			};
-			const details = findDisclosureFallbackDetails(host);
-			details?.addEventListener?.('toggle', handleDisclosureChange);
-			if (typeof window.MutationObserver === 'function') {
-				const observer = new window.MutationObserver(
-					handleDisclosureChange
-				);
-				observer.observe(host, {
-					attributes: true,
-					attributeFilter: ['open', 'aria-expanded'],
-					childList: true,
-					subtree: true,
-				});
-			}
+			});
 		});
 		syncSwitchToReleasesOpenLocks(document);
 	}

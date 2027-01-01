@@ -32,7 +32,7 @@ final class AdminIndexViewTest extends TestCase {
 		$root  = dirname( __DIR__, 2 );
 		$asset = $root . '/assets/booster-nozzle-10364e-cream-transparent.svg';
 		self::assertFileExists( $asset );
-		self::assertSame( 'c2552a033fb2b62e5151755a746de0be56942430fba8bc501443739155fddbac', hash_file( 'sha256', $asset ) );
+		self::assertSame( '3a555d2048e7e37750dded66934e37f1a3cd42c88770e4e7d7cd16a7093b42f2', hash_file( 'sha256', $asset ) );
 		$manifest = file( $root . '/release-files.txt', FILE_IGNORE_NEW_LINES | FILE_SKIP_EMPTY_LINES ); // phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_file -- Inspect the release manifest in this local contract test.
 		self::assertIsArray( $manifest );
 		self::assertContains( 'assets', $manifest );

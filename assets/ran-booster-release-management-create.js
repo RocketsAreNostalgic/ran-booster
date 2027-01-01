@@ -1334,9 +1334,12 @@ function initializeCreateReleaseWorkflow() {
 				requestEvent?.detail?.failed === true ||
 				requestEvent?.detail?.successful === false ||
 				(typeof responseStatus === 'number' && responseStatus >= 400);
+			const redirectUrl =
+				requestEvent?.detail?.xhr?.getResponseHeader?.('HX-Redirect');
 			if (
 				!failed &&
-				requestEvent?.detail?.xhr?.getResponseHeader?.('HX-Redirect')
+				typeof redirectUrl === 'string' &&
+				redirectUrl.trim() !== ''
 			) {
 				return;
 			}
@@ -1958,6 +1961,8 @@ function initializeCreateReleaseWorkflow() {
 		typeof window.AbortController === 'function'
 			? new window.AbortController()
 			: null;
+	const navigation =
+		form.ownerDocument?.defaultView?.navigation || window.navigation;
 	const cleanupCreateWorkflow = () => {
 		requestSequence += 1;
 		cancelPendingInspect();
@@ -1981,10 +1986,29 @@ function initializeCreateReleaseWorkflow() {
 			);
 			window.removeEventListener?.('pageshow', handlePageShow);
 		}
+		navigation?.removeEventListener?.('navigateerror', handleNavigateError);
 		if (activeCreateReleaseCleanup === cleanupCreateWorkflow) {
 			activeCreateReleaseCleanup = null;
 		}
 	};
+	// Restore busy buttons and temporary HTMX form mutations if an HX-Redirect navigation aborts.
+	function handleNavigateError() {
+		if (form.isConnected === false) {
+			cleanupCreateWorkflow();
+			return;
+		}
+		if (!activeInstallRestore && !submittingProspectiveInstall) {
+			return;
+		}
+		activeInstallRestore?.();
+		if (activeInspectBusy) {
+			activeInspectBusy.restore();
+			activeInspectBusy = null;
+		}
+		submittingProspectiveInstall = false;
+		handoffSubmitPending = false;
+		setReleaseInstallBlocked(releaseSelected && !selectedRelease);
+	}
 	function handlePageShow(event) {
 		if (!event?.persisted) {
 			return;
@@ -2038,6 +2062,13 @@ function initializeCreateReleaseWorkflow() {
 		handlePageShow,
 		lifecycle ? { signal: lifecycle.signal } : undefined
 	);
+	if (navigation && typeof navigation.addEventListener === 'function') {
+		navigation.addEventListener(
+			'navigateerror',
+			handleNavigateError,
+			lifecycle ? { signal: lifecycle.signal } : undefined
+		);
+	}
 
 	const repositoryContextChanged = (event) => {
 		if (

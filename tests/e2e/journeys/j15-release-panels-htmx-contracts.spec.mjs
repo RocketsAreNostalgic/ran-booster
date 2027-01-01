@@ -53,6 +53,11 @@ const BRANCH_NAME = 'E2E J15 Branch Plugin';
 const BRANCH_REPO = `e2e-fixtures/${BRANCH_SLUG}`;
 const BRANCH_REPO_ID = '915103';
 
+const INSTALL_SLUG = 'e2e-j15-install-release';
+const INSTALL_NAME = 'E2E J15 Install Release';
+const INSTALL_REPO = `e2e-fixtures/${INSTALL_SLUG}`;
+const INSTALL_REPO_ID = '915104';
+
 const J15_SLUG_PATTERN = '/\\Ae2e-j15-[a-z0-9-]+\\z/';
 
 function seedFixtures() {
@@ -84,6 +89,10 @@ function seedFixtures() {
 	const branchDevZip = path.join(
 		runtime.fixturesDir,
 		`${BRANCH_SLUG}-develop.zip`
+	);
+	const installZip = path.join(
+		runtime.fixturesDir,
+		`${INSTALL_SLUG}-2.0.0.zip`
 	);
 
 	seedDisposablePlugins({
@@ -177,6 +186,14 @@ function seedFixtures() {
 				name: BRANCH_NAME,
 				repo: BRANCH_REPO,
 				version: '2.1.0',
+				description: 'Built ZIP fixture',
+			},
+			{
+				path: installZip,
+				entryPath: `${INSTALL_SLUG}/${INSTALL_SLUG}.php`,
+				name: INSTALL_NAME,
+				repo: INSTALL_REPO,
+				version: '2.0.0',
 				description: 'Built ZIP fixture',
 			},
 		],
@@ -290,6 +307,25 @@ function seedFixtures() {
 					},
 				],
 			}),
+			[INSTALL_REPO]: buildStubRepository({
+				id: INSTALL_REPO_ID,
+				slug: INSTALL_SLUG,
+				repo: INSTALL_REPO,
+				branches: { main: { sha: '3'.repeat(40) } },
+				releases: [
+					{
+						id: 507,
+						tag_name: 'v2.0.0',
+						commit_sha: '4'.repeat(40),
+						draft: false,
+						prerelease: false,
+						immutable: false,
+						published_at: '2026-11-23T00:00:00Z',
+						html_url: `https://github.com/${INSTALL_REPO}/releases/tag/v2.0.0`,
+						assets: [asset(607, INSTALL_REPO, installZip)],
+					},
+				],
+			}),
 		},
 		raw_downloads: {},
 	});
@@ -298,8 +334,28 @@ function seedFixtures() {
 function cleanupFixtures() {
 	cleanupDisposablePlugins({
 		slugPattern: J15_SLUG_PATTERN,
-		slugs: [CONNECT_SLUG, MANAGED_SLUG, BRANCH_SLUG],
+		slugs: [CONNECT_SLUG, MANAGED_SLUG, BRANCH_SLUG, INSTALL_SLUG],
 	});
+}
+
+async function runWithoutBeforeUnloadDialog(page, label, action) {
+	const beforeUnloadDialogs = [];
+	const recordDialog = async (dlg) => {
+		if (dlg.type() === 'beforeunload') {
+			beforeUnloadDialogs.push(dlg.message());
+		}
+		await dlg.accept();
+	};
+	page.on('dialog', recordDialog);
+	try {
+		await action();
+	} finally {
+		page.off('dialog', recordDialog);
+	}
+	expect(
+		beforeUnloadDialogs,
+		`${label}: HX-Redirect must not trigger a beforeunload dialog`
+	).toEqual([]);
 }
 
 async function assertFocusInsideDialog(page, label) {
@@ -519,21 +575,27 @@ test.describe('J15: Release Panels HTMX Regression Contracts', () => {
 			media: 'reduced-motion',
 		});
 
-		// Confirm consent and submit cleanly.
-		const consent = dialog
-			.locator('[data-ran-booster-connect-release-consent]')
-			.first();
-		const confirmBtn = dialog.locator(
-			'[data-ran-booster-connect-release-confirm]'
-		);
-		await expect(confirmBtn).toBeDisabled();
-		await consent.check();
-		await expect(confirmBtn).toBeEnabled();
-		await confirmBtn.click();
+		// Confirm consent and submit cleanly without triggering a beforeunload prompt.
+		await runWithoutBeforeUnloadDialog(
+			page,
+			'Connect-to-Release',
+			async () => {
+				const consent = dialog
+					.locator('[data-ran-booster-connect-release-consent]')
+					.first();
+				const confirmBtn = dialog.locator(
+					'[data-ran-booster-connect-release-confirm]'
+				);
+				await expect(confirmBtn).toBeDisabled();
+				await consent.check();
+				await expect(confirmBtn).toBeEnabled();
+				await confirmBtn.click();
 
-		await expect(
-			page.getByRole('heading', { name: CONNECT_NAME })
-		).toBeVisible({ timeout: 20_000 });
+				await expect(
+					page.getByRole('heading', { name: CONNECT_NAME })
+				).toBeVisible({ timeout: 20_000 });
+			}
+		);
 		// Verify HX-Redirect full navigation loaded the Managed Edit script (not an inert HTMX swap).
 		await page.getByRole('button', { name: /Release track/i }).click();
 		await expect(
@@ -1325,5 +1387,55 @@ test.describe('J15: Release Panels HTMX Regression Contracts', () => {
 			unexpectedConsoleErrors,
 			'No unexpected console errors beyond the simulated 503 and network abort'
 		).toEqual([]);
+	});
+
+	test('R1 (#2868): Fresh Release install suppresses beforeunload on HX-Redirect and lands on post-install screen @smoke', async ({
+		page,
+	}) => {
+		const errors = trackBrowserErrors(page);
+		await page.emulateMedia({ reducedMotion: 'reduce' });
+		await page.setViewportSize(VIEWPORTS.desktop);
+		await loginAsAdmin(page);
+
+		const runtime = readRuntimeState();
+		await page.goto(
+			`${runtime.baseUrl}/wp-admin/admin.php?page=ran-booster-plugins-create`,
+			{ waitUntil: 'domcontentloaded' }
+		);
+
+		await page
+			.locator('[name="ran_booster[repository]"]')
+			.fill(INSTALL_REPO);
+		await page.getByRole('button', { name: /Look up/i }).click();
+
+		const releaseChoice = page.locator(
+			'[data-ran-booster-source-choice="release_asset"]'
+		);
+		await expect(releaseChoice).toBeEnabled({ timeout: 15_000 });
+		await expect(releaseChoice).toHaveAttribute('aria-pressed', 'true', {
+			timeout: 15_000,
+		});
+
+		const primaryInstallBtn = page.locator(
+			'[data-ran-booster-install-submit="primary"]'
+		);
+		await expect(primaryInstallBtn).toBeEnabled({ timeout: 15_000 });
+
+		await runWithoutBeforeUnloadDialog(
+			page,
+			'Fresh Release install',
+			async () => {
+				await primaryInstallBtn.click();
+				await expect(
+					page.getByRole('heading', { name: INSTALL_NAME })
+				).toBeVisible({ timeout: 20_000 });
+				expect(page.url()).toContain('page=ran-booster-plugins');
+				expect(page.url()).toContain(
+					encodeURIComponent(`${INSTALL_SLUG}/${INSTALL_SLUG}.php`)
+				);
+			}
+		);
+		assertZeroBlockedOutbound();
+		errors.assertClean();
 	});
 });

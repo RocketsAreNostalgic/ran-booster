@@ -4,12 +4,33 @@ import vm from 'node:vm';
 import {
 	createWpStub,
 	FakeElement,
+	makeEvent,
 	readAsset,
+	runAsset,
 	TestCustomEvent,
 } from './helpers.mjs';
 
+const pkgSrc = readAsset('ran-booster-packages.js');
 const source = `${readAsset('ran-booster-release-management-shared.js')}\n${readAsset('ran-booster-release-management-create.js')}`;
-const el = (tag, props, attrs) => new FakeElement(tag, props, attrs);
+class TrackedEl extends FakeElement {
+	removeEventListener(type, fn) {
+		const list = this._listeners.get(type);
+		if (list) {
+			this._listeners.set(
+				type,
+				list.filter((e) => e.fn !== fn)
+			);
+		}
+	}
+	listenerCount(type) {
+		return (this._listeners.get(type) ?? []).length;
+	}
+}
+const el = (tag, props, attrs) => new TrackedEl(tag, props, attrs);
+const mkXhr = (status, headers = {}) => ({
+	status,
+	getResponseHeader: (name) => headers[name] ?? null,
+});
 const badgeOf = (n) =>
 	n.children.map((c) => c.textContent || '').join('') || n.textContent;
 const U = 'https://example.test';
@@ -33,13 +54,51 @@ function bootCreateHydration(attempted, options = {}) {
 	};
 	const rBtn = mkBtn(rBadge, initialReleasePressed, rDesc);
 	const bBtn = mkBtn(bBadge, initialBranchPressed);
-	const branchInput = el('input', { value: 'main', disabled: false });
-	const fSel = {};
-	fSel['.ran-booster-provider-input'] = el('select', { value: 'gh' });
-	fSel['[name="ran_booster[repository]"]'] = el('input', { value: 'o/r' });
-	fSel['[name="ran_booster[branch]"]'] = branchInput;
+	const fieldSpecs = [
+		['select', 'ran_booster[provider]', 'select-one', 'gh'],
+		[
+			'input',
+			'ran_booster[repository]',
+			'text',
+			options.initialRepo ?? 'o/r',
+		],
+		['input', 'ran_booster[branch]', 'text', 'main'],
+		['select', 'ran_booster[deployment_policy]', 'select-one', 'manual'],
+		['input', 'ran_booster[action]', 'hidden', 'create'],
+	];
+	const formFields = fieldSpecs.map(([t, name, type, value]) =>
+		el(t, { name, type, value })
+	);
+	const [providerInput, repoInput, branchInput, policyInput, branchAction] =
+		formFields;
+	const primarySubmit = el(
+		'button',
+		{ type: 'submit', textContent: 'Install plugin' },
+		{ 'data-ran-booster-install-submit': 'primary' }
+	);
+	const secondarySubmit = el('button', {
+		type: 'submit',
+		textContent: 'Add',
+	});
+	const installActions = el('div', {
+		querySelectorAll: (s) =>
+			s.includes('submit') ? [primarySubmit, secondarySubmit] : [],
+		querySelector: (s) => (s.includes('submit') ? primarySubmit : null),
+	});
+	const busyStatus = el('span');
+	const fSel = {
+		'.ran-booster-provider-input': providerInput,
+		'[name="ran_booster[repository]"]': repoInput,
+		'[name="ran_booster[branch]"]': branchInput,
+		'.ran-booster-deployment-policy-input, select[name="ran_booster[deployment_policy]"], input[name="ran_booster[deployment_policy]"]':
+			policyInput,
+		'[data-ran-booster-branch-install-actions]': installActions,
+		'[data-ran-booster-submit-busy-status]': busyStatus,
+	};
 	const fAttrs = { 'data-ran-booster-package-create': '1' };
-	fAttrs['data-ran-booster-repository-found'] = '1';
+	if (options.repositoryFound !== false) {
+		fAttrs['data-ran-booster-repository-found'] = '1';
+	}
 	if (attempted) {
 		fAttrs['data-ran-booster-attempted'] = '';
 	}
@@ -50,7 +109,38 @@ function bootCreateHydration(attempted, options = {}) {
 		fAttrs['data-ran-booster-return-release-channel'] =
 			options.returnReleaseChannel;
 	}
-	const form = el('form', { selectors: fSel, dispatchEvent: NOOP }, fAttrs);
+	let htmxSubmits = 0;
+	const makeCreateForm = () =>
+		el(
+			'form',
+			{
+				id: 'ran-booster-package-create-form',
+				elements: Object.assign([...formFields], {
+					namedItem: (n) =>
+						formFields.find((f) => f.name === n) ?? null,
+				}),
+				selectors: fSel,
+				dispatchEvent: NOOP,
+				requestSubmit(submitter = null) {
+					const ev = makeEvent({
+						stopImmediatePropagation: NOOP,
+						target: this,
+						submitter,
+					});
+					this.fire('submit', ev);
+					if (!ev.defaultPrevented && this.hasAttribute('hx-post')) {
+						ev.preventDefault();
+						htmxSubmits += 1;
+						this.fire('htmx:beforeSend', {
+							target: this,
+							detail: { elt: this },
+						});
+					}
+				},
+			},
+			fAttrs
+		);
+	let form = makeCreateForm();
 	const switchEvents = [];
 	const toggleStatus = el(
 		'span',
@@ -136,6 +226,7 @@ function bootCreateHydration(attempted, options = {}) {
 	const retryBtn = el('button', { hidden: true });
 	const switchBranchBtn = el('button', { hidden: true });
 	const sSel = {
+		'[data-ran-booster-release-install]': el('button', { type: 'submit' }),
 		'[data-ran-booster-release-select]': el('select'),
 		'[data-ran-booster-release-channel-control]': channelControl,
 		'[data-ran-booster-release-status]': status,
@@ -144,16 +235,22 @@ function bootCreateHydration(attempted, options = {}) {
 		'[data-ran-booster-release-retry]': retryBtn,
 		'[data-ran-booster-release-switch-branch]': switchBranchBtn,
 	};
-	const dSel = {};
-	dSel['[data-ran-booster-package-create]'] = form;
-	dSel['[data-ran-booster-source-choice="release_asset"]'] = rBtn;
-	dSel['[data-ran-booster-source-choice="branch"]'] = bBtn;
-	dSel['[data-ran-booster-release-setup]'] = el('div', { selectors: sSel });
+	const setupEl = el('div', { selectors: sSel });
 	const createElement = (t) => el(t);
 	const createTextNode = (text) => el('#text', { textContent: text });
 	const doc = el('document', {
+		readyState: 'complete',
 		body: el('body'),
-		selectors: dSel,
+		querySelector: (s) =>
+			({
+				'#ran-booster-package-edit-form, #ran-booster-package-create-form':
+					form,
+				'[data-ran-booster-package-create]': form,
+				'[data-ran-booster-source-choice="release_asset"]': rBtn,
+				'[data-ran-booster-source-choice="branch"]': bBtn,
+				'[data-ran-booster-release-setup]': setupEl,
+			})[s] ?? null,
+		querySelectorAll: () => [],
 		createElement,
 		createTextNode,
 	});
@@ -161,8 +258,9 @@ function bootCreateHydration(attempted, options = {}) {
 	const timers = [];
 	const fetches = [];
 	const fetchBodies = [];
-	const wp = createWpStub();
+	const wp = createWpStub({ doc });
 	const htmx = {
+		process: NOOP,
 		async ajax(_verb, url, ctx) {
 			fetches.push(url);
 			fetchBodies.push(ctx?.values);
@@ -182,12 +280,32 @@ function bootCreateHydration(attempted, options = {}) {
 	};
 	const cfg = { ajaxUrl: `${U}/a`, adminPostUrl: `${U}/p`, type: 'plugin' };
 	cfg.supportedProviders = ['gh'];
-	cfg.actions = { listCandidates: 'l' };
-	cfg.nonces = { listCandidates: '1' };
-	const win = { wp, location: { href: `${U}/`, origin: U }, htmx };
+	cfg.oneShotProviders = options.oneShot ? ['gh'] : [];
+	cfg.actions = {
+		listCandidates: 'l',
+		inspect: 'i',
+		install: 'ran_booster_release_install',
+	};
+	cfg.nonces = {
+		listCandidates: '1',
+		inspect: '2',
+		install: '3',
+		installOneShot: options.oneShot ? { manual: 'oneshot-nonce' } : {},
+	};
+	const nav = el('navigation');
+	const win = el('window', {
+		wp,
+		location: { href: `${U}/`, origin: U },
+		history: { state: null, replaceState: NOOP },
+		navigation: nav,
+		htmx,
+		CustomEvent: TestCustomEvent,
+	});
 	win.setTimeout = (fn) => timers.push(fn);
 	win.clearTimeout = NOOP;
 	win.ranBoosterReleaseManagement = cfg;
+	doc.defaultView = win;
+	form.ownerDocument = doc;
 	function FormData() {
 		this.entries = [];
 	}
@@ -207,9 +325,15 @@ function bootCreateHydration(attempted, options = {}) {
 		URL,
 		URLSearchParams,
 		FormData,
+		queueMicrotask,
+		setTimeout: win.setTimeout,
+		clearTimeout: NOOP,
 	};
 	ctx.CustomEvent = TestCustomEvent;
-	vm.runInNewContext(source, ctx);
+	vm.runInNewContext(
+		options.withPackages ? `${pkgSrc}\n${source}` : source,
+		ctx
+	);
 
 	const tick = () => new Promise((r) => setTimeout(r, 0));
 	const flush = async () => {
@@ -231,7 +355,16 @@ function bootCreateHydration(attempted, options = {}) {
 		].join('|');
 	return {
 		doc,
-		form,
+		win,
+		nav,
+		get form() {
+			return form;
+		},
+		repoInput,
+		primarySubmit,
+		get htmxSubmits() {
+			return htmxSubmits;
+		},
 		flush,
 		state,
 		bBtn,
@@ -247,6 +380,69 @@ function bootCreateHydration(attempted, options = {}) {
 		toggleStatus,
 		switchEvents,
 		fetchBodies,
+		async lookup(repo = 'o/r') {
+			repoInput.value = repo;
+			form.setAttribute('data-ran-booster-repository-found', '1');
+			doc.fire('ran-booster:repository-context-changed', {
+				detail: { reason: 'lookup', found: true },
+			});
+			await flush();
+		},
+		async submitInstall() {
+			form.fire(
+				'submit',
+				makeEvent({
+					stopImmediatePropagation: NOOP,
+					target: form,
+					submitter: primarySubmit,
+				})
+			);
+			await flush();
+		},
+		respondInstall(statusCode, headers = {}, failed = statusCode >= 400) {
+			const xhr = mkXhr(statusCode, headers);
+			doc.fire('htmx:beforeOnLoad', {
+				defaultPrevented: false,
+				target: form,
+				detail: { elt: form, xhr },
+			});
+			return () =>
+				form.fire('htmx:afterRequest', {
+					type: 'htmx:afterRequest',
+					target: form,
+					detail: { elt: form, xhr, successful: !failed, failed },
+				});
+		},
+		beforeUnloadPrevented() {
+			return win.fire('beforeunload', makeEvent()).defaultPrevented;
+		},
+		installSnapshot() {
+			return [
+				primarySubmit.classList.contains(
+					'ran-booster-update-is-active'
+				),
+				primarySubmit.classList.contains(
+					'ran-booster-enhanced-mutation__submitter--busy'
+				),
+				primarySubmit.getAttribute('aria-busy'),
+				primarySubmit.disabled,
+				secondarySubmit.disabled,
+				branchAction.disabled,
+				primarySubmit.textContent,
+				busyStatus.textContent,
+				form.getAttribute('hx-post'),
+				form.getAttribute('hx-swap'),
+				form.children.some((n) => n.name === 'action'),
+			].join('|');
+		},
+		swapForm() {
+			form.isConnected = false;
+			form = makeCreateForm();
+			form.ownerDocument = doc;
+			doc.fire('htmx:afterSwap', {
+				detail: { target: { id: 'ran-booster-package-create-region' } },
+			});
+		},
 	};
 }
 
@@ -397,4 +593,114 @@ test('unavailable Releases check keeps status visible when Releases is already s
 		env.form.getAttribute('data-ran-booster-release-install-blocked'),
 		'1'
 	);
+});
+
+const CLEAN_INSTALL = 'false|false||false|false|false|Install plugin||||false';
+const bootLeaveGuard = () =>
+	bootCreateHydration(false, {
+		withPackages: true,
+		oneShot: true,
+		initialRepo: '',
+		repositoryFound: false,
+	});
+
+test('dirty create form Release install with 200 HX-Redirect suppresses beforeunload', async () => {
+	const env = bootLeaveGuard();
+	await env.lookup('owner/plugin-repo');
+	assert.equal(env.beforeUnloadPrevented(), true);
+
+	await env.submitInstall();
+	assert.equal(env.htmxSubmits, 1);
+	assert.equal(
+		env.installSnapshot(),
+		`true|true|true|true|true|true|Installing…|Installing…|${U}/p|none|true`
+	);
+
+	// HTMX 2.0.10 fires htmx:beforeOnLoad synchronously before setting location.href.
+	const finish = env.respondInstall(200, { 'HX-Redirect': `${U}/done` });
+	assert.equal(env.beforeUnloadPrevented(), false);
+	finish();
+	assert.equal(env.installSnapshot().startsWith('true|true|true|'), true);
+});
+
+test('failed Release install (5xx, no HX-Redirect, sendError) keeps beforeunload active and restores form', async () => {
+	for (const kind of ['http-503', 'no-redirect', 'send-error']) {
+		const env = bootLeaveGuard();
+		await env.lookup('owner/plugin-repo');
+		await env.submitInstall();
+		if (kind === 'send-error') {
+			env.form.fire('htmx:sendError', {
+				type: 'htmx:sendError',
+				target: env.form,
+				detail: { elt: env.form, xhr: mkXhr(0) },
+			});
+		} else {
+			const failed = kind === 'http-503';
+			env.respondInstall(
+				failed ? 503 : 200,
+				failed ? { 'HX-Redirect': `${U}/ignored` } : {},
+				failed
+			)();
+		}
+		assert.equal(env.beforeUnloadPrevented(), true, kind);
+		assert.equal(env.installSnapshot(), CLEAN_INSTALL, kind);
+	}
+});
+
+test('navigateerror after HX-Redirect restores busy state, form mutations, submitting flag, and leave guard', async () => {
+	const env = bootLeaveGuard();
+	await env.lookup('owner/plugin-repo');
+	await env.submitInstall();
+	env.respondInstall(200, { 'HX-Redirect': `${U}/done` })();
+	assert.equal(env.beforeUnloadPrevented(), false);
+
+	env.nav.fire('navigateerror', {});
+	assert.equal(env.installSnapshot(), CLEAN_INSTALL);
+	assert.equal(
+		env.form.getAttribute('data-ran-booster-release-install-blocked'),
+		'0'
+	);
+	assert.equal(env.beforeUnloadPrevented(), true);
+
+	// Idempotent across repeated navigateerror and bfcache pageshow; retries cleanly.
+	env.nav.fire('navigateerror', {});
+	env.win.fire('pageshow', { persisted: true });
+	await env.submitInstall();
+	assert.equal(env.htmxSubmits, 2);
+});
+
+test('edit form 200 HX-Redirect suppresses beforeunload, pageshow resets it, and HTMX swaps avoid duplicate listeners', () => {
+	const env = bootLeaveGuard();
+	assert.equal(env.nav.listenerCount('navigateerror'), 2);
+	env.swapForm();
+	assert.equal(env.nav.listenerCount('navigateerror'), 2);
+
+	const field = el('input', { name: 'ran_booster[branch]', value: 'main' });
+	const editForm = el('form', {
+		id: 'ran-booster-package-edit-form',
+		elements: Object.assign([field], { namedItem: () => null }),
+	});
+	const btn = el('button', { type: 'submit', form: editForm });
+	const nav = el('navigation');
+	const doc = el('document', {
+		readyState: 'complete',
+		querySelector: (s) => (s.includes('edit-form') ? editForm : null),
+		querySelectorAll: () => [],
+	});
+	const win = el('window', {
+		location: { href: `${U}/` },
+		navigation: nav,
+		history: { state: null, replaceState: NOOP },
+	});
+	runAsset(pkgSrc, { doc, win, globals: { URL, queueMicrotask } });
+	field.value = 'develop';
+	const ask = () => win.fire('beforeunload', makeEvent()).defaultPrevented;
+	assert.equal(ask(), true);
+	doc.fire('htmx:beforeOnLoad', {
+		detail: { elt: btn, xhr: mkXhr(200, { 'HX-Redirect': `${U}/done` }) },
+	});
+	assert.equal(ask(), false);
+	win.fire('pageshow', { persisted: true });
+	assert.equal(ask(), true);
+	assert.equal(nav.listenerCount('navigateerror'), 1);
 });

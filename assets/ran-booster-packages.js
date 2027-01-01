@@ -139,6 +139,31 @@
 		}
 	});
 
+	// Suppress the dirty-form leave guard before HTMX navigates on a 2xx HX-Redirect.
+	document.addEventListener('htmx:beforeOnLoad', (event) => {
+		const xhr = event.detail?.xhr;
+		const elt = event.detail?.elt || event.target;
+		if (
+			event.defaultPrevented ||
+			!xhr ||
+			!packageLeaveState ||
+			!packageLeaveForm ||
+			(elt?.form || elt) !== packageLeaveForm
+		) {
+			return;
+		}
+		const redirectUrl = xhr.getResponseHeader?.('HX-Redirect');
+		if (
+			xhr.status >= 200 &&
+			xhr.status < 300 &&
+			!xhr.getResponseHeader?.('HX-Location')?.trim() &&
+			typeof redirectUrl === 'string' &&
+			redirectUrl.trim() !== ''
+		) {
+			packageLeaveState.submitting = true;
+		}
+	});
+
 	window.wp.domReady(function () {
 		consumeAdvancedSettingsOpenRequest();
 		initPackageAdmin();
@@ -606,11 +631,24 @@
 		syncAll();
 	}
 
-	window.addEventListener('pageshow', () => {
+	const resetPackageLeaveSubmitting = () => {
 		if (packageLeaveState) {
 			packageLeaveState.submitting = false;
 		}
-	});
+	};
+
+	window.addEventListener('pageshow', resetPackageLeaveSubmitting);
+
+	// Restore dirty-form protection if an authoritative redirect is aborted.
+	if (
+		window.navigation &&
+		typeof window.navigation.addEventListener === 'function'
+	) {
+		window.navigation.addEventListener(
+			'navigateerror',
+			resetPackageLeaveSubmitting
+		);
+	}
 
 	window.addEventListener('beforeunload', (event) => {
 		if (

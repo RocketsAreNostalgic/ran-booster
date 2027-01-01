@@ -262,9 +262,6 @@
 /* Allow the provider, subject and Filter controls to wrap cleanly on narrow desktop widths instead of clipping. */
 .ran-booster-admin .ran-booster-activity .ran-booster-package-list-filters {
 	flex: 1 1 auto;
-	flex-wrap: wrap;
-	align-items: center;
-	gap: var(--ran-booster-space-8);
 	min-inline-size: 0;
 	max-inline-size: 100%;
 }
@@ -550,14 +547,6 @@
 
 .ran-booster-admin .ran-booster-debug-capture__panel {
 	margin-block-start: var(--ran-booster-card-heading-gap);
-}
-
-.ran-booster-admin .ran-booster-debug-capture__header,
-.ran-booster-admin .ran-booster-debug-capture__primary-actions {
-	display: flex;
-	align-items: center;
-	flex-wrap: wrap;
-	gap: var(--ran-booster-space-12);
 }
 
 .ran-booster-admin

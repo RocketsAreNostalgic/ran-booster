@@ -206,7 +206,12 @@ if ( '' !== $source_summary ) {
 	<?php \RAN\Admin\Component\PageHeader::print( $package_type_icon, sprintf( /* translators: %s is the item being edited. */ __( 'Edit %s', 'ran-booster' ), $package->get_display_name() ), 'ran-booster-package-edit-heading', meta_items: $edit_header_meta_items, badges_html: $edit_header_badges_html ); ?>
 
 <?php if ( isset( $package_confirm_action ) && is_array( $package_confirm_action ) ) { ?>
-	<?php require __DIR__ . '/confirm-action.php'; ?>
+	<?php
+	\RAN\Admin\Component\AdminCard::open( 'package-confirm', classes: array( 'ran-booster-package-confirm-card' ) );
+	$confirm_action = $package_confirm_action + array( 'heading_id' => 'ran-booster-package-confirm-action-heading' );
+	require dirname( __DIR__ ) . '/confirm-action.php';
+	\RAN\Admin\Component\AdminCard::close();
+	?>
 </section>
 	<?php return; ?>
 <?php } ?>

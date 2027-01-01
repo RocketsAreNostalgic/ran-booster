@@ -203,12 +203,11 @@ if ( $credential_authority_held && $is_repository_detail && is_object( $webhook_
 } elseif ( $credential_authority_held && isset( $provider_confirm_action ) && is_array( $provider_confirm_action ) ) {
 	$active_confirm_action = $provider_confirm_action;
 }
-$provider_heading_attributes = is_array( $active_confirm_action )
-	? array()
-	: array(
-		'data-ran-booster-provider-profile-focus' => true,
-		'tabindex'                                => '-1',
-	);
+$provider_focus_attributes   = array(
+	'data-ran-booster-provider-profile-focus' => true,
+	'tabindex'                                => '-1',
+);
+$provider_heading_attributes = is_array( $active_confirm_action ) ? array() : $provider_focus_attributes;
 $provider_modal_endpoint_url = '';
 if ( $credential_authority_held && ! $credentials_read_only && ( $has_credential_settings || $has_webhook_settings ) && is_string( $provider['code'] ?? null ) && '' !== $provider['code'] ) {
 	$raw_modal_uri             = isset( $_SERVER['REQUEST_URI'] ) && is_string( $_SERVER['REQUEST_URI'] )
@@ -403,8 +402,17 @@ if ( $credential_authority_held && ! $credentials_read_only && ( $has_credential
 	<?php } ?>
 	<?php
 	if ( is_array( $active_confirm_action ) ) {
-		$confirm_action = $active_confirm_action;
-		require __DIR__ . '/provider/confirm-action.php';
+		if ( ! $provider_is_card ) {
+			echo '<div class="ran-booster-card"><div class="ran-wp-ui-card ran-wp-ui-box-sizing ran-booster-card__surface"><div class="ran-booster-card__content">';
+		}
+		$confirm_action = $active_confirm_action + array(
+			'heading_attributes' => $provider_focus_attributes,
+			'form_class'         => 'ran-booster-credential-modal__form',
+		);
+		require __DIR__ . '/confirm-action.php';
+		if ( ! $provider_is_card ) {
+			echo '</div></div></div>';
+		}
 	} elseif ( $is_repository_detail ) {
 		require __DIR__ . '/provider/repository-detail.php';
 	} elseif ( 'overview' === $provider_view ) {

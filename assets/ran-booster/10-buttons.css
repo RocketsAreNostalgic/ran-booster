@@ -254,13 +254,6 @@ a.ran-wp-ui-button[aria-disabled="true"] {
 	}
 }
 
-.ran-booster-admin .ran-booster-repository-field {
-	display: flex;
-	align-items: center;
-	flex-wrap: wrap;
-	gap: var(--ran-booster-space-8);
-}
-
 /*
  * Match the 32px compact control token and reset margin so wp-admin's <= 782px
  * .wp-core-ui .button { margin-bottom: 4px; } rule never shifts the button

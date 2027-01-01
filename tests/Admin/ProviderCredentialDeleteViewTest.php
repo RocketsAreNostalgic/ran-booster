@@ -225,7 +225,7 @@ PHP;
 	 * @param array<string, string>|null $package_type_labels
 	 */
 	public static function render_native_confirm( array $packages, ?array $package_type_labels = null ): string {
-		$confirm_action       = array(
+		$confirm_action      = array(
 			'kind'          => 'delete-credential',
 			'heading'       => 'Delete Profile one?',
 			'descriptions'  => array( 'This credential is used by managed packages.' ),
@@ -242,15 +242,13 @@ PHP;
 				'ran_booster[confirmed]' => '1',
 			),
 		);
-		$package_type_labels  = $package_type_labels ?? array(
+		$package_type_labels = $package_type_labels ?? array(
 			'plugin' => 'Plugin',
 			'theme'  => 'Theme',
 		);
-		$is_repository_detail = false;
-		$provider_is_card     = true;
 
 		ob_start();
-		require dirname( __DIR__, 2 ) . '/views/provider/confirm-action.php';
+		require dirname( __DIR__, 2 ) . '/views/confirm-action.php';
 
 		return (string) ob_get_clean();
 	}

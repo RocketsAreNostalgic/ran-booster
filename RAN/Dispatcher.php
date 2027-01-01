@@ -151,6 +151,11 @@ class Dispatcher {
 		ActivityStore::announce_after( fn () => $this->dispatch_post_request() );
 	}
 
+	/** Serve an on-demand provider credential/webhook modal HTML fragment. */
+	public function handle_provider_modal_fragment(): never {
+		$this->provider_profiles->handle_modal_fragment();
+	}
+
 	private function dispatch_post_request(): void {
 		// The selected action determines which nonce is verified before any mutation occurs.
 		// phpcs:ignore WordPress.Security.NonceVerification.Missing -- Only select the action here; each dispatched mutation verifies its own capability and action-specific nonce.

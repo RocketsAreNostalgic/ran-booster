@@ -16,8 +16,14 @@ use RAN\Admin\Component\RepositoryDetailRenderer;
 use RAN\Admin\CredentialExpiryObservationStore;
 use RAN\Admin\ManagedPackageWebhookAuthorityResolver;
 use RAN\Admin\ProviderProfileAdminController;
+use RAN\Admin\ProviderSettingsPresenter;
+use RAN\Booster;
 use RAN\Dashboard;
 use RAN\Deployment\RepositoryBranchCheckEvidenceStore;
+use RAN\ManagedRepository;
+use RAN\Plugin;
+use RAN\Troubleshooting\LocalTroubleshootingService;
+use RAN\Troubleshooting\TroubleshootingService;
 use RAN\RepositoryProvider\Admin\ProviderAdminMetadata;
 use RAN\RepositoryProvider\Admin\WebhookScopeMetadata;
 use RAN\RepositoryProvider\ProviderCode;
@@ -32,8 +38,11 @@ use RAN\RepositoryProvider\WebhookVerificationSchemePolicy;
 use RAN\Secrets\SecretsFile;
 use RAN\Settings\PublicRepositoryLookupProfileStore;
 use RAN\Storage\CredentialUsageReader;
+use RAN\Storage\Database;
 use RAN\Storage\PluginRepository;
 use RAN\Storage\ThemeRepository;
+use RAN\Tests\Support\InMemoryCredentialExpiryObservationStore;
+use RAN\Tests\Support\InMemoryPublicRepositoryLookupProfileStore;
 use RAN\Tests\RepositoryProvider\Support\InertWebhookPolicy;
 use RAN\Tests\Support\StubRepositoryProvider;
 use RAN\WordPress\WordPressUpdaterLock;
@@ -200,7 +209,9 @@ final class ProviderModalValidationTest extends TroubleshootingViewTestCase {
 			self::assert_xpath_count( 1, $table_xpath, '//a[@data-modal="webhook" and @data-id="wh_manual_1" and normalize-space(.)="Edit"]' );
 			self::assert_xpath_count( 0, $table_xpath, '//a[@data-modal="webhook" and @data-id="wh_assisted_1"]' );
 			self::assert_xpath_count( 1, $table_xpath, '//form[.//input[@name="ran_booster[id]" and @value="wh_assisted_1"]]//button[normalize-space(.)="Delete"]' );
-			self::assert_xpath_count( 1, $table_xpath, '//*[@id="ran-booster-webhook-editor"][@hidden]' );
+			self::assert_xpath_count( 0, $table_xpath, '//*[@id="ran-booster-webhook-editor"]' );
+			self::assert_xpath_count( 1, $table_xpath, '//*[@id="ran-booster-provider-profile-region"][@data-ran-booster-provider-modal-url]' );
+			self::assert_xpath_count( 1, $table_xpath, '//*[@id="ran-booster-provider-modal-host"][@hidden]' );
 		} finally {
 			$_GET = array();
 			unset( $_SERVER['REQUEST_URI'] );
@@ -458,9 +469,9 @@ final class ProviderModalValidationTest extends TroubleshootingViewTestCase {
 		$previous_caps = $GLOBALS['ran_booster_test_capabilities'] ?? null;
 		try {
 			$xpath = $this->xpath( $render_repo() );
-			self::assert_xpath_count( 1, $xpath, '//*[@id="ran-booster-webhook-editor"][@hidden]' );
+			self::assert_xpath_count( 0, $xpath, '//*[@id="ran-booster-webhook-editor"]' );
 			self::assert_xpath_count( 0, $xpath, '//*[@id="ran-booster-credential-editor"]' );
-			self::assert_xpath_count( 1, $xpath, '//*[@id="ran-booster-webhook-profile-error"]' );
+			self::assert_xpath_count( 1, $xpath, '//*[@id="ran-booster-provider-profile-region"][@data-ran-booster-provider-modal-url]' );
 			self::assert_xpath_count( 1, $xpath, '//*[@id="ran-booster-manual-webhook-profile-error"]' );
 			self::assertSame( 'Shared org hook', self::xpath_text( $xpath, '//*[@data-ran-booster-repository-webhook-secret]//*[contains(@class,"ran-booster-repository-webhook-management__secret-name")]' ) );
 			self::assert_xpath_count( 0, $xpath, '//*[@data-ran-booster-repository-webhook-secret]//strong' );
@@ -496,7 +507,7 @@ final class ProviderModalValidationTest extends TroubleshootingViewTestCase {
 				)
 			);
 			$manual_xpath = $this->xpath( $render_repo() );
-			self::assert_xpath_count( 1, $manual_xpath, '//*[@id="ran-booster-webhook-editor"][@hidden][@data-webhook-draft="false"]' );
+			self::assert_xpath_count( 0, $manual_xpath, '//*[@id="ran-booster-webhook-editor"]' );
 			self::assert_xpath_count( 1, $manual_xpath, '//*[@id="ran-booster-manual-webhook-profile-error"][@role="alert"][not(@hidden)]' );
 			self::assertSame(
 				'Choose a managed repository with exactly one stable Git provider identity before creating a repository-scoped webhook secret.',
@@ -532,6 +543,259 @@ final class ProviderModalValidationTest extends TroubleshootingViewTestCase {
 				$GLOBALS['ran_booster_test_capabilities'] = $previous_caps;
 			}
 		}
+	}
+
+	public function test_modal_fragment_endpoint_enforces_security_guards_no_store_headers_and_renders_targets(): void {
+		$metadata  = new ProviderMetadata(
+			ProviderCode::parse( 'gh' ),
+			'GitHub',
+			'https://github.com/',
+			'Owner',
+			new ProviderAdminMetadata( array(), array() )
+		);
+		$provider  = new class( $metadata ) extends StubRepositoryProvider {};
+		$plugins   = self::createConfiguredStub( PluginRepository::class, array( 'all_deployment_plugins' => array() ) );
+		$themes    = self::createConfiguredStub( ThemeRepository::class, array( 'all_deployment_themes' => array() ) );
+		$dashboard = $this->createMock( Dashboard::class );
+		$dashboard->expects( self::once() )
+			->method( 'render_provider_modal_fragment' )
+			->with( 'gh', 'delete-access', 'cred_1', '/wp-admin/admin.php?page=ran-booster&tab=gh&view=credentials', '' )
+			->willReturn( '<div id="ran-booster-delete-access-modal" data-provider-modal="delete-access"></div>' );
+		$controller    = new ProviderProfileAdminController(
+			$dashboard,
+			new ProviderRegistry( array( $provider ) ),
+			new SecretsFile( '/unused/modal-fragment-secrets.php', array() ),
+			new ManagedPackageWebhookAuthorityResolver( $plugins, $themes ),
+			new WordPressUpdaterLock(),
+			new CredentialUsageReader(),
+			new PublicRepositoryLookupProfileStore(),
+			new CredentialExpiryObservationStore(),
+			null,
+			new RepositoryBranchCheckEvidenceStore()
+		);
+		$valid_nonce   = wp_create_nonce( ProviderProfileAdminController::modal_nonce_action( 'gh' ) );
+		$previous_caps = $GLOBALS['ran_booster_test_capabilities'] ?? null;
+		try {
+			$post_refused = $controller->modal_fragment_response( array(), 'POST', true );
+			self::assertSame( 405, $post_refused['status'] );
+			self::assertSame( 'no-store, no-cache, must-revalidate, max-age=0', $post_refused['headers']['Cache-Control'] );
+
+			self::assertSame( 400, $controller->modal_fragment_response( array(), 'GET', false )['status'] );
+
+			$GLOBALS['ran_booster_test_capabilities'] = array(
+				'manage_options'   => true,
+				'activate_plugins' => false,
+			);
+			self::assertSame(
+				403,
+				$controller->modal_fragment_response(
+					array(
+						'provider' => 'gh',
+						'_wpnonce' => $valid_nonce,
+						'modal'    => 'access',
+					),
+					'GET',
+					true
+				)['status']
+			);
+			unset( $GLOBALS['ran_booster_test_capabilities'] );
+
+			self::assertSame(
+				404,
+				$controller->modal_fragment_response(
+					array(
+						'provider' => 'bb',
+						'_wpnonce' => $valid_nonce,
+						'modal'    => 'access',
+					),
+					'GET',
+					true
+				)['status']
+			);
+			self::assertSame(
+				403,
+				$controller->modal_fragment_response(
+					array(
+						'provider' => 'gh',
+						'_wpnonce' => 'bad-nonce',
+						'modal'    => 'access',
+					),
+					'GET',
+					true
+				)['status']
+			);
+			self::assertSame(
+				400,
+				$controller->modal_fragment_response(
+					array(
+						'provider' => 'gh',
+						'_wpnonce' => $valid_nonce,
+						'modal'    => 'unknown',
+					),
+					'GET',
+					true
+				)['status']
+			);
+			self::assertSame(
+				400,
+				$controller->modal_fragment_response(
+					array(
+						'provider' => 'gh',
+						'_wpnonce' => $valid_nonce,
+						'modal'    => 'delete-access',
+						'id'       => '',
+					),
+					'GET',
+					true
+				)['status']
+			);
+			self::assertSame(
+				400,
+				$controller->modal_fragment_response(
+					array(
+						'provider' => 'gh',
+						'_wpnonce' => $valid_nonce,
+						'modal'    => 'access',
+						'id'       => '../bad',
+					),
+					'GET',
+					true
+				)['status']
+			);
+
+			$ok = $controller->modal_fragment_response(
+				array(
+					'provider'   => 'gh',
+					'_wpnonce'   => $valid_nonce,
+					'modal'      => 'delete-access',
+					'id'         => 'cred_1',
+					'return_url' => '/wp-admin/admin.php?page=ran-booster&tab=gh&view=credentials#frag',
+				),
+				'GET',
+				true
+			);
+			self::assertSame( 200, $ok['status'] );
+			self::assertSame( 'no-store, no-cache, must-revalidate, max-age=0', $ok['headers']['Cache-Control'] );
+			self::assertSame( 'noindex, nofollow', $ok['headers']['X-Robots-Tag'] );
+			self::assertStringContainsString( 'data-provider-modal="delete-access"', $ok['html'] );
+		} finally {
+			if ( null === $previous_caps ) {
+				unset( $GLOBALS['ran_booster_test_capabilities'] );
+			} else {
+				$GLOBALS['ran_booster_test_capabilities'] = $previous_caps;
+			}
+		}
+
+		// Delete & swap fragment rendering includes fresh target-bound nonces, package list, and omits self from replacements.
+		$delete_html  = $this->render_modals(
+			array(
+				'has_credential_settings' => true,
+				'provider_modal_fragment' => 'delete-access',
+				'provider_modal_target'   => array(
+					'id'                    => 'cred_1',
+					'label'                 => 'Deploy PAT',
+					'usage_available'       => true,
+					'usage_total'           => 1,
+					'packages'              => array(
+						array(
+							'type'         => 'plugin',
+							'identifier'   => 'acme/plugin.php',
+							'display_name' => 'Acme Plugin',
+							'installed'    => true,
+							'edit_url'     => '/wp-admin/admin.php?page=ran-booster-plugins&package=acme%2Fplugin.php',
+						),
+					),
+					'replacement_options'   => array(
+						array(
+							'id'    => 'cred_2',
+							'label' => 'Backup PAT',
+						),
+					),
+					'public_lookup_default' => true,
+					'dialog_mode'           => 'dialog',
+				),
+			)
+		);
+		$delete_xpath = $this->xpath( $delete_html );
+		self::assert_xpath_count( 1, $delete_xpath, '//div[@id="ran-booster-delete-access-modal" and @data-dialog-mode="dialog" and not(@hidden)]' );
+		self::assert_xpath_count( 0, $delete_xpath, '//div[@id="ran-booster-swap-access-modal"]' );
+		self::assert_xpath_count( 1, $delete_xpath, '//input[@name="_wpnonce" and @value="ran-booster-credential|delete-access-profile|gh|cred_1"]' );
+		self::assert_xpath_count( 1, $delete_xpath, '//ul[@class="ran-booster-delete-credential-package-list"]//a[normalize-space(.)="Acme Plugin"]' );
+		self::assert_xpath_count( 1, $delete_xpath, '//select[@id="ran-booster-delete-access-replacement"]/option[@value="cred_2"]' );
+	}
+
+	public function test_dashboard_render_provider_modal_fragment_projects_managed_repositories_for_webhook_target_select(): void {
+		$metadata = new ProviderMetadata(
+			ProviderCode::parse( 'gh' ),
+			'GitHub',
+			'https://github.com/',
+			'Owner',
+			new ProviderAdminMetadata(
+				array(),
+				array(
+					new WebhookScopeMetadata( 'owner', 'Owner', true, 'Owner', 'owner', 'Choose a managed owner.' ),
+					new WebhookScopeMetadata( 'repository', 'Repository', true, 'Repository', 'owner/repo', 'Choose a managed repository.' ),
+				)
+			)
+		);
+		$provider = new class( $metadata ) extends StubRepositoryProvider implements WebhookNormalizer {
+			public function get_webhook_policy(): ProviderWebhookPolicy {
+				return new InertWebhookPolicy( ProviderCode::parse( 'gh' ) );
+			}
+
+			public function normalize_webhook( WebhookRequest $request ): WebhookEnvelope {
+				unset( $request );
+				return WebhookEnvelope::ignored();
+			}
+
+			public function diagnose_webhook_readiness(): ProviderDiagnosticResult {
+				return new ProviderDiagnosticResult( ProviderDiagnosticResult::WARNING, 'test.webhook.unverified', 'Unverified.', 'Test.' );
+			}
+		};
+
+		$plugin = Plugin::from_wp_array(
+			'release-plugin/release-plugin.php',
+			array(
+				'Name'    => 'Release Plugin',
+				'Version' => '1.0.0',
+			)
+		);
+		$plugin->set_repository( new ManagedRepository( 'gh', 'acme/release-plugin', 'repo-101', 'main' ) );
+
+		$plugins   = self::createConfiguredStub( PluginRepository::class, array( 'all_deployment_plugins' => array( $plugin ) ) );
+		$themes    = self::createConfiguredStub( ThemeRepository::class, array( 'all_deployment_themes' => array() ) );
+		$secrets   = self::createConfiguredStub(
+			SecretsFile::class,
+			array(
+				'credential_profiles' => array(),
+				'webhook_profiles'    => array(),
+			)
+		);
+		$providers = new ProviderRegistry( array( $provider ) );
+		$presenter = new ProviderSettingsPresenter(
+			$providers,
+			$secrets,
+			new CredentialUsageReader(),
+			new InMemoryPublicRepositoryLookupProfileStore(),
+			new InMemoryCredentialExpiryObservationStore(),
+			plugins: $plugins,
+			themes: $themes
+		);
+		$dashboard = new Dashboard(
+			$this->createStub( Database::class ),
+			$plugins,
+			$this->createStub( Booster::class ),
+			$themes,
+			$presenter,
+			new TroubleshootingService( new LocalTroubleshootingService( $secrets ), $providers )
+		);
+
+		$html = $dashboard->render_provider_modal_fragment( 'gh', 'webhook' );
+		self::assertIsString( $html );
+		$xpath = $this->xpath( $html );
+		self::assert_xpath_count( 1, $xpath, '//div[@id="ran-booster-webhook-editor" and @data-provider-modal="webhook" and not(@hidden)]' );
+		self::assert_xpath_count( 1, $xpath, '//select[@id="ran-booster-webhook-target"]//optgroup[@data-webhook-target-options="repository"]/option[@value="acme/release-plugin"]' );
+		self::assert_xpath_count( 1, $xpath, '//select[@id="ran-booster-webhook-target"]//optgroup[@data-webhook-target-options="owner"]/option[@value="acme"]' );
 	}
 
 	public function test_shared_active_webhook_secret_renderer_covers_editable_read_only_config_managed_and_empty_states(): void {
@@ -819,6 +1083,8 @@ PHP;
 			'credential_form'                => $this->credential_form( is_array( $vars['credential_form'] ?? null ) ? $vars['credential_form'] : array() ),
 			'credential_form_error'          => is_string( $vars['credential_form_error'] ?? null ) ? $vars['credential_form_error'] : '',
 			'delete_replacement_credentials' => is_array( $vars['delete_replacement_credentials'] ?? null ) ? $vars['delete_replacement_credentials'] : null,
+			'provider_modal_fragment'        => is_string( $vars['provider_modal_fragment'] ?? null ) ? $vars['provider_modal_fragment'] : null,
+			'provider_modal_target'          => is_array( $vars['provider_modal_target'] ?? null ) ? $vars['provider_modal_target'] : null,
 		);
 		if ( ! array_key_exists( 'secrets_url', $vars ) || is_string( $vars['secrets_url'] ) ) {
 			$view_data['secrets_url'] = is_string( $vars['secrets_url'] ?? null )

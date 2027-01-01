@@ -1,12 +1,13 @@
 // Behavioral and security tests for assets/ran-booster-secure-inputs.js:
+// on-demand HTMX provider modals + pointerdown prefetch (C2), same-origin guard,
 // authoritative profile swap rebinding (#1396), secret visibility/expiry reset,
-// replace_credential deep-link URL cleanup, concurrent delete lock, trigger-bound
-// CSRF nonce handoff, and manual webhook setup.
+// replace_credential deep-link URL cleanup, concurrent delete lock, and manual webhook setup.
 import assert from 'node:assert/strict';
 import { Buffer } from 'node:buffer';
 import test from 'node:test';
 import { makeEl, makeEvent, readAsset, runAsset } from './helpers.mjs';
 
+const noticeSource = readAsset('ran-booster-notice.js');
 const source = readAsset('ran-booster-secure-inputs.js');
 const makeTrigger = (attrs = {}, props = {}) => makeEl(props, attrs);
 
@@ -22,11 +23,12 @@ function makeHiddenInput(initialValue) {
 function makeModal({
 	id = '',
 	nonce = '',
-	hidden = true,
+	hidden = false,
 	elements = {},
 	formProps = {},
 	modalSelectors = {},
 	modalAttrs = {},
+	dataset = {},
 } = {}) {
 	const idInput = makeHiddenInput(id);
 	const nonceInput = makeHiddenInput(nonce);
@@ -42,6 +44,7 @@ function makeModal({
 	const modal = makeEl(
 		{
 			hidden,
+			dataset,
 			ownerDocument: { getElementById: () => null },
 			selectors: { form, ...modalSelectors },
 		},
@@ -58,11 +61,14 @@ function boot({
 	dialogEnabled = true,
 	openDialogImpl = null,
 	failGenerate = false,
+	fetchImpl = null,
 } = {}) {
 	const announcements = [];
 	const openDialogCalls = [];
 	const confirmCalls = [];
 	const replacedUrls = [];
+	const assignedUrls = [];
+	const processedHosts = [];
 	const docQueries = [];
 	let lastClose = null;
 	const doc = makeEl({
@@ -75,6 +81,10 @@ function boot({
 		querySelectorAll: (sel) => lists[sel] ?? [],
 	});
 	const win = makeEl({
+		document: doc,
+		AbortController: globalThis.AbortController,
+		setTimeout: globalThis.setTimeout,
+		clearTimeout: globalThis.clearTimeout,
 		CSS: { escape: (v) => v },
 		btoa: (v) => Buffer.from(v, 'binary').toString('base64'),
 		crypto: {
@@ -85,7 +95,11 @@ function boot({
 				return bytes.fill(0x5a);
 			},
 		},
-		location: { href: url, assign() {} },
+		location: {
+			href: url,
+			origin: new URL(url).origin,
+			assign: (next) => assignedUrls.push(next),
+		},
 		history: {
 			state: { keep: true },
 			replaceState(state, title, nextUrl) {
@@ -93,6 +107,8 @@ function boot({
 				win.location.href = nextUrl;
 			},
 		},
+		htmx: { process: (node) => processedHosts.push(node) },
+		fetch: fetchImpl ?? undefined,
 		ranBoosterAnnounce: (text, politeness, region) =>
 			announcements.push({ text, politeness, region }),
 	});
@@ -105,16 +121,24 @@ function boot({
 				return { close: lastClose };
 			});
 		win.ranBoosterOpenDialog = Object.assign(openDialog, {
-			confirm(trigger, _title, _desc, onConfirm, onCancel) {
-				confirmCalls.push({ trigger, onConfirm, onCancel });
+			confirm(trigger, title, desc, onConfirm, onCancel, opts) {
+				confirmCalls.push({
+					trigger,
+					title,
+					desc,
+					onConfirm,
+					onCancel,
+					opts,
+				});
 				return { close() {} };
 			},
 		});
 	}
+	runAsset(noticeSource, { doc, win });
 	runAsset(source, {
 		doc,
 		win,
-		globals: { URL, Uint8Array, WeakMap, WeakSet, Set, Map },
+		globals: { URL, Uint8Array, WeakMap, WeakSet, Set, Map, Date },
 	});
 	return {
 		doc,
@@ -124,6 +148,8 @@ function boot({
 		openDialogCalls,
 		confirmCalls,
 		replacedUrls,
+		assignedUrls,
+		processedHosts,
 		closeLastDialog: () => lastClose?.(),
 	};
 }
@@ -131,7 +157,7 @@ function boot({
 function makeAccessModal({
 	id = '',
 	nonce = 'nonce-create-default',
-	hidden = true,
+	hidden = false,
 	expiryValue = '',
 	providerMax = '',
 	iconDoc = null,
@@ -153,7 +179,7 @@ function makeAccessModal({
 	const selfDestruct = makeEl({ checked: false });
 	const secret = makeEl({
 		type: 'password',
-		required: true,
+		required: !id,
 		dataset: { saved: id ? 'true' : 'false' },
 	});
 	const visibility = makeEl({
@@ -175,6 +201,7 @@ function makeAccessModal({
 		id,
 		nonce,
 		hidden,
+		dataset: { dialogTitle: 'Edit GitHub repository credential' },
 		elements: {
 			'ran_booster[label]': { value: '' },
 			'ran_booster[kind]': kind,
@@ -183,9 +210,6 @@ function makeAccessModal({
 			'ran_booster[secret]': secret,
 		},
 		formProps: {
-			reset() {
-				secret.value = '';
-			},
 			selectors: {
 				'[data-dialog-footer]': footer,
 				'[data-credential-cancel]': makeEl(),
@@ -193,7 +217,7 @@ function makeAccessModal({
 		},
 		modalSelectors: {
 			'.ran-booster-dialog__title': {
-				textContent: 'Edit repository credential',
+				textContent: 'Edit GitHub repository credential',
 			},
 			'.ran-booster-secret-input': secret,
 			'.ran-booster-secret-label': { textContent: '' },
@@ -204,10 +228,13 @@ function makeAccessModal({
 		},
 		modalAttrs: {
 			'data-credential-modal': 'access',
+			'data-provider-modal': 'access',
 			'data-provider-label': 'GitHub',
 		},
 	});
 	secret.form = shell.form;
+	shell.modal.querySelectorAll = (sel) =>
+		sel === '[data-access-secret-tools]' ? [accessTools] : [];
 	return {
 		...shell,
 		footer,
@@ -220,97 +247,53 @@ function makeAccessModal({
 	};
 }
 
-function makeDeleteModal() {
+function makeDeleteFragmentModal({
+	id = 'cred-a',
+	nonce = 'nonce-delete-a',
+	dialogMode = 'alert',
+} = {}) {
 	const errorRegion = makeEl({
 		hidden: true,
 		textContent: 'Could not delete credential.',
 	});
-	const confirmBtn = makeEl({ textContent: 'Delete credential' });
-	const replacementField = makeEl({ hidden: true });
-	const labelNode = { textContent: '' };
 	let submitCount = 0;
 	const shell = makeModal({
+		id,
+		nonce,
+		dataset: { dialogMode, publicLookupDefault: '0' },
 		formProps: {
 			requestSubmit: () => (submitCount += 1),
 			selectors: {
 				'#ran-booster-delete-access-profile-error': errorRegion,
-				'[data-delete-credential-confirm]': confirmBtn,
-				'[data-delete-credential-replacement-field]': replacementField,
+				'#ran-booster-delete-access-modal-description': {
+					textContent: 'Delete “Deploy Token A”?',
+				},
+				'[data-delete-credential-unused]': makeEl({
+					textContent: 'No managed package uses this credential.',
+				}),
+				'[data-delete-credential-public-default]': makeEl({
+					hidden: true,
+				}),
 			},
 		},
 		modalSelectors: {
 			'.ran-booster-dialog__title': {
 				textContent: 'Delete repository credential?',
 			},
-			'[data-delete-credential-label]': labelNode,
-			'[data-delete-credential-unused]': makeEl(),
-			'[data-delete-credential-public-default]': makeEl(),
-			'[data-delete-credential-confirm]': confirmBtn,
-			'[data-delete-credential-replacement-field]': replacementField,
 		},
+		modalAttrs: { 'data-provider-modal': 'delete-access' },
 	});
+	shell.form.setAttribute(
+		'data-ran-booster-error-target',
+		'#ran-booster-delete-access-profile-error'
+	);
 	return {
 		...shell,
 		errorRegion,
-		labelNode,
 		get submitCount() {
 			return submitCount;
 		},
 	};
-}
-
-function makeWebhookModal({ hidden = true } = {}) {
-	const scope = makeEl({ value: 'repository', options: [] });
-	const secret = makeEl({ required: true, placeholder: '' });
-	const secretLabel = makeEl({
-		textContent: 'Webhook secret (required)',
-		dataset: {
-			addLabel: 'Webhook secret (required)',
-			editLabel: 'Webhook secret',
-		},
-	});
-	const secretGuidance = makeEl({
-		textContent: 'Copy before saving — Booster will not reveal it again.',
-		dataset: {
-			addGuidance:
-				'Copy before saving — Booster will not reveal it again.',
-			editGuidance:
-				'Leave unchanged to keep the saved secret; copy any new value before saving.',
-		},
-	});
-	const cancel = makeEl({
-		href: 'https://example.test/wp-admin/admin.php?page=ran-booster&tab=gh&view=signing-secrets',
-	});
-	const shell = makeModal({
-		nonce: 'nonce-create-webhook-default',
-		hidden,
-		elements: {
-			'ran_booster[label]': makeEl(),
-			'ran_booster[scope]': scope,
-			'ran_booster[target]': { value: '' },
-		},
-		formProps: {
-			selectors: {
-				'[data-dialog-footer]': makeEl({
-					selectors: { '[data-webhook-cancel]': cancel },
-				}),
-				'.ran-booster-webhook-scope': scope,
-			},
-		},
-		modalSelectors: {
-			'.ran-booster-dialog__title': { textContent: '' },
-			'.ran-booster-secret-input': secret,
-			'.ran-booster-webhook-secret-label': secretLabel,
-			'#ran-booster-webhook-secret-guidance': secretGuidance,
-			'[data-webhook-secret-input]': secret,
-			'.ran-booster-webhook-scope': scope,
-		},
-		modalAttrs: {
-			'data-credential-modal': 'webhook',
-			'data-provider-label': 'GitHub',
-		},
-	});
-	return { ...shell, cancel, secret, secretLabel, secretGuidance };
 }
 
 test('authoritative provider profile swaps rebind the live post-swap region instead of the detached target', () => {
@@ -318,21 +301,20 @@ test('authoritative provider profile swaps rebind the live post-swap region inst
 	const detachedQueries = [];
 	const makeRegion = (queries) => ({
 		id: 'ran-booster-provider-profile-region',
+		querySelector: () => null,
 		querySelectorAll: (sel) => (queries.push(sel), []),
 	});
 	const liveRegion = makeRegion(liveQueries);
 	const detachedTarget = makeRegion(detachedQueries);
-	const { doc, docQueries } = boot({
+	const { doc } = boot({
 		byId: { 'ran-booster-provider-profile-region': liveRegion },
 	});
-	docQueries.length = 0;
 
 	doc.fire('htmx:afterSwap', {
 		detail: { target: { id: 'unrelated-region' } },
 	});
 	assert.deepEqual(liveQueries, []);
 	assert.deepEqual(detachedQueries, []);
-	assert.deepEqual(docQueries, []);
 
 	doc.fire('htmx:afterSwap', { detail: { target: detachedTarget } });
 	assert.deepEqual(detachedQueries, []);
@@ -342,22 +324,144 @@ test('authoritative provider profile swaps rebind the live post-swap region inst
 		'[data-ran-booster-manual-setup-content]',
 		'[data-ran-booster-manual-setup-open]',
 	]);
-	assert.equal(docQueries.includes('#ran-booster-credential-editor'), true);
 
 	liveQueries.length = 0;
-	docQueries.length = 0;
 	doc.fire('ran-booster:provider-tasks-ready', {
 		detail: { root: liveRegion },
 	});
 	assert.deepEqual(liveQueries, [
 		'[data-webhook-secret-tools]',
+		'[data-access-secret-tools]',
 		'[data-ran-booster-manual-setup-content]',
 		'[data-ran-booster-manual-setup-open]',
 	]);
-	assert.equal(docQueries.includes('#ran-booster-credential-editor'), true);
 });
 
-test('credential secret visibility reveals only entered text, clears expiry on replacement, and resets to masked', () => {
+const MODAL_ENDPOINT =
+	'https://example.test/wp-admin/admin-ajax.php?action=ran_booster_provider_modal&provider=gh&_wpnonce=read-nonce';
+const makeModalRegion = (host = null) =>
+	makeEl(
+		{
+			id: 'ran-booster-provider-profile-region',
+			selectors: host
+				? { '[data-ran-booster-provider-modal-host]': host }
+				: {},
+		},
+		{ 'data-ran-booster-provider-modal-url': MODAL_ENDPOINT }
+	);
+const makeModalTrigger = (region, attrs, href) => {
+	const t = makeTrigger(attrs, {
+		href,
+		closest: (sel) => {
+			if (sel === '#ran-booster-provider-profile-region') {
+				return region;
+			}
+			return sel.includes('ran-booster-open-credential-modal') ? t : null;
+		},
+	});
+	return t;
+};
+
+test('pointerdown prefetches same-origin modal once, reuses on click, rejects cross-origin, and clears host on close', async () => {
+	const access = makeAccessModal({ id: 'cred_1', nonce: 'fresh-nonce-1' });
+	const fetchCalls = [];
+	let cleared = 0;
+	const host = makeEl({
+		hidden: true,
+		selectors: { '[data-provider-modal]': access.modal },
+		replaceChildren: () => (cleared += 1),
+	});
+	const region = makeModalRegion(host);
+	const trigger = makeModalTrigger(
+		region,
+		{ 'data-modal': 'access', 'data-id': 'cred_1' },
+		'https://example.test/wp-admin/admin.php?page=ran-booster&tab=gh&view=credentials&replace_credential=cred_1'
+	);
+	const crossOriginTrigger = makeModalTrigger(
+		null,
+		{
+			'data-modal': 'access',
+			'data-modal-url': 'https://evil.example/wp-admin/admin-ajax.php',
+		},
+		'https://example.test/wp-admin/admin.php?page=ran-booster&tab=gh&view=credentials&add_credential=1'
+	);
+	const env = boot({
+		byId: { 'ran-booster-provider-profile-region': region },
+		fetchImpl(reqUrl, opts) {
+			fetchCalls.push({ reqUrl, opts });
+			return Promise.resolve({
+				ok: true,
+				text: async () =>
+					'<div id="ran-booster-credential-editor" data-provider-modal="access"></div>',
+			});
+		},
+	});
+
+	// pointerdown warms the cache once; click reuses the in-flight promise (zero duplicate fetch).
+	env.doc.fire('pointerdown', { target: trigger, button: 0 });
+	assert.equal(fetchCalls.length, 1);
+	assert.equal(fetchCalls[0].opts.credentials, 'same-origin');
+	assert.equal(fetchCalls[0].opts.headers['HX-Request'], 'true');
+	assert.match(fetchCalls[0].reqUrl, /modal=access/);
+	assert.match(fetchCalls[0].reqUrl, /id=cred_1/);
+
+	const clickEv = makeEvent({ target: trigger, button: 0 });
+	env.doc.fire('click', clickEv);
+	assert.equal(clickEv.defaultPrevented, true);
+	await new Promise((r) => setTimeout(r, 0));
+
+	assert.equal(fetchCalls.length, 1);
+	assert.deepEqual(env.processedHosts, [host]);
+	assert.equal(env.openDialogCalls.length, 1);
+	assert.equal(env.openDialogCalls[0].trigger, trigger);
+	assert.equal(
+		env.openDialogCalls[0].options.title,
+		'Edit GitHub repository credential'
+	);
+	assert.equal(trigger.getAttribute('aria-busy'), null);
+
+	// Closing the dialog clears the modal host so zero stale nonces or typed secrets persist.
+	env.closeLastDialog();
+	assert.equal(cleared, 1);
+
+	// Next click fetches a brand-new server fragment with fresh nonce (cache consumed on open).
+	env.doc.fire('click', makeEvent({ target: trigger, button: 0 }));
+	await new Promise((r) => setTimeout(r, 0));
+	assert.equal(fetchCalls.length, 2);
+
+	// Cross-origin data-modal-url fails closed without fetching or preventing default navigation.
+	const evilClick = makeEvent({ target: crossOriginTrigger, button: 0 });
+	env.doc.fire('pointerdown', { target: crossOriginTrigger, button: 0 });
+	env.doc.fire('click', evilClick);
+	assert.equal(fetchCalls.length, 2);
+	assert.equal(evilClick.defaultPrevented, false);
+});
+
+test('modal fetch failure falls back cleanly to no-JS trigger href and clears busy state', async () => {
+	const region = makeModalRegion();
+	const fallbackUrl =
+		'https://example.test/wp-admin/admin.php?page=ran-booster&tab=gh&view=credentials&add_credential=1';
+	const trigger = makeModalTrigger(
+		region,
+		{ 'data-modal': 'access' },
+		fallbackUrl
+	);
+	const env = boot({
+		byId: { 'ran-booster-provider-profile-region': region },
+		fetchImpl: async () => ({
+			ok: false,
+			status: 403,
+			text: async () => '',
+		}),
+	});
+
+	env.doc.fire('click', makeEvent({ target: trigger, button: 0 }));
+	await new Promise((r) => setTimeout(r, 0));
+	assert.deepEqual(env.assignedUrls, [fallbackUrl]);
+	assert.equal(trigger.getAttribute('aria-busy'), null);
+});
+
+test('credential secret visibility reveals only entered text and clears expiry on replacement', () => {
 	const sampleToken = 'github_pat_' + 'test-value';
 	const iconTemplate = {
 		content: {
@@ -377,51 +481,23 @@ test('credential secret visibility reveals only entered text, clears expiry on r
 	};
 	const access = makeAccessModal({
 		id: 'cred_1',
-		expiryValue: '2026-10-19',
+		expiryValue: '2026-09-01',
 		providerMax: '2026-10-19',
 		iconDoc: {
 			getElementById: (id) =>
 				id === 'ran-booster-admin-icons' ? iconTemplate : null,
 		},
 	});
-	const trigger = makeTrigger({
-		'data-id': 'cred_1',
-		'data-label': 'Saved Token',
-		'data-kind': 'pat',
-		'data-self-destruct': '1',
-		'data-destroy-on': '2026-09-01',
-		'data-expires-on': '2026-10-19',
-		'data-provider-expires-on': '2026-10-19',
-		'data-nonce': 'nonce-edit-cred-1',
-	});
-	const { closeLastDialog } = boot({
+	boot({
 		elements: { '#ran-booster-credential-editor': access.modal },
-		lists: {
-			'[data-access-secret-tools]': [access.accessTools],
-			'.ran-booster-open-credential-modal[data-modal="access"]': [
-				trigger,
-			],
-		},
+		lists: { '[data-access-secret-tools]': [access.accessTools] },
 	});
 	const typeSecret = (value) => {
 		access.secret.value = value;
 		access.secret.fire('input');
 	};
-	const assertMask = (type, pressed, title) => {
-		assert.equal(access.secret.type, type);
-		assert.equal(access.visibility.getAttribute('aria-pressed'), pressed);
-		assert.equal(
-			access.visibility.getAttribute('aria-label'),
-			'Show token'
-		);
-		assert.equal(access.visibility.getAttribute('title'), title);
-	};
-
 	assert.equal(access.visibility.disabled, true);
 	assert.equal(access.visibility.hidden, true);
-	trigger.click();
-	assert.equal(access.selfDestruct.checked, true);
-	assert.equal(access.expiry.value, '2026-09-01');
 
 	typeSecret(sampleToken);
 	assert.equal(access.visibility.disabled, false);
@@ -435,23 +511,15 @@ test('credential secret visibility reveals only entered text, clears expiry on r
 
 	typeSecret(sampleToken);
 	access.visibility.click();
-	assertMask('text', 'true', 'Hide token');
-	assert.equal(access.secret.focusCount, 0);
+	assert.equal(access.secret.type, 'text');
+	assert.equal(access.visibility.getAttribute('aria-pressed'), 'true');
+	assert.equal(access.visibility.getAttribute('aria-label'), 'Show token');
+	assert.equal(access.visibility.getAttribute('title'), 'Hide token');
 
 	access.visibility.click();
-	assertMask('password', 'false', 'Show token');
+	assert.equal(access.secret.type, 'password');
+	assert.equal(access.visibility.getAttribute('aria-pressed'), 'false');
 	assert.equal(access.icon.getAttribute('data-icon-state'), 'eye');
-
-	access.visibility.click();
-	closeLastDialog();
-	assert.equal(access.secret.value, '');
-	assert.equal(access.visibility.hidden, true);
-	assertMask('password', 'false', 'Show token');
-	assert.equal(access.icon.children[0].iconName, 'eye');
-	assert.equal(
-		access.icon.children[0].hasAttribute('data-ran-booster-admin-icon'),
-		false
-	);
 });
 
 test('replace_credential deep-link auto-opens the Edit dialog with secret focus and cleans the URL', () => {
@@ -538,33 +606,66 @@ test('replace_credential deep-link auto-opens the Edit dialog with secret focus 
 	assert.deepEqual(unavailable.replacedUrls, []);
 });
 
-test('delete credential modal guards other Delete triggers while pending and binds failure recovery to original trigger', () => {
-	const del = makeDeleteModal();
-	const [triggerA, triggerB] = ['a', 'b'].map((k) =>
-		makeTrigger({
-			'data-id': `cred-${k}`,
-			'data-label': `Deploy Token ${k.toUpperCase()}`,
-			'data-usage-total': '0',
-			'data-nonce': `nonce-delete-${k}`,
-		})
-	);
-	const { confirmCalls, openDialogCalls, announcements } = boot({
-		elements: { '[data-credential-delete-modal]': del.modal },
-		lists: {
-			'.ran-booster-open-delete-credential-modal': [triggerA, triggerB],
+test('delete credential alert modal locks concurrent triggers and opens dialog error region on HTMX failure', async () => {
+	const del = makeDeleteFragmentModal();
+	const host = makeEl({
+		hidden: true,
+		selectors: { '[data-provider-modal]': del.modal },
+		replaceChildren() {},
+	});
+	const region = makeEl(
+		{
+			id: 'ran-booster-provider-profile-region',
+			selectors: { '[data-ran-booster-provider-modal-host]': host },
 		},
+		{
+			'data-ran-booster-provider-modal-url':
+				'https://example.test/wp-admin/admin-ajax.php?action=ran_booster_provider_modal&provider=gh&_wpnonce=read-nonce',
+		}
+	);
+	const makeDelTrigger = (id) => {
+		const t = makeTrigger(
+			{ 'data-id': id },
+			{
+				closest: (sel) => {
+					if (sel === '#ran-booster-provider-profile-region') {
+						return region;
+					}
+					return sel.includes(
+						'ran-booster-open-delete-credential-modal'
+					)
+						? t
+						: null;
+				},
+			}
+		);
+		t.classList.add('ran-booster-open-delete-credential-modal');
+		return t;
+	};
+	const triggerA = makeDelTrigger('cred-a');
+	const triggerB = makeDelTrigger('cred-b');
+	const env = boot({
+		byId: { 'ran-booster-provider-profile-region': region },
+		fetchImpl: async () => ({
+			ok: true,
+			text: async () =>
+				'<div id="ran-booster-delete-access-modal" data-provider-modal="delete-access"></div>',
+		}),
 	});
 
-	assert.equal(triggerA.click().defaultPrevented, true);
-	confirmCalls[0].onConfirm();
+	env.doc.fire('click', makeEvent({ target: triggerA, button: 0 }));
+	await new Promise((r) => setTimeout(r, 0));
+	assert.equal(env.confirmCalls.length, 1);
+	env.confirmCalls[0].onConfirm();
 	assert.equal(del.submitCount, 1);
 	assert.equal(triggerA.getAttribute('aria-busy'), 'true');
 	assert.equal(triggerA.getAttribute('aria-disabled'), 'true');
 
-	assert.equal(triggerB.click().defaultPrevented, true);
-	assert.equal(del.idInput.value, 'cred-a');
-	assert.equal(del.labelNode.textContent, '“Deploy Token A”');
-	assert.equal(confirmCalls.length, 1);
+	// Second delete click is blocked while the first delete is pending.
+	const secondEv = makeEvent({ target: triggerB, button: 0 });
+	env.doc.fire('click', secondEv);
+	assert.equal(secondEv.defaultPrevented, true);
+	assert.equal(env.confirmCalls.length, 1);
 
 	del.form.fire('htmx:afterRequest', {
 		type: 'htmx:afterRequest',
@@ -572,184 +673,10 @@ test('delete credential modal guards other Delete triggers while pending and bin
 	});
 	assert.equal(triggerA.getAttribute('aria-busy'), null);
 	assert.equal(triggerA.getAttribute('aria-disabled'), null);
-	assert.equal(openDialogCalls[0].trigger, triggerA);
+	assert.equal(env.openDialogCalls[0].trigger, triggerA);
 	assert.equal(del.errorRegion.hidden, false);
 	assert.equal(del.errorRegion.focusCount, 1);
-	assert.equal(announcements[0].politeness, 'assertive');
-
-	openDialogCalls[0].options.onClose?.();
-	assert.equal(triggerB.click().defaultPrevented, true);
-	assert.equal(del.idInput.value, 'cred-b');
-	assert.equal(confirmCalls[1].trigger, triggerB);
-});
-
-test('access, webhook, delete, and swap modals hand off trigger target-bound nonces and reset cleanly', () => {
-	const access = makeAccessModal({ nonce: 'nonce-create-default' });
-	const del = makeDeleteModal();
-	const swap = makeModal({
-		modalSelectors: {
-			'[data-swap-credential-label]': { textContent: '' },
-			'[data-swap-credential-package-list]': makeEl(),
-		},
-	});
-	const webhook = makeWebhookModal();
-	const pair = (idPrefix, noncePrefix, extra) =>
-		['a', 'b'].map((k) =>
-			makeTrigger({
-				'data-id': `${idPrefix}_${k}`,
-				'data-label': `${idPrefix}-${k}`,
-				'data-nonce': `${noncePrefix}-${k}`,
-				...extra(k),
-			})
-		);
-
-	const accessPair = pair('cred', 'nonce-replace-cred', () => ({
-		'data-kind': 'pat',
-	}));
-	const accessAdd = makeTrigger({ 'data-nonce': 'nonce-create-access' });
-	const accessNoNonce = makeTrigger();
-	const deletePair = pair('cred', 'nonce-delete-cred', () => ({
-		'data-usage-total': '0',
-	}));
-	const deleteNoNonce = makeTrigger({
-		'data-id': 'cred_c',
-		'data-label': 'Token C',
-		'data-usage-total': '0',
-	});
-	const swapPair = pair('cred', 'nonce-swap-cred', () => ({
-		'data-usage-total': '1',
-	}));
-	const webhookPair = pair('hook', 'nonce-replace-hook', (k) => ({
-		'data-scope': 'repository',
-		'data-target': `acme/${k}`,
-	}));
-	const webhookAdd = makeTrigger({ 'data-nonce': 'nonce-create-webhook' });
-
-	const { confirmCalls, closeLastDialog } = boot({
-		elements: {
-			'#ran-booster-credential-editor': access.modal,
-			'[data-credential-delete-modal]': del.modal,
-			'[data-credential-swap-modal]': swap.modal,
-			'[data-credential-modal="webhook"]': webhook.modal,
-		},
-		lists: {
-			'.ran-booster-open-credential-modal[data-modal="access"]': [
-				...accessPair,
-				accessAdd,
-				accessNoNonce,
-			],
-			'.ran-booster-open-delete-credential-modal': [
-				...deletePair,
-				deleteNoNonce,
-			],
-			'.ran-booster-open-swap-credential-modal': swapPair,
-			'.ran-booster-open-credential-modal[data-modal="webhook"]': [
-				...webhookPair,
-				webhookAdd,
-			],
-		},
-	});
-
-	const assertHidden = (m, id, nonce) => {
-		assert.equal(m.idInput.value, id);
-		assert.equal(m.nonceInput.value, nonce);
-	};
-	const checkRoundTrip = (
-		m,
-		[first, second],
-		reset,
-		idPrefix,
-		noncePrefix,
-		defaultNonce = ''
-	) => {
-		first.click();
-		assertHidden(m, `${idPrefix}_a`, `${noncePrefix}-a`);
-		assert.equal(m.idInput.defaultValue, `${idPrefix}_a`);
-		assert.equal(m.nonceInput.defaultValue, `${noncePrefix}-a`);
-		reset();
-		assertHidden(m, '', defaultNonce);
-		second.click();
-		assertHidden(m, `${idPrefix}_b`, `${noncePrefix}-b`);
-	};
-
-	checkRoundTrip(
-		access,
-		accessPair,
-		closeLastDialog,
-		'cred',
-		'nonce-replace-cred',
-		'nonce-create-default'
-	);
-	closeLastDialog();
-	assertHidden(access, '', 'nonce-create-default');
-	accessAdd.click();
-	assertHidden(access, '', 'nonce-create-access');
-	accessNoNonce.click();
-	assertHidden(access, '', 'nonce-create-default');
-
-	checkRoundTrip(
-		del,
-		deletePair,
-		() => confirmCalls[0].onCancel(),
-		'cred',
-		'nonce-delete-cred'
-	);
-	deleteNoNonce.click();
-	assertHidden(del, 'cred_c', '');
-
-	checkRoundTrip(swap, swapPair, closeLastDialog, 'cred', 'nonce-swap-cred');
-
-	checkRoundTrip(
-		webhook,
-		webhookPair,
-		closeLastDialog,
-		'hook',
-		'nonce-replace-hook',
-		'nonce-create-webhook-default'
-	);
-	assert.equal(webhook.secret.dataset.saved, 'true');
-	assert.equal(webhook.secret.placeholder, '••••••••••');
-	assert.equal(webhook.secretLabel.textContent, 'Webhook secret');
-	assert.equal(
-		webhook.secretGuidance.textContent,
-		'Leave unchanged to keep the saved secret; copy any new value before saving.'
-	);
-	closeLastDialog();
-	assertHidden(webhook, '', 'nonce-create-webhook-default');
-	assert.equal(webhook.secretLabel.textContent, 'Webhook secret (required)');
-	assert.equal(
-		webhook.secretGuidance.textContent,
-		'Copy before saving — Booster will not reveal it again.'
-	);
-	webhookAdd.click();
-	assert.equal(webhook.secret.dataset.saved, 'false');
-	assert.equal(
-		webhook.secretGuidance.textContent,
-		'Copy before saving — Booster will not reveal it again.'
-	);
-	assertHidden(webhook, '', 'nonce-create-webhook');
-	assert.equal(webhook.cancel.click().defaultPrevented, true);
-	assert.equal(webhook.nonceInput.value, 'nonce-create-webhook-default');
-
-	const inlineWebhook = makeWebhookModal({ hidden: false });
-	const inlineTrigger = makeTrigger({ 'data-nonce': 'nonce-inline-webhook' });
-	boot({
-		dialogEnabled: false,
-		elements: { '[data-credential-modal="webhook"]': inlineWebhook.modal },
-		lists: {
-			'.ran-booster-open-credential-modal[data-modal="webhook"]': [
-				inlineTrigger,
-			],
-		},
-	});
-	assert.equal(inlineWebhook.cancel.click().defaultPrevented, false);
-	assert.equal(inlineWebhook.modal.hidden, false);
-	inlineWebhook.modal.hidden = true;
-	inlineTrigger.click();
-	assert.equal(inlineWebhook.modal.hidden, false);
-	assert.equal(inlineWebhook.cancel.click().defaultPrevented, true);
-	assert.equal(inlineWebhook.modal.hidden, true);
-	assert.equal(inlineTrigger.focusCount, 1);
+	assert.equal(env.announcements[0].politeness, 'assertive');
 });
 
 function bootManualSetup({ failGenerate = false } = {}) {
@@ -833,7 +760,7 @@ function bootManualSetup({ failGenerate = false } = {}) {
 			}),
 		},
 	});
-	const { closeLastDialog } = boot({
+	const env = boot({
 		failGenerate,
 		byId: { [errorIndicator.id]: errorIndicator },
 		lists: {
@@ -841,6 +768,7 @@ function bootManualSetup({ failGenerate = false } = {}) {
 			'[data-ran-booster-manual-setup-open]': [openButton],
 		},
 	});
+	secretInput.ownerDocument = env.doc;
 	return {
 		openButton,
 		select,
@@ -851,7 +779,7 @@ function bootManualSetup({ failGenerate = false } = {}) {
 		form,
 		errorIndicator,
 		errorText,
-		closeDialog: closeLastDialog,
+		closeDialog: env.closeLastDialog,
 	};
 }
 
@@ -885,7 +813,7 @@ test('Manual setup discards unsaved generated secret on switch-back, Cancel, and
 	}
 });
 
-test('Manual setup blocks empty, short, and overlong secrets and clears stale secret on generation failure', () => {
+test('Manual setup blocks empty, short, and overlong secrets via ranBoosterNotice and clears stale secret on generation failure', () => {
 	const f = bootManualSetup();
 	f.openButton.fire('click');
 	f.select.value = '__replace__';
@@ -920,4 +848,206 @@ test('Manual setup blocks empty, short, and overlong secrets and clears stale se
 		failing.status.textContent.includes('stale-unsaved-secret-value'),
 		false
 	);
+});
+
+test('concurrent provider modal clicks ignore stale responses and never hijack newer dialog', async () => {
+	const slowAccess = makeAccessModal({ id: 'cred_a', nonce: 'nonce-a' });
+	const fastAccess = makeAccessModal({ id: 'cred_b', nonce: 'nonce-b' });
+	const resolvers = new Map();
+	const host = makeEl({
+		hidden: true,
+		querySelector(sel) {
+			if (!sel.includes('data-provider-modal')) {
+				return null;
+			}
+			return host.innerHTML.includes('cred_b')
+				? fastAccess.modal
+				: slowAccess.modal;
+		},
+		replaceChildren: () => (host.innerHTML = ''),
+	});
+	const region = makeModalRegion(host);
+	const triggerA = makeModalTrigger(
+		region,
+		{ 'data-modal': 'access', 'data-id': 'cred_a' },
+		'https://example.test/wp-admin/admin.php?page=ran-booster&tab=gh&view=credentials&replace_credential=cred_a'
+	);
+	const triggerB = makeModalTrigger(
+		region,
+		{ 'data-modal': 'access', 'data-id': 'cred_b' },
+		'https://example.test/wp-admin/admin.php?page=ran-booster&tab=gh&view=credentials&replace_credential=cred_b'
+	);
+	const signals = [];
+	const env = boot({
+		byId: { 'ran-booster-provider-profile-region': region },
+		fetchImpl: (reqUrl, opts) => {
+			signals.push(opts.signal);
+			return new Promise((resolve) => resolvers.set(reqUrl, resolve));
+		},
+	});
+
+	env.doc.fire('click', makeEvent({ target: triggerA, button: 0 }));
+	env.doc.fire('click', makeEvent({ target: triggerB, button: 0 }));
+	assert.equal(signals[0]?.aborted, true);
+	assert.equal(signals[1]?.aborted, false);
+	const [[urlA, resolveA], [urlB, resolveB]] = Array.from(
+		resolvers.entries()
+	);
+	assert.match(urlA, /id=cred_a/);
+	assert.match(urlB, /id=cred_b/);
+
+	resolveB({
+		ok: true,
+		redirected: false,
+		text: async () =>
+			'<div data-provider-modal="access" data-id="cred_b"></div>',
+	});
+	await new Promise((r) => setTimeout(r, 0));
+	assert.equal(env.openDialogCalls.length, 1);
+	assert.equal(env.openDialogCalls[0].trigger, triggerB);
+
+	resolveA({
+		ok: true,
+		redirected: false,
+		text: async () =>
+			'<div data-provider-modal="access" data-id="cred_a"></div>',
+	});
+	await new Promise((r) => setTimeout(r, 0));
+	assert.equal(env.openDialogCalls.length, 1);
+	assert.equal(env.processedHosts.length, 1);
+	assert.deepEqual(env.assignedUrls, []);
+	assert.equal(host.innerHTML.includes('cred_b'), true);
+	assert.equal(triggerA.getAttribute('aria-busy'), null);
+});
+
+test('redirected or non-modal 200 OK HTML (wp-login) never mutates modal host or invokes htmx.process', async () => {
+	let innerHtmlWrites = 0;
+	const host = makeEl({ hidden: true, replaceChildren() {} });
+	Object.defineProperty(host, 'innerHTML', {
+		get: () => '',
+		set: () => (innerHtmlWrites += 1),
+	});
+	const region = makeModalRegion(host);
+	const fallbackUrl =
+		'https://example.test/wp-admin/admin.php?page=ran-booster&tab=gh&view=credentials&add_credential=1';
+	const trigger = makeModalTrigger(
+		region,
+		{ 'data-modal': 'access' },
+		fallbackUrl
+	);
+
+	for (const response of [
+		{
+			ok: true,
+			redirected: true,
+			text: async () =>
+				'<div data-provider-modal="access"><form></form></div>',
+		},
+		{
+			ok: true,
+			redirected: false,
+			text: async () =>
+				'<html><body><form id="loginform"></form></body></html>',
+		},
+	]) {
+		innerHtmlWrites = 0;
+		const env = boot({
+			byId: { 'ran-booster-provider-profile-region': region },
+			fetchImpl: async () => response,
+		});
+		env.doc.fire('click', makeEvent({ target: trigger, button: 0 }));
+		await new Promise((r) => setTimeout(r, 0));
+		assert.equal(innerHtmlWrites, 0);
+		assert.deepEqual(env.processedHosts, []);
+		assert.equal(env.openDialogCalls.length, 0);
+		assert.deepEqual(env.assignedUrls, [fallbackUrl]);
+	}
+});
+
+test('deep-link replace_credential close and subsequent modal open remove stale inline editors to prevent duplicate form IDs', async () => {
+	const inlineEditor = makeAccessModal({ id: 'cred_1', nonce: 'old-nonce' });
+	let inlineRemoved = 0;
+	inlineEditor.modal.remove = () => (inlineRemoved += 1);
+	const freshAccess = makeAccessModal({ id: 'cred_1', nonce: 'fresh-nonce' });
+	const host = makeEl({
+		hidden: true,
+		selectors: { '[data-provider-modal="access"]': freshAccess.modal },
+		contains: () => false,
+		replaceChildren() {},
+	});
+	const region = makeModalRegion(host);
+	const editTrigger = makeModalTrigger(
+		region,
+		{ 'data-modal': 'access', 'data-id': 'cred_1' },
+		'https://example.test/wp-admin/admin.php?page=ran-booster&tab=gh&view=credentials&replace_credential=cred_1'
+	);
+	const env = boot({
+		url: 'https://example.test/wp-admin/admin.php?page=ran-booster&tab=gh&view=credentials&replace_credential=cred_1',
+		elements: { '#ran-booster-credential-editor': inlineEditor.modal },
+		byId: { 'ran-booster-provider-profile-region': region },
+		lists: {
+			'.ran-booster-open-credential-modal[data-modal="access"]': [
+				editTrigger,
+			],
+			'#ran-booster-credential-editor,#ran-booster-webhook-editor,[data-provider-modal]':
+				[inlineEditor.modal],
+		},
+		fetchImpl: async () => ({
+			ok: true,
+			redirected: false,
+			text: async () =>
+				'<div id="ran-booster-credential-editor" data-provider-modal="access"></div>',
+		}),
+	});
+
+	assert.equal(env.openDialogCalls.length, 1);
+	assert.equal(inlineEditor.modal.hidden, true);
+	env.closeLastDialog();
+	assert.equal(inlineRemoved, 1);
+
+	env.doc.fire('click', makeEvent({ target: editTrigger, button: 0 }));
+	await new Promise((r) => setTimeout(r, 0));
+	assert.equal(inlineRemoved, 2);
+	assert.equal(env.openDialogCalls.length, 2);
+	assert.equal(env.openDialogCalls[1].content, freshAccess.form);
+});
+
+test('provider modal click waits briefly for async UI overlay module readiness instead of falling back prematurely', async () => {
+	const access = makeAccessModal({ id: 'cred_1', nonce: 'fresh-nonce' });
+	const host = makeEl({
+		hidden: true,
+		selectors: { '[data-provider-modal="access"]': access.modal },
+		replaceChildren() {},
+	});
+	const region = makeModalRegion(host);
+	const trigger = makeModalTrigger(
+		region,
+		{ 'data-modal': 'access', 'data-id': 'cred_1' },
+		'https://example.test/wp-admin/admin.php?page=ran-booster&tab=gh&view=credentials&add_credential=1'
+	);
+	let overlayReady = false;
+	const env = boot({
+		byId: { 'ran-booster-provider-profile-region': region },
+		fetchImpl: async () => ({
+			ok: true,
+			redirected: false,
+			text: async () =>
+				'<div id="ran-booster-credential-editor" data-provider-modal="access"></div>',
+		}),
+	});
+	env.win.ranBoosterUiMount = {
+		resolve: (name) => (overlayReady && name === 'Dialog' ? {} : null),
+	};
+
+	env.doc.fire('click', makeEvent({ target: trigger, button: 0 }));
+	await new Promise((r) => setTimeout(r, 10));
+	assert.deepEqual(env.assignedUrls, []);
+	assert.equal(env.openDialogCalls.length, 0);
+
+	overlayReady = true;
+	env.doc.fire('ran-booster:ui-ready');
+	await new Promise((r) => setTimeout(r, 10));
+	assert.deepEqual(env.assignedUrls, []);
+	assert.equal(env.openDialogCalls.length, 1);
+	assert.equal(env.openDialogCalls[0].trigger, trigger);
 });

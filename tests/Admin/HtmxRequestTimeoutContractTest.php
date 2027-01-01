@@ -72,7 +72,7 @@ final class HtmxRequestTimeoutContractTest extends TestCase {
 		yield 'package settings save' => array( 'views/packages/edit.php', 'data-ran-booster-package-settings-save', true );
 		yield 'credential validation' => array( 'views/provider/credentials.php', 'data-ran-booster-credential-validation', false );
 		yield 'webhook profile delete' => array( 'views/provider/signing-secrets.php', '#ran-booster-delete-webhook-profile-error', false );
-		yield 'credential delete' => array( 'views/provider/modals.php', '#ran-booster-delete-access-profile-error', false );
+		yield 'credential delete and swap' => array( 'views/provider/modals.php', 'data-ran-booster-credential-action-form', false );
 		yield 'reinstall' => array( 'views/packages/reinstall.php', 'hx-post=', false );
 		yield 'diagnostics' => array( 'views/troubleshooting.php', 'hx-post=', false );
 		yield 'debug capture' => array( 'views/debug-capture.php', 'hx-post=', false );

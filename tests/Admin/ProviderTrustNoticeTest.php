@@ -149,8 +149,8 @@ final class ProviderTrustNoticeTest extends TroubleshootingViewTestCase {
 		$state = 'provider-trust-v1:' . str_repeat( 'a', 64 );
 		foreach ( array( 'overview', 'credentials', 'signing-secrets' ) as $view ) {
 			$addon_html = $this->render_trust_page( self::THIRD_PARTY_NOTICE, $view, trust_notice_state: $state );
-			self::assertSame( 2, substr_count( $addon_html, 'data-ran-booster-provider-trust-notice' ), $view );
-			self::assertSame( 2, substr_count( $addon_html, self::THIRD_PARTY_NOTICE ), $view );
+			self::assertSame( 1, substr_count( $addon_html, 'data-ran-booster-provider-trust-notice' ), $view );
+			self::assertSame( 1, substr_count( $addon_html, self::THIRD_PARTY_NOTICE ), $view );
 			self::assertStringContainsString( 'is-dismissible', $addon_html, $view );
 			self::assertStringContainsString( 'data-ran-booster-notice-preference="provider-trust"', $addon_html, $view );
 			self::assertStringContainsString( 'data-ran-booster-notice-state="' . $state . '"', $addon_html, $view );
@@ -159,9 +159,7 @@ final class ProviderTrustNoticeTest extends TroubleshootingViewTestCase {
 			$dismissed_html = $this->render_trust_page( self::THIRD_PARTY_NOTICE, $view, trust_notice_state: $state, trust_banner_dismissed: true );
 			self::assertStringNotContainsString( 'ran-booster-provider__trust-notice', $dismissed_html, $view );
 			self::assertStringNotContainsString( 'data-ran-booster-notice-preference="provider-trust"', $dismissed_html, $view );
-			// Point-of-action reminder inside the credential modal stays intact after dismissing the banner.
-			self::assertSame( 1, substr_count( $dismissed_html, 'data-ran-booster-provider-trust-notice' ), $view );
-			self::assertSame( 1, substr_count( $dismissed_html, self::THIRD_PARTY_NOTICE ), $view );
+			self::assertSame( 0, substr_count( $dismissed_html, 'data-ran-booster-provider-trust-notice' ), $view );
 		}
 
 		// Fail closed: omit dismiss button/preference attributes when no supplier-bound state token is present.

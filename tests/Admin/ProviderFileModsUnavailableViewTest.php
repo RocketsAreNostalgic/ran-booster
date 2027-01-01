@@ -230,8 +230,61 @@ final class ProviderFileModsUnavailableViewTest extends TroubleshootingViewTestC
 		self::assert_xpath_count( 1, $xpath, '//a[@data-modal="access" and @data-id="healthy_cred" and normalize-space(.)="Edit"]' );
 		self::assert_xpath_count( 1, $xpath, '//a[contains(@class,"ran-booster-open-swap-credential-modal") and @data-id="expired_cred" and normalize-space(.)="Swap consumers"]' );
 		self::assert_xpath_count( 0, $xpath, '//a[contains(@class,"ran-booster-open-swap-credential-modal") and @data-id="healthy_cred"]' );
-		self::assert_xpath_count( 0, $xpath, '//select[@id="ran-booster-swap-access-replacement"]/option[@value=":default"]' );
-		self::assert_xpath_count( 1, $xpath, '//input[@id="ran-booster-delete-access-transfer-public-lookup"]' );
+		self::assertStringContainsString( 'data-ran-booster-provider-modal-url=', $html );
+		self::assert_xpath_count( 0, $xpath, '//div[@id="ran-booster-delete-access-modal" or @id="ran-booster-swap-access-modal"]' );
+
+		$modal_presenter                      = $this->presenter( $credentials, array() );
+		$modal_data                           = $modal_presenter->build( 'fixture' ) + array(
+			'provider_view'       => 'credentials',
+			'provider_task'       => 'repositories',
+			'provider_list_state' => self::default_list_state(),
+		);
+		$modal_data['credential_profiles'][0] = array_merge(
+			$modal_data['credential_profiles'][0],
+			array(
+				'expiry_status'         => $expired,
+				'usage'                 => $usage( 2 ),
+				'public_lookup_default' => true,
+			)
+		);
+		$modal_data['credential_profiles'][1] = array_merge(
+			$modal_data['credential_profiles'][1],
+			array(
+				'usage' => $usage( 0 ),
+			)
+		);
+		$modal_data                           = $this->provider_view_data( $modal_data );
+		$modal_data                           = array_merge( $modal_data, $modal_presenter->profile_list()->project( $modal_data ) );
+		$delete_target                        = $modal_presenter->profile_list()->credential_action_modal(
+			$modal_data['credential_list']['rows'],
+			'delete-access',
+			'expired_cred'
+		);
+		$swap_target                          = $modal_presenter->profile_list()->credential_action_modal(
+			$modal_data['credential_list']['rows'],
+			'swap-access',
+			'expired_cred'
+		);
+		$delete_xpath                         = $this->xpath(
+			$this->render_view_data(
+				$modal_data + array(
+					'provider_modal_fragment' => 'delete-access',
+					'provider_modal_target'   => $delete_target,
+				),
+				'provider/modals.php'
+			)
+		);
+		self::assert_xpath_count( 1, $delete_xpath, '//input[@id="ran-booster-delete-access-transfer-public-lookup"]' );
+		$swap_xpath = $this->xpath(
+			$this->render_view_data(
+				$modal_data + array(
+					'provider_modal_fragment' => 'swap-access',
+					'provider_modal_target'   => $swap_target,
+				),
+				'provider/modals.php'
+			)
+		);
+		self::assert_xpath_count( 0, $swap_xpath, '//select[@id="ran-booster-swap-access-replacement"]/option[@value=":default"]' );
 
 		// Omitted when only 1 configured credential exists.
 		$sole_xpath = $this->xpath( $render( array( $credentials[0] ), array( 'expired_cred' => array( 'usage' => $usage( 2 ) ) ) ) );

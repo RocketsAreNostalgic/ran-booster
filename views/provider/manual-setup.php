@@ -176,32 +176,45 @@ $manual_provider_markup     = null !== $manual_webhooks_url
 					<div class="ran-booster-manual-setup__secret-field ran-booster-portability__password-primary" data-ran-booster-manual-secret-editor data-webhook-secret-tools data-copy-value-tools<?php echo '' !== $manual_secret_format ? ' data-ran-booster-secret-format="' . esc_attr( $manual_secret_format ) . '"' : ''; ?><?php echo $manual_initial_editable ? '' : ' hidden'; ?>>
 						<label for="<?php echo esc_attr( $manual_secret_id ); ?>"><?php esc_html_e( 'Webhook secret (required)', 'ran-booster' ); ?></label>
 						<?php
-						$secret_field_id              = $manual_secret_id;
-						$secret_field_name            = 'ran_booster[secret]';
-						$secret_field_error_target    = $manual_secret_error_id;
-						$secret_field_describedby     = $manual_has_secret_error
-							? $manual_secret_error_id . ' ' . $manual_secret_guidance_id
-							: $manual_secret_guidance_id;
-						$secret_field_placeholder     = __( 'Long random secret', 'ran-booster' );
-						$secret_field_add_placeholder = $secret_field_placeholder;
-						$secret_field_show_generate   = false;
-						$secret_field_disabled        = ! $manual_initial_editable;
-						$secret_field_required        = true;
-						ob_start();
-						require __DIR__ . '/secret-field.php';
-						unset( $secret_field_required );
-						$manual_secret_field_html = (string) ob_get_clean();
-						if ( $manual_has_secret_error ) {
-							$manual_secret_field_html = (string) preg_replace(
-								'/<input\b([^>]*)>/',
-								'<input$1 aria-invalid="true" autofocus>',
-								$manual_secret_field_html,
-								1
-							);
-						}
-						echo $manual_secret_field_html; // phpcs:ignore WordPress.Security.EscapeOutput.OutputNotEscaped -- Rendered and escaped by secret-field.php; only static ARIA/focus attributes are appended on server-side error.
+						$manual_placeholder = __( 'Long random secret', 'ran-booster' );
+						$secret_input       = array(
+							'id'                   => $manual_secret_id,
+							'name'                 => 'ran_booster[secret]',
+							'input_class'          => 'ran-booster-secret-input',
+							'minlength'            => 32,
+							'maxlength'            => 512,
+							'autocomplete'         => 'one-time-code',
+							'autocapitalize'       => 'none',
+							'spellcheck'           => 'false',
+							'placeholder'          => $manual_placeholder,
+							'error_target'         => $manual_secret_error_id,
+							'describedby'          => $manual_has_secret_error
+								? $manual_secret_error_id . ' ' . $manual_secret_guidance_id
+								: $manual_secret_guidance_id,
+							'required'             => true,
+							'disabled'             => ! $manual_initial_editable,
+							'invalid'              => $manual_has_secret_error,
+							'autofocus'            => $manual_has_secret_error,
+							'input_attributes'     => array(
+								'data-add-placeholder' => $manual_placeholder,
+								'data-webhook-secret-input' => true,
+								'data-copy-value'      => 'trim',
+							),
+							'visibility_attr'      => 'data-webhook-secret-visibility',
+							'visibility_icon_attr' => 'data-webhook-secret-visibility-icon',
+							'show_label'           => __( 'Show secret', 'ran-booster' ),
+							'hide_label'           => __( 'Hide secret', 'ran-booster' ),
+							'copy_label'           => __( 'Copy secret', 'ran-booster' ),
+						);
+						require dirname( __DIR__ ) . '/secret-input.php';
+						unset( $secret_input );
+						\RAN\Admin\Component\NoticeIcon::print_validity_error(
+							$manual_secret_error_id,
+							$manual_has_secret_error ? $manual_secret_error : '',
+							'secret',
+							! $manual_has_secret_error
+						);
 						?>
-						<p id="<?php echo esc_attr( $manual_secret_error_id ); ?>" class="ran-wp-ui-reset-p ran-wp-ui-validity-indicator is-invalid" data-ran-booster-field-error="secret"<?php echo $manual_has_secret_error ? '' : ' hidden'; ?>><?php echo \RAN\Admin\Component\NoticeIcon::validity_error_markup(); // phpcs:ignore WordPress.Security.EscapeOutput.OutputNotEscaped -- Static SVG markup from @wordpress/icons error path. ?><span><?php echo esc_html( $manual_has_secret_error ? $manual_secret_error : '' ); ?></span></p>
 						<span id="<?php echo esc_attr( $manual_secret_guidance_id ); ?>" class="description ran-booster-secret-help ran-booster-portability__password-guidance">
 							<strong><?php esc_html_e( 'Copy the secret before saving.', 'ran-booster' ); ?></strong> <?php esc_html_e( 'Booster won’t show it again.', 'ran-booster' ); ?>
 						</span>

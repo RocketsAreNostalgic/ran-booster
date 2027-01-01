@@ -31,10 +31,17 @@ use RAN\WordPress\WordPressUpdaterLock;
 class ProviderProfileAdminController {
 	public const TARGET_KEY                    = 'core_provider_profiles';
 	public const TARGET_SELECTOR               = '#ran-booster-provider-profile-region';
+	public const MODAL_AJAX_ACTION             = 'ran_booster_provider_modal';
 	public const ROTATED_SECRET                = 'ran_booster_rotated_secret';
 	public const ROTATED_SECRET_NONCE          = 'ran_booster_rotated_secret_nonce';
 	public const MANUAL_WEBHOOK_ERROR_REGION   = 'ran-booster-manual-webhook-profile-error';
 	private const string PROFILE_ID_PATTERN    = '/\A[A-Za-z0-9_-]{3,64}\z/D';
+	private const array NO_STORE_HEADERS       = array(
+		'Cache-Control' => 'no-store, no-cache, must-revalidate, max-age=0',
+		'Pragma'        => 'no-cache',
+		'X-Robots-Tag'  => 'noindex, nofollow',
+		'Vary'          => 'Cookie',
+	);
 	private const STORAGE_UNAVAILABLE_TEMPLATE = 'Encrypted credential storage is unavailable. Open %1$sSecure credential storage%2$s to set it up or repair it.';
 	private const PROFILE_ERROR_REGIONS        = array(
 		'save-access-profile'    => 'ran-booster-access-profile-error',
@@ -180,6 +187,87 @@ class ProviderProfileAdminController {
 		return 1 === preg_match( '/\A[a-z][a-z0-9-]{0,31}\z/D', $provider )
 			? 'ran-booster-save-public-lookup-profile|' . $provider
 			: 'ran-booster-save-public-lookup-profile|invalid|' . hash( 'sha256', $provider );
+	}
+
+	/** Build the provider-bound WordPress nonce action for fetching on-demand provider modal HTML fragments. */
+	public static function modal_nonce_action( string $provider ): string {
+		return 1 === preg_match( '/\A[a-z][a-z0-9-]{0,31}\z/D', $provider )
+			? 'ran-booster-provider-modal|' . $provider
+			: 'ran-booster-provider-modal|invalid|' . hash( 'sha256', $provider );
+	}
+
+	/**
+	 * Serve an on-demand same-origin HTMX provider modal fragment with fresh target-bound nonces and no-store headers.
+	 */
+	public function handle_modal_fragment(): never {
+		// phpcs:ignore WordPress.Security.NonceVerification.Recommended -- Nonce is verified inside modal_fragment_response() before rendering.
+		$response = $this->modal_fragment_response( $_GET );
+		AdminHttpTransport::send_htmx_ajax_html( $response['status'], $response['html'], $response['headers'] );
+	}
+
+	/**
+	 * Validate capability, credential authority, provider-bound nonce, and allowlisted modal parameters, then render one modal fragment.
+	 *
+	 * @param array<array-key, mixed> $query Untrusted GET parameters.
+	 * @return array{status: int, html: string, headers: array<string, string>}
+	 */
+	public function modal_fragment_response( array $query, ?string $method = null, ?bool $is_htmx = null ): array {
+		$empty           = static fn ( int $status ): array => array(
+			'status'  => $status,
+			'html'    => '',
+			'headers' => self::NO_STORE_HEADERS,
+		);
+		$resolved_method = strtoupper( trim( $method ?? ( is_string( $_SERVER['REQUEST_METHOD'] ?? null ) ? $_SERVER['REQUEST_METHOD'] : '' ) ) );
+		if ( 'GET' !== $resolved_method ) {
+			return $empty( 405 );
+		}
+		if ( ! ( $is_htmx ?? AdminHttpTransport::is_htmx_request() ) ) {
+			return $empty( 400 );
+		}
+		if ( ! current_user_can( 'manage_options' ) || ! CredentialAuthority::held() ) {
+			return $empty( 403 );
+		}
+		try {
+			$provider = $this->provider_code( $query );
+		} catch ( CredentialRequestException ) {
+			return $empty( 404 );
+		}
+		$raw_nonce = is_string( $query['_wpnonce'] ?? null ) ? trim( wp_unslash( $query['_wpnonce'] ) ) : '';
+		if ( ! AdminHttpTransport::verify_nonce( $raw_nonce, self::modal_nonce_action( $provider->value ) ) ) {
+			return $empty( 403 );
+		}
+		$modal = is_string( $query['modal'] ?? null ) ? sanitize_key( wp_unslash( $query['modal'] ) ) : '';
+		if ( ! in_array( $modal, array( 'access', 'webhook', 'delete-access', 'swap-access' ), true ) ) {
+			return $empty( 400 );
+		}
+		$raw_id = is_string( $query['id'] ?? null ) ? trim( wp_unslash( $query['id'] ) ) : '';
+		if ( '' !== $raw_id && 1 !== preg_match( self::PROFILE_ID_PATTERN, $raw_id ) ) {
+			return $empty( 400 );
+		}
+		if ( '' === $raw_id && in_array( $modal, array( 'delete-access', 'swap-access' ), true ) ) {
+			return $empty( 400 );
+		}
+		$context             = is_string( $query['context'] ?? null ) && 'repository' === sanitize_key( wp_unslash( $query['context'] ) ) ? 'repository' : '';
+		$raw_return_url      = is_string( $query['return_url'] ?? null ) ? trim( wp_unslash( $query['return_url'] ) ) : '';
+		$return_url_fragment = strpos( $raw_return_url, '#' );
+		$return_url_base     = false === $return_url_fragment ? $raw_return_url : substr( $raw_return_url, 0, $return_url_fragment );
+		$return_url          = '' !== $return_url_base
+			&& 1 !== preg_match( '/[\x00-\x1F\x7F]/', $return_url_base )
+			&& str_starts_with( $return_url_base, '/' )
+			&& ! str_starts_with( $return_url_base, '//' )
+			&& ! str_starts_with( $return_url_base, '/\\' )
+			? esc_url_raw( $return_url_base )
+			: '';
+		$html                = $this->dashboard->render_provider_modal_fragment( $provider->value, $modal, $raw_id, $return_url, $context );
+		if ( null === $html || '' === trim( $html ) ) {
+			return $empty( 404 );
+		}
+
+		return array(
+			'status'  => 200,
+			'html'    => $html,
+			'headers' => self::NO_STORE_HEADERS,
+		);
 	}
 
 	/** @param array<string, mixed> $request Untrusted request fields. */

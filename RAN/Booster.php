@@ -125,6 +125,10 @@ class Booster {
 			add_action( 'wp_dashboard_setup', array( $this, 'register_dashboard_widget' ) );
 			add_action( 'admin_init', $this->service_callback( 'RAN\Dispatcher', 'dispatch_post_requests' ) );
 			add_action(
+				'wp_ajax_' . \RAN\Admin\ProviderProfileAdminController::MODAL_AJAX_ACTION,
+				$this->service_callback( 'RAN\Dispatcher', 'handle_provider_modal_fragment' )
+			);
+			add_action(
 				'wp_ajax_' . \RAN\Admin\RepositoryPickerController::AJAX_ACTION,
 				$this->service_callback( 'RAN\Admin\RepositoryPickerController', 'handle' )
 			);
@@ -1723,7 +1727,7 @@ class Booster {
 			wp_enqueue_script( 'ran-booster-dialog' );
 		}
 		if ( $popover_screen ) {
-			$this->register_script( 'ran-booster-popover', 'assets/ran-booster-popover.js', array( 'wp-element', 'wp-dom-ready' ), enqueue: true );
+			$this->register_script( 'ran-booster-popover', 'assets/ran-booster-popover.js', array( 'wp-element', 'wp-dom-ready', 'ran-booster-cards' ), enqueue: true );
 		}
 		if ( 'ran-booster-settings' === $page_slug ) {
 			$this->register_script( 'ran-booster-settings', 'assets/ran-booster-settings.js', array( 'wp-i18n', 'ran-booster-cards', 'ran-booster-announce' ), translated: true, enqueue: true );
@@ -1740,8 +1744,8 @@ class Booster {
 		$this->register_announce_script();
 		$this->register_script( 'ran-booster-notice', 'assets/ran-booster-notice.js' );
 		$this->register_rate_limit_script();
-		$this->register_script( 'ran-booster-js', 'assets/ran-booster.js', array_merge( $script_dependencies, array( 'wp-dom-ready', 'wp-i18n', 'ran-booster-rate-limit' ) ), translated: true );
-		$this->register_script( 'ran-booster-secure-inputs', 'assets/ran-booster-secure-inputs.js', array( 'ran-booster-js', 'wp-dom-ready', 'wp-i18n' ), translated: true );
+		$this->register_script( 'ran-booster-js', 'assets/ran-booster.js', array_merge( $script_dependencies, array( 'wp-dom-ready', 'wp-i18n', 'ran-booster-rate-limit', 'ran-booster-cards' ) ), translated: true );
+		$this->register_script( 'ran-booster-secure-inputs', 'assets/ran-booster-secure-inputs.js', array( 'ran-booster-js', 'ran-booster-announce', 'ran-booster-notice', 'wp-dom-ready', 'wp-i18n' ), translated: true );
 		$this->register_feedback_script();
 		$this->register_script( 'ran-booster-enhanced-mutations', 'assets/ran-booster-enhanced-mutations.js', array( 'ran-booster-js', 'ran-booster-announce', 'ran-booster-feedback', 'ran-booster-notice', 'wp-dom-ready', 'wp-i18n' ), translated: true );
 		$this->register_script( 'ran-booster-packages', 'assets/ran-booster-packages.js', array( 'ran-booster-enhanced-mutations', 'ran-booster-notice', 'wp-dom-ready', 'wp-i18n', 'ran-booster-cards' ), translated: true );
@@ -1890,7 +1894,7 @@ class Booster {
 		}
 		$this->register_script( 'ran-booster-cards', 'assets/ran-booster-cards.js', array( 'wp-element', 'react-jsx-runtime', 'wp-dom-ready', 'wp-i18n', 'wp-a11y' ), enqueue: true );
 		if ( $has_ui_overlay ) {
-			$this->register_script( 'ran-booster-dialog', 'assets/ran-booster-dialog.js', array( 'wp-element', 'wp-i18n' ), translated: true );
+			$this->register_script( 'ran-booster-dialog', 'assets/ran-booster-dialog.js', array( 'wp-element', 'wp-i18n', 'ran-booster-cards' ), translated: true );
 		}
 	}
 

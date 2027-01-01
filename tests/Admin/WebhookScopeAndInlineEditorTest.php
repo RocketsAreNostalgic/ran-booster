@@ -117,18 +117,41 @@ final class WebhookScopeAndInlineEditorTest extends TestCase {
 	}
 
 	public function test_secret_field_hides_generate_button_without_javascript(): void {
-		$secret_field_id            = 'ran-booster-webhook-secret';
-		$secret_field_name          = 'ran_booster[secret]';
-		$secret_field_error_target  = 'ran-booster-webhook-secret-error';
-		$secret_field_describedby   = 'ran-booster-webhook-secret-guidance';
-		$secret_field_placeholder   = 'Long random secret';
-		$secret_field_show_generate = true;
-		$secret_field_disabled      = false;
-		$secret_field_required      = true;
+		$secret_input = array(
+			'id'                   => 'ran-booster-webhook-secret',
+			'name'                 => 'ran_booster[secret]',
+			'input_class'          => 'ran-booster-secret-input',
+			'minlength'            => 32,
+			'maxlength'            => 512,
+			'autocomplete'         => 'one-time-code',
+			'autocapitalize'       => 'none',
+			'spellcheck'           => 'false',
+			'placeholder'          => 'Long random secret',
+			'error_target'         => 'ran-booster-webhook-secret-error',
+			'describedby'          => 'ran-booster-webhook-secret-guidance',
+			'required'             => true,
+			'disabled'             => false,
+			'visibility_attr'      => 'data-webhook-secret-visibility',
+			'visibility_icon_attr' => 'data-webhook-secret-visibility-icon',
+			'show_label'           => 'Show secret',
+			'hide_label'           => 'Hide secret',
+			'generate_button'      => array(
+				'attr'  => 'data-webhook-secret-generate',
+				'label' => 'Generate secret',
+				'class' => ButtonClasses::secondary() . ' hide-if-no-js',
+			),
+			'copy_label'           => 'Copy secret',
+		);
 
 		ob_start();
-		require dirname( __DIR__, 2 ) . '/views/provider/secret-field.php';
-		$xpath = self::dom_xpath( (string) ob_get_clean() );
+		try {
+			require dirname( __DIR__, 2 ) . '/views/secret-input.php';
+			$html = (string) ob_get_clean();
+		} catch ( \Throwable $failure ) {
+			ob_end_clean();
+			throw $failure;
+		}
+		$xpath = self::dom_xpath( $html );
 
 		self::assertSame( ButtonClasses::secondary() . ' hide-if-no-js', self::xpath_string( $xpath, '//button[@data-webhook-secret-generate]/@class' ) );
 		self::assert_xpath_count( 1, $xpath, '//input[@id="ran-booster-webhook-secret" and @type="password" and @required and not(@disabled)]' );

@@ -19,7 +19,18 @@ $source_repository_found = isset( $repository_found ) ? true === $repository_fou
 $source_choices_disabled = ! $source_repository_found || ( isset( $package_mutation_available ) && ! $package_mutation_available );
 $ordered_source_choices  = $package_source_choices;
 $source_branch_name      = isset( $branch_value ) && is_string( $branch_value ) ? trim( $branch_value ) : '';
-$branch_committed_note   = __( 'Installs files as committed (no build steps).', 'ran-booster' );
+$source_companion_notes  = array(
+	'branch'        => array(
+		'text'          => __( 'Installs files as committed (no build steps).', 'ran-booster' ),
+		'popover_label' => __( 'About branch installs', 'ran-booster' ),
+		'popover_body'  => __( 'Booster downloads committed branch files without running build steps, so built assets must be committed or installed via Releases.', 'ran-booster' ),
+	),
+	'release_asset' => array(
+		'text'          => __( 'Installs verified release ZIPs (built assets).', 'ran-booster' ),
+		'popover_label' => __( 'About release installs', 'ran-booster' ),
+		'popover_body'  => __( 'Booster downloads and verifies a built ZIP attached to a published release rather than raw repository files.', 'ran-booster' ),
+	),
+);
 
 ?>
 <legend class="screen-reader-text"><?php esc_html_e( 'Update source', 'ran-booster' ); ?></legend>
@@ -37,9 +48,12 @@ $branch_committed_note   = __( 'Installs files as committed (no build steps).', 
 			$tab_id                  = 'ran-booster-source-tab-' . $source_slug;
 			$description_id          = $tab_id . '-description';
 			$meta_id                 = $tab_id . '-meta';
-			$has_branch_meta         = 'branch' === $source_key;
-			$described_by            = $has_branch_meta ? $description_id . ' ' . $meta_id : $description_id;
-			$source_description_html = 'branch' === $source_key && $source_repository_found && '' !== $source_branch_name
+			$note_id                 = $tab_id . '-note';
+			$companion_note          = $source_companion_notes[ $source_key ] ?? null;
+			$is_branch_source        = 'branch' === $source_key;
+			$companion_note_id       = $is_branch_source ? $meta_id : $note_id;
+			$described_by            = null !== $companion_note ? $description_id . ' ' . $companion_note_id : $description_id;
+			$source_description_html = $is_branch_source && $source_repository_found && '' !== $source_branch_name
 				? wp_kses(
 					sprintf(
 						/* translators: %s: repository branch name. */
@@ -64,12 +78,13 @@ $branch_committed_note   = __( 'Installs files as committed (no build steps).', 
 						<span class="ran-booster-source-choice__badge" data-ran-booster-source-badge hidden></span>
 					</span>
 					<small id="<?php echo esc_attr( $description_id ); ?>" data-ran-booster-source-description><?php echo $source_description_html; // phpcs:ignore WordPress.Security.EscapeOutput.OutputNotEscaped -- Escaped above with wp_kses() or esc_html(). ?></small>
-					<?php if ( $has_branch_meta ) { ?>
+					<?php if ( null !== $companion_note ) { ?>
 						<div class="ran-booster-popover-anchor">
-							<span id="<?php echo esc_attr( $meta_id ); ?>" class="ran-booster-source-choice__meta" data-ran-booster-source-meta><?php echo esc_html( $branch_committed_note ); ?></span>
-							<?php \RAN\Admin\Component\Popover::print( __( 'About branch installs', 'ran-booster' ), '<p>' . esc_html__( 'Booster downloads committed branch files without running build steps, so built assets must be committed or installed via Releases.', 'ran-booster' ) . '</p>' ); ?>
+							<span id="<?php echo esc_attr( $companion_note_id ); ?>" class="ran-booster-source-choice__meta"<?php echo $is_branch_source ? ' data-ran-booster-source-meta' : ' data-ran-booster-source-note'; ?>><?php echo esc_html( $companion_note['text'] ); ?></span>
+							<?php \RAN\Admin\Component\Popover::print( $companion_note['popover_label'], '<p>' . esc_html( $companion_note['popover_body'] ) . '</p>' ); ?>
 						</div>
-					<?php } else { ?>
+					<?php } ?>
+					<?php if ( ! $is_branch_source ) { ?>
 						<span id="<?php echo esc_attr( $meta_id ); ?>" class="ran-booster-source-choice__meta" data-ran-booster-source-meta hidden></span>
 					<?php } ?>
 				</div>

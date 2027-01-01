@@ -471,7 +471,8 @@ test('Transporter choice cards, onboarding forced-colors, and no-JS contracts pr
 	matchAll(primitives, [
 		/\.ran-booster-choice-cards\s*\{[^}]*grid-template-columns:\s*repeat\(3,\s*minmax\(0,\s*1fr\)\);/,
 		/@media\s+screen\s+and\s+\(max-width:\s*782px\)\s*\{[\s\S]*\.ran-booster-choice-cards\s*\{\s*grid-template-columns:\s*minmax\(0,\s*1fr\);/,
-		/\.ran-booster-admin\s+:is\(\.ran-booster-choice-card,\s*\.ran-booster-portability__mode\)\s*\{[^}]*border:\s*1px solid var\(--_cc-border\);[^}]*border-radius:\s*var\(--ran-booster-radius-inset\);/,
+		/\.ran-booster-admin\s+:is\(\.ran-booster-choice-card,\s*\.ran-booster-portability__mode\)\s*\{[^}]*--_cc-tick:\s*var\(--ran-booster-status-ok\);[^}]*padding-inline:\s*var\(--ran-booster-space-14\)\s+var\(--_cc-pad-end,\s*46px\);[^}]*border:\s*1px solid var\(--_cc-border\);[^}]*border-radius:\s*var\(--ran-booster-radius-inset\);/,
+		/\.ran-booster-admin\s+:is\(\.ran-booster-choice-card,\s*\.ran-booster-portability__mode\)::after\s*\{[^}]*display:\s*var\(--_cc-check,\s*none\);[^}]*inline-size:\s*20px;[^}]*block-size:\s*20px;[^}]*border-radius:\s*var\(--ran-booster-radius-circle\);[^}]*background:\s*var\(--_cc-tick\)\s+url\("data:image\/svg\+xml,/,
 		/\.ran-booster-admin\s+:is\(\s*\.ran-booster-choice-card,\s*\.ran-booster-portability__mode\s*\):focus-visible\s*\{[^}]*\boutline:/,
 		/\.ran-booster-admin\s+:is\(\.ran-booster-choice-card,\s*\.ran-booster-portability__mode\):not\([\s\S]*?:disabled[\s\S]*?\[aria-disabled="true"\][\s\S]*?\.is-disabled[\s\S]*?:has\(input:disabled\)[\s\S]*?\):hover\s*\{/,
 		/\.ran-booster-admin\s+:is\(\.ran-booster-choice-card,\s*\.ran-booster-portability__mode\):is\([\s\S]*?\[aria-expanded="true"\][\s\S]*?\[aria-pressed="true"\][\s\S]*?\[aria-checked="true"\][\s\S]*?\.is-active[\s\S]*?\.is-selected[\s\S]*?:checked[\s\S]*?\)\s*\{[^}]*--_cc-check:\s*block;[^}]*--_cc-fc-bw:\s*2px;[^}]*--_cc-fc-bc:\s*Highlight;/,
@@ -479,6 +480,21 @@ test('Transporter choice cards, onboarding forced-colors, and no-JS contracts pr
 		/:is\(\.ran-booster-choice-card__icon,\s*\.ran-booster-portability__mode-icon\):where\(\s*:has\(\.ran-booster-icon--branded\)\s*\)\s*\{[^}]*background:\s*var\(--ran-booster-choice-icon-bg,\s*var\(--ran-booster-brand-ink\)\);/,
 		/\.ran-booster-admin\s+:is\(\.ran-booster-choice-card,\s*\.ran-booster-portability__mode\):is\([\s\S]*?:disabled[\s\S]*?\[aria-disabled="true"\][\s\S]*?\.is-disabled[\s\S]*?:has\(input:disabled\)[\s\S]*?\)\s*\{[^}]*cursor:\s*not-allowed;/,
 	]);
+
+	// Circular green choice-card badge meets WCAG 2.2 AA contrast against both white checkmark and selected tint.
+	const okHex = resolveColorToken(foundations, '--ran-booster-status-ok');
+	const infoSurface = resolveColorToken(
+		foundations,
+		'--ran-booster-surface-info'
+	);
+	assert.ok(
+		contrastRatio('#ffffff', okHex) >= 4.5,
+		`White checkmark on --ran-booster-status-ok (${okHex}) must meet 4.5:1`
+	);
+	assert.ok(
+		contrastRatio(okHex, infoSurface) >= 3.0,
+		`Selected badge fill (${okHex}) on selected card surface (${infoSurface}) must meet 3.0:1`
+	);
 
 	const choiceForcedRule = primitivesForced.match(
 		/\.ran-booster-admin\s+:is\(\.ran-booster-choice-card,\s*\.ran-booster-portability__mode\)\s*\{([^}]*)\}/
@@ -489,11 +505,20 @@ test('Transporter choice cards, onboarding forced-colors, and no-JS contracts pr
 	);
 	matchAll(choiceForcedRule[1], [
 		/--_cc-tick:\s*Highlight;/,
+		/var\(--_cc-pad-end,\s*46px\)/,
 		/\bborder-width:\s*var\(--_cc-fc-bw,\s*1px\);/,
 		/\bborder-color:\s*var\(--_cc-fc-bc,\s*ButtonBorder\);/,
 	]);
 	assert.doesNotMatch(choiceForcedRule[1], /\boutline\s*:/);
+	assert.ok(
+		primitives.indexOf('@media (forced-colors: active)') >
+			primitives.indexOf(
+				':is(.ran-booster-choice-card, .ran-booster-portability__mode)::after'
+			),
+		'forced-colors choice-card ::after override must follow the base ::after rule.'
+	);
 	matchAll(primitivesForced, [
+		/\.ran-booster-admin\s+:is\(\.ran-booster-choice-card,\s*\.ran-booster-portability__mode\)::after\s*\{[^}]*content:\s*"\\2713\\FE0E"\s*\/\s*"";[^}]*background:\s*var\(--_cc-tick\);[^}]*color:\s*HighlightText;[^}]*forced-color-adjust:\s*none;/,
 		/\.ran-booster-admin\s+:is\(\s*\.ran-booster-choice-card,\s*\.ran-booster-portability__mode\s*\):focus-visible\s*\{[^}]*\boutline-color:\s*Highlight;/,
 		/:is\(\.ran-booster-choice-card__icon,\s*\.ran-booster-portability__mode-icon\),[\s\S]*?border-color:\s*CanvasText;[\s\S]*?background:\s*Canvas;[\s\S]*?color:\s*CanvasText;/,
 		/\.ran-booster-admin\s+:is\(\.ran-booster-choice-card,\s*\.ran-booster-portability__mode\):is\([\s\S]*?:has\(input:disabled\)[\s\S]*?\)\s*\{[^}]*border-color:\s*GrayText;[^}]*color:\s*GrayText;/,

@@ -1438,4 +1438,242 @@ test.describe('J15: Release Panels HTMX Regression Contracts', () => {
 		assertZeroBlockedOutbound();
 		errors.assertClean();
 	});
+
+	test('R2 (#2865): Install choice-card green circular badge and Releases popover hold across desktop, mobile, LTR/RTL, and forced-colors @smoke', async ({
+		page,
+	}) => {
+		const errors = trackBrowserErrors(page);
+		await page.emulateMedia({ reducedMotion: 'reduce' });
+		await page.setViewportSize(VIEWPORTS.desktop);
+		await loginAsAdmin(page);
+
+		const runtime = readRuntimeState();
+		await page.goto(
+			`${runtime.baseUrl}/wp-admin/admin.php?page=ran-booster-plugins-create`,
+			{ waitUntil: 'domcontentloaded' }
+		);
+
+		await page
+			.locator('[name="ran_booster[repository]"]')
+			.fill(INSTALL_REPO);
+		await page.getByRole('button', { name: /Look up/i }).click();
+
+		const releaseCard = page.locator(
+			'[data-ran-booster-source-card="release_asset"]'
+		);
+		const branchCard = page.locator(
+			'[data-ran-booster-source-card="branch"]'
+		);
+		const releaseTab = page.locator(
+			'#ran-booster-source-tab-release_asset'
+		);
+		const branchTab = page.locator('#ran-booster-source-tab-branch');
+		await expect(releaseTab).toHaveAttribute('aria-pressed', 'true', {
+			timeout: 15_000,
+		});
+		await expect(
+			releaseCard.locator('[data-ran-booster-source-note]')
+		).toHaveText('Installs verified release ZIPs (built assets).');
+		await expect(
+			releaseCard.locator('[data-ran-booster-source-meta]')
+		).toBeHidden();
+		await expect(releaseTab).toHaveAttribute(
+			'aria-describedby',
+			'ran-booster-source-tab-release_asset-description ran-booster-source-tab-release_asset-note'
+		);
+
+		// Select Branch, then activate Releases [i] Popover via pointer and keyboard: Branch must stay selected.
+		await branchTab.click();
+		await expect(branchTab).toHaveAttribute('aria-pressed', 'true');
+		await expect(releaseTab).toHaveAttribute('aria-pressed', 'false');
+
+		const releasePopoverBtn = releaseCard.getByRole('button', {
+			name: 'About release installs',
+		});
+		await expect(releasePopoverBtn).toBeVisible();
+		await releasePopoverBtn.click();
+		const popoverPopup = page.locator('.ran-booster-popover__popup');
+		await expect(popoverPopup).toBeVisible();
+		await expect(popoverPopup).toContainText(
+			'Booster downloads and verifies a built ZIP attached to a published release rather than raw repository files.'
+		);
+		await expect(branchTab).toHaveAttribute('aria-pressed', 'true');
+		await expect(releaseTab).toHaveAttribute('aria-pressed', 'false');
+		await scanBoosterAccessibility(page, {
+			journey: 'J15',
+			state: 'install-releases-popover-open',
+			media: 'reduced-motion',
+		});
+		await page.keyboard.press('Escape');
+		await expect(popoverPopup).toBeHidden();
+		await expect(releasePopoverBtn).toBeFocused();
+
+		await page.keyboard.press('Enter');
+		await expect(popoverPopup).toBeVisible();
+		await expect(branchTab).toHaveAttribute('aria-pressed', 'true');
+		await expect(releaseTab).toHaveAttribute('aria-pressed', 'false');
+		await page.keyboard.press('Escape');
+		await expect(popoverPopup).toBeHidden();
+
+		// Switch back to Releases so the Available pill and circular green checkmark badge are both visible.
+		await releaseTab.click();
+		await expect(releaseTab).toHaveAttribute('aria-pressed', 'true');
+		await expect(
+			releaseCard.locator('[data-ran-booster-source-badge]')
+		).toContainText('Available');
+
+		const inspectSelectedBadge = () =>
+			releaseCard.evaluate((card) => {
+				const style = globalThis.getComputedStyle(card, '::after');
+				const cardRect = card.getBoundingClientRect();
+				const rtl =
+					globalThis.getComputedStyle(card).direction === 'rtl';
+				const width = parseFloat(style.width);
+				const height = parseFloat(style.height);
+				const insetEnd = parseFloat(rtl ? style.left : style.right);
+				const insetTop = parseFloat(style.top);
+				const badgeLeft = rtl
+					? cardRect.left + insetEnd
+					: cardRect.right - insetEnd - width;
+				const badgeRight = badgeLeft + width;
+				const badgeTop = cardRect.top + insetTop;
+				const badgeBottom = badgeTop + height;
+				const content = card.querySelector(
+					'.ran-booster-source-choice__content'
+				);
+				const header = card.querySelector(
+					'.ran-booster-source-choice__header'
+				);
+				const pill = card.querySelector('[data-ran-booster-badge]');
+				const overlaps = (el) => {
+					if (!el) {
+						return false;
+					}
+					const r = el.getBoundingClientRect();
+					return (
+						r.width > 0 &&
+						r.height > 0 &&
+						r.left < badgeRight &&
+						r.right > badgeLeft &&
+						r.top < badgeBottom &&
+						r.bottom > badgeTop
+					);
+				};
+				const contentRect = content.getBoundingClientRect();
+				const gap = rtl
+					? contentRect.left - badgeRight
+					: badgeLeft - contentRect.right;
+				return {
+					rtl,
+					display: style.display,
+					width,
+					height,
+					borderRadius: style.borderRadius,
+					bgColor: style.backgroundColor,
+					bgImage: style.backgroundImage,
+					color: style.color,
+					content: style.content,
+					transform: style.transform,
+					forcedColorAdjust: style.forcedColorAdjust,
+					gap: Math.round(gap),
+					overlapsHeader: overlaps(header),
+					overlapsPill: overlaps(pill),
+				};
+			});
+
+		for (const [label, viewport, dir] of [
+			['desktop-ltr', VIEWPORTS.desktop, 'ltr'],
+			['mobile-ltr', VIEWPORTS.mobile, 'ltr'],
+			['desktop-rtl', VIEWPORTS.desktop, 'rtl'],
+			['mobile-rtl', VIEWPORTS.mobile, 'rtl'],
+		]) {
+			await page.setViewportSize(viewport);
+			await page.evaluate((nextDir) => {
+				document.documentElement.dir = nextDir;
+			}, dir);
+			const metrics = await inspectSelectedBadge();
+			expect(metrics.display, label).toBe('block');
+			expect(metrics.width, label).toBe(20);
+			expect(metrics.height, label).toBe(20);
+			expect(metrics.borderRadius, label).toBe('50%');
+			expect(metrics.bgColor, label).toBe('rgb(0, 124, 29)');
+			expect(metrics.bgImage, label).toContain('data:image/svg+xml');
+			expect(metrics.transform, label).toBe('none');
+			expect(metrics.gap, label).toBeGreaterThanOrEqual(10);
+			expect(metrics.overlapsHeader, label).toBe(false);
+			expect(metrics.overlapsPill, label).toBe(false);
+		}
+
+		// Forced-colors active: Highlight circle with HighlightText checkmark and zero axe violations.
+		await page.evaluate(() => {
+			document.documentElement.dir = 'ltr';
+		});
+		await page.setViewportSize(VIEWPORTS.desktop);
+		await page.emulateMedia({
+			forcedColors: 'active',
+			reducedMotion: 'reduce',
+		});
+		const fcMetrics = await inspectSelectedBadge();
+		expect(fcMetrics.display).toBe('block');
+		expect(fcMetrics.width).toBe(20);
+		expect(fcMetrics.height).toBe(20);
+		expect(fcMetrics.borderRadius).toBe('50%');
+		expect(fcMetrics.bgImage).toBe('none');
+		expect(fcMetrics.content).toContain('\u2713');
+		expect(fcMetrics.forcedColorAdjust).toBe('none');
+		expect(fcMetrics.bgColor).not.toBe('rgba(0, 0, 0, 0)');
+		expect(fcMetrics.color).not.toBe(fcMetrics.bgColor);
+		await expect(branchCard).not.toHaveClass(/is-selected/);
+		await scanBoosterAccessibility(page, {
+			journey: 'J15',
+			state: 'install-choice-card-forced-colors',
+			media: 'forced-colors',
+		});
+
+		assertZeroBlockedOutbound();
+		errors.assertClean();
+	});
+
+	test('R3 (#2865): No-JS Install Releases card renders native details fallback popover cleanly @nojs-smoke @nojs', async ({
+		page,
+	}) => {
+		const errors = trackBrowserErrors(page);
+		await page.setViewportSize(VIEWPORTS.desktop);
+		await loginAsAdmin(page);
+
+		const runtime = readRuntimeState();
+		await page.goto(
+			`${runtime.baseUrl}/wp-admin/admin.php?page=ran-booster-plugins-create`,
+			{ waitUntil: 'domcontentloaded' }
+		);
+
+		const releaseCard = page.locator(
+			'[data-ran-booster-source-card="release_asset"]'
+		);
+		await expect(
+			releaseCard.locator('[data-ran-booster-source-note]')
+		).toHaveText('Installs verified release ZIPs (built assets).');
+		const details = releaseCard.locator(
+			'details[data-ran-booster-popover]'
+		);
+		await expect(details).toBeVisible();
+		const summary = details.locator(':scope > summary');
+		await expect(summary).toHaveText('About release installs');
+		await summary.click();
+		await expect(details).toHaveAttribute('open', '');
+		await expect(
+			details.locator('[data-ran-booster-popover-content]')
+		).toContainText(
+			'Booster downloads and verifies a built ZIP attached to a published release rather than raw repository files.'
+		);
+		await expect(
+			page.locator('#ran-booster-source-tab-release_asset')
+		).toHaveAttribute(
+			'aria-describedby',
+			'ran-booster-source-tab-release_asset-description ran-booster-source-tab-release_asset-note'
+		);
+
+		assertZeroBlockedOutbound();
+		errors.assertClean();
+	});
 });

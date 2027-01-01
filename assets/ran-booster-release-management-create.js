@@ -114,6 +114,7 @@ function initializeCreateReleaseWorkflow() {
 		'[data-ran-booster-source-description]'
 	);
 	const choiceBadge = q(releaseCard, '[data-ran-booster-source-badge]');
+	const choiceNote = q(releaseCard, '[data-ran-booster-source-note]');
 	const choiceMeta = q(releaseCard, '[data-ran-booster-source-meta]');
 	const branchDescription = q(
 		branchCard,
@@ -440,15 +441,10 @@ function initializeCreateReleaseWorkflow() {
 			releaseChoice.setAttribute('aria-labelledby', choiceHeading.id);
 		}
 		const describedIds = [];
-		if (choiceDescription?.id && choiceDescription.textContent?.trim()) {
-			describedIds.push(choiceDescription.id);
-		}
-		if (
-			choiceMeta?.id &&
-			!choiceMeta.hidden &&
-			choiceMeta.textContent?.trim()
-		) {
-			describedIds.push(choiceMeta.id);
+		for (const el of [choiceDescription, choiceNote, choiceMeta]) {
+			if (el?.id && !el.hidden && el.textContent?.trim()) {
+				describedIds.push(el.id);
+			}
 		}
 		if (describedIds.length > 0) {
 			releaseChoice.setAttribute(

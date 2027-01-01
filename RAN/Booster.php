@@ -660,7 +660,7 @@ class Booster {
 					)
 				),
 				'plugin'               => 'ran-booster-wp-pusher-migrator/ran-booster-wp-pusher-migrator.php',
-				'settings_path'        => 'admin.php?page=ran-booster-transporter',
+				'settings_path'        => 'admin.php?page=ran-booster-transporter#ran-booster-portability-wp-pusher',
 				'image'                => 'wp-pusher-migrator.svg',
 				'availability'         => self::text( $translated, static fn (): string => __( 'Free', 'ran-booster' ) ),
 				'required_apis'        => array(

@@ -1059,3 +1059,41 @@ test('delete credential modal hierarchy, Dialog-portal Popover stacking, chip ta
 		'Delete credential modal CSS must use logical properties for RTL parity.'
 	);
 });
+
+test('onboarding and overview presentation toggle buttons share coordinate tokens, logical offsets, min-inline-size, and mobile reset', () => {
+	assert.equal(
+		extractTokenValue(
+			onboarding,
+			'--ran-booster-onboarding-toggle-inset-block'
+		),
+		'13px'
+	);
+	assert.equal(
+		extractTokenValue(
+			onboarding,
+			'--ran-booster-onboarding-toggle-inset-inline'
+		),
+		'13px'
+	);
+
+	matchAll(onboarding, [
+		/\.ran-booster-admin\s+\.ran-booster-onboarding\s*\{[^}]*--ran-booster-onboarding-toggle-inset-block:\s*13px;[^}]*--ran-booster-onboarding-toggle-inset-inline:\s*13px;/,
+		/\.ran-booster-admin\s+\.ran-booster-onboarding__header\s*>\s*\.ran-booster-identity-header__actions\s*\{[^}]*align-self:\s*start;[^}]*padding-block-start:\s*var\(--ran-booster-onboarding-toggle-inset-block\);[^}]*padding-inline-end:\s*var\(--ran-booster-onboarding-toggle-inset-inline\);/,
+		/\.ran-booster-admin\s+\[data-ran-booster-ui-button="overview-presentation"\]\s+:is\(\s*\[data-ran-booster-ui-button-fallback\],\s*\[data-ran-booster-ui-button-mount\]\s+button\s*\)\s*\{[^}]*min-inline-size:\s*192px;[^}]*justify-content:\s*center;[^}]*text-align:\s*center;/,
+		/\.ran-booster-admin\s+\.ran-booster-onboarding__welcome-skip\s*\{[^}]*float:\s*inline-end;[^}]*margin-block:\s*calc\(\s*var\(--ran-booster-onboarding-toggle-inset-block\)\s*-\s*var\(--ran-booster-space-24\)\s*-\s*1px\s*\)\s+var\(--ran-booster-space-12\);[^}]*margin-inline:\s*var\(--ran-booster-space-16\)\s+calc\(\s*var\(--ran-booster-onboarding-toggle-inset-inline\)\s*-\s*var\(--ran-booster-space-24\)\s*-\s*1px\s*\);/,
+		/@media\s+screen\s+and\s+\(max-width:\s*600px\)\s*\{[^}]*\.ran-booster-admin\s+\.ran-booster-onboarding__header\s*>\s*\.ran-booster-identity-header__actions\s*\{\s*padding:\s*0;\s*\}/,
+		/@media\s+screen\s+and\s+\(max-width:\s*480px\)\s*\{[\s\S]*?\.ran-booster-admin\s+\.ran-booster-onboarding__welcome-skip\s*\{\s*margin-inline-end:\s*calc\(\s*var\(--ran-booster-onboarding-toggle-inset-inline\)\s*-\s*var\(--ran-booster-space-16\)\s*-\s*1px\s*\);\s*\}/,
+	]);
+
+	// Consolidated button sizing rule must not be duplicated under header/welcome-skip or use fixed inline-size.
+	assert.doesNotMatch(
+		onboarding,
+		/\.ran-booster-onboarding__(?:header|welcome-skip)\s+\[data-ran-booster-ui-button="overview-presentation"\][^{]*\{[^}]*(?:min-)?inline-size:/,
+		'Presentation toggle sizing must stay consolidated in the shared [data-ran-booster-ui-button="overview-presentation"] rule.'
+	);
+	assert.doesNotMatch(
+		onboarding,
+		/\[data-ran-booster-ui-button="overview-presentation"\][^{]*\{[^}]*(?<![\w-])(?:inline-size|width):/,
+		'Presentation toggle buttons must use min-inline-size (never fixed inline-size/width) so longer translations expand cleanly.'
+	);
+});

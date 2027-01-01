@@ -11,7 +11,15 @@
 	box-sizing: border-box;
 }
 
+/*
+ * Shared coordinate tokens anchor Overview's "Return to onboarding" and
+ * Onboarding's "Skip onboarding" to the exact same (inline-end, block-start)
+ * offset inside .ran-booster-page-shell on desktop (> 600px) in LTR and RTL.
+ */
+
 .ran-booster-admin .ran-booster-onboarding {
+	--ran-booster-onboarding-toggle-inset-block: 13px;
+	--ran-booster-onboarding-toggle-inset-inline: 13px;
 	color: var(--ran-booster-text);
 	container-type: inline-size;
 }
@@ -72,12 +80,20 @@
 
 .ran-booster-admin
 	.ran-booster-onboarding__header
+	> .ran-booster-identity-header__actions {
+	align-self: start;
+	padding-block-start: var(--ran-booster-onboarding-toggle-inset-block);
+	padding-inline-end: var(--ran-booster-onboarding-toggle-inset-inline);
+}
+
+/* Keep a shared min-inline-size (not fixed inline-size) so both toggle labels match width on desktop while longer translations still expand. */
+.ran-booster-admin
 	[data-ran-booster-ui-button="overview-presentation"]
 	:is(
 		[data-ran-booster-ui-button-fallback],
 		[data-ran-booster-ui-button-mount] button
 	) {
-	min-inline-size: 156px;
+	min-inline-size: 192px;
 	justify-content: center;
 	text-align: center;
 }
@@ -1551,8 +1567,16 @@
 	position: relative;
 	z-index: 1;
 	float: inline-end;
-	margin-block: -10px var(--ran-booster-space-12);
-	margin-inline: var(--ran-booster-space-16) -12px;
+	margin-block: calc(
+			var(--ran-booster-onboarding-toggle-inset-block) -
+				var(--ran-booster-space-24) - 1px
+		)
+		var(--ran-booster-space-12);
+	margin-inline: var(--ran-booster-space-16)
+		calc(
+			var(--ran-booster-onboarding-toggle-inset-inline) -
+				var(--ran-booster-space-24) - 1px
+		);
 }
 
 .ran-booster-admin
@@ -1562,9 +1586,6 @@
 		[data-ran-booster-ui-button-fallback],
 		[data-ran-booster-ui-button-mount] button
 	) {
-	min-inline-size: 156px;
-	justify-content: center;
-	text-align: center;
 	border-width: 1.5px;
 	border-color: var(--ran-booster-brand-ink);
 	background-color: transparent;
@@ -1621,8 +1642,8 @@
 		float: none;
 		display: flex;
 		justify-content: flex-end;
-		margin-block: -10px var(--ran-booster-space-14);
-		margin-inline: 0 -12px;
+		margin-block-end: var(--ran-booster-space-14);
+		margin-inline-start: 0;
 	}
 }
 
@@ -1918,10 +1939,25 @@
 	}
 }
 
+@media screen and (max-width: 600px) {
+	.ran-booster-admin
+		.ran-booster-onboarding__header
+		> .ran-booster-identity-header__actions {
+		padding: 0;
+	}
+}
+
 @media screen and (max-width: 480px) {
 	.ran-booster-admin .ran-booster-onboarding__storage,
 	.ran-booster-admin .ran-booster-onboarding__welcome {
 		padding-inline: var(--ran-booster-space-16);
+	}
+
+	.ran-booster-admin .ran-booster-onboarding__welcome-skip {
+		margin-inline-end: calc(
+			var(--ran-booster-onboarding-toggle-inset-inline) -
+				var(--ran-booster-space-16) - 1px
+		);
 	}
 
 	.ran-booster-admin .ran-booster-onboarding__actions .ran-wp-ui-button {

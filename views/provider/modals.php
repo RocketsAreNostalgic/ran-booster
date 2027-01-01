@@ -387,18 +387,20 @@ if ( $render_access_editor ) {
 
 if ( $render_action_modals ) {
 	$action_modal_target  = isset( $provider_modal_target ) && is_array( $provider_modal_target ) ? $provider_modal_target : null;
+	$modal_provider_label = is_string( $provider['label'] ?? null ) && '' !== $provider['label']
+		? $provider['label']
+		: __( 'the Git provider', 'ran-booster' );
 	$action_modal_configs = array(
 		'delete-access' => array(
 			'prefix'              => 'delete',
 			'action'              => 'delete-access-profile',
 			'title'               => __( 'Delete repository credential?', 'ran-booster' ),
-			/* translators: 1: credential label. */
-			'description'         => __( 'You are about to delete %1$s from this site. This removes its saved secret and cannot be undone.', 'ran-booster' ),
-			'description_suffix'  => __( 'Deleting removes the credential from Booster’s encrypted store on this site only. Revoke the token at the Git provider to invalidate it everywhere, including copies in backups.', 'ran-booster' ),
+			/* translators: 1: credential label, 2: Git provider name. */
+			'description'         => __( 'Permanently remove %1$s from this site. Revoke it at %2$s to invalidate it elsewhere.', 'ran-booster' ),
 			'replacement_label'   => __( 'Replacement credential (required)', 'ran-booster' ),
-			'replacement_help'    => __( 'All connected packages will switch to this selection before the deleted credential is removed. Choosing Default / public repository leaves private packages without an explicit credential; they will not authenticate unless a deployment constant covers them.', 'ran-booster' ),
+			'replacement_help'    => __( 'Connected packages switch before deletion.', 'ran-booster' ),
 			/* translators: 1: provider label. */
-			'transfer_help'       => sprintf( __( 'Uncheck to return %1$s public lookup to Anonymous instead.', 'ran-booster' ), (string) $provider['label'] ),
+			'transfer_help'       => sprintf( __( 'Uncheck to return %1$s public lookup to Anonymous instead.', 'ran-booster' ), $modal_provider_label ),
 			'include_default_opt' => true,
 			'confirm_label'       => __( 'Delete', 'ran-booster' ),
 			'confirm_class'       => \RAN\Admin\Component\ButtonClasses::for( 'danger', 'solid' ),
@@ -408,12 +410,11 @@ if ( $render_action_modals ) {
 			'action'              => 'swap-access-profile',
 			'title'               => __( 'Swap credential consumers', 'ran-booster' ),
 			/* translators: 1: credential label. */
-			'description'         => __( 'Swap connected packages from %1$s to another credential. The existing credential stays saved so you can verify access before removing it.', 'ran-booster' ),
-			'description_suffix'  => '',
+			'description'         => __( 'Switch connected packages from %1$s to another credential. The existing credential stays saved.', 'ran-booster' ),
 			'replacement_label'   => __( 'Target credential (required)', 'ran-booster' ),
-			'replacement_help'    => __( 'All connected packages will switch to this selection. The current credential will remain saved.', 'ran-booster' ),
+			'replacement_help'    => __( 'Connected packages switch to this credential. The current one stays saved.', 'ran-booster' ),
 			/* translators: 1: provider label. */
-			'transfer_help'       => sprintf( __( 'Uncheck to keep %1$s public lookup assigned to the current credential.', 'ran-booster' ), (string) $provider['label'] ),
+			'transfer_help'       => sprintf( __( 'Uncheck to keep %1$s public lookup assigned to the current credential.', 'ran-booster' ), $modal_provider_label ),
 			'include_default_opt' => false,
 			'confirm_label'       => __( 'Swap consumers', 'ran-booster' ),
 			'confirm_class'       => \RAN\Admin\Component\ButtonClasses::primary(),
@@ -424,17 +425,22 @@ if ( $render_action_modals ) {
 		if ( null !== $modal_fragment && $action_modal_key !== $modal_fragment ) {
 			continue;
 		}
-		$prefix           = $action_modal['prefix'];
-		$is_delete        = 'delete' === $prefix;
-		$has_target       = null !== $action_modal_target && $action_modal_key === $modal_fragment;
-		$target_id        = $has_target ? $action_modal_target['id'] : '';
-		$target_label     = $has_target ? sprintf( /* translators: %s: credential label. */ __( '“%s”', 'ran-booster' ), $action_modal_target['label'] ) : '';
-		$usage_known      = $has_target && $action_modal_target['usage_available'];
-		$usage_total      = $has_target ? $action_modal_target['usage_total'] : 0;
-		$in_use           = $usage_known && $usage_total > 0;
-		$is_public_def    = $has_target && $action_modal_target['public_lookup_default'];
-		$target_packages  = $has_target ? $action_modal_target['packages'] : array();
-		$show_packages    = $in_use && array() !== $target_packages;
+		$prefix             = $action_modal['prefix'];
+		$is_delete          = 'delete' === $prefix;
+		$has_target         = null !== $action_modal_target && $action_modal_key === $modal_fragment;
+		$target_id          = $has_target ? $action_modal_target['id'] : '';
+		$target_label       = $has_target ? sprintf( /* translators: %s: credential label. */ __( '“%s”', 'ran-booster' ), $action_modal_target['label'] ) : '';
+		$usage_known        = $has_target && $action_modal_target['usage_available'];
+		$usage_total        = $has_target ? $action_modal_target['usage_total'] : 0;
+		$in_use             = $usage_known && $usage_total > 0;
+		$is_public_def      = $has_target && $action_modal_target['public_lookup_default'];
+		$target_packages    = $has_target ? $action_modal_target['packages'] : array();
+		$show_packages      = $in_use && array() !== $target_packages;
+		$show_public_impact = $is_delete ? $is_public_def : ( $has_target && ! $in_use && $is_public_def );
+		$packages_heading   = $usage_total > 0
+			/* translators: %d: number of managed packages using this credential. */
+			? sprintf( __( 'Connected packages (%d)', 'ran-booster' ), $usage_total )
+			: __( 'Connected packages', 'ran-booster' );
 		$replacements     = $has_target ? $action_modal_target['replacement_options'] : $delete_replacement_options;
 		$show_replacement = ! $is_delete || ( $has_target && $in_use );
 		$replacement_req  = $is_delete ? ( $has_target && $in_use ) : ( ! $has_target || array() !== $replacements );
@@ -450,10 +456,7 @@ if ( $render_action_modals ) {
 		$replace_help_id  = $replace_id . '-help';
 		$transfer_id      = 'ran-booster-' . $prefix . '-access-transfer-public-lookup';
 		$transfer_help_id = $transfer_id . '-help';
-		$in_use_text      = $in_use
-			? sprintf( /* translators: %d: number of managed packages using this credential. */ _n( 'This credential is used by %d managed package.', 'This credential is used by %d managed packages.', $usage_total, 'ran-booster' ), $usage_total )
-			: '';
-		$swap_public_help = __( 'Default public repository lookup will switch to this credential. The current credential will remain saved.', 'ran-booster' );
+		$swap_public_help = __( 'Public lookup switches to this credential. The current one stays saved.', 'ran-booster' );
 		?>
 		<div id="ran-booster-<?php echo esc_attr( $prefix ); ?>-access-modal" class="ran-booster-credential-dialog-host" data-credential-<?php echo esc_attr( $prefix ); ?>-modal data-provider-modal="<?php echo esc_attr( $action_modal_key ); ?>" data-dialog-mode="<?php echo esc_attr( $dialog_mode ); ?>" data-public-lookup-default="<?php echo $is_public_def ? '1' : '0'; ?>"<?php echo ! $is_delete && $has_target ? ' data-swap-usage-total="' . esc_attr( (string) $usage_total ) . '"' : ''; ?><?php echo $has_target ? '' : ' hidden'; ?>>
 			<div class="ran-booster-dialog__header">
@@ -479,21 +482,33 @@ if ( $render_action_modals ) {
 				<input type="hidden" name="ran_booster[provider]" value="<?php echo esc_attr( $provider['code'] ); ?>">
 				<input type="hidden" name="ran_booster[id]" value="<?php echo esc_attr( $target_id ); ?>">
 				<input type="hidden" name="ran_booster[confirmed]" value="1">
-				<p class="ran-booster-dialog__description" id="<?php echo esc_attr( $desc_id ); ?>"><?php printf( esc_html( $action_modal['description'] ), '<strong data-' . esc_attr( $prefix ) . '-credential-label>' . esc_html( $target_label ) . '</strong>' ); ?><?php echo '' !== $action_modal['description_suffix'] ? ' ' . esc_html( $action_modal['description_suffix'] ) : ''; ?></p>
 				<?php if ( $is_delete ) { ?>
+					<div class="ran-booster-popover-anchor ran-booster-delete-credential-lead">
+						<p class="ran-booster-dialog__description" id="<?php echo esc_attr( $desc_id ); ?>"><?php printf( esc_html( $action_modal['description'] ), '<strong data-delete-credential-label>' . esc_html( $target_label ) . '</strong>', esc_html( $modal_provider_label ) ); ?></p>
+						<?php \RAN\Admin\Component\Popover::print( __( 'About deleting credentials', 'ran-booster' ), '<p>' . esc_html__( 'Deleting removes the credential from Booster’s encrypted store on this site only. Revoke the token at the Git provider to invalidate it everywhere, including copies in backups.', 'ran-booster' ) . '</p>' ); ?>
+					</div>
 					<p data-delete-credential-unused<?php echo $has_target && ( ! $usage_known || $in_use ) ? ' hidden' : ''; ?>><?php esc_html_e( 'Booster has verified that no managed package currently uses this credential.', 'ran-booster' ); ?></p>
+				<?php } else { ?>
+					<p class="ran-booster-dialog__description" id="<?php echo esc_attr( $desc_id ); ?>"><?php printf( esc_html( $action_modal['description'] ), '<strong data-swap-credential-label>' . esc_html( $target_label ) . '</strong>' ); ?></p>
 				<?php } ?>
-				<p data-<?php echo esc_attr( $prefix ); ?>-credential-in-use<?php echo $in_use ? '' : ' hidden'; ?>><?php echo esc_html( $in_use_text ); ?></p>
-				<section class="ran-booster-delete-credential-packages" data-<?php echo esc_attr( $prefix ); ?>-credential-packages aria-labelledby="ran-booster-<?php echo esc_attr( $prefix ); ?>-credential-packages-title"<?php echo $show_packages ? '' : ' hidden'; ?>>
-					<p id="ran-booster-<?php echo esc_attr( $prefix ); ?>-credential-packages-title" class="ran-booster-delete-credential-packages__title"><strong><?php esc_html_e( 'Connected packages', 'ran-booster' ); ?></strong></p>
-					<div data-<?php echo esc_attr( $prefix ); ?>-credential-package-list>
+				<div class="ran-booster-delete-credential-impact" data-<?php echo esc_attr( $prefix ); ?>-credential-impact<?php echo $in_use || $show_public_impact ? '' : ' hidden'; ?>>
+					<section class="ran-booster-delete-credential-packages" data-<?php echo esc_attr( $prefix ); ?>-credential-packages aria-labelledby="ran-booster-<?php echo esc_attr( $prefix ); ?>-credential-packages-title"<?php echo $in_use ? '' : ' hidden'; ?>>
+						<p id="ran-booster-<?php echo esc_attr( $prefix ); ?>-credential-packages-title" class="ran-booster-delete-credential-packages__title"><strong><?php echo esc_html( $packages_heading ); ?></strong></p>
 						<?php
 						if ( $show_packages ) {
 							\RAN\Admin\ProviderProfileListPresenter::print_confirm_package_list( $target_packages, $modal_type_labels );
 						}
 						?>
-					</div>
-				</section>
+					</section>
+					<?php if ( $is_delete ) { ?>
+						<div class="ran-booster-popover-anchor" data-delete-credential-public-default<?php echo $is_public_def ? '' : ' hidden'; ?>>
+							<p class="ran-booster-delete-credential-impact__notice" data-delete-credential-public-default-text><?php \RAN\Admin\Component\NoticeIcon::print_status( 'warning' ); ?><span><?php esc_html_e( 'Public lookup reverts to Anonymous.', 'ran-booster' ); ?></span></p>
+							<?php \RAN\Admin\Component\Popover::print( __( 'About public lookup fallback', 'ran-booster' ), '<p>' . esc_html( sprintf( /* translators: 1: provider label. */ __( 'Deleting this credential returns %1$s public repository lookup to Anonymous and the Git provider’s public API limits.', 'ran-booster' ), $modal_provider_label ) ) . '</p>' ); ?>
+						</div>
+					<?php } else { ?>
+						<p class="ran-booster-delete-credential-impact__notice" data-swap-credential-public-only<?php echo $show_public_impact ? '' : ' hidden'; ?>><?php echo esc_html( sprintf( /* translators: 1: provider label. */ __( 'Default for %1$s public lookup. Choosing another saved credential transfers it without removing this one.', 'ran-booster' ), $modal_provider_label ) ); ?></p>
+					<?php } ?>
+				</div>
 				<div class="ran-booster-credential-modal__field" data-<?php echo esc_attr( $prefix ); ?>-credential-replacement-field<?php echo $show_replacement ? '' : ' hidden'; ?>>
 					<label for="<?php echo esc_attr( $replace_id ); ?>"><?php echo esc_html( $action_modal['replacement_label'] ); ?>
 						<select id="<?php echo esc_attr( $replace_id ); ?>" name="ran_booster[replacement_id]" data-<?php echo esc_attr( $prefix ); ?>-credential-replacement data-error-target="<?php echo esc_attr( $replace_err_id ); ?>" aria-describedby="<?php echo esc_attr( $replace_help_id ); ?>"<?php echo $replacement_req ? ' required' : ''; ?><?php disabled( $replacement_dis ); ?>>
@@ -507,17 +522,19 @@ if ( $render_action_modals ) {
 						</select>
 					</label>
 					<?php \RAN\Admin\Component\NoticeIcon::print_validity_error( $replace_err_id, '', 'replacement_id', true ); ?>
-					<span id="<?php echo esc_attr( $replace_help_id ); ?>" class="description"<?php echo ! $is_delete ? ' data-swap-credential-replacement-help data-packages-message="' . esc_attr( $action_modal['replacement_help'] ) . '" data-public-only-message="' . esc_attr( $swap_public_help ) . '"' : ''; ?>><?php echo esc_html( ! $is_delete && $has_target && ! $in_use ? $swap_public_help : $action_modal['replacement_help'] ); ?></span>
+					<?php if ( $is_delete ) { ?>
+						<div class="ran-booster-popover-anchor">
+							<span id="<?php echo esc_attr( $replace_help_id ); ?>" class="description"><?php echo esc_html( $action_modal['replacement_help'] ); ?></span>
+							<?php \RAN\Admin\Component\Popover::print( __( 'About replacement options', 'ran-booster' ), '<p>' . esc_html__( 'Choosing Default / public repository leaves private packages without an explicit credential; they will not authenticate unless a deployment constant covers them.', 'ran-booster' ) . '</p>' ); ?>
+						</div>
+					<?php } else { ?>
+						<span id="<?php echo esc_attr( $replace_help_id ); ?>" class="description" data-swap-credential-replacement-help data-packages-message="<?php echo esc_attr( $action_modal['replacement_help'] ); ?>" data-public-only-message="<?php echo esc_attr( $swap_public_help ); ?>"><?php echo esc_html( $has_target && ! $in_use ? $swap_public_help : $action_modal['replacement_help'] ); ?></span>
+					<?php } ?>
 				</div>
 				<div class="ran-booster-credential-modal__field" data-<?php echo esc_attr( $prefix ); ?>-credential-public-transfer hidden>
 					<label for="<?php echo esc_attr( $transfer_id ); ?>"><input id="<?php echo esc_attr( $transfer_id ); ?>" type="checkbox" name="ran_booster[transfer_public_lookup]" value="1" checked<?php disabled( $transfer_dis ); ?> aria-describedby="<?php echo esc_attr( $transfer_help_id ); ?>" data-<?php echo esc_attr( $prefix ); ?>-credential-public-transfer-input> <?php esc_html_e( 'Transfer default public repository lookup to the replacement credential', 'ran-booster' ); ?></label>
 					<span id="<?php echo esc_attr( $transfer_help_id ); ?>" class="description"><?php echo esc_html( $action_modal['transfer_help'] ); ?></span>
 				</div>
-				<?php if ( $is_delete ) { ?>
-					<p data-delete-credential-public-default<?php echo $is_public_def ? '' : ' hidden'; ?>><?php echo esc_html( sprintf( /* translators: 1: provider label. */ __( 'This credential is the default for public repository lookup. Deleting it returns %1$s public lookup to Anonymous and the Git provider’s public API limits.', 'ran-booster' ), (string) $provider['label'] ) ); ?></p>
-				<?php } else { ?>
-					<p data-swap-credential-public-only<?php echo $has_target && ! $in_use && $is_public_def ? '' : ' hidden'; ?>><?php echo esc_html( sprintf( /* translators: 1: provider label. */ __( 'This credential is currently the default for %1$s public repository lookup. Choosing another saved credential transfers that default without removing this credential.', 'ran-booster' ), (string) $provider['label'] ) ); ?></p>
-				<?php } ?>
 				<?php $render_modal_error( $error_id ); ?>
 				<div class="ran-booster-credential-modal__actions" data-dialog-footer>
 					<button type="button" class="<?php echo esc_attr( \RAN\Admin\Component\ButtonClasses::for( 'neutral', 'outline' ) ); ?>" data-<?php echo esc_attr( $prefix ); ?>-credential-cancel><?php esc_html_e( 'Cancel', 'ran-booster' ); ?></button>

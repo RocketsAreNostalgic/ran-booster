@@ -251,6 +251,8 @@ function makeDeleteFragmentModal({
 	id = 'cred-a',
 	nonce = 'nonce-delete-a',
 	dialogMode = 'alert',
+	publicLookupDefault = '0',
+	publicDefault = makeEl({ hidden: true }),
 } = {}) {
 	const errorRegion = makeEl({
 		hidden: true,
@@ -260,7 +262,7 @@ function makeDeleteFragmentModal({
 	const shell = makeModal({
 		id,
 		nonce,
-		dataset: { dialogMode, publicLookupDefault: '0' },
+		dataset: { dialogMode, publicLookupDefault },
 		formProps: {
 			requestSubmit: () => (submitCount += 1),
 			selectors: {
@@ -271,9 +273,7 @@ function makeDeleteFragmentModal({
 				'[data-delete-credential-unused]': makeEl({
 					textContent: 'No managed package uses this credential.',
 				}),
-				'[data-delete-credential-public-default]': makeEl({
-					hidden: true,
-				}),
+				'[data-delete-credential-public-default]': publicDefault,
 			},
 		},
 		modalSelectors: {
@@ -1050,4 +1050,140 @@ test('provider modal click waits briefly for async UI overlay module readiness i
 	assert.deepEqual(env.assignedUrls, []);
 	assert.equal(env.openDialogCalls.length, 1);
 	assert.equal(env.openDialogCalls[0].trigger, trigger);
+});
+
+test('unused delete AlertDialog omits Popover text, dialog close dispatches cleanup, and popover mounts on htmx:afterProcessNode', async () => {
+	const runDelete = async (dialogMode, { hostProps = {}, setupEnv } = {}) => {
+		const del = makeDeleteFragmentModal({
+			dialogMode,
+			publicLookupDefault: dialogMode === 'alert' ? '1' : '0',
+			publicDefault: makeEl({
+				hidden: dialogMode !== 'alert',
+				textContent:
+					'Public lookup reverts to Anonymous. About public lookup fallback',
+				selectors: {
+					'[data-delete-credential-public-default-text]': makeEl({
+						textContent: 'Public lookup reverts to Anonymous.',
+					}),
+				},
+			}),
+		});
+		const host = makeEl({
+			hidden: true,
+			selectors: { '[data-provider-modal]': del.modal },
+			replaceChildren() {},
+			...hostProps,
+		});
+		const region = makeModalRegion(host);
+		const trigger = makeTrigger(
+			{ 'data-id': `cred-${dialogMode}` },
+			{
+				closest(sel) {
+					if (sel === '#ran-booster-provider-profile-region') {
+						return region;
+					}
+					return sel.includes('open-delete-credential-modal')
+						? trigger
+						: null;
+				},
+			}
+		);
+		trigger.classList.add('ran-booster-open-delete-credential-modal');
+		const env = boot({
+			byId: { 'ran-booster-provider-profile-region': region },
+			fetchImpl: async () => ({
+				ok: true,
+				text: async () =>
+					`<div id="ran-booster-delete-access-modal" data-provider-modal="delete-access" data-dialog-mode="${dialogMode}"></div>`,
+			}),
+		});
+		setupEnv?.(env);
+		env.doc.fire('click', makeEvent({ target: trigger, button: 0 }));
+		await new Promise((r) => setTimeout(r, 0));
+		return env;
+	};
+
+	const alertEnv = await runDelete('alert');
+	assert.deepEqual(
+		[...(alertEnv.confirmCalls[0]?.opts.details || [])],
+		[
+			'No managed package uses this credential.',
+			'Public lookup reverts to Anonymous.',
+		]
+	);
+
+	const events = [];
+	const dialogEnv = await runDelete('dialog', {
+		hostProps: {
+			dispatchEvent: (ev) => events.push(ev.type),
+			replaceChildren: () => events.push('replaceChildren'),
+		},
+		setupEnv(env) {
+			env.win.CustomEvent = class {
+				constructor(type, init) {
+					this.type = type;
+					this.detail = init?.detail;
+				}
+			};
+		},
+	});
+	assert.equal(dialogEnv.openDialogCalls.length, 1);
+	dialogEnv.closeLastDialog();
+	assert.deepEqual(events, ['htmx:beforeCleanupElement', 'replaceChildren']);
+
+	// Popover runtime mounts <details data-ran-booster-popover> inside on-demand fragments on htmx:afterProcessNode.
+	const listeners = new Map();
+	let mounts = 0;
+	const doc = makeEl({
+		readyState: 'complete',
+		activeElement: null,
+		createElement: () => ((mounts += 1), makeEl({ remove() {} })),
+		querySelectorAll: () => [],
+		addEventListener: (t, fn) =>
+			listeners.set(t, [...(listeners.get(t) || []), fn]),
+	});
+	const details = makeEl(
+		{
+			ownerDocument: doc,
+			selectors: {
+				':scope > summary': makeEl({ textContent: 'About deleting' }),
+				':scope > [data-ran-booster-popover-content]': makeEl({
+					remove() {},
+				}),
+			},
+			after() {},
+			append() {},
+		},
+		{ 'data-ran-booster-popover-close-label': 'Close' }
+	);
+	const win = makeEl({
+		ranBoosterUI: {
+			version: '0.26.0',
+			Popover: { Root: 1, Trigger: 1, Popup: 1, Title: 1, Close: 1 },
+		},
+		wp: {
+			domReady: (fn) => fn(),
+			element: {
+				createElement: (t, p, ...c) => ({ t, p, c }),
+				createRoot: () => ({ render() {}, unmount() {} }),
+				flushSync: (fn) => fn(),
+				useState: (v) => [v, () => {}],
+				useEffect: () => {},
+			},
+		},
+	});
+	const globals = { Map, queueMicrotask };
+	runAsset(readAsset('ran-booster-cards.js'), { doc, win, globals });
+	runAsset(readAsset('ran-booster-popover.js'), { doc, win, globals });
+	assert.equal(mounts, 0);
+	const elt = makeEl({
+		matches: () => false,
+		querySelectorAll: (s) =>
+			s === 'details[data-ran-booster-popover]' ? [details] : [],
+	});
+	(listeners.get('htmx:afterProcessNode') || []).forEach((fn) =>
+		fn({ detail: { elt } })
+	);
+	assert.equal(mounts, 1);
+	assert.equal(details.hidden, true);
 });

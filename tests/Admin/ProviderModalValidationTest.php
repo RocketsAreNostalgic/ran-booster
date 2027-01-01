@@ -687,41 +687,80 @@ final class ProviderModalValidationTest extends TroubleshootingViewTestCase {
 		}
 
 		// Delete & swap fragment rendering includes fresh target-bound nonces, package list, and omits self from replacements.
-		$delete_html  = $this->render_modals(
+		$delete_target = array(
+			'id'                    => 'cred_1',
+			'label'                 => 'Deploy PAT',
+			'usage_available'       => true,
+			'usage_total'           => 1,
+			'packages'              => array(
+				array(
+					'type'         => 'plugin',
+					'identifier'   => 'acme/plugin.php',
+					'display_name' => 'Acme Plugin',
+					'installed'    => true,
+					'edit_url'     => '/wp-admin/admin.php?page=ran-booster-plugins&package=acme%2Fplugin.php',
+				),
+			),
+			'replacement_options'   => array(
+				array(
+					'id'    => 'cred_2',
+					'label' => 'Backup PAT',
+				),
+			),
+			'public_lookup_default' => true,
+			'dialog_mode'           => 'dialog',
+		);
+		$delete_html   = $this->render_modals(
 			array(
 				'has_credential_settings' => true,
 				'provider_modal_fragment' => 'delete-access',
-				'provider_modal_target'   => array(
-					'id'                    => 'cred_1',
-					'label'                 => 'Deploy PAT',
-					'usage_available'       => true,
-					'usage_total'           => 1,
-					'packages'              => array(
-						array(
-							'type'         => 'plugin',
-							'identifier'   => 'acme/plugin.php',
-							'display_name' => 'Acme Plugin',
-							'installed'    => true,
-							'edit_url'     => '/wp-admin/admin.php?page=ran-booster-plugins&package=acme%2Fplugin.php',
-						),
-					),
-					'replacement_options'   => array(
-						array(
-							'id'    => 'cred_2',
-							'label' => 'Backup PAT',
-						),
-					),
-					'public_lookup_default' => true,
-					'dialog_mode'           => 'dialog',
-				),
+				'provider_modal_target'   => $delete_target,
 			)
 		);
-		$delete_xpath = $this->xpath( $delete_html );
+		$delete_xpath  = $this->xpath( $delete_html );
 		self::assert_xpath_count( 1, $delete_xpath, '//div[@id="ran-booster-delete-access-modal" and @data-dialog-mode="dialog" and not(@hidden)]' );
 		self::assert_xpath_count( 0, $delete_xpath, '//div[@id="ran-booster-swap-access-modal"]' );
 		self::assert_xpath_count( 1, $delete_xpath, '//input[@name="_wpnonce" and @value="ran-booster-credential|delete-access-profile|gh|cred_1"]' );
+		self::assert_xpath_count( 1, $delete_xpath, '//div[@data-delete-credential-impact and not(@hidden)]//p[@id="ran-booster-delete-credential-packages-title"][normalize-space(.)="Connected packages (1)"]' );
+		self::assert_xpath_count( 0, $delete_xpath, '//*[@data-delete-credential-in-use]' );
 		self::assert_xpath_count( 1, $delete_xpath, '//ul[@class="ran-booster-delete-credential-package-list"]//a[normalize-space(.)="Acme Plugin"]' );
-		self::assert_xpath_count( 1, $delete_xpath, '//select[@id="ran-booster-delete-access-replacement"]/option[@value="cred_2"]' );
+		self::assert_xpath_count( 1, $delete_xpath, '//select[@id="ran-booster-delete-access-replacement" and @aria-describedby="ran-booster-delete-access-replacement-help"]/option[@value="cred_2"]' );
+		self::assertSame(
+			'Permanently remove “Deploy PAT” from this site. Revoke it at GitHub to invalidate it elsewhere.',
+			self::xpath_text( $delete_xpath, '//p[@id="ran-booster-delete-access-modal-description"]' )
+		);
+		self::assertSame(
+			'Public lookup reverts to Anonymous.',
+			self::xpath_text( $delete_xpath, '//*[@data-delete-credential-public-default-text]' )
+		);
+		self::assertSame(
+			'Connected packages switch before deletion.',
+			self::xpath_text( $delete_xpath, '//span[@id="ran-booster-delete-access-replacement-help"]' )
+		);
+		self::assert_xpath_count( 3, $delete_xpath, '//form[@id="ran-booster-delete-access-profile-form"]//div[contains(@class,"ran-booster-popover-anchor")]/details[@data-ran-booster-popover and not(@id)]' );
+		self::assert_xpath_count( 0, $delete_xpath, '//details[@data-ran-booster-popover]//*[@id="ran-booster-delete-access-modal-description" or @id="ran-booster-delete-access-replacement-help"] | //p//details[@data-ran-booster-popover] | //span//details[@data-ran-booster-popover] | //label//details[@data-ran-booster-popover]' );
+
+		$swap_xpath = $this->xpath(
+			$this->render_modals(
+				array(
+					'has_credential_settings' => true,
+					'provider_modal_fragment' => 'swap-access',
+					'provider_modal_target'   => array_merge(
+						$delete_target,
+						array(
+							'usage_total'           => 2,
+							'public_lookup_default' => false,
+						)
+					),
+				)
+			)
+		);
+		self::assert_xpath_count( 1, $swap_xpath, '//div[@data-swap-credential-impact and not(@hidden)]//p[@id="ran-booster-swap-credential-packages-title"][normalize-space(.)="Connected packages (2)"]' );
+		self::assert_xpath_count( 0, $swap_xpath, '//*[@data-swap-credential-in-use]' );
+		self::assertSame(
+			'Switch connected packages from “Deploy PAT” to another credential. The existing credential stays saved.',
+			self::xpath_text( $swap_xpath, '//p[@id="ran-booster-swap-access-modal-description"]' )
+		);
 	}
 
 	public function test_dashboard_render_provider_modal_fragment_projects_managed_repositories_for_webhook_target_select(): void {

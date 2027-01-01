@@ -22,27 +22,32 @@ final class ModalLocalisationTest extends TestCase {
 	protected function setUp(): void {
 		$GLOBALS['ran_booster_admin_test_translations'] = array(
 			'ran-booster' => array(
-				'Add repository credential'     => 'Ajouter un identifiant de depot',
-				'Add webhook secret'            => 'Ajouter un secret webhook',
-				'Close'                         => 'Fermer',
-				'Label (required)'              => 'Etiquette (requis)',
-				'%s (required)'                 => '%s (requis)',
-				'Credential type'               => 'Type d’identifiant',
-				'Credential secret'             => 'Secret d’identifiant',
-				'Scope'                         => 'Portee',
-				'Target (required)'             => 'Cible (requis)',
-				'e.g. Deployment access'        => 'p. ex. acces de deploiement',
-				'e.g. Organization webhooks'    => 'p. ex. webhooks d’organisation',
-				'Save credential'               => 'Enregistrer l’identifiant',
-				'Save webhook secret'           => 'Enregistrer le secret webhook',
-				'Cancel'                        => 'Annuler',
-				'Delete repository credential?' => 'Supprimer l’identifiant de depot ?',
-				'You are about to delete %1$s from this site. This removes its saved secret and cannot be undone.' => 'Cette suppression ne peut pas etre annulee : %1$s sera retire de ce site avec son secret.',
+				'Add repository credential'           => 'Ajouter un identifiant de depot',
+				'Add webhook secret'                  => 'Ajouter un secret webhook',
+				'Close'                               => 'Fermer',
+				'Label (required)'                    => 'Etiquette (requis)',
+				'%s (required)'                       => '%s (requis)',
+				'Credential type'                     => 'Type d’identifiant',
+				'Credential secret'                   => 'Secret d’identifiant',
+				'Scope'                               => 'Portee',
+				'Target (required)'                   => 'Cible (requis)',
+				'e.g. Deployment access'              => 'p. ex. acces de deploiement',
+				'e.g. Organization webhooks'          => 'p. ex. webhooks d’organisation',
+				'Save credential'                     => 'Enregistrer l’identifiant',
+				'Save webhook secret'                 => 'Enregistrer le secret webhook',
+				'Cancel'                              => 'Annuler',
+				'Delete repository credential?'       => 'Supprimer l’identifiant de depot ?',
+				'Permanently remove %1$s from this site. Revoke it at %2$s to invalidate it elsewhere.' => 'Retirer definitivement %1$s de ce site. Revoquez-le chez %2$s pour l’invalider ailleurs.',
+				'About deleting credentials'          => 'A propos de la suppression des identifiants',
 				'Deleting removes the credential from Booster’s encrypted store on this site only. Revoke the token at the Git provider to invalidate it everywhere, including copies in backups.' => 'La suppression retire l’identifiant du stockage chiffre de Booster sur ce site uniquement. Revoquez le jeton chez le fournisseur Git pour l’invalider partout, y compris dans les sauvegardes.',
 				'Booster has verified that no managed package currently uses this credential.' => 'Booster a verifie qu’aucun paquet gere n’utilise cet identifiant.',
-				'This credential is the default for public repository lookup. Deleting it returns %1$s public lookup to Anonymous and the Git provider’s public API limits.' => 'Cet identifiant est celui de la recherche publique par defaut. Le supprimer rend la recherche publique de %1$s a Anonymous et aux limites de l’API publique du fournisseur.',
-				'Delete'                        => 'Supprimer',
-				'%1$s — already configured'     => '%1$s — deja configure',
+				'Public lookup reverts to Anonymous.' => 'La recherche publique revient a Anonymous.',
+				'About public lookup fallback'        => 'A propos du repli de recherche publique',
+				'Deleting this credential returns %1$s public repository lookup to Anonymous and the Git provider’s public API limits.' => 'La suppression rend la recherche publique de %1$s a Anonymous et aux limites de l’API publique du fournisseur.',
+				'Connected packages switch before deletion.' => 'Les paquets connectes basculent avant la suppression.',
+				'About replacement options'           => 'A propos des options de remplacement',
+				'Delete'                              => 'Supprimer',
+				'%1$s — already configured'           => '%1$s — deja configure',
 			),
 		);
 	}
@@ -73,9 +78,15 @@ final class ModalLocalisationTest extends TestCase {
 		self::assertStringContainsString( '>Enregistrer l’identifiant</button>', $html );
 		self::assertStringContainsString( '>Enregistrer le secret webhook</button>', $html );
 		self::assertStringContainsString( '>Supprimer</button>', $html );
-		self::assertStringContainsString( 'id="ran-booster-delete-access-modal-description">Cette suppression ne peut pas etre annulee : <strong data-delete-credential-label></strong> sera retire de ce site avec son secret. La suppression retire l’identifiant du stockage chiffre de Booster sur ce site uniquement. Revoquez le jeton chez le fournisseur Git pour l’invalider partout, y compris dans les sauvegardes.</p>', $html );
+		self::assertStringContainsString( 'id="ran-booster-delete-access-modal-description">Retirer definitivement <strong data-delete-credential-label></strong> de ce site. Revoquez-le chez Provider &lt;data&gt; pour l’invalider ailleurs.</p>', $html );
+		self::assertStringContainsString( 'A propos de la suppression des identifiants</span>', $html );
+		self::assertStringContainsString( 'La suppression retire l’identifiant du stockage chiffre de Booster sur ce site uniquement. Revoquez le jeton chez le fournisseur Git pour l’invalider partout, y compris dans les sauvegardes.</p>', $html );
 		self::assertStringContainsString( 'Booster a verifie qu’aucun paquet gere n’utilise cet identifiant.', $html );
+		self::assertStringContainsString( 'La recherche publique revient a Anonymous.', $html );
+		self::assertStringContainsString( 'A propos du repli de recherche publique</span>', $html );
 		self::assertStringContainsString( 'recherche publique de Provider &lt;data&gt; a Anonymous', $html );
+		self::assertStringContainsString( 'Les paquets connectes basculent avant la suppression.</span>', $html );
+		self::assertStringContainsString( 'A propos des options de remplacement</span>', $html );
 		self::assertStringContainsString( 'workspace — deja configure</option>', $html );
 		self::assertStringContainsString( 'workspace/example — deja configure</option>', $html );
 

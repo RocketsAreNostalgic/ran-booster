@@ -1001,3 +1001,36 @@ test('CSS cascade hygiene enforces zero self-inflicted !important, zero Booster-
 		'Warning AlertDialog caution CTA must use explicit class hook, not positional DOM selectors.'
 	);
 });
+
+test('delete credential modal hierarchy, Dialog-portal Popover stacking, chip target size, and forced-colors contracts hold', () => {
+	matchPairs([
+		[
+			primitives,
+			/\.ran-booster-ui-dialog-portal\s*\{[^}]*--wp-ui-popover-z-index:\s*calc\(var\(--ran-booster-layer-modal\)\s*\+\s*1\);/,
+		],
+		[
+			primitives,
+			/\.ran-booster-popover-anchor\[hidden\]\s*\{\s*display:\s*none;\s*\}/,
+		],
+		[
+			provider,
+			/\.ran-booster-delete-credential-impact,\s*\.ran-booster-credential-modal__form\s*>\s*\.ran-booster-delete-credential-packages\s*\{[^}]*border:\s*1px solid var\(--ran-booster-border\);[^}]*background:\s*var\(--ran-booster-surface-subtle\);/,
+		],
+		[
+			provider,
+			/\.ran-booster-delete-credential-package-link\s*\{[^}]*min-block-size:\s*var\(--ran-booster-space-24\);[^}]*text-decoration:\s*underline;/,
+		],
+		[
+			provider,
+			/@media\s*\(forced-colors:\s*active\)[\s\S]*\.ran-booster-delete-credential-impact,[\s\S]*\.ran-booster-credential-modal__form\s*>\s*\.ran-booster-delete-credential-packages\s*\{[^}]*border-color:\s*CanvasText;[^}]*background:\s*Canvas;[\s\S]*\.ran-booster-delete-credential-package-link\s*\{[^}]*border-color:\s*LinkText;[^}]*color:\s*LinkText;[\s\S]*\.ran-booster-delete-credential-package-link--unavailable\s*\{[^}]*border-color:\s*GrayText;[^}]*color:\s*GrayText;/,
+		],
+	]);
+	const deleteBlock = provider.slice(
+		provider.indexOf('.ran-booster-delete-credential-lead')
+	);
+	assert.doesNotMatch(
+		deleteBlock,
+		/\b(?:margin|padding|border)-(?:left|right|top|bottom)\b/,
+		'Delete credential modal CSS must use logical properties for RTL parity.'
+	);
+});

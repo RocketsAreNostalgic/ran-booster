@@ -829,6 +829,7 @@
 	isolation: isolate;
 	--wp-ui-dialog-z-index: var(--ran-booster-layer-modal);
 	--wp-ui-tooltip-z-index: calc(var(--ran-booster-layer-modal) + 1);
+	--wp-ui-popover-z-index: calc(var(--ran-booster-layer-modal) + 1);
 }
 
 .ran-booster-confirm-dialog__context,
@@ -1442,6 +1443,10 @@ body.js:not(.ran-booster-feedback-ready) .ran-booster-feedback:not([hidden]) {
 	align-items: center;
 	column-gap: var(--ran-booster-space-6);
 	row-gap: var(--ran-booster-space-4);
+}
+
+.ran-booster-popover-anchor[hidden] {
+	display: none;
 }
 
 /*

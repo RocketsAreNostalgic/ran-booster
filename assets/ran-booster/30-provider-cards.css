@@ -1120,6 +1120,23 @@
 		outline: 2px solid Highlight;
 		outline-offset: -2px;
 	}
+
+	.ran-booster-delete-credential-impact,
+	.ran-booster-credential-modal__form
+		> .ran-booster-delete-credential-packages {
+		border-color: CanvasText;
+		background: Canvas;
+	}
+
+	.ran-booster-delete-credential-package-link {
+		border-color: LinkText;
+		color: LinkText;
+	}
+
+	.ran-booster-delete-credential-package-link--unavailable {
+		border-color: GrayText;
+		color: GrayText;
+	}
 }
 
 .ran-booster-admin
@@ -1215,108 +1232,168 @@
 	gap: var(--ran-booster-space-8);
 }
 
-:is(.ran-booster-admin, .ran-booster-ui-dialog-portal)
-	.ran-booster-dialog__description {
+.ran-booster-dialog__description {
 	margin-block: 0 var(--ran-booster-space-16);
 	margin-inline: 0;
 	color: var(--ran-booster-text-muted);
 }
 
-:is(.ran-booster-admin, .ran-booster-ui-dialog-portal)
-	:is(
-		.ran-booster-credential-modal__form
-			> :is(p, .ran-booster-credential-modal__field),
-		.ran-booster-credential-modal__field-row
-			> :is(p, .ran-booster-credential-modal__field),
-		.ran-booster-delete-credential-packages
-	) {
-	margin-block: 0 var(--ran-booster-space-18);
-	margin-inline: 0;
+.ran-booster-delete-credential-lead {
+	flex-wrap: nowrap;
+	align-items: flex-start;
+	margin-block-end: var(--ran-booster-space-16);
+
+	&:has(> details[open]) {
+		flex-wrap: wrap;
+	}
+
+	& > .ran-booster-dialog__description {
+		flex: 1 1 auto;
+		min-inline-size: 0;
+	}
 }
 
 :is(.ran-booster-admin, .ran-booster-ui-dialog-portal)
-	:is(
-		.ran-booster-credential-modal__form
+	.ran-booster-credential-modal__form {
+	& > :is(p, .ran-booster-credential-modal__field) {
+		margin-block: 0 var(--ran-booster-space-18);
+		margin-inline: 0;
+	}
+
+	&
+		:is(
 			.ran-booster-credential-modal__field,
-		.ran-booster-webhook-target-field,
-		.ran-booster-credential-modal__form [data-credential-native-help]
-	)[hidden] {
-	display: none;
+			.ran-booster-webhook-target-field,
+			[data-credential-native-help],
+			.ran-booster-delete-credential-impact__notice
+		)[hidden] {
+		display: none;
+	}
+
+	& :is(input.regular-text, select) {
+		display: block;
+		inline-size: 100%;
+		max-inline-size: none;
+		margin-block-start: var(--ran-booster-space-6);
+		font-weight: 400;
+	}
+
+	& .description {
+		display: block;
+		margin-block-start: var(--ran-booster-space-5);
+	}
+
+	& .ran-booster-popover-anchor {
+		&:has(> .description) {
+			margin-block-start: var(--ran-booster-space-5);
+		}
+
+		& > :is(.ran-booster-dialog__description, .description) {
+			margin-block: 0;
+		}
+	}
 }
 
-:is(.ran-booster-admin, .ran-booster-ui-dialog-portal)
-	.ran-booster-credential-modal__form
-	label {
+.ran-booster-credential-modal__form label {
 	display: block;
 }
 
-:is(.ran-booster-admin, .ran-booster-ui-dialog-portal)
-	.ran-booster-credential-modal__form
-	:is(input.regular-text, select) {
-	display: block;
-	inline-size: 100%;
-	max-inline-size: none;
-	margin-block-start: var(--ran-booster-space-6);
-	font-weight: 400;
-}
-
-:is(.ran-booster-admin, .ran-booster-ui-dialog-portal)
-	.ran-booster-credential-modal__form
-	.description {
-	display: block;
-	margin-block-start: var(--ran-booster-space-5);
-}
-
-:is(.ran-booster-admin, .ran-booster-ui-dialog-portal)
-	.ran-booster-credential-modal__field-row {
+.ran-booster-credential-modal__field-row {
 	display: grid;
 	grid-template-columns: minmax(0, 1fr) minmax(180px, 0.7fr);
 	gap: var(--ran-booster-space-18);
+
+	& > * {
+		min-inline-size: 0;
+	}
+
+	& > :is(p, .ran-booster-credential-modal__field) {
+		margin-block: 0 var(--ran-booster-space-18);
+		margin-inline: 0;
+	}
 }
 
-:is(.ran-booster-admin, .ran-booster-ui-dialog-portal)
-	.ran-booster-credential-modal__field-row
-	> * {
-	min-inline-size: 0;
+/* Framed impact summary shared by delete/swap modals and no-JS confirmations. */
+.ran-booster-delete-credential-impact,
+.ran-booster-credential-modal__form > .ran-booster-delete-credential-packages {
+	margin-block: 0 var(--ran-booster-space-18);
+	padding: var(--ran-booster-space-12) var(--ran-booster-space-14);
+	border: 1px solid var(--ran-booster-border);
+	border-radius: var(--ran-booster-radius-inset);
+	background: var(--ran-booster-surface-subtle);
 }
 
-:is(.ran-booster-admin, .ran-booster-ui-dialog-portal)
-	.ran-booster-delete-credential-packages__title {
-	margin-block-end: var(--ran-booster-space-8);
+.ran-booster-delete-credential-packages__title {
+	margin-block: 0 var(--ran-booster-space-8);
 }
 
-:is(.ran-booster-admin, .ran-booster-ui-dialog-portal)
-	.ran-booster-delete-credential-package-list {
+.ran-booster-delete-credential-packages:not([hidden])
+	+ [data-delete-credential-public-default]:not([hidden]) {
+	margin-block-start: var(--ran-booster-space-10);
+	padding-block-start: var(--ran-booster-space-10);
+	border-block-start: 1px solid var(--ran-booster-divider);
+}
+
+.ran-booster-delete-credential-impact__notice {
+	display: inline-flex;
+	align-items: center;
+	gap: var(--ran-booster-space-6);
+	margin: 0;
+	font-weight: var(--ran-booster-font-weight-medium);
+}
+
+.ran-booster-delete-credential-package-list {
 	display: flex;
 	overflow-y: auto;
 	max-block-size: 160px;
 	margin: 0;
-	padding: var(--ran-booster-space-2);
+	padding: var(--ran-booster-space-2) 0;
 	flex-wrap: wrap;
-	gap: var(--ran-booster-space-8);
+	gap: var(--ran-booster-space-6);
 	list-style: none;
+
+	& > li {
+		max-inline-size: 100%;
+		margin: 0;
+	}
 }
 
-:is(.ran-booster-admin, .ran-booster-ui-dialog-portal)
-	.ran-booster-delete-credential-package-list__item {
-	max-inline-size: 100%;
-	margin: 0;
-}
-
-:is(.ran-booster-admin, .ran-booster-ui-dialog-portal)
-	.ran-booster-delete-credential-package-link {
+.ran-booster-delete-credential-package-link {
+	display: inline-flex;
+	align-items: center;
 	box-sizing: border-box;
 	max-inline-size: 100%;
+	min-block-size: var(--ran-booster-space-24);
+	padding: var(--ran-booster-space-2) var(--ran-booster-space-8);
+	border: 1px solid var(--ran-booster-border);
+	border-radius: var(--ran-booster-radius-control);
+	background: var(--ran-booster-surface);
+	color: var(--ran-booster-link);
+	font-size: var(--ran-booster-font-size-sm);
+	line-height: 1.35;
+	text-decoration: underline;
 	overflow-wrap: anywhere;
+
+	&:is(a):hover {
+		border-color: var(--ran-booster-link);
+		background: var(--ran-booster-surface-info);
+		color: var(--ran-booster-link-strong);
+	}
+
+	&:is(a):focus-visible {
+		outline: 2px solid var(--ran-booster-focus-color);
+		outline-offset: 1px;
+	}
 }
 
-:is(.ran-booster-admin, .ran-booster-ui-dialog-portal)
-	.ran-booster-delete-credential-package-link--unavailable {
-	color: var(--ran-booster-text-subtle);
+.ran-booster-delete-credential-package-link--unavailable {
+	border-style: dashed;
+	background: transparent;
+	color: var(--ran-booster-text-muted);
+	text-decoration: none;
 }
 
-:is(.ran-booster-admin, .ran-booster-ui-dialog-portal)
-	.ran-booster-credential-modal__actions {
+.ran-booster-credential-modal__actions {
 	display: flex;
 	flex-wrap: wrap;
 	align-items: center;

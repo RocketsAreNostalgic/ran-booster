@@ -1603,6 +1603,14 @@
 			};
 			dialog = openDialogShell(trigger, form, node, focus, () => {
 				dialog = null;
+				if (host && typeof window.CustomEvent === 'function') {
+					host.dispatchEvent?.(
+						new window.CustomEvent('htmx:beforeCleanupElement', {
+							bubbles: true,
+							detail: { elt: host },
+						})
+					);
+				}
 				host?.replaceChildren?.();
 			});
 			if (dialog && focusErr) {
@@ -1661,7 +1669,14 @@
 			]
 				.map((s) => form.querySelector(s))
 				.filter((n) => n && !n.hidden)
-				.map((n) => n.textContent?.trim() || '')
+				.map(
+					(n) =>
+						(
+							n.querySelector?.(
+								'[data-delete-credential-public-default-text]'
+							) || n
+						).textContent?.trim() || ''
+				)
 				.filter(Boolean);
 			const ok = Boolean(
 				window.ranBoosterOpenDialog?.confirm?.(

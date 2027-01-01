@@ -281,7 +281,9 @@
 		teardownWithin(document.body);
 		queueMicrotask(() => initialize(document));
 	});
-	onDoc('htmx:load', (e) => initialize(e.detail?.elt || e.target));
+	['htmx:load', 'htmx:afterProcessNode'].forEach((ev) =>
+		onDoc(ev, (e) => initialize(e.detail?.elt || e.target))
+	);
 	['htmx:historyRestore', 'ran-booster:ui-ready'].forEach((ev) =>
 		onDoc(ev, () => initialize(document))
 	);

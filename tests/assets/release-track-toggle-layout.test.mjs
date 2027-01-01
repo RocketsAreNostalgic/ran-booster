@@ -47,6 +47,8 @@ function assertRule(rules, selector, { match = [], omit = [], label } = {}) {
 const releaseManagementRules = rulesOf(
 	new URL('ran-booster-release-management.css', assetsDir)
 );
+const primitivesCss = readCss(new URL('25-admin-primitives.css', partialsDir));
+const primitivesRules = parseRules(primitivesCss);
 const packageSettingsCss = readCss(
 	new URL('65-package-settings.css', partialsDir)
 );
@@ -107,15 +109,23 @@ test('create-pane release track keeps picker sibling spacing without flex-row ov
 });
 
 test('shared release-track and switch-row rules stack label above an inline toggle-and-badge row', () => {
+	const sharedFieldsetReset = primitivesRules.find((rule) =>
+		rule.selector.includes('.ran-booster-release-track-control')
+	);
+	assert.ok(
+		sharedFieldsetReset,
+		'shared .ran-booster-release-track-control fieldset reset rule is missing in 25-admin-primitives.css'
+	);
+	assert.match(sharedFieldsetReset.body, /min-inline-size:\s*0;/);
+	assert.match(sharedFieldsetReset.body, /margin:\s*0;/);
+	assert.match(sharedFieldsetReset.body, /padding:\s*0;/);
+	assert.match(sharedFieldsetReset.body, /border:\s*0;/);
+	assert.doesNotMatch(
+		sharedFieldsetReset.body,
+		/display:\s*(?:inline-)?(?:flex|grid)\b/
+	);
+
 	const expectedRules = [
-		[
-			'.ran-booster-admin .ran-booster-release-track-control',
-			{
-				label: 'shared .ran-booster-release-track-control',
-				match: [/min-inline-size:\s*0;/, /margin:\s*0;/],
-				omit: [/display:\s*(?:inline-)?(?:flex|grid)\b/],
-			},
-		],
 		[
 			'.ran-booster-admin .ran-booster-release-track-control > .description',
 			{
@@ -328,7 +338,25 @@ test('transition choice cards converge onto shared .ran-booster-choice-card prim
 				/--_cc-check:\s*none;/,
 				/--_cc-pad-end:\s*var\(--ran-booster-space-8\);/,
 				/min-block-size:\s*24px;/,
+				/padding-block:\s*var\(--ran-booster-space-6\);/,
+				/padding-inline-start:\s*var\(--ran-booster-space-8\);/,
 			],
+			omit: [
+				/\bdisplay\s*:/,
+				/\balign-items\s*:/,
+				/\bborder\s*:/,
+				/\bborder-radius\s*:/,
+				/\bbackground(?:-color)?\s*:/,
+				/\bcursor\s*:/,
+			],
+		}
+	);
+	assertRule(
+		releaseManagementRules,
+		'.ran-booster-transition-card .ran-booster-choice-card.ran-booster-transition-card__choice:has( input:checked )',
+		{
+			label: 'checked transition choice card suppression',
+			match: [/--_cc-check:\s*none;/, /--_cc-ring:\s*none;/],
 		}
 	);
 	for (const retired of [
@@ -356,8 +384,72 @@ test('transition choice cards converge onto shared .ran-booster-choice-card prim
 					new RegExp(
 						`--ran-booster-choice-accent:\\s*${token.source};`
 					),
+					/--_cc-bg:/,
 				],
 			}
 		);
 	}
+});
+
+test('dialog-portalled choice cards inherit shared primitive rules and forced-colors follows base rules', () => {
+	const forcedIdx = primitivesCss.indexOf('@media (forced-colors: active)');
+	const portalBaseIdx = primitivesCss.indexOf(
+		'.ran-booster-ui-dialog-portal .ran-booster-choice-card,'
+	);
+	assert.ok(
+		portalBaseIdx >= 0,
+		'Missing dialog-portal choice-card base rule'
+	);
+	assert.ok(
+		forcedIdx > portalBaseIdx,
+		'@media (forced-colors: active) must follow base dialog-portal choice-card rules'
+	);
+
+	const portalStates = [
+		/\.ran-booster-ui-dialog-portal\s+\.ran-booster-choice-card\[hidden\],/,
+		/\.ran-booster-ui-dialog-portal\s+\.ran-booster-choice-card:focus-visible,/,
+		/\.ran-booster-ui-dialog-portal\s+\.ran-booster-choice-card::after,/,
+		/\.ran-booster-ui-dialog-portal\s+\.ran-booster-choice-card:not\([\s\S]*?:has\(input:disabled\)[\s\S]*?\):hover,/,
+		/\.ran-booster-ui-dialog-portal\s+\.ran-booster-choice-card:is\([\s\S]*?:has\(input:checked\)[\s\S]*?\),/,
+		/\.ran-booster-ui-dialog-portal\s+\.ran-booster-choice-card:is\([\s\S]*?:has\(input:disabled\)[\s\S]*?\),/,
+	];
+	for (const pattern of portalStates) {
+		assert.match(primitivesCss, pattern);
+	}
+
+	const forcedBlock = primitivesCss.slice(forcedIdx);
+	for (const pattern of [
+		/\.ran-booster-ui-dialog-portal\s+\.ran-booster-choice-card:focus-visible,/,
+		/\.ran-booster-ui-dialog-portal\s+\.ran-booster-choice-card,/,
+		/\.ran-booster-ui-dialog-portal\s+\.ran-booster-choice-card::after,/,
+		/\.ran-booster-ui-dialog-portal\s+\.ran-booster-choice-card:is\([\s\S]*?:has\(input:disabled\)[\s\S]*?\),/,
+	]) {
+		assert.match(forcedBlock, pattern);
+	}
+});
+
+test('shared utility rules in 25-admin-primitives.css consolidate dialog footers, action rows, and fieldset resets', () => {
+	const dialogFooterRule = primitivesRules.find(
+		(rule) =>
+			rule.selector.includes('.ran-booster-ui-dialog__actions') &&
+			rule.selector.includes('.ran-booster-credential-modal__actions') &&
+			rule.selector.includes('.ran-booster-switch-dialog__actions') &&
+			rule.selector.includes('.ran-booster-manual-setup__footer')
+	);
+	assert.ok(
+		dialogFooterRule,
+		'Shared dialog-footer alignment rule is missing'
+	);
+	assert.match(dialogFooterRule.selector, /:where\(:not\(\[hidden\]\)\)/);
+	assert.match(dialogFooterRule.body, /justify-content:\s*flex-end;/);
+
+	const fieldsetResetRule = primitivesRules.find(
+		(rule) =>
+			rule.selector.includes('.ran-booster-package-source-shell') &&
+			rule.selector.includes('.ran-booster-branch-settings') &&
+			rule.selector.includes('.ran-booster-transition-card__choices')
+	);
+	assert.ok(fieldsetResetRule, 'Shared borderless fieldset reset is missing');
+	assert.match(fieldsetResetRule.body, /min-inline-size:\s*0;/);
+	assert.match(fieldsetResetRule.body, /border:\s*0;/);
 });

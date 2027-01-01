@@ -26,10 +26,6 @@
 
 .ran-booster-admin .ran-booster-package-list-filters,
 .ran-booster-admin .ran-booster-bulk-actions {
-	display: flex;
-	flex-wrap: wrap;
-	align-items: center;
-	gap: var(--ran-booster-space-8);
 	margin: 0;
 }
 
@@ -202,10 +198,6 @@
 }
 
 .ran-booster-admin .ran-booster-package-row__state {
-	display: flex;
-	flex-wrap: wrap;
-	align-items: center;
-	gap: var(--ran-booster-space-6);
 	margin: 0;
 	color: var(--ran-booster-text-muted);
 	font-size: var(--ran-booster-font-size-sm);
@@ -357,10 +349,6 @@
 }
 
 .ran-booster-admin .ran-booster-package-row__activity-summary {
-	display: flex;
-	flex-wrap: wrap;
-	align-items: center;
-	gap: var(--ran-booster-space-6);
 	white-space: normal;
 }
 

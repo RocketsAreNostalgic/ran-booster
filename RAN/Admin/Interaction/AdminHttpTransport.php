@@ -130,7 +130,8 @@ final readonly class AdminHttpTransport {
 	 * @param array<string, string> $headers Optional response headers (such as `HX-Retarget` / `HX-Reswap`).
 	 */
 	public static function send_htmx_ajax_html( int $status, string $html, array $headers = array() ): never {
-		status_header( $status );
+		// WordPress Core has no built-in description for HTMX's 286 Stop Polling code and would skip sending the status header without one.
+		status_header( $status, 286 === $status ? 'Stop Polling' : '' );
 		if ( ! headers_sent() ) {
 			foreach ( $headers as $name => $value ) {
 				header( $name . ': ' . $value );

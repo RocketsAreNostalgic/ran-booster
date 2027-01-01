@@ -40,7 +40,7 @@ use RAN\Deployment\PackageMutationGuard;
  *   webhooks_url:?string,
  *   return_url:string,
  *   interaction_request:AdminInteractionRequest|null,
- *   result:array{class:string,message:string,key?:string,operation?:string,summary?:string,heading?:string,details?:list<string>,lines?:list<array{label:string,text:string,link_sentence?:string,link_destination?:string}>,link_sentence?:string,link_destination?:string,listen?:array{status:string,settle:string,label:string}}|null,
+ *   result:array{class:string,message:string,key?:string,operation?:string,summary?:string,heading?:string,details?:list<string>,lines?:list<array{label:string,text:string,link_sentence?:string,link_destination?:string}>,link_sentence?:string,link_destination?:string,listen?:array{status:string,label:string}}|null,
  *   management_credential_id:?string,
  *   credential_choices:list<array{id:string,label:string}>,
  *   webhook_profile_choices:list<array{id:string,label:string,scope:string}>,
@@ -669,7 +669,7 @@ final class WebhookDisplayModel {
 	 * Build a settled result notice for a Releases-only repository that just completed cleanup.
 	 *
 	 * @param array{result:?string,operation:?string,state:string,ping:?string,ping_state:?string,since:?string,remediation:?string,ping_remediation:?string} $context
-	 * @return array{class:string,message:string,key?:string,operation?:string,summary?:string,heading?:string,details?:list<string>,lines?:list<array{label:string,text:string,link_sentence?:string,link_destination?:string}>,link_sentence?:string,link_destination?:string,listen?:array{status:string,settle:string,label:string}}|null
+	 * @return array{class:string,message:string,key?:string,operation?:string,summary?:string,heading?:string,details?:list<string>,lines?:list<array{label:string,text:string,link_sentence?:string,link_destination?:string}>,link_sentence?:string,link_destination?:string,listen?:array{status:string,label:string}}|null
 	 */
 	public function panel_result_from_context(
 		string $provider_code,
@@ -695,7 +695,7 @@ final class WebhookDisplayModel {
 	}
 
 	/**
-	 * @return array{class:string,message:string,key?:string,operation?:string,summary?:string,heading?:string,details?:list<string>,lines?:list<array{label:string,text:string,link_sentence?:string,link_destination?:string}>,link_sentence?:string,link_destination?:string,listen?:array{status:string,settle:string,label:string}}|null
+	 * @return array{class:string,message:string,key?:string,operation?:string,summary?:string,heading?:string,details?:list<string>,lines?:list<array{label:string,text:string,link_sentence?:string,link_destination?:string}>,link_sentence?:string,link_destination?:string,listen?:array{status:string,label:string}}|null
 	 */
 	private function panel_result(
 		string $provider_code,
@@ -724,49 +724,42 @@ final class WebhookDisplayModel {
 		$result['operation'] = $operation ?? 'upsert';
 
 		if ( null !== $since && $this->listens( $result_code, $ping_code, $delivered ) ) {
+			$poll_operation   = $operation ?? 'upsert';
+			$expires_at       = time() + WebhookManagementController::DELIVERY_POLL_WINDOW_SECONDS;
 			$result['listen'] = array(
 				'status' => AdminRoutes::admin_url( 'admin-ajax.php' ) . '?' . http_build_query(
-					array(
-						'action'        => WebhookManagementController::DELIVERY_STATUS_ACTION,
-						'provider_code' => $provider_code,
-						'repository_id' => $repository_id,
-						'since'         => $since,
-						'_wpnonce'      => wp_create_nonce( WebhookManagementController::delivery_nonce_action( $provider_code, $repository_id, $since ) ),
+					array_filter(
+						array(
+							'action'        => WebhookManagementController::DELIVERY_STATUS_ACTION,
+							'provider_code' => $provider_code,
+							'repository_id' => $repository_id,
+							'since'         => $since,
+							'expires_at'    => (string) $expires_at,
+							'result'        => $result_code,
+							'operation'     => $poll_operation,
+							'state'         => $state,
+							'ping'          => $ping_code,
+							'ping_state'    => $ping_state,
+							'return_url'    => $this->panel_url( $return_url, $repository_id ),
+							'_wpnonce'      => wp_create_nonce(
+								WebhookManagementController::delivery_nonce_action(
+									$provider_code,
+									$repository_id,
+									$since,
+									$expires_at,
+									$result_code,
+									$poll_operation,
+									$state,
+									$ping_code,
+									$ping_state
+								)
+							),
+						),
+						static fn ( ?string $value ): bool => null !== $value && '' !== $value
 					),
 					'',
 					'&',
 					PHP_QUERY_RFC3986
-				),
-				'settle' => add_query_arg(
-					array_map(
-						'rawurlencode',
-						array_filter(
-							array(
-								'webhook_management_result' => $result_code,
-								'webhook_management_operation' => $operation ?? 'upsert',
-								'webhook_management_state' => $state,
-								'webhook_management_ping'  => $ping_code,
-								'webhook_management_ping_state' => $ping_state,
-								'webhook_management_since' => $since,
-								'webhook_management_provider' => $provider_code,
-								'webhook_management_repository' => $repository_id,
-								'_ran_booster_webhook_result_nonce' => wp_create_nonce(
-									WebhookManagementController::result_nonce_action(
-										$provider_code,
-										$repository_id,
-										$result_code,
-										$operation ?? 'upsert',
-										$state,
-										$ping_code,
-										$ping_state,
-										$since
-									)
-								),
-							),
-							static fn ( ?string $value ): bool => null !== $value && '' !== $value
-						)
-					),
-					$this->panel_url( $return_url, $repository_id )
 				),
 				'label'  => __( 'Listening for webhook delivery…', 'ran-booster' ),
 			);

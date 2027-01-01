@@ -29,9 +29,10 @@ use RAN\UpdaterSupport\V1\FailureText;
 
 /** @internal Owns the registered request boundary and response transport. */
 final class WebhookManagementController {
-	public const ADMIN_POST_ACTION        = 'ran_booster_repository_webhook_management_operation';
-	public const CREATE_REPOSITORY_SECRET = 'create_repository_secret';
-	public const DELIVERY_STATUS_ACTION   = 'ran_booster_repository_webhook_delivery_status';
+	public const ADMIN_POST_ACTION            = 'ran_booster_repository_webhook_management_operation';
+	public const CREATE_REPOSITORY_SECRET     = 'create_repository_secret';
+	public const DELIVERY_STATUS_ACTION       = 'ran_booster_repository_webhook_delivery_status';
+	public const DELIVERY_POLL_WINDOW_SECONDS = 10;
 
 	private const NONCE_ACTION_PREFIX = 'ran_booster_repository_webhook_';
 
@@ -194,28 +195,86 @@ final class WebhookManagementController {
 	}
 
 	/**
-	 * Whether a signed delivery arrived at or after `$since`, for a result listening
-	 * after its ping; null when refused. Reads only Booster's local state store.
+	 * Evaluate a signed HTMX delivery-polling request against Booster's local state store
+	 * and a server-checked 10-second `expires_at` deadline; null when refused.
 	 *
 	 * @param array<string, mixed> $query
+	 * @return array{
+	 *     status: 'pending'|'delivered'|'expired',
+	 *     provider_code: string,
+	 *     provider_label: string,
+	 *     repository_id: string,
+	 *     return_url: string,
+	 *     context: array{result:string,operation:string,state:string,ping:?string,ping_state:?string,since:string,remediation:null,ping_remediation:null}
+	 * }|null
 	 */
-	public function delivery_status( array $query ): ?bool {
+	public function delivery_poll( array $query, ?int $now = null ): ?array {
 		$provider_code = $this->string_value( $query, 'provider_code' );
 		$repository_id = AdminRoutes::repository_id( $query['repository_id'] ?? null );
 		$since         = $this->string_value( $query, 'since' );
+		$raw_expires   = $this->string_value( $query, 'expires_at' );
+		$expires_at    = ctype_digit( $raw_expires ) ? filter_var( $raw_expires, FILTER_VALIDATE_INT ) : false;
+		$result_code   = $this->string_value( $query, 'result' );
+		$operation     = $this->string_value( $query, 'operation' );
+		$state         = $this->string_value( $query, 'state' );
+		$raw_ping      = $this->string_value( $query, 'ping' );
+		$ping          = '' === $raw_ping ? null : $raw_ping;
+		$raw_ping_st   = $this->string_value( $query, 'ping_state' );
+		$ping_state    = '' === $raw_ping_st ? null : $raw_ping_st;
+		$metadata      = $this->provider_metadata( $provider_code );
 		if ( ! CredentialAuthority::held()
 			|| '' === $repository_id
-			|| ! $this->provider_metadata( $provider_code ) instanceof ProviderMetadata
+			|| ! $metadata instanceof ProviderMetadata
 			|| ! $this->valid_timestamp( $since )
-			|| false === wp_verify_nonce( $this->string_value( $query, '_wpnonce' ), self::delivery_nonce_action( $provider_code, $repository_id, $since ) ) ) {
+			|| false === $expires_at
+			|| $expires_at < 1
+			|| 1 !== preg_match( '/\A[a-z0-9][a-z0-9._-]{0,95}\z/D', $result_code )
+			|| ! in_array( $operation, array( 'upsert', 'validate', 'remove' ), true )
+			|| ! in_array( $state, array( 'succeeded', 'partial', 'ambiguous', 'failed' ), true )
+			|| ( null !== $ping && 1 !== preg_match( '/\A[a-z0-9][a-z0-9._-]{0,95}\z/D', $ping ) )
+			|| ( null !== $ping_state && ! in_array( $ping_state, array( 'succeeded', 'partial', 'ambiguous', 'failed' ), true ) )
+			|| false === wp_verify_nonce(
+				$this->string_value( $query, '_wpnonce' ),
+				self::delivery_nonce_action( $provider_code, $repository_id, $since, $expires_at, $result_code, $operation, $state, $ping, $ping_state )
+			) ) {
 			return null;
 		}
 
-		return $this->display->delivery_confirmed( $provider_code, $repository_id, $since );
+		$delivered    = $this->display->delivery_confirmed( $provider_code, $repository_id, $since );
+		$current_time = $now ?? time();
+		$expired      = ! $delivered && ( $current_time >= $expires_at || $expires_at > $current_time + self::DELIVERY_POLL_WINDOW_SECONDS + 5 );
+
+		return array(
+			'status'         => $delivered ? 'delivered' : ( $expired ? 'expired' : 'pending' ),
+			'provider_code'  => $provider_code,
+			'provider_label' => $metadata->label,
+			'repository_id'  => $repository_id,
+			'return_url'     => $this->safe_return_url( $this->string_value( $query, 'return_url' ), $provider_code, $repository_id ),
+			'context'        => array(
+				'result'           => $result_code,
+				'operation'        => $operation,
+				'state'            => $state,
+				'ping'             => $ping,
+				'ping_state'       => $ping_state,
+				'since'            => $since,
+				'remediation'      => null,
+				'ping_remediation' => null,
+			),
+		);
 	}
 
-	public static function delivery_nonce_action( string $provider_code, string $repository_id, string $since ): string {
-		return self::NONCE_ACTION_PREFIX . 'delivery_' . hash( 'sha256', implode( "\0", array( $provider_code, $repository_id, $since ) ) );
+	public static function delivery_nonce_action(
+		string $provider_code,
+		string $repository_id,
+		string $since,
+		int $expires_at,
+		string $result,
+		string $operation,
+		string $state,
+		?string $ping = null,
+		?string $ping_state = null
+	): string {
+		return self::NONCE_ACTION_PREFIX . 'delivery_' . hash( 'sha256', implode( "\0", array( $provider_code, $repository_id, $since, (string) $expires_at, $result, $operation, $state, $ping ?? '', $ping_state ?? '' ) ) );
 	}
 
 	/** @return list<ProviderMetadata> */

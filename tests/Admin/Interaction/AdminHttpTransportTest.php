@@ -236,6 +236,34 @@ final class AdminHttpTransportTest extends TestCase {
 		);
 	}
 
+	public function test_send_htmx_ajax_html_supplies_explicit_description_for_http_286(): void {
+		foreach ( array(
+			array( 286, 'Stop Polling', '<span>settled</span>' ),
+			array( 204, '', '' ),
+		) as [$status, $expected_description, $body] ) {
+			unset( $GLOBALS['ran_booster_interaction_test_status_description'] );
+			$echoed   = '';
+			$captured = HtmxResponseCapture::observe(
+				static function () use ( $status, $body, &$echoed ): void {
+					ob_start();
+					try {
+						AdminHttpTransport::send_htmx_ajax_html( $status, $body );
+					} catch ( RuntimeException $exception ) {
+						if ( 'ran_booster_test_wp_die' !== $exception->getMessage() ) {
+							throw $exception;
+						}
+					} finally {
+						$echoed = (string) ob_get_clean();
+					}
+				}
+			);
+			self::assertSame( $status, $captured->status );
+			self::assertSame( $expected_description, $GLOBALS['ran_booster_interaction_test_status_description'] ?? null );
+			self::assertSame( $body, $echoed );
+		}
+		unset( $GLOBALS['ran_booster_interaction_test_status_description'] );
+	}
+
 	private static function assert_hx_location_payload( ?string $json, string $path, string $target = '#wpbody-content', string $swap = 'outerHTML show:none', ?string $push = null ): void {
 		self::assertIsString( $json );
 		$expected = array(

@@ -73,20 +73,3 @@ function wp_create_nonce( string $action ): string {
 function wp_verify_nonce( string $nonce, string $action ): int|false {
 	return hash_equals( 'nonce-for-' . hash( 'sha256', $action ), $nonce ) ? ( $GLOBALS['ran_booster_repository_webhook_management_nonce_tick'] ?? 1 ) : false;
 }
-
-/** @param array<string, mixed> $data */
-function wp_send_json_error( array $data, ?int $status_code = null ): void {
-	$GLOBALS['ran_booster_repository_webhook_management_json'][] = array(
-		'success' => false,
-		'data'    => $data,
-		'status'  => $status_code,
-	);
-}
-
-/** @param array<string, mixed> $data */
-function wp_send_json_success( array $data ): void {
-	$GLOBALS['ran_booster_repository_webhook_management_json'][] = array(
-		'success' => true,
-		'data'    => $data,
-	);
-}

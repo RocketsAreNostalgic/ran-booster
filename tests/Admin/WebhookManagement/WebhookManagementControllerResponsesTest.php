@@ -133,8 +133,8 @@ final class WebhookManagementControllerResponsesTest extends WebhookManagementCo
 		self::assertSame( 'Check webhook delivery logs on GitHub.', $context['remediation'] );
 
 		$since = '2026-09-05T12:00:00Z';
-		self::assertNull( $harness['controller']->delivery_status( $this->delivery_request( '101', $since, 'forged' ) ) );
-		self::assertIsBool( $harness['controller']->delivery_status( $this->delivery_request( '101', $since ) ) );
+		self::assertNull( $harness['controller']->delivery_poll( $this->delivery_request( '101', $since, 'forged' ) ) );
+		self::assertIsArray( $harness['controller']->delivery_poll( $this->delivery_request( '101', $since ) ) );
 	}
 
 	public function test_validate_failures_bypass_single_paragraph_interaction_responder_while_upsert_failures_stay_inline(): void {

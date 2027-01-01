@@ -36,7 +36,24 @@ $webhook_profile_error  = isset( $webhook_profile_error ) && is_string( $webhook
 $render_result_notices = static function () use ( $result_notices, $webhooks_url, $secrets_url, $has_webhook_settings ): void {
 	?>
 		<?php if ( array() !== $result_notices ) : ?>
-			<div class="ran-booster-repository-webhook-management__result">
+			<?php
+			$primary_notice = $result_notices[0];
+			$primary_listen = is_array( $primary_notice['listen'] ?? null ) ? $primary_notice['listen'] : null;
+			$primary_op     = is_string( $primary_notice['operation'] ?? null ) && '' !== $primary_notice['operation'] ? $primary_notice['operation'] : 'upsert';
+			$poll_attrs     = null !== $primary_listen
+				? ' data-ran-booster-poll="webhook-delivery"'
+					. ' data-ran-booster-webhook-listen-label="' . esc_attr( $primary_listen['label'] ) . '"'
+					. ' data-ran-booster-webhook-operation="' . esc_attr( $primary_op ) . '"'
+					. ' hx-get="' . esc_url( wp_make_link_relative( $primary_listen['status'] ) ) . '"'
+					. ' hx-trigger="every 2s, ran-booster:poll-refresh"'
+					. ' hx-target="this"'
+					. ' hx-select="unset"'
+					. ' hx-vals="unset"'
+					. ' hx-swap="outerHTML show:none"'
+					. ' hx-sync="this:drop"'
+				: '';
+			?>
+			<div class="ran-booster-repository-webhook-management__result"<?php echo $poll_attrs; // phpcs:ignore WordPress.Security.EscapeOutput.OutputNotEscaped -- Every attribute value is escaped above. ?>>
 			<?php foreach ( $result_notices as $notice ) : ?>
 				<?php
 				$intent       = \RAN\Admin\Component\AdminNotice::intent_from_class( (string) $notice['class'] );
@@ -60,10 +77,7 @@ $render_result_notices = static function () use ( $result_notices, $webhooks_url
 				if ( null === $listen ) {
 					$attributes['data-ran-booster-webhook-result'] = $operation;
 				} else {
-					$attributes['data-ran-booster-webhook-listen']       = esc_url_raw( $listen['status'] );
-					$attributes['data-ran-booster-webhook-settle']       = esc_url_raw( $listen['settle'] );
-					$attributes['data-ran-booster-webhook-listen-label'] = $listen['label'];
-					$attributes['data-ran-booster-webhook-operation']    = $operation;
+					$attributes['data-ran-booster-webhook-operation'] = $operation;
 				}
 				$description = '';
 				if ( isset( $notice['lines'] ) ) {
@@ -273,11 +287,11 @@ $webhook_profile_placeholder   = \RAN\Admin\WebhookManagement\Display\WebhookDis
 				</div>
 
 				<span class="screen-reader-text" role="status" aria-live="polite" data-ran-booster-submit-busy-status></span>
-				<?php $render_result_notices(); ?>
 				<?php if ( is_string( $model['action_help'] ) ) : ?>
 					<p class="description ran-booster-repository-webhook-management__action-help"><?php echo esc_html( $model['action_help'] ); ?></p>
 				<?php endif; ?>
 			</form>
+			<?php $render_result_notices(); ?>
 		</div>
 	</div>
 </div>

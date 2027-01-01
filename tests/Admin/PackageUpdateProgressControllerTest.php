@@ -1,6 +1,6 @@
 <?php
 /**
- * Unit tests for PackageUpdateProgressController read-only progress polling and eligibility contracts.
+ * Unit tests for PackageUpdateProgressController read-only HTMX progress polling and eligibility contracts.
  *
  * @package RAN\Booster\Tests
  */
@@ -12,7 +12,7 @@ namespace RAN\Tests\Admin;
 use DateTimeImmutable;
 use PHPUnit\Framework\Attributes\{After, Before, TestWith};
 use PHPUnit\Framework\TestCase;
-use RAN\Admin\{PackageUpdateProgressController, ProviderSettingsPresenter};
+use RAN\Admin\{PackagePagePresenter, PackageUpdateProgressController, ProviderSettingsPresenter};
 use RAN\Deployment\{DeploymentAttempt, DeploymentAttemptRepository, DeploymentPolicy, DeploymentRequest};
 use RAN\{ManagedRepository, PackageSource, Plugin};
 use RAN\RepositoryProvider\ProviderRegistry;
@@ -27,13 +27,14 @@ use Throwable;
 require_once dirname( __DIR__ ) . '/Support/RepositoryAdminWordPressFunctions.php';
 require_once dirname( __DIR__ ) . '/Deployment/AttemptRepositoryDatabase.php';
 
-/** Verifies AJAX progress polling authorization, validation, disclosure boundaries, and settled eligibility. */
+/** Verifies HTMX progress polling authorization, validation, no-store headers, HTTP 200/286 stop codes, and settled eligibility. */
 final class PackageUpdateProgressControllerTest extends TestCase {
 	use AssertsNoPhpWarnings;
 
 	private const string PLUGIN_FILE    = 'example/example.php';
 	private const string ADOPTION_TOKEN = 'gh:R_example:11111111-1111-4111-8111-111111111111';
 	private const string RELOAD_REASON  = 'This package changed. Reload the page before reinstalling.';
+	private const string NO_STORE       = 'no-store, no-cache, must-revalidate, max-age=0';
 
 	private AttemptRepositoryDatabase $database;
 	private DeploymentAttemptRepository $repository;
@@ -65,47 +66,67 @@ final class PackageUpdateProgressControllerTest extends TestCase {
 		unset( $GLOBALS['ran_booster_repository_admin_allowed'], $GLOBALS['ran_booster_repository_admin_nonce_valid'], $GLOBALS['ran_booster_repository_admin_capabilities'] );
 	}
 
-	public function test_returns_only_the_matched_attempt_state(): void {
+	public function test_returns_200_with_oob_fragments_and_no_store_header_while_in_progress(): void {
 		$attempt                 = $this->queued_attempt();
 		$this->database->queries = array();
 
 		$result = $this->poll( $attempt );
 
-		self::assertTrue( $result['success'] );
+		self::assertSame( 200, $result['status'] );
+		self::assertSame( self::NO_STORE, $result['headers']['Cache-Control'] ?? null );
+		self::assertStringContainsString( 'data-ran-booster-progress-slot="badge-1"', $result['html'] );
+		self::assertStringContainsString( 'Deployment: Queued', $result['html'] );
+		self::assertStringContainsString( 'data-ran-booster-progress-slot="state-1"', $result['html'] );
+		self::assertStringContainsString( 'id="ran-booster-update-label-1"', $result['html'] );
+		self::assertStringContainsString( 'Reinstall queued', $result['html'] );
+		self::assertStringNotContainsString( 'ran-booster-update-message-1', $result['html'] );
 		self::assertSame(
 			array(
-				(string) $attempt->get_id() => array(
-					'attempt_id' => $attempt->get_id(),
-					'reference'  => $attempt->get_correlation_id(),
-					'state'      => 'queued',
-				),
+				'attemptId' => (string) $attempt->get_id(),
+				'state'     => 'queued',
+				'settled'   => false,
 			),
-			$result['data']['items']
+			$this->trigger_detail( $result )
 		);
 		self::assertCount( 1, $this->database->queries );
 	}
 
-	public function test_a_failed_run_the_pause_refused_is_reported_as_skipped(): void {
+	public function test_a_failed_run_the_pause_refused_is_reported_as_skipped_with_286(): void {
 		$attempt = $this->queued_attempt();
 		foreach ( array(
-			'source_paused'  => 'skipped',
-			'policy_blocked' => 'failed',
-		) as $code => $expected ) {
+			'source_paused'  => array( 'skipped', 'hidden' ),
+			'policy_blocked' => array( 'failed', 'Package reinstall failed.' ),
+		) as $code => [$expected_state, $expected_html] ) {
 			$this->settle( $attempt, 'failed', $code );
-			self::assertSame( $expected, $this->poll( $attempt )['data']['items'][ (string) $attempt->get_id() ]['state'], $code );
+			$result = $this->poll( $attempt );
+			self::assertSame( 286, $result['status'], $code );
+			self::assertSame( $expected_state, $this->trigger_detail( $result )['state'] ?? null, $code );
+			self::assertStringContainsString( $expected_html, $result['html'], $code );
 		}
 	}
 
 	#[TestWith( array( false, DeploymentPolicy::MANUAL, 'failed', false, 'Restore the Git provider before reinstalling.' ), 'provider became unavailable' )]
 	#[TestWith( array( true, DeploymentPolicy::DISABLED, 'succeeded', false, 'Set Updates to Manual or Automatic before reinstalling.' ), 'updates were turned off' )]
 	#[TestWith( array( true, DeploymentPolicy::MANUAL, 'succeeded', true, '' ), 'provider returned' )]
-	public function test_a_settled_run_reports_current_reinstall_eligibility( bool $registered, DeploymentPolicy $policy, string $state, bool $can_run, string $reason ): void {
+	public function test_a_settled_run_returns_286_with_current_reinstall_eligibility_and_checks_stale_form_snapshot( bool $registered, DeploymentPolicy $policy, string $state, bool $can_run, string $reason ): void {
 		$attempt = $this->queued_attempt();
 		$this->settle( $attempt, $state, 'succeeded' === $state ? 'deployed' : 'preflight_failed' );
+		$package = $this->managed_plugin( $policy );
 
-		$item = $this->poll( $attempt, $this->managed_plugin( $policy ), $registered )['data']['items'][ (string) $attempt->get_id() ];
+		$result = $this->poll( $attempt, $package, $registered, post_overrides: array( 'ran_booster' => PackagePagePresenter::expected_package_fields( $package ) ) );
+		$detail = $this->trigger_detail( $result );
 
-		self::assertSame( array( $state, $can_run, $reason, $policy->value, 'branch', self::RELOAD_REASON ), array( $item['state'], $item['can_run'], $item['settled_reason'], $item['expected']['expected_deployment_policy'], $item['expected']['expected_source'], $item['reload_reason'] ) );
+		self::assertSame( 286, $result['status'] );
+		self::assertSame( self::NO_STORE, $result['headers']['Cache-Control'] ?? null );
+		self::assertSame( array( $state, true, true, $can_run, $reason ), array( $detail['state'], $detail['settled'], $detail['hasEligibility'], $detail['canRun'], $detail['settledReason'] ) );
+
+		if ( $can_run ) {
+			$stale_fields                               = PackagePagePresenter::expected_package_fields( $package );
+			$stale_fields['expected_deployment_policy'] = DeploymentPolicy::AUTOMATIC->value;
+			$stale_result                               = $this->poll( $attempt, $package, $registered, post_overrides: array( 'ran_booster' => $stale_fields ) );
+			$stale_detail                               = $this->trigger_detail( $stale_result );
+			self::assertSame( array( false, self::RELOAD_REASON ), array( $stale_detail['canRun'], $stale_detail['settledReason'] ) );
+		}
 	}
 
 	#[TestWith( array( null, true, 'A reinstall is already in progress.' ), 'queued' )]
@@ -120,10 +141,12 @@ final class PackageUpdateProgressControllerTest extends TestCase {
 			$this->settle( $newer, $newer_state, 'interrupted' );
 		}
 
-		$item = $this->poll( $attempt, null, $registered )['data']['items'][ (string) $attempt->get_id() ];
+		$result = $this->poll( $attempt, null, $registered );
+		$detail = $this->trigger_detail( $result );
 
 		self::assertGreaterThan( $attempt->get_id(), $newer->get_id() );
-		self::assertSame( array( $attempt->get_id(), $attempt->get_correlation_id(), 'succeeded', false, $reason ), array( $item['attempt_id'], $item['reference'], $item['state'], $item['can_run'], $item['settled_reason'] ) );
+		self::assertSame( 286, $result['status'] );
+		self::assertSame( array( (string) $attempt->get_id(), 'succeeded', false, $reason ), array( $detail['attemptId'], $detail['state'], $detail['canRun'], $detail['settledReason'] ) );
 	}
 
 	public function test_a_running_attempt_reads_no_package(): void {
@@ -131,7 +154,9 @@ final class PackageUpdateProgressControllerTest extends TestCase {
 		$plugins = $this->createMock( PluginRepository::class );
 		$plugins->expects( self::never() )->method( 'booster_plugin_from_file' );
 
-		self::assertArrayNotHasKey( 'can_run', $this->poll( $attempt, null, true, $plugins )['data']['items'][ (string) $attempt->get_id() ] );
+		$result = $this->poll( $attempt, null, true, $plugins );
+		self::assertSame( 200, $result['status'] );
+		self::assertArrayNotHasKey( 'canRun', $this->trigger_detail( $result ) );
 	}
 
 	public function test_a_package_that_no_longer_matches_the_row_is_never_offered_reinstall(): void {
@@ -141,7 +166,6 @@ final class PackageUpdateProgressControllerTest extends TestCase {
 		$released = $this->managed_plugin( DeploymentPolicy::MANUAL );
 		$released->set_source( PackageSource::RELEASE_ASSET, 2 );
 		$relinked = $this->managed_plugin( DeploymentPolicy::MANUAL, 'gh:R_example:22222222-2222-4222-8222-222222222222' );
-		$expected = self::settled_item( $attempt, self::RELOAD_REASON );
 
 		foreach ( array(
 			'released' => array( $released, null ),
@@ -149,7 +173,8 @@ final class PackageUpdateProgressControllerTest extends TestCase {
 			'gone'     => array( null, new PluginNotFound() ),
 		) as $label => [$package, $exception] ) {
 			$plugins = null !== $exception ? $this->throwing_plugin_repository( $exception ) : null;
-			self::assertSame( $expected, $this->poll( $attempt, $package, true, $plugins )['data']['items'][ (string) $attempt->get_id() ], $label );
+			$detail  = $this->trigger_detail( $this->poll( $attempt, $package, true, $plugins ) );
+			self::assertSame( array( false, self::RELOAD_REASON ), array( $detail['canRun'], $detail['settledReason'] ), $label );
 		}
 	}
 
@@ -159,23 +184,22 @@ final class PackageUpdateProgressControllerTest extends TestCase {
 		$this->queued_attempt();
 
 		$result = $this->poll( $attempt, null, true, $this->throwing_plugin_repository( new RuntimeException( 'unreadable' ) ) );
+		$detail = $this->trigger_detail( $result );
 
-		self::assertTrue( $result['success'] );
-		self::assertSame(
-			self::settled_item( $attempt, 'Could not confirm package status. Reload the page before reinstalling.' ),
-			$result['data']['items'][ (string) $attempt->get_id() ]
-		);
+		self::assertSame( 286, $result['status'] );
+		self::assertSame( array( false, 'Could not confirm package status. Reload the page before reinstalling.' ), array( $detail['canRun'], $detail['settledReason'] ) );
 	}
 
-	public function test_mismatched_reference_or_package_type_does_not_disclose_the_attempt(): void {
+	public function test_mismatched_reference_or_package_type_stops_polling_with_286_without_disclosing_the_attempt(): void {
 		$attempt = $this->queued_attempt();
 		foreach ( array(
 			'mismatched reference'    => array( 'attempts' => array( $attempt->get_id() => str_repeat( 'f', 32 ) ) ),
 			'mismatched package type' => array( 'package_type' => 'theme' ),
 		) as $label => $override ) {
 			$result = $this->poll( $attempt, post_overrides: $override );
-			self::assertTrue( $result['success'], $label );
-			self::assertSame( array(), $result['data']['items'], $label );
+			self::assertSame( 286, $result['status'], $label );
+			self::assertSame( '', $result['html'], $label );
+			self::assertArrayNotHasKey( 'HX-Trigger-After-Swap', $result['headers'], $label );
 		}
 	}
 
@@ -201,6 +225,9 @@ final class PackageUpdateProgressControllerTest extends TestCase {
 		) as $label => $attempts ) {
 			$this->assert_rejected_without_reads( $attempts, 400, $label );
 		}
+
+		// Invalid row_number is also rejected before storage reads.
+		$this->assert_rejected_without_reads( array( 1 => str_repeat( 'a', 32 ) ), 400, 'invalid row_number', '0' );
 	}
 
 	public function test_overflowing_and_non_canonical_attempt_ids_fail_without_php_warnings(): void {
@@ -227,66 +254,71 @@ final class PackageUpdateProgressControllerTest extends TestCase {
 
 				$_POST                   = array(
 					'package_type' => 'plugin',
+					'row_number'   => '1',
 					'attempts'     => array_fill_keys( array( (string) PHP_INT_MAX ), $reference ),
 				);
 				$this->database->queries = array();
-				$result                  = $this->controller()->handle();
-				self::assertIsArray( $result );
-				self::assertTrue( $result['success'] );
-				self::assertSame( array(), $result['data']['items'] );
+				$result                  = $this->controller()->response();
+				self::assertSame( 286, $result['status'] );
+				self::assertSame( '', $result['html'] );
 			}
 		);
 	}
 
-	public function test_storage_failure_returns_one_safe_error(): void {
+	public function test_storage_failure_returns_one_safe_503_error_with_no_store_header(): void {
 		$attempt                    = $this->queued_attempt();
 		$this->database->fail_reads = true;
 
 		$result = $this->poll( $attempt );
 
-		self::assertFalse( $result['success'] );
 		self::assertSame( 503, $result['status'] );
-		self::assertSame( 'Package update progress is temporarily unavailable.', $result['data']['message'] );
-		self::assertStringNotContainsString( 'database', strtolower( $result['data']['message'] ) );
+		self::assertSame( self::NO_STORE, $result['headers']['Cache-Control'] ?? null );
+		self::assertSame( 'none', $result['headers']['HX-Reswap'] ?? null );
+		self::assertSame( 'Package update progress is temporarily unavailable.', $result['html'] );
+		self::assertStringNotContainsString( 'database', strtolower( $result['html'] ) );
 	}
 
 	/**
 	 * @param array<string, mixed> $post_overrides
-	 * @return array<string, mixed>
+	 * @return array{status: int, html: string, headers: array<string, string>}
 	 */
 	private function poll( DeploymentAttempt $attempt, ?Plugin $package = null, bool $registered = true, ?PluginRepository $plugins = null, array $post_overrides = array() ): array {
-		$_POST  = $post_overrides + array(
+		$_POST = $post_overrides + array(
 			'package_type' => 'plugin',
+			'row_number'   => '1',
 			'attempts'     => array( $attempt->get_id() => $attempt->get_correlation_id() ),
 		);
-		$result = $this->controller( $package, $registered, $plugins )->handle();
-		self::assertIsArray( $result );
-		return $result;
+
+		return $this->controller( $package, $registered, $plugins )->response();
+	}
+
+	/**
+	 * @param array{status: int, html: string, headers: array<string, string>} $result
+	 * @return array<string, mixed>
+	 */
+	private function trigger_detail( array $result ): array {
+		$header = $result['headers']['HX-Trigger-After-Swap'] ?? '';
+		self::assertNotSame( '', $header );
+		$decoded = json_decode( $header, true );
+		self::assertIsArray( $decoded );
+		self::assertIsArray( $decoded['ran-booster:package-progress'] ?? null );
+
+		return $decoded['ran-booster:package-progress'];
 	}
 
 	/** @param array<int|string, mixed> $attempts */
-	private function assert_rejected_without_reads( array $attempts, int $expected_status, string $label ): void {
+	private function assert_rejected_without_reads( array $attempts, int $expected_status, string $label, string $row_number = '1' ): void {
 		$_POST                   = array(
 			'package_type' => 'plugin',
+			'row_number'   => $row_number,
 			'attempts'     => $attempts,
 		);
 		$this->database->queries = array();
-		$result                  = $this->controller()->handle();
-		self::assertIsArray( $result, $label );
-		self::assertFalse( $result['success'], $label );
+		$result                  = $this->controller()->response();
 		self::assertSame( $expected_status, $result['status'], $label );
+		self::assertSame( self::NO_STORE, $result['headers']['Cache-Control'] ?? null, $label );
+		self::assertSame( 'none', $result['headers']['HX-Reswap'] ?? null, $label );
 		self::assertSame( array(), $this->database->queries, $label );
-	}
-
-	/** @return array{attempt_id: int, reference: string, state: string, can_run: bool, settled_reason: string} */
-	private static function settled_item( DeploymentAttempt $attempt, string $reason ): array {
-		return array(
-			'attempt_id'     => $attempt->get_id(),
-			'reference'      => $attempt->get_correlation_id(),
-			'state'          => 'succeeded',
-			'can_run'        => false,
-			'settled_reason' => $reason,
-		);
 	}
 
 	private function throwing_plugin_repository( Throwable $exception ): PluginRepository {

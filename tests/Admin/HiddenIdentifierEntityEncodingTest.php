@@ -156,27 +156,26 @@ echo json_encode(
 			)
 		),
 		'packages_confirm'           => $render(
-			$repo_root . '/views/packages/confirm-action.php',
+			$repo_root . '/views/confirm-action.php',
 			array(
-				'package_confirm_action' => array(
-					'kind' => 'change-release-channel', 'heading' => 'Confirm action', 'descriptions' => array( 'Confirm package change.' ),
-					'confirm_label' => 'Continue', 'cancel_url' => 'admin.php?page=ran-booster-plugins', 'form_action' => 'admin.php?page=ran-booster-plugins',
+				'confirm_action' => array(
+					'kind' => 'change-release-channel', 'heading' => 'Confirm action', 'heading_id' => 'ran-booster-package-confirm-action-heading',
+					'descriptions' => array( 'Confirm package change.' ), 'confirm_label' => 'Continue',
+					'cancel_url' => 'admin.php?page=ran-booster-plugins', 'form_action' => 'admin.php?page=ran-booster-plugins',
 					'hidden_fields' => array( 'ran_booster[expected_identifier]' => $identifier, 'ran_booster[provider_repository_id]' => $repository_id ),
 				),
 			)
 		),
 		'provider_confirm'           => $render(
-			$repo_root . '/views/provider/confirm-action.php',
+			$repo_root . '/views/confirm-action.php',
 			array(
 				'confirm_action' => array(
-					'kind' => 'delete-webhook', 'heading' => 'Confirm provider action', 'descriptions' => array( 'Confirm deletion.' ),
-					'packages' => array(), 'can_confirm' => true, 'confirm_label' => 'Delete', 'cancel_url' => 'admin.php?page=ran-booster',
-					'form_action' => 'admin.php?page=ran-booster', 'nonce_action' => 'confirm-provider-action',
-					'hidden_fields' => array( 'repository_id' => $repository_id, 'package_identifier' => $identifier ),
+					'kind' => 'delete-webhook', 'heading' => 'Confirm provider action', 'form_class' => 'ran-booster-credential-modal__form',
+					'descriptions' => array( 'Confirm deletion.' ), 'packages' => array(), 'can_confirm' => true,
+					'confirm_label' => 'Delete', 'cancel_url' => 'admin.php?page=ran-booster', 'form_action' => 'admin.php?page=ran-booster',
+					'nonce_action' => 'confirm-provider-action', 'hidden_fields' => array( 'repository_id' => $repository_id, 'package_identifier' => $identifier ),
 				),
 				'package_type_labels' => array( 'plugin' => 'Plugin', 'theme' => 'Theme' ),
-				'is_repository_detail' => false,
-				'provider_is_card' => false,
 			)
 		),
 		'modals_relink'              => $render_modal( $identifier, '' ),

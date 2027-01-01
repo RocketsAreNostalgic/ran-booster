@@ -1,28 +1,35 @@
 <?php // phpcs:disable WordPress.NamingConventions.PrefixAllGlobals.NonPrefixedVariableFound -- Included view bindings are supplied by the caller; declarations and hooks still require prefixes.
 
 /**
- * Shared server-rendered no-JS confirmation step for credential and webhook actions.
+ * Shared server-rendered no-JS confirmation view for package, credential, and webhook actions.
+ *
+ * Callers own any enclosing `.ran-booster-card` surface wrapper and supply all display and form data
+ * in `$confirm_action` (with optional `$package_type_labels` when `packages` is non-empty).
+ *
+ * @package RAN\Booster
  *
  * @var array{
  *     kind: string,
  *     heading: string,
+ *     heading_id?: string,
+ *     heading_attributes?: array<string, string|bool|null>,
+ *     form_class?: string,
  *     descriptions: list<string>,
- *     packages: list<array{type: string, identifier: string, display_name?: string, installed: bool, edit_url: ?string}>,
+ *     packages?: list<array{type: string, identifier: string, display_name?: string, installed: bool, edit_url: ?string}>,
  *     replacement_options?: list<array{id: string, label: string}>,
  *     replacement_error?: string,
  *     replacement_label?: string,
  *     replacement_help?: string,
  *     transfer_public_lookup?: array{label: string, help: string, checked: bool, error?: string},
  *     confirm_intent?: 'danger'|'primary',
- *     can_confirm: bool,
+ *     can_confirm?: bool,
  *     confirm_label: string,
  *     cancel_url: string,
  *     form_action: string,
- *     nonce_action: ?string,
+ *     nonce_action?: ?string,
  *     hidden_fields: array<string, string>
  * } $confirm_action
- * @var array<string, string> $package_type_labels
- * @var bool $provider_is_card
+ * @var array<string, string>|null $package_type_labels
  */
 
 // If this file is called directly, abort.
@@ -30,7 +37,24 @@ if ( ! defined( 'WPINC' ) ) {
 	die;
 }
 
-$confirm_heading_id      = 'ran-booster-confirm-action-heading';
+$confirm_heading_id    = is_string( $confirm_action['heading_id'] ?? null ) && '' !== trim( $confirm_action['heading_id'] )
+	? trim( $confirm_action['heading_id'] )
+	: 'ran-booster-confirm-action-heading';
+$confirm_heading_attrs = '';
+foreach ( is_array( $confirm_action['heading_attributes'] ?? null ) ? $confirm_action['heading_attributes'] : array() as $attr_name => $attr_value ) {
+	if ( in_array( strtolower( $attr_name ), array( 'id', 'class' ), true ) || 1 !== preg_match( '/\A[a-z][a-z0-9:-]*\z/i', $attr_name ) ) {
+		continue;
+	}
+	$confirm_heading_attrs .= true === $attr_value
+		? ' ' . $attr_name
+		: ( is_string( $attr_value ) ? ' ' . $attr_name . '="' . esc_attr( $attr_value ) . '"' : '' );
+}
+$confirm_form_class      = is_string( $confirm_action['form_class'] ?? null ) && '' !== trim( $confirm_action['form_class'] )
+	? trim( $confirm_action['form_class'] )
+	: 'ran-booster-confirm-action__form';
+$confirm_nonce_action    = is_string( $confirm_action['nonce_action'] ?? null ) ? $confirm_action['nonce_action'] : '';
+$confirm_packages        = is_array( $confirm_action['packages'] ?? null ) ? $confirm_action['packages'] : array();
+$confirm_type_labels     = isset( $package_type_labels ) && is_array( $package_type_labels ) ? $package_type_labels : array();
 $replacement_options     = is_array( $confirm_action['replacement_options'] ?? null ) ? $confirm_action['replacement_options'] : array();
 $replacement_error       = is_string( $confirm_action['replacement_error'] ?? null ) ? $confirm_action['replacement_error'] : '';
 $replacement_label       = is_string( $confirm_action['replacement_label'] ?? null ) && '' !== $confirm_action['replacement_label']
@@ -39,27 +63,27 @@ $replacement_label       = is_string( $confirm_action['replacement_label'] ?? nu
 $replacement_help        = is_string( $confirm_action['replacement_help'] ?? null ) && '' !== $confirm_action['replacement_help']
 	? $confirm_action['replacement_help']
 	: __( 'All connected packages will switch to this selection before the deleted credential is removed.', 'ran-booster' );
+$replacement_describedby = '' !== $replacement_error
+	? 'ran-booster-confirm-action-replacement-error ran-booster-confirm-action-replacement-help'
+	: 'ran-booster-confirm-action-replacement-help';
 $transfer_public_lookup  = is_array( $confirm_action['transfer_public_lookup'] ?? null ) ? $confirm_action['transfer_public_lookup'] : null;
 $transfer_error          = is_array( $transfer_public_lookup ) && is_string( $transfer_public_lookup['error'] ?? null ) ? $transfer_public_lookup['error'] : '';
 $transfer_describedby    = '' !== $transfer_error
 	? 'ran-booster-confirm-action-transfer-error ran-booster-confirm-action-transfer-help'
 	: 'ran-booster-confirm-action-transfer-help';
-$confirm_button_classes  = 'primary' === ( $confirm_action['confirm_intent'] ?? 'danger' )
-	? \RAN\Admin\Component\ButtonClasses::primary()
-	: \RAN\Admin\Component\ButtonClasses::for( 'danger', 'solid' );
-$replacement_describedby = '' !== $replacement_error
-	? 'ran-booster-confirm-action-replacement-error ran-booster-confirm-action-replacement-help'
-	: 'ran-booster-confirm-action-replacement-help';
+$confirm_intent          = is_string( $confirm_action['confirm_intent'] ?? null ) ? $confirm_action['confirm_intent'] : '';
+$confirm_button_classes  = 'danger' === $confirm_intent
+	|| ( 'primary' !== $confirm_intent && 1 === preg_match( '/delete|remove|stop-managing|reinstall/', $confirm_action['kind'] ) )
+	? \RAN\Admin\Component\ButtonClasses::for( 'danger', 'solid' )
+	: \RAN\Admin\Component\ButtonClasses::primary();
+$can_confirm             = ! array_key_exists( 'can_confirm', $confirm_action ) || (bool) $confirm_action['can_confirm'];
 ?>
-<?php if ( ! $provider_is_card ) { ?>
-	<div class="ran-booster-card"><div class="ran-wp-ui-card ran-wp-ui-box-sizing ran-booster-card__surface"><div class="ran-booster-card__content">
-<?php } ?>
 <section class="ran-booster-confirm-action" data-ran-booster-confirm-action="<?php echo esc_attr( $confirm_action['kind'] ); ?>" aria-labelledby="<?php echo esc_attr( $confirm_heading_id ); ?>">
-	<h3 id="<?php echo esc_attr( $confirm_heading_id ); ?>" class="ran-booster-dialog__title" data-ran-booster-provider-profile-focus tabindex="-1"><?php echo esc_html( $confirm_action['heading'] ); ?></h3>
-	<form method="post" action="<?php echo esc_url( $confirm_action['form_action'] ); ?>" class="ran-booster-credential-modal__form"<?php echo array() !== $replacement_options ? ' novalidate' : ''; ?>>
+	<h3 id="<?php echo esc_attr( $confirm_heading_id ); ?>" class="ran-booster-dialog__title"<?php echo $confirm_heading_attrs; // phpcs:ignore WordPress.Security.EscapeOutput.OutputNotEscaped -- Allowlisted attribute names and esc_attr()-escaped values. ?>><?php echo esc_html( $confirm_action['heading'] ); ?></h3>
+	<form method="post" action="<?php echo esc_url( $confirm_action['form_action'] ); ?>" class="<?php echo esc_attr( $confirm_form_class ); ?>"<?php echo array() !== $replacement_options ? ' novalidate' : ''; ?>>
 		<?php
-		if ( is_string( $confirm_action['nonce_action'] ) && '' !== $confirm_action['nonce_action'] ) {
-			\RAN\Admin\Component\NonceField::print( $confirm_action['nonce_action'] );
+		if ( '' !== $confirm_nonce_action ) {
+			\RAN\Admin\Component\NonceField::print( $confirm_nonce_action );
 		}
 		foreach ( $confirm_action['hidden_fields'] as $field_name => $field_value ) {
 			?>
@@ -76,11 +100,11 @@ $replacement_describedby = '' !== $replacement_error
 			<p><?php esc_html_e( 'Deleting removes the credential from Booster’s encrypted store on this site only. Revoke the token at the Git provider to invalidate it everywhere, including copies in backups.', 'ran-booster' ); ?></p>
 			<?php
 		}
-		if ( array() !== $confirm_action['packages'] ) {
+		if ( array() !== $confirm_packages ) {
 			?>
 			<section class="ran-booster-delete-credential-packages" aria-labelledby="ran-booster-confirm-action-packages-title">
 				<p id="ran-booster-confirm-action-packages-title" class="ran-booster-delete-credential-packages__title"><strong><?php esc_html_e( 'Connected packages', 'ran-booster' ); ?></strong></p>
-				<?php \RAN\Admin\ProviderProfileListPresenter::print_confirm_package_list( $confirm_action['packages'], $package_type_labels ); ?>
+				<?php \RAN\Admin\ProviderProfileListPresenter::print_confirm_package_list( $confirm_packages, $confirm_type_labels ); ?>
 			</section>
 			<?php
 		}
@@ -110,10 +134,7 @@ $replacement_describedby = '' !== $replacement_error
 		<?php } ?>
 		<div class="ran-booster-confirm-action__actions">
 			<a href="<?php echo esc_url( $confirm_action['cancel_url'] ); ?>" class="<?php echo esc_attr( \RAN\Admin\Component\ButtonClasses::for( 'neutral', 'outline', false, true ) ); ?>" data-ran-booster-confirm-cancel><?php esc_html_e( 'Cancel', 'ran-booster' ); ?></a>
-			<button type="submit" class="<?php echo esc_attr( $confirm_button_classes ); ?>" data-ran-booster-confirm-submit<?php disabled( ! $confirm_action['can_confirm'] ); ?>><?php echo esc_html( $confirm_action['confirm_label'] ); ?></button>
+			<button type="submit" class="<?php echo esc_attr( $confirm_button_classes ); ?>" data-ran-booster-confirm-submit<?php disabled( ! $can_confirm ); ?>><?php echo esc_html( $confirm_action['confirm_label'] ); ?></button>
 		</div>
 	</form>
 </section>
-<?php if ( ! $provider_is_card ) { ?>
-	</div></div></div>
-<?php } ?>

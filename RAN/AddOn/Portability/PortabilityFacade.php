@@ -11,6 +11,7 @@ namespace RAN\AddOn\Portability;
 
 use InvalidArgumentException;
 use JsonException;
+use RAN\Extension\ExtensionMetadata;
 
 /**
  * Stateless adoption-only boundary published to trusted source bridges.
@@ -87,6 +88,17 @@ abstract class PortabilityFacade {
 	public function report_failure( string $addon_slug, string $reason, mixed $error_code = null ): bool {
 		unset( $addon_slug, $reason, $error_code );
 		return false;
+	}
+
+	/**
+	 * Return decorative SVG icon HTML for a migration mode choice card from optional extension metadata.
+	 *
+	 * Headless or test subclasses without Core's UI renderer return an empty string;
+	 * Core's wired facade renders contrast-guarded markup or its source-agnostic migrator fallback.
+	 */
+	public function mode_icon_html( ?ExtensionMetadata $extension = null ): string {
+		unset( $extension );
+		return '';
 	}
 
 	private function candidate_digest( PortabilityCandidate $candidate ): string {

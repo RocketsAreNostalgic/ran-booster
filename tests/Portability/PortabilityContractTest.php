@@ -13,10 +13,18 @@ use RAN\AddOn\Portability\PortabilityApplyResult;
 use RAN\AddOn\Portability\PortabilityCandidate;
 use RAN\AddOn\Portability\PortabilityFacade;
 use RAN\AddOn\Portability\PortabilityReviewResult;
+use RAN\Admin\Component\AdminIcon;
+use RAN\Booster;
+use RAN\BoosterServiceProvider;
+use RAN\Extension\ExtensionMetadata;
+use RAN\Internal\CoreContainer;
+use RAN\Logging\BoosterLogger;
+use RAN\Portability\PortabilityApplicationService;
 use RAN\Portability\TargetPackageReason;
 use RAN\Tests\Support\AssertsExceptions;
 use ReflectionClass;
 use ReflectionMethod;
+use stdClass;
 
 /** Verifies the Portability API 6 wire, value-object, fingerprint, nonce, and facade contracts. */
 final class PortabilityContractTest extends TestCase {
@@ -50,6 +58,10 @@ final class PortabilityContractTest extends TestCase {
 		self::assertSame(
 			$facade->nonce_action( 'apply', $candidate, $review->fingerprint ),
 			$facade->nonce_action( operation: 'apply', candidate: $candidate, expected_fingerprint: $review->fingerprint )
+		);
+		self::assertSame(
+			$facade->mode_icon_html(),
+			$facade->mode_icon_html( extension: null )
 		);
 
 		foreach ( array( PortabilityFacade::class, PortabilityCandidate::class, PortabilityReviewResult::class, PortabilityApplyResult::class, NativePortabilityFacade::class ) as $class ) {
@@ -170,12 +182,89 @@ final class PortabilityContractTest extends TestCase {
 		sort( $methods );
 
 		self::assertSame( 6, PortabilityFacade::API_VERSION );
-		self::assertSame( array( 'apply', 'available_credentials', 'is_package_managed', 'nonce_action', 'report_failure', 'review' ), $methods );
+		self::assertSame( array( 'apply', 'available_credentials', 'is_package_managed', 'mode_icon_html', 'nonce_action', 'report_failure', 'review' ), $methods );
 		self::assertSame( array(), $facade->available_credentials( 'gh' ) );
 		self::assertFalse( $facade->report_failure( 'wp-pusher-migrator', 'addon.source_tables_missing' ) );
 		self::assertNull( $facade->is_package_managed( 'plugin', 'example/example.php' ) );
+		self::assertSame( '', $facade->mode_icon_html() );
 		self::assertFalse( $reflection->hasMethod( 'prepare' ) );
 		self::assertFalse( $reflection->hasMethod( 'cancel' ) );
+	}
+
+	public function test_mode_icon_html_defaults_empty_when_unwired_and_renders_contrast_guarded_migrator_marks_when_wired(): void {
+		$two_tone_fallback = new ExtensionMetadata(
+			icon_paths: null,
+			primary_color: '#428bca',
+			secondary_color: '#10364e',
+		);
+
+		// Headless PortabilityFacade subclasses stay admin-free and return empty markup.
+		$headless = $this->facade();
+		self::assertSame( '', $headless->mode_icon_html() );
+		self::assertSame( '', $headless->mode_icon_html( $two_tone_fallback ) );
+
+		// BoosterServiceProvider wires AdminIcon into NativePortabilityFacade at the composition root,
+		// while an unwired NativePortabilityFacade returns empty markup without an admin dependency.
+		$container     = new CoreContainer();
+		$had_wpdb      = array_key_exists( 'wpdb', $GLOBALS );
+		$previous_wpdb = $GLOBALS['wpdb'] ?? null;
+		// phpcs:ignore WordPress.WP.GlobalVariablesOverride.Prohibited -- BoosterServiceProvider::register() reads WordPress's global wpdb double in isolated unit tests.
+		$GLOBALS['wpdb'] = new \wpdb();
+		try {
+			( new BoosterServiceProvider() )->register( $container, new Booster( $container ), new stdClass(), 'ran-booster/ran-booster.php' );
+
+			$unwired = new NativePortabilityFacade( $container->make( PortabilityApplicationService::class ) );
+			self::assertSame( '', $unwired->mode_icon_html() );
+			self::assertSame( '', $unwired->mode_icon_html( $two_tone_fallback ) );
+
+			$wired = $container->make( PortabilityFacade::class );
+		} finally {
+			BoosterLogger::configure_capture( null );
+			if ( $had_wpdb ) {
+				// phpcs:ignore WordPress.WP.GlobalVariablesOverride.Prohibited -- Restore the pre-existing global wpdb test double after composition wiring.
+				$GLOBALS['wpdb'] = $previous_wpdb;
+			} else {
+				unset( $GLOBALS['wpdb'] );
+			}
+		}
+		self::assertInstanceOf( NativePortabilityFacade::class, $wired );
+
+		$neutral = $wired->mode_icon_html();
+		self::assertSame( AdminIcon::markup( AdminIcon::FALLBACK_MIGRATOR, 'ran-booster-icon', 22 ), $neutral );
+		self::assertSame( $neutral, $wired->mode_icon_html( null ) );
+		self::assertStringContainsString( 'width="22" height="22" fill="currentColor" aria-hidden="true" focusable="false"', $neutral );
+		self::assertStringNotContainsString( 'ran-booster-icon--branded', $neutral );
+
+		$branded_fallback = $wired->mode_icon_html( $two_tone_fallback );
+		self::assertSame(
+			AdminIcon::extension_markup( $two_tone_fallback, AdminIcon::FALLBACK_MIGRATOR, 'ran-booster-icon', 22, true ),
+			$branded_fallback
+		);
+		self::assertStringContainsString( 'class="ran-booster-icon ran-booster-icon--branded"', $branded_fallback );
+		self::assertStringContainsString( 'style="--ran-booster-icon-brand-color: #428bca; --ran-booster-icon-secondary-color: #10364e;"', $branded_fallback );
+		self::assertStringContainsString( 'class="ran-booster-icon__secondary"', $branded_fallback );
+		self::assertStringContainsString( 'aria-hidden="true" focusable="false"', $branded_fallback );
+
+		$custom_paths   = new ExtensionMetadata(
+			icon_paths: array( 'M2 2h20v20H2z' ),
+			icon_view_box: '0 0 24 24',
+			primary_color: '#1868db',
+		);
+		$branded_custom = $wired->mode_icon_html( $custom_paths );
+		self::assertSame(
+			AdminIcon::extension_markup( $custom_paths, AdminIcon::FALLBACK_MIGRATOR, 'ran-booster-icon', 22, true ),
+			$branded_custom
+		);
+		self::assertStringContainsString( 'class="ran-booster-icon ran-booster-icon--branded"', $branded_custom );
+		self::assertStringContainsString( 'style="--ran-booster-icon-brand-color: #1868db;"', $branded_custom );
+		self::assertStringContainsString( '<path d="M2 2h20v20H2z"></path>', $branded_custom );
+
+		$low_contrast = new ExtensionMetadata(
+			icon_paths: null,
+			primary_color: '#facc15',
+			secondary_color: '#f2efe5',
+		);
+		self::assertSame( $neutral, $wired->mode_icon_html( $low_contrast ) );
 	}
 
 	public function test_nonce_scopes_bind_only_digests_and_the_expected_review(): void {

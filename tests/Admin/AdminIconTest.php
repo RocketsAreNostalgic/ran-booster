@@ -28,6 +28,7 @@ final class AdminIconTest extends TestCase {
 
 	private const array EXPECTED_ROLE_FALLBACK_24 = array(
 		'git-host',
+		'migrator',
 	);
 
 	private const array EXPECTED_FILLED_16 = array(
@@ -136,6 +137,8 @@ final class AdminIconTest extends TestCase {
 		$empty_extension = new ExtensionMetadata( version: '1.2.0', icon_paths: null );
 		self::assertSame( AdminIcon::markup( 'git-host', 'ran-booster-icon', 22 ), AdminIcon::provider_markup( null, 'ran-booster-icon', 22 ) );
 		self::assertSame( AdminIcon::markup( 'git-host', 'ran-booster-icon', 22 ), AdminIcon::provider_markup( $empty_extension, 'ran-booster-icon', 22 ) );
+		self::assertSame( AdminIcon::markup( 'migrator', 'ran-booster-icon', 22 ), AdminIcon::extension_markup( null, AdminIcon::FALLBACK_MIGRATOR, 'ran-booster-icon', 22 ) );
+		self::assertSame( AdminIcon::markup( 'migrator', 'ran-booster-icon', 22 ), AdminIcon::extension_markup( $empty_extension, AdminIcon::FALLBACK_MIGRATOR, 'ran-booster-icon', 22 ) );
 		self::assertSame( AdminIcon::markup( 'extensions', 'ran-booster-icon', 22 ), AdminIcon::extension_markup( null, AdminIcon::FALLBACK_ADDON, 'ran-booster-icon', 22 ) );
 		self::assertSame( AdminIcon::markup( 'extensions', 'ran-booster-icon', 16 ), AdminIcon::extension_markup( null, 'not-a-glyph' ) );
 
@@ -256,7 +259,7 @@ final class AdminIconTest extends TestCase {
 		self::assertStringStartsWith( '<span class="ran-booster-identity-mark" aria-hidden="true">', $case2_neutral );
 		self::assertStringContainsString( '--ran-booster-icon-brand-color: #1868db;', $case2_neutral );
 
-		// Case 3a: Role fallback (git-host) with secondary >= 3:1 vs #f0f0f1 renders two-tone on neutral stock.
+		// Case 3a: Role fallback (git-host / migrator) with secondary >= 3:1 vs #f0f0f1 renders two-tone on neutral stock.
 		$github_meta   = new ExtensionMetadata( icon_paths: null, primary_color: '#1f2328', secondary_color: '#526576' );
 		$github_inline = AdminIcon::provider_markup( $github_meta, '', 16, true );
 		self::assertStringContainsString( 'style="--ran-booster-icon-brand-color: #1f2328; --ran-booster-icon-secondary-color: #526576;"', $github_inline );
@@ -265,6 +268,12 @@ final class AdminIconTest extends TestCase {
 		$github_framed = AdminIcon::identity_mark( $github_meta, '', true );
 		self::assertStringStartsWith( '<span class="ran-booster-identity-mark" aria-hidden="true">', $github_framed );
 		self::assertStringNotContainsString( 'ran-booster-identity-mark--tinted', $github_framed );
+
+		$migrator_meta   = new ExtensionMetadata( icon_paths: null, primary_color: '#428bca', secondary_color: '#10364e' );
+		$migrator_inline = AdminIcon::extension_markup( $migrator_meta, AdminIcon::FALLBACK_MIGRATOR, '', 16, true );
+		self::assertStringContainsString( 'style="--ran-booster-icon-brand-color: #428bca; --ran-booster-icon-secondary-color: #10364e;"', $migrator_inline );
+		self::assertStringContainsString( '<path class="ran-booster-icon__secondary" d="M4.95 10.20', $migrator_inline );
+		self::assertStringContainsString( '></path><path d="M3.90 13.00', $migrator_inline );
 
 		// Case 3b: Role fallback with light secondary (< 3:1 vs #f0f0f1) that pairs >= 3:1 with primary -> single-tone inline, tinted 40x40 stock.
 		$light_stock_meta   = new ExtensionMetadata( icon_paths: null, primary_color: '#10364e', secondary_color: '#f2efe5' );
@@ -289,6 +298,79 @@ final class AdminIconTest extends TestCase {
 		$addon_framed = AdminIcon::identity_mark( $addon_meta, '', true, AdminIcon::FALLBACK_ADDON );
 		self::assertStringStartsWith( '<span class="ran-booster-identity-mark ran-booster-identity-mark--tinted" style="--ran-booster-identity-mark-bg: #f2efe5; --ran-booster-identity-mark-color: #10364e;" aria-hidden="true">', $addon_framed );
 		self::assertStringContainsString( AdminIcon::markup( 'extensions', 'ran-booster-identity-mark__glyph', 22 ), $addon_framed );
+	}
+
+	public function test_migrator_fallback_supports_custom_paths_two_tone_brand_low_contrast_rejection_and_neutral_mark(): void {
+		self::assertSame( 'migrator', AdminIcon::FALLBACK_MIGRATOR );
+
+		// Custom validated icon_paths with contrast-guarded brand colors.
+		$custom_meta = new ExtensionMetadata(
+			icon_paths: array(
+				array(
+					'd'    => 'M2 2h10v10H2z',
+					'tone' => 'secondary',
+				),
+				array(
+					'd'         => 'M12 12h10v10H12z',
+					'fill_rule' => 'evenodd',
+				),
+			),
+			primary_color: '#1868db',
+			secondary_color: '#10364e',
+		);
+		$custom_svg  = AdminIcon::extension_markup( $custom_meta, AdminIcon::FALLBACK_MIGRATOR, 'ran-booster-icon', 22, true );
+		self::assertStringContainsString( 'class="ran-booster-icon ran-booster-icon--branded"', $custom_svg );
+		self::assertStringContainsString( 'style="--ran-booster-icon-brand-color: #1868db; --ran-booster-icon-secondary-color: #10364e;"', $custom_svg );
+		self::assertStringContainsString( 'width="22" height="22" fill="currentColor" aria-hidden="true" focusable="false"', $custom_svg );
+		self::assertStringContainsString( '<path class="ran-booster-icon__secondary" d="M2 2h10v10H2z"></path><path d="M12 12h10v10H12z" fill-rule="evenodd"></path>', $custom_svg );
+
+		// Series 0100 two-tone migrator role glyph when icon_paths is null and both brand colors pass >= 3.0:1.
+		$branded_fallback = AdminIcon::extension_markup(
+			new ExtensionMetadata( icon_paths: null, primary_color: '#428bca', secondary_color: '#10364e' ),
+			AdminIcon::FALLBACK_MIGRATOR,
+			'ran-booster-icon',
+			22,
+			true
+		);
+		self::assertStringContainsString( 'class="ran-booster-icon ran-booster-icon--branded"', $branded_fallback );
+		self::assertStringContainsString( 'style="--ran-booster-icon-brand-color: #428bca; --ran-booster-icon-secondary-color: #10364e;"', $branded_fallback );
+		self::assertStringContainsString( 'viewBox="0 0 24 24" width="22" height="22" fill="currentColor" aria-hidden="true" focusable="false"', $branded_fallback );
+		self::assertStringContainsString( '<path class="ran-booster-icon__secondary" d="M4.95 10.20', $branded_fallback );
+		self::assertStringContainsString( '></path><path d="M3.90 13.00', $branded_fallback );
+
+		// Low-contrast brand colors are rejected and fall back safely to neutral currentColor without --branded.
+		$low_contrast = AdminIcon::extension_markup(
+			new ExtensionMetadata( icon_paths: null, primary_color: '#facc15', secondary_color: '#f2efe5' ),
+			AdminIcon::FALLBACK_MIGRATOR,
+			'ran-booster-icon',
+			22,
+			true
+		);
+		self::assertSame( AdminIcon::markup( 'migrator', 'ran-booster-icon', 22 ), $low_contrast );
+		self::assertStringNotContainsString( 'ran-booster-icon--branded', $low_contrast );
+		self::assertStringNotContainsString( 'ran-booster-icon__secondary', $low_contrast );
+		self::assertStringNotContainsString( 'style=', $low_contrast );
+
+		// Failing secondary with passing primary drops secondary tinting rather than emitting low-contrast color.
+		$partial_contrast = AdminIcon::extension_markup(
+			new ExtensionMetadata( icon_paths: null, primary_color: '#10364e', secondary_color: '#f2efe5' ),
+			AdminIcon::FALLBACK_MIGRATOR,
+			'ran-booster-icon',
+			22,
+			true
+		);
+		self::assertStringContainsString( 'class="ran-booster-icon ran-booster-icon--branded"', $partial_contrast );
+		self::assertStringContainsString( 'style="--ran-booster-icon-brand-color: #10364e;"', $partial_contrast );
+		self::assertStringNotContainsString( '--ran-booster-icon-secondary-color', $partial_contrast );
+		self::assertStringNotContainsString( 'ran-booster-icon__secondary', $partial_contrast );
+
+		// Omitted metadata or colors render a neutral decorative migrator glyph.
+		$neutral_null    = AdminIcon::extension_markup( null, AdminIcon::FALLBACK_MIGRATOR, 'ran-booster-icon', 22, true );
+		$neutral_nocolor = AdminIcon::extension_markup( new ExtensionMetadata( version: '1.0.0' ), AdminIcon::FALLBACK_MIGRATOR, 'ran-booster-icon', 22, true );
+		self::assertSame( AdminIcon::markup( 'migrator', 'ran-booster-icon', 22 ), $neutral_null );
+		self::assertSame( $neutral_null, $neutral_nocolor );
+		self::assertStringContainsString( 'aria-hidden="true" focusable="false"', $neutral_null );
+		self::assertStringNotContainsString( 'ran-booster-icon--branded', $neutral_null );
 	}
 
 	public function test_extension_tile_markup_renders_series_0100_layout_and_never_embeds_custom_paths(): void {

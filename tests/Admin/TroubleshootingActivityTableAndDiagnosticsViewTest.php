@@ -60,10 +60,12 @@ final class TroubleshootingActivityTableAndDiagnosticsViewTest extends Troublesh
 			array(
 				'id="ran-booster-activity-list"',
 				'id="ran-booster-activity-load-older-wrap"',
+				'<div id="ran-booster-activity-runner-slot" hidden></div>',
 				'hx-get="admin.php?' . $url . '&amp;before=v1%7Cfingerprint%7C2026-10-12%2017%3A00%3A00%7Cactivity%7C7"',
 				'hx-target="#ran-booster-activity-load-older-wrap"',
 				'hx-swap="outerHTML show:none"',
 				'hx-sync="this:drop"',
+				'href="https://example.test/wp-admin/admin.php?' . $url . '&amp;before=v1%7Cfingerprint%7C2026-10-12%2017%3A00%3A00%7Cactivity%7C7">View older activity</a>',
 			)
 		);
 		self::assertStringContainsString( $url . '">View latest activity</a>', $latest );
@@ -90,7 +92,7 @@ final class TroubleshootingActivityTableAndDiagnosticsViewTest extends Troublesh
 				'<table hx-swap-oob="beforeend:#ran-booster-activity-list">',
 				'data-ran-booster-activity-row="26"',
 				'Diagnostics &lt;xss&gt;',
-				'<div hx-swap-oob="outerHTML:#ran-booster-activity-runner-slot">',
+				'<div id="ran-booster-activity-runner-slot" hx-swap-oob="true">',
 				'data-ran-booster-activity-runner',
 				'id="ran-booster-activity-load-older-wrap"',
 				'hx-get="admin.php?page=ran-booster&amp;tab=troubleshooting&amp;panel=activity&amp;before=v1%7Cfingerprint%7C2026-10-12%2016%3A00%3A00%7Cactivity%7C50"',
@@ -266,7 +268,7 @@ final class TroubleshootingActivityTableAndDiagnosticsViewTest extends Troublesh
 				'unavailable' => false,
 			)
 		);
-		self::assert_contains_all( $index, array( 'name="_wpnonce"', 'name="ran_booster[action]" value="request-deployment-runner"' ) );
+		self::assert_contains_all( $index, array( '<div id="ran-booster-activity-runner-slot">', 'name="_wpnonce"', 'name="ran_booster[action]" value="request-deployment-runner"' ) );
 
 		$attempt = DeploymentAttempt::from_database(
 			array_replace(

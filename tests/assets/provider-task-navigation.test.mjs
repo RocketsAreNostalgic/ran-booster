@@ -123,6 +123,15 @@ test('diagnostics form beforeSwap vetoes login and non-fragment 200 responses wh
 	assert.equal(triggered[0].elt, diagForm);
 	assert.equal(triggered[0].name, 'htmx:swapError');
 
+	// Full HTML document carrying the region ID (stripped HX-Request) is also vetoed.
+	const fullDoc = fireSwap(
+		`<!DOCTYPE html><html><body><section id="${DIAG_REGION_ID}"></section></body></html>`,
+		BASE_URL
+	);
+	assert.equal(fullDoc.detail.shouldSwap, false);
+	assert.equal(fullDoc.event.defaultPrevented, true);
+	assert.equal(triggered.length, 2);
+
 	// Valid standalone diagnostics region swaps normally.
 	const valid = fireSwap(
 		`<section id="${DIAG_REGION_ID}"></section>`,

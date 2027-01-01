@@ -346,6 +346,12 @@
 		return login;
 	}
 
+	function isFullHtmlDocument(markup) {
+		return (
+			/^\s*<(?:!doctype|html)\b/i.test(markup) || /<body\b/i.test(markup)
+		);
+	}
+
 	// Declarative HTMX Activity "Load older" lifecycle: busy/progress state,
 	// login/fragment veto, rate-limit upgrade, accessible announcement, and
 	// focus retention on the first newly appended row or exhausted notice.
@@ -357,6 +363,11 @@
 
 		const TARGET_ID = 'ran-booster-activity-load-older-wrap';
 		const isTarget = (event) => event.detail?.target?.id === TARGET_ID;
+		const isPrimarySwap = (event) =>
+			isTarget(event) &&
+			(!event.target ||
+				event.target === document ||
+				event.target.id === TARGET_ID);
 		const els = () => {
 			const root = document.querySelector?.(
 				'[data-ran-booster-activity]'
@@ -452,6 +463,26 @@
 
 		const ownerDoc = (node) => node?.ownerDocument || document;
 
+		// Vendored HTMX only exempts modified clicks on hx-boost, not explicit hx-get links.
+		document.addEventListener?.(
+			'click',
+			(event) => {
+				if (
+					(event.metaKey ||
+						event.ctrlKey ||
+						event.shiftKey ||
+						event.altKey ||
+						(event.button ?? 0) !== 0) &&
+					event.target?.closest?.(
+						'[data-ran-booster-activity-load-older]'
+					)
+				) {
+					event.stopPropagation?.();
+				}
+			},
+			true
+		);
+
 		document.addEventListener?.('htmx:beforeRequest', (event) => {
 			if (!isTarget(event)) {
 				return;
@@ -476,6 +507,17 @@
 			setBusy(true);
 		});
 
+		function hasMovedFocusAway(wrap) {
+			const doc = ownerDoc(wrap);
+			const active = doc.activeElement;
+			return Boolean(
+				active &&
+				active !== doc.body &&
+				active !== wrap &&
+				!wrap?.contains?.(active)
+			);
+		}
+
 		function guardSwap(event) {
 			const detail = event.detail;
 			const status = detail?.xhr?.status ?? 200;
@@ -498,17 +540,21 @@
 				window.location.assign(href || window.location.href);
 				return;
 			}
-			if (!markup.includes(TARGET_ID)) {
+			if (isFullHtmlDocument(markup) || !markup.includes(TARGET_ID)) {
 				detail.shouldSwap = false;
 				event.preventDefault?.();
 				showError();
+				return;
+			}
+			if (restoreFocus && hasMovedFocusAway(detail.target)) {
+				restoreFocus = false;
 			}
 		}
 
 		document.addEventListener?.('htmx:beforeSwap', guardSwap, true);
 
 		document.addEventListener?.('htmx:afterSwap', (event) => {
-			if (!isTarget(event)) {
+			if (!isPrimarySwap(event)) {
 				return;
 			}
 			setBusy(false);
@@ -541,7 +587,7 @@
 		});
 
 		document.addEventListener?.('htmx:afterSettle', (event) => {
-			if (!isTarget(event)) {
+			if (!isPrimarySwap(event)) {
 				return;
 			}
 			if (restoreFocus) {
@@ -558,6 +604,16 @@
 			}
 			restoreFocus = false;
 			pendingFocusRow = null;
+		});
+
+		document.addEventListener?.('htmx:sendAbort', (event) => {
+			if (!isTarget(event)) {
+				return;
+			}
+			setBusy(false);
+			previousLastRow = null;
+			pendingFocusRow = null;
+			restoreFocus = false;
 		});
 
 		[
@@ -818,8 +874,9 @@
 				return;
 			}
 			if (
-				!markup.includes(`id="${targetId}"`) &&
-				!markup.includes(`id='${targetId}'`)
+				isFullHtmlDocument(markup) ||
+				(!markup.includes(`id="${targetId}"`) &&
+					!markup.includes(`id='${targetId}'`))
 			) {
 				detail.shouldSwap = false;
 				event.preventDefault?.();

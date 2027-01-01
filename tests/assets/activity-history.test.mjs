@@ -163,7 +163,10 @@ test('beforeRequest, afterSwap, and afterSettle manage busy state, rate-limit up
 	});
 	const row26 = fx.appendRow(26, summary26);
 
-	fx.doc.fire('htmx:afterSwap', makeEvent({ detail: fx.detail() }));
+	fx.doc.fire(
+		'htmx:afterSwap',
+		makeEvent({ target: fx.wrap, detail: fx.detail() })
+	);
 	assert.equal(fx.root.getAttribute('aria-busy'), 'false');
 	assert.equal(fx.progress.hidden, true);
 	assert.deepEqual(fx.upgraded, [fx.list]);
@@ -183,9 +186,138 @@ test('beforeRequest, afterSwap, and afterSettle manage busy state, rate-limit up
 		sel.includes('[role="button"]') ? disclosureBtn : null;
 	fx.doc.activeElement = fx.body;
 
-	fx.doc.fire('htmx:afterSettle', makeEvent({ detail: fx.detail() }));
+	fx.doc.fire(
+		'htmx:afterSettle',
+		makeEvent({ target: fx.wrap, detail: fx.detail() })
+	);
 	assert.equal(disclosureBtn.focusCount, 1);
 	assert.equal(fx.doc.activeElement, disclosureBtn);
+});
+
+test('modified clicks on View older activity bypass HTMX without preventing native link navigation', () => {
+	const fx = setup();
+	const linkTarget = {
+		closest: (sel) =>
+			sel === '[data-ran-booster-activity-load-older]'
+				? fx.loadOlder
+				: null,
+	};
+	for (const mod of [
+		{ metaKey: true, button: 0 },
+		{ ctrlKey: true, button: 0 },
+		{ shiftKey: true, button: 0 },
+		{ altKey: true, button: 0 },
+		{ button: 1 },
+	]) {
+		let stopped = false;
+		const ev = makeEvent({
+			target: linkTarget,
+			stopPropagation: () => (stopped = true),
+			...mod,
+		});
+		fx.doc.fire('click', ev);
+		assert.equal(stopped, true, JSON.stringify(mod));
+		assert.equal(ev.defaultPrevented, false, JSON.stringify(mod));
+	}
+
+	// Ordinary left-click and unrelated anchors pass through to HTMX.
+	for (const [target, extra] of [
+		[linkTarget, { button: 0 }],
+		[{ closest: () => null }, { metaKey: true, button: 0 }],
+	]) {
+		let stopped = false;
+		fx.doc.fire(
+			'click',
+			makeEvent({
+				target,
+				stopPropagation: () => (stopped = true),
+				...extra,
+			})
+		);
+		assert.equal(stopped, false);
+	}
+});
+
+test('OOB runner afterSwap and afterSettle with primary detail.target do not preempt pagination lifecycle', () => {
+	const fx = setup();
+	fx.doc.fire('htmx:beforeRequest', makeEvent({ detail: fx.detail() }));
+	const summary26 = makeEl({
+		focus(opts) {
+			this.focusCount += 1;
+			this.focusOptions = opts;
+			fx.doc.activeElement = summary26;
+		},
+	});
+	fx.appendRow(26, summary26);
+
+	const oobRunnerSlot = makeEl({ id: 'ran-booster-activity-runner-slot' });
+	fx.doc.fire(
+		'htmx:afterSwap',
+		makeEvent({ target: oobRunnerSlot, detail: fx.detail() })
+	);
+	fx.doc.fire(
+		'htmx:afterSettle',
+		makeEvent({ target: oobRunnerSlot, detail: fx.detail() })
+	);
+	assert.equal(fx.root.getAttribute('aria-busy'), 'true');
+	assert.equal(fx.announcement.textContent, '');
+	assert.equal(summary26.focusCount, 0);
+
+	fx.doc.fire(
+		'htmx:afterSwap',
+		makeEvent({ target: fx.wrap, detail: fx.detail() })
+	);
+	fx.doc.fire(
+		'htmx:afterSettle',
+		makeEvent({ target: fx.wrap, detail: fx.detail() })
+	);
+	assert.equal(fx.root.getAttribute('aria-busy'), 'false');
+	assert.equal(fx.announcement.textContent, 'Older activity loaded.');
+	assert.equal(summary26.focusCount, 1);
+});
+
+test('beforeSwap does not steal focus when the user moved focus outside the pagination wrapper while loading', () => {
+	const fx = setup();
+	fx.doc.fire('htmx:beforeRequest', makeEvent({ detail: fx.detail() }));
+
+	const unrelatedSelect = makeEl();
+	fx.doc.activeElement = unrelatedSelect;
+	const summary26 = makeEl({
+		focus() {
+			this.focusCount += 1;
+			fx.doc.activeElement = summary26;
+		},
+	});
+	fx.appendRow(26, summary26);
+
+	const swapDetail = fx.detail({
+		serverResponse: `<div id="${WRAP_ID}"></div>`,
+	});
+	fx.doc.fire('htmx:beforeSwap', makeEvent({ detail: swapDetail }));
+	assert.equal(swapDetail.shouldSwap, true);
+	fx.doc.fire(
+		'htmx:afterSwap',
+		makeEvent({ target: fx.wrap, detail: swapDetail })
+	);
+	fx.doc.fire(
+		'htmx:afterSettle',
+		makeEvent({ target: fx.wrap, detail: swapDetail })
+	);
+	assert.equal(summary26.focusCount, 0);
+	assert.equal(fx.doc.activeElement, unrelatedSelect);
+	assert.equal(fx.announcement.textContent, 'Older activity loaded.');
+});
+
+test('htmx:sendAbort clears busy state and resets pending pagination state without showing error', () => {
+	const fx = setup();
+	fx.doc.fire('htmx:beforeRequest', makeEvent({ detail: fx.detail() }));
+	assert.equal(fx.root.getAttribute('aria-busy'), 'true');
+	assert.equal(fx.progress.hidden, false);
+
+	fx.doc.fire('htmx:sendAbort', makeEvent({ detail: fx.detail() }));
+	assert.equal(fx.root.getAttribute('aria-busy'), 'false');
+	assert.equal(fx.progress.hidden, true);
+	assert.equal(fx.error.hidden, true);
 });
 
 test('exhausted fragment announces end of history and focuses exhausted message', () => {
@@ -200,7 +332,10 @@ test('exhausted fragment announces end of history and focuses exhausted message'
 
 	fx.doc.fire('htmx:beforeRequest', makeEvent({ detail: fx.detail() }));
 	fx.setExhausted(exhaustedEl);
-	fx.doc.fire('htmx:afterSwap', makeEvent({ detail: fx.detail() }));
+	fx.doc.fire(
+		'htmx:afterSwap',
+		makeEvent({ target: fx.wrap, detail: fx.detail() })
+	);
 
 	assert.equal(
 		fx.announcement.textContent,
@@ -238,6 +373,18 @@ test('beforeSwap vetoes lapsed-session login pages and unexpected non-fragment 2
 	assert.equal(proxyEv.defaultPrevented, true);
 	assert.equal(proxyFx.error.hidden, false);
 	assert.equal(proxyFx.error.focusCount, 1);
+
+	// Full HTML document carrying TARGET_ID (e.g., stripped HX-Request) must be vetoed.
+	const fullDocFx = setup();
+	const fullDocDetail = fullDocFx.detail({
+		serverResponse: `<!DOCTYPE html><html><body><div id="${WRAP_ID}"></div></body></html>`,
+	});
+	const fullDocEv = makeEvent({ detail: fullDocDetail });
+	fullDocFx.doc.fire('htmx:beforeSwap', fullDocEv);
+	assert.equal(fullDocDetail.shouldSwap, false);
+	assert.equal(fullDocEv.defaultPrevented, true);
+	assert.equal(fullDocFx.error.hidden, false);
+	assert.equal(fullDocFx.error.focusCount, 1);
 
 	const validFx = setup();
 	const validDetail = validFx.detail({

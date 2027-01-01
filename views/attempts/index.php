@@ -166,7 +166,7 @@ $render_load_older_wrap = static function ( ?string $cursor, bool $exhausted = f
 	?>
 	<div id="ran-booster-activity-load-older-wrap" data-ran-booster-activity-load-older-wrap>
 		<?php if ( null !== $cursor ) { ?>
-			<p><a class="<?php echo esc_attr( \RAN\Admin\Component\ButtonClasses::secondary( false, true ) ); ?>" data-ran-booster-activity-load-older href="<?php echo esc_url( $base_url . '&before=' . rawurlencode( $cursor ) ); ?>" hx-get="<?php echo esc_url( $request_base_url . '&before=' . rawurlencode( $cursor ) ); ?>" hx-target="#ran-booster-activity-load-older-wrap" hx-swap="outerHTML show:none" hx-sync="this:drop"><?php esc_html_e( 'View older activity', 'ran-booster' ); ?></a></p>
+			<p><a class="<?php echo esc_attr( \RAN\Admin\Component\ButtonClasses::secondary( false, true ) ); ?>" data-ran-booster-activity-load-older hx-get="<?php echo esc_url( $request_base_url . '&before=' . rawurlencode( $cursor ) ); ?>" hx-target="#ran-booster-activity-load-older-wrap" hx-swap="outerHTML show:none" hx-sync="this:drop" href="<?php echo esc_url( $base_url . '&before=' . rawurlencode( $cursor ) ); ?>"><?php esc_html_e( 'View older activity', 'ran-booster' ); ?></a></p>
 		<?php } elseif ( $exhausted ) { ?>
 			<p class="description ran-booster-activity__exhausted" data-ran-booster-activity-exhausted tabindex="-1"><?php esc_html_e( 'No older activity is available.', 'ran-booster' ); ?></p>
 		<?php } ?>
@@ -437,7 +437,7 @@ if ( $activity_fragment ) {
 		$render_rows();
 		echo '</table>';
 		if ( $has_queued ) {
-			echo '<div hx-swap-oob="outerHTML:#ran-booster-activity-runner-slot">';
+			echo '<div id="ran-booster-activity-runner-slot" hx-swap-oob="true">';
 			$render_runner();
 			echo '</div>';
 		}
@@ -457,11 +457,11 @@ if ( $activity_fragment ) {
 	if ( is_string( $deployment_activity['filter_notice'] ?? null ) ) {
 		\RAN\Admin\Component\AdminNotice::print_text( 'warning', $deployment_activity['filter_notice'] );
 	}
+	echo '<div id="ran-booster-activity-runner-slot"' . ( $has_queued ? '' : ' hidden' ) . '>';
 	if ( $has_queued ) {
 		$render_runner();
-	} else {
-		echo '<div id="ran-booster-activity-runner-slot" hidden></div>';
 	}
+	echo '</div>';
 	?>
 	<div class="ran-booster-collection">
 	<div class="ran-booster-package-list-controls ran-booster-collection__toolbar">

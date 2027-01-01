@@ -14,11 +14,17 @@ use RAN\AddOn\Portability\PortabilityCandidate;
 use RAN\AddOn\Portability\PortabilityFacade;
 use RAN\AddOn\Portability\PortabilityReviewResult;
 use RAN\Admin\Component\AdminIcon;
+use RAN\Booster;
+use RAN\BoosterServiceProvider;
 use RAN\Extension\ExtensionMetadata;
+use RAN\Internal\CoreContainer;
+use RAN\Logging\BoosterLogger;
+use RAN\Portability\PortabilityApplicationService;
 use RAN\Portability\TargetPackageReason;
 use RAN\Tests\Support\AssertsExceptions;
 use ReflectionClass;
 use ReflectionMethod;
+use stdClass;
 
 /** Verifies the Portability API 6 wire, value-object, fingerprint, nonce, and facade contracts. */
 final class PortabilityContractTest extends TestCase {
@@ -177,29 +183,59 @@ final class PortabilityContractTest extends TestCase {
 
 		self::assertSame( 6, PortabilityFacade::API_VERSION );
 		self::assertSame( array( 'apply', 'available_credentials', 'is_package_managed', 'mode_icon_html', 'nonce_action', 'report_failure', 'review' ), $methods );
-		self::assertTrue( $reflection->getMethod( 'mode_icon_html' )->isFinal() );
 		self::assertSame( array(), $facade->available_credentials( 'gh' ) );
 		self::assertFalse( $facade->report_failure( 'wp-pusher-migrator', 'addon.source_tables_missing' ) );
 		self::assertNull( $facade->is_package_managed( 'plugin', 'example/example.php' ) );
+		self::assertSame( '', $facade->mode_icon_html() );
 		self::assertFalse( $reflection->hasMethod( 'prepare' ) );
 		self::assertFalse( $reflection->hasMethod( 'cancel' ) );
 	}
 
-	public function test_mode_icon_html_renders_contrast_guarded_migrator_marks_and_neutral_fallback(): void {
-		$facade = $this->facade();
-
-		$neutral = $facade->mode_icon_html();
-		self::assertSame( AdminIcon::markup( AdminIcon::FALLBACK_MIGRATOR, 'ran-booster-icon', 22 ), $neutral );
-		self::assertSame( $neutral, $facade->mode_icon_html( null ) );
-		self::assertStringContainsString( 'width="22" height="22" fill="currentColor" aria-hidden="true" focusable="false"', $neutral );
-		self::assertStringNotContainsString( 'ran-booster-icon--branded', $neutral );
-
+	public function test_mode_icon_html_defaults_empty_when_unwired_and_renders_contrast_guarded_migrator_marks_when_wired(): void {
 		$two_tone_fallback = new ExtensionMetadata(
 			icon_paths: null,
 			primary_color: '#428bca',
 			secondary_color: '#10364e',
 		);
-		$branded_fallback  = $facade->mode_icon_html( $two_tone_fallback );
+
+		// Headless PortabilityFacade subclasses stay admin-free and return empty markup.
+		$headless = $this->facade();
+		self::assertSame( '', $headless->mode_icon_html() );
+		self::assertSame( '', $headless->mode_icon_html( $two_tone_fallback ) );
+
+		// BoosterServiceProvider wires AdminIcon into NativePortabilityFacade at the composition root,
+		// while an unwired NativePortabilityFacade returns empty markup without an admin dependency.
+		$container     = new CoreContainer();
+		$had_wpdb      = array_key_exists( 'wpdb', $GLOBALS );
+		$previous_wpdb = $GLOBALS['wpdb'] ?? null;
+		// phpcs:ignore WordPress.WP.GlobalVariablesOverride.Prohibited -- BoosterServiceProvider::register() reads WordPress's global wpdb double in isolated unit tests.
+		$GLOBALS['wpdb'] = new \wpdb();
+		try {
+			( new BoosterServiceProvider() )->register( $container, new Booster( $container ), new stdClass(), 'ran-booster/ran-booster.php' );
+
+			$unwired = new NativePortabilityFacade( $container->make( PortabilityApplicationService::class ) );
+			self::assertSame( '', $unwired->mode_icon_html() );
+			self::assertSame( '', $unwired->mode_icon_html( $two_tone_fallback ) );
+
+			$wired = $container->make( PortabilityFacade::class );
+		} finally {
+			BoosterLogger::configure_capture( null );
+			if ( $had_wpdb ) {
+				// phpcs:ignore WordPress.WP.GlobalVariablesOverride.Prohibited -- Restore the pre-existing global wpdb test double after composition wiring.
+				$GLOBALS['wpdb'] = $previous_wpdb;
+			} else {
+				unset( $GLOBALS['wpdb'] );
+			}
+		}
+		self::assertInstanceOf( NativePortabilityFacade::class, $wired );
+
+		$neutral = $wired->mode_icon_html();
+		self::assertSame( AdminIcon::markup( AdminIcon::FALLBACK_MIGRATOR, 'ran-booster-icon', 22 ), $neutral );
+		self::assertSame( $neutral, $wired->mode_icon_html( null ) );
+		self::assertStringContainsString( 'width="22" height="22" fill="currentColor" aria-hidden="true" focusable="false"', $neutral );
+		self::assertStringNotContainsString( 'ran-booster-icon--branded', $neutral );
+
+		$branded_fallback = $wired->mode_icon_html( $two_tone_fallback );
 		self::assertSame(
 			AdminIcon::extension_markup( $two_tone_fallback, AdminIcon::FALLBACK_MIGRATOR, 'ran-booster-icon', 22, true ),
 			$branded_fallback
@@ -214,7 +250,7 @@ final class PortabilityContractTest extends TestCase {
 			icon_view_box: '0 0 24 24',
 			primary_color: '#1868db',
 		);
-		$branded_custom = $facade->mode_icon_html( $custom_paths );
+		$branded_custom = $wired->mode_icon_html( $custom_paths );
 		self::assertSame(
 			AdminIcon::extension_markup( $custom_paths, AdminIcon::FALLBACK_MIGRATOR, 'ran-booster-icon', 22, true ),
 			$branded_custom
@@ -228,7 +264,7 @@ final class PortabilityContractTest extends TestCase {
 			primary_color: '#facc15',
 			secondary_color: '#f2efe5',
 		);
-		self::assertSame( $neutral, $facade->mode_icon_html( $low_contrast ) );
+		self::assertSame( $neutral, $wired->mode_icon_html( $low_contrast ) );
 	}
 
 	public function test_nonce_scopes_bind_only_digests_and_the_expected_review(): void {

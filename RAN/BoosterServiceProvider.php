@@ -10,7 +10,9 @@ declare(strict_types=1);
 namespace RAN; // phpcs:ignore WordPress.NamingConventions.PrefixAllGlobals.NonPrefixedNamespaceFound -- Core owns the established three-character RAN namespace; WPCS requires four characters.
 
 use RAN\Admin\AdminAddOnRegistry;
+use RAN\Admin\Component\AdminIcon;
 use RAN\Advisories\AdvisoryService;
+use RAN\Extension\ExtensionMetadata;
 
 use RAN\AddOn\Portability\NativePortabilityFacade;
 use RAN\AddOn\Portability\PortabilityFacade;
@@ -536,7 +538,8 @@ final class BoosterServiceProvider {
 				plugins: $container->make( PluginRepository::class ),
 				themes: $container->make( ThemeRepository::class ),
 				providers: $container->make( ProviderRegistry::class ),
-				secrets: $container->make( SecretsFile::class )
+				secrets: $container->make( SecretsFile::class ),
+				mode_icon_renderer: static fn ( ?ExtensionMetadata $extension = null ): string => AdminIcon::extension_markup( $extension, AdminIcon::FALLBACK_MIGRATOR, 'ran-booster-icon', 22, true )
 			),
 			shared: true
 		);

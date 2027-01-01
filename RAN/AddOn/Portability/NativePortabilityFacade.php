@@ -9,7 +9,9 @@ declare(strict_types=1);
 
 namespace RAN\AddOn\Portability;
 
+use Override;
 use RAN\Activity\ActivityStore;
+use RAN\Extension\ExtensionMetadata;
 use RAN\Logging\BoosterLogger;
 use RAN\PackageConnectionEligibility;
 use RAN\Portability\PortabilityApplicationService;
@@ -34,8 +36,9 @@ final class NativePortabilityFacade extends PortabilityFacade {
 	private \Closure $verify_nonce;
 
 	/**
-	 * @param callable(string, bool): bool|null $can_manage
-	 * @param callable(string, string): bool|null $verify_nonce
+	 * @param callable(string, bool): bool|null           $can_manage
+	 * @param callable(string, string): bool|null         $verify_nonce
+	 * @param (\Closure(?ExtensionMetadata): string)|null $mode_icon_renderer
 	 */
 	public function __construct(
 		private PortabilityApplicationService $application,
@@ -45,7 +48,8 @@ final class NativePortabilityFacade extends PortabilityFacade {
 		private ?PluginRepository $plugins = null,
 		private ?ThemeRepository $themes = null,
 		private ?ProviderRegistry $providers = null,
-		private ?SecretsFile $secrets = null
+		private ?SecretsFile $secrets = null,
+		private ?\Closure $mode_icon_renderer = null
 	) {
 		$this->can_manage   = null === $can_manage
 			? static fn ( string $type, bool $apply ): bool => current_user_can( 'manage_options' )
@@ -216,6 +220,14 @@ final class NativePortabilityFacade extends PortabilityFacade {
 		$actor = function_exists( 'get_current_user_id' ) ? (int) get_current_user_id() : 0;
 
 		return ( $this->activity ?? new ActivityStore() )->record_addon_failure( $addon_slug, $reason, $error_code, $actor );
+	}
+
+	/**
+	 * Return decorative SVG icon HTML for a migration mode choice card via the injected UI renderer.
+	 */
+	#[Override]
+	public function mode_icon_html( ?ExtensionMetadata $extension = null ): string {
+		return null !== $this->mode_icon_renderer ? ( $this->mode_icon_renderer )( $extension ) : '';
 	}
 
 	private function authorized(

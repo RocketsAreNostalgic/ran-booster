@@ -268,14 +268,39 @@
 		return { handle, body, footer };
 	};
 
+	const syncMountedPreviewSwitch = (input) => {
+		const host = input?.closest?.('[data-ran-booster-ui-switch]');
+		if (
+			!host?.hasAttribute?.('data-ran-booster-ui-mounted') ||
+			typeof CustomEvent !== 'function'
+		) {
+			return;
+		}
+		const button = host.querySelector?.('button[role="switch"]');
+		if (
+			!button ||
+			button.getAttribute?.('aria-checked') !==
+				String(Boolean(input.checked)) ||
+			Boolean(button.disabled) !== Boolean(input.disabled)
+		) {
+			input.dispatchEvent?.(
+				new CustomEvent('ran-booster:ui-switch-update', {
+					bubbles: true,
+				})
+			);
+		}
+	};
+
 	/**
-	 * Update the Active/Inactive/Saving status badge paired with a preview toggle switch.
+	 * Update the Active/Inactive/Saving status badge paired with a preview toggle
+	 * switch and synchronize any mounted `@wordpress/ui` Switch that drifted.
 	 *
 	 * @param {Element|null} input    Switch checkbox input.
 	 * @param {boolean}      checked  Whether preview releases are active.
 	 * @param {boolean}      [saving] Whether a save request is in flight.
 	 */
 	const syncPreviewToggleBadge = (input, checked, saving = false) => {
+		syncMountedPreviewSwitch(input);
 		const badge = input
 			?.closest?.('.ran-booster-settings__switch-row')
 			?.querySelector?.('[data-ran-booster-toggle-status]');

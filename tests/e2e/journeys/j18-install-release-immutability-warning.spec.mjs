@@ -14,6 +14,7 @@
  *   remain Automatic-eligible and hide the warning per `AutomaticEligibility`.
  */
 
+import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { expect, test } from '@playwright/test';
@@ -23,6 +24,18 @@ const REPO_ROOT = path.resolve(
 	path.dirname(fileURLToPath(import.meta.url)),
 	'../../..'
 );
+const UI_FOUNDATION_SCRIPT = path.join(
+	REPO_ROOT,
+	'assets/lib',
+	JSON.parse(
+		fs.readFileSync(
+			path.join(REPO_ROOT, 'assets/lib/ran-booster-ui-manifest.json'),
+			'utf8'
+		)
+	).foundation
+);
+const UI_FOUNDATION_URL = 'https://booster.test/assets/ui-foundation.js';
+const CARDS_SCRIPT = path.join(REPO_ROOT, 'assets/ran-booster-cards.js');
 const HTMX_SCRIPT = path.join(REPO_ROOT, 'assets/lib/htmx/htmx.min.js');
 const RELEASE_MANAGEMENT_SHARED_SCRIPT = path.join(
 	REPO_ROOT,
@@ -46,17 +59,21 @@ function buildInstallFormHtml({
 	initialSource = 'release_asset',
 	initialBranchValue = '',
 	initialBranchDisabled = false,
+	includePreviewSwitch = false,
 }) {
 	const allowAttr = allowMutable ? '1' : '0';
 	const releasePressed = initialSource === 'release_asset' ? 'true' : 'false';
 	const branchPressed = initialSource === 'branch' ? 'true' : 'false';
 	const branchPaneHidden = initialSource === 'release_asset' ? ' hidden' : '';
 	const branchDisabledAttr = initialBranchDisabled ? ' disabled' : '';
+	const releaseChannelMarkup = includePreviewSwitch
+		? `<fieldset class="ran-booster-release-track-control" data-ran-booster-release-channel-control><legend class="screen-reader-text">Release track</legend><label id="ran-booster-release-channel-plugin-label" class="ran-booster-settings__switch-label" for="ran-booster-release-channel-plugin">Include preview releases</label><div class="ran-booster-settings__switch-row"><span data-ran-booster-ui-switch="release-channel"><span class="ran-booster-settings__switch" data-ran-booster-ui-switch-fallback><input id="ran-booster-release-channel-plugin" type="checkbox" role="switch" aria-labelledby="ran-booster-release-channel-plugin-label" aria-describedby="ran-booster-release-channel-description-plugin" name="release_channel" value="prerelease" data-ran-booster-release-channel><span class="ran-booster-settings__switch-control" aria-hidden="true"></span></span><span data-ran-booster-ui-switch-mount></span></span><span class="ran-wp-ui-text is-body-sm ran-wp-ui-badge is-draft-intent" data-ran-booster-badge data-ran-booster-badge-intent="draft" data-ran-booster-toggle-status role="status">Inactive</span></div><p id="ran-booster-release-channel-description-plugin" class="description">Preview also includes alpha, beta and release-candidate builds. Drafts remain excluded.</p></fieldset>`
+		: '<input type="hidden" name="release_channel" value="stable" />';
 	return `<!doctype html>
 <html lang="en">
-<head><meta charset="utf-8"><title>Install Plugin</title><style>button,input,select{min-height:24px}</style></head>
+<head><meta charset="utf-8"><title>Install Plugin</title><style>button,input,select{min-height:24px}[data-ran-booster-ui-switch-fallback][hidden]{display:none}</style></head>
 <body>
-<main id="wpbody-content">
+<main id="wpbody-content" class="ran-booster-admin">
 	<h1>Install Plugin</h1>
 	<form
 		id="ran-booster-package-create-form"
@@ -97,7 +114,7 @@ function buildInstallFormHtml({
 			<input type="hidden" name="release_tag" value="" />
 			<input type="hidden" name="release_fingerprint" value="" />
 			<input type="hidden" name="ran_booster_release_install_nonce" value="" />
-			<input type="hidden" name="release_channel" value="stable" />
+			${releaseChannelMarkup}
 			<input type="hidden" name="ran_booster_release_install_another" value="" />
 			<div data-ran-booster-release-status hidden>
 				<p data-ran-booster-release-status-heading></p>
@@ -198,6 +215,7 @@ async function mountInstallForm(
 		initialSource = 'release_asset',
 		initialBranchValue = '',
 		initialBranchDisabled = false,
+		includePreviewSwitch = false,
 	}
 ) {
 	const pageErrors = [];
@@ -223,7 +241,16 @@ async function mountInstallForm(
 					initialSource,
 					initialBranchValue,
 					initialBranchDisabled,
+					includePreviewSwitch,
 				}),
+			});
+			return;
+		}
+		if (request.url() === UI_FOUNDATION_URL) {
+			await route.fulfill({
+				status: 200,
+				contentType: 'application/javascript; charset=utf-8',
+				body: fs.readFileSync(UI_FOUNDATION_SCRIPT, 'utf8'),
 			});
 			return;
 		}
@@ -263,38 +290,76 @@ async function mountInstallForm(
 	});
 
 	await page.goto(INSTALL_PAGE_URL);
-	await page.evaluate((ajaxUrl) => {
-		window.wp = {
-			i18n: {
-				__: (text) => text,
-				sprintf: (template, ...args) => {
-					let index = 0;
-					return template.replace(/%s/g, () =>
-						index < args.length ? String(args[index++]) : ''
-					);
+	if (includePreviewSwitch) {
+		for (const file of [
+			'node_modules/react/umd/react.production.min.js',
+			'node_modules/react-dom/umd/react-dom.production.min.js',
+		]) {
+			await page.addScriptTag({ path: path.join(REPO_ROOT, file) });
+		}
+	}
+	await page.evaluate(
+		({ ajaxUrl, withUi }) => {
+			window.wp = {
+				i18n: {
+					__: (text) => text,
+					isRTL: () => false,
+					sprintf: (tpl, ...args) => {
+						let i = 0;
+						return tpl.replace(
+							/%(?:(\d+)\$)?[ds]/g,
+							(_, p) =>
+								`${(p ? args[Number(p) - 1] : args[i++]) ?? ''}`
+						);
+					},
 				},
-			},
-		};
-		window.ranBoosterReleaseManagement = {
-			ajaxUrl,
-			adminPostUrl: 'https://booster.test/wp-admin/admin-post.php',
-			type: 'plugin',
-			supportedProviders: ['gh', 'bb'],
-			oneShotProviders: [],
-			actions: {
-				listCandidates: 'ran_booster_release_list_candidates',
-				inspect: 'ran_booster_release_inspect',
-				install: 'ran_booster_release_install',
-			},
-			nonces: {
-				listCandidates: 'nonce-list',
-				inspect: 'nonce-inspect',
-				install: 'nonce-install',
-				installOneShot: {},
-			},
-		};
-	}, AJAX_URL);
+				a11y: { speak: () => {} },
+				domReady: (fn) => fn(),
+			};
+			if (withUi) {
+				const jsx = (type, { children, ...rest } = {}, key) =>
+					window.React.createElement(
+						type,
+						key === undefined ? rest : { ...rest, key },
+						...(children === undefined ? [] : [children])
+					);
+				window.ReactJSXRuntime = {
+					Fragment: window.React.Fragment,
+					jsx,
+					jsxs: jsx,
+				};
+				window.wp.element = Object.assign({}, window.React, {
+					createRoot: window.ReactDOM.createRoot,
+					flushSync: window.ReactDOM.flushSync,
+				});
+			}
+			window.ranBoosterReleaseManagement = {
+				ajaxUrl,
+				adminPostUrl: 'https://booster.test/wp-admin/admin-post.php',
+				type: 'plugin',
+				supportedProviders: ['gh', 'bb'],
+				oneShotProviders: [],
+				actions: {
+					listCandidates: 'ran_booster_release_list_candidates',
+					inspect: 'ran_booster_release_inspect',
+					install: 'ran_booster_release_install',
+				},
+				nonces: {
+					listCandidates: 'nonce-list',
+					inspect: 'nonce-inspect',
+					install: 'nonce-install',
+					installOneShot: {},
+				},
+			};
+		},
+		{ ajaxUrl: AJAX_URL, withUi: includePreviewSwitch }
+	);
 
+	if (includePreviewSwitch) {
+		await page.addScriptTag({ url: UI_FOUNDATION_URL, type: 'module' });
+		await page.waitForFunction(() => Boolean(window.ranBoosterUI?.Switch));
+		await page.addScriptTag({ path: CARDS_SCRIPT });
+	}
 	await page.addScriptTag({ path: HTMX_SCRIPT });
 	await page.addScriptTag({ path: RELEASE_MANAGEMENT_SHARED_SCRIPT });
 	await page.addScriptTag({ path: RELEASE_MANAGEMENT_CREATE_SCRIPT });
@@ -531,5 +596,59 @@ test.describe('J18: Install form release immutability warning @smoke', () => {
 		await expect(branchInput).toBeEnabled();
 		await expect(branchInput).toHaveValue(longBranch);
 		restored.assertClean();
+	});
+
+	test('syncs mounted @wordpress/ui Switch aria-checked, status pill, and track summary on preview toggle (#2866)', async ({
+		page,
+	}) => {
+		const runtime = await mountInstallForm(page, {
+			allowMutable: true,
+			includePreviewSwitch: true,
+		});
+		const switchBtn = page.locator(
+			'[data-ran-booster-ui-switch="release-channel"][data-ran-booster-ui-mounted] button[role="switch"]'
+		);
+		const statusPill = page.locator('[data-ran-booster-toggle-status]');
+		const summary = page.locator(
+			'[data-ran-booster-source-choice="release_asset"] [data-ran-booster-source-description]'
+		);
+		const expectTrack = async (on) => {
+			await expect(switchBtn).toHaveAttribute('aria-checked', String(on));
+			await expect(statusPill).toHaveText(on ? 'Active' : 'Inactive');
+			await expect(statusPill).toHaveAttribute(
+				'data-ran-booster-badge-intent',
+				on ? 'stable' : 'draft'
+			);
+			await expect(summary).toHaveText(
+				`v1.2.3 · ${on ? 'Preview' : 'Stable'} track`
+			);
+		};
+		await expectTrack(false);
+		await switchBtn.click();
+		await expect(switchBtn).toBeFocused();
+		await expectTrack(true);
+		await expect
+			.poll(() =>
+				runtime.ajaxPosts.some((b) =>
+					b.includes('release_channel=prerelease')
+				)
+			)
+			.toBe(true);
+		await page.keyboard.press('Space');
+		await expect(switchBtn).toBeFocused();
+		await expectTrack(false);
+		await switchBtn.click();
+		await expectTrack(true);
+		await page.evaluate(() =>
+			document.getElementById('ran-booster-package-create-form')?.reset()
+		);
+		await expect(switchBtn).toHaveAttribute('aria-checked', 'false');
+		await expect(statusPill).toHaveText('Inactive');
+		const scan = await scanBoosterAccessibility(page, {
+			journey: 'J18',
+			state: 'install-preview-switch-synced',
+		});
+		expect(scan.violationCount).toBe(0);
+		runtime.assertClean();
 	});
 });

@@ -422,3 +422,74 @@ test('holds Saving… across 2xx HX-Location redirect until follow-up GET finish
 	assert.equal(sendErr.form.dataset.ranBoosterChannelFailed, '1');
 	assert.equal(sendErr.form.dataset.ranBoosterChannelSubmitting, undefined);
 });
+
+test('syncPreviewToggleBadge dispatches ran-booster:ui-switch-update only when a mounted Switch drifts', () => {
+	const matchers = {
+		...MATCHERS,
+		'[data-ran-booster-ui-switch]': (el) =>
+			el.hasAttribute('data-ran-booster-ui-switch'),
+		'button[role="switch"]': (el) =>
+			el.tagName === 'BUTTON' && el.getAttribute('role') === 'switch',
+	};
+	const mk = (tag, props = {}, attrs = {}) =>
+		new FakeElement(tag, { matchers, ...props }, attrs);
+	const row = mk('div', { className: 'ran-booster-settings__switch-row' });
+	const host = row.appendChild(
+		mk(
+			'span',
+			{},
+			{
+				'data-ran-booster-ui-switch': 'release-channel',
+				'data-ran-booster-ui-mounted': '',
+			}
+		)
+	);
+	const input = host.appendChild(
+		mk('input', { type: 'checkbox', name: 'release_channel' })
+	);
+	const button = host.appendChild(
+		mk(
+			'button',
+			{ type: 'button' },
+			{ role: 'switch', 'aria-checked': 'false' }
+		)
+	);
+	const badge = row.appendChild(
+		mk(
+			'span',
+			{ textContent: 'Inactive' },
+			{ 'data-ran-booster-toggle-status': '' }
+		)
+	);
+	const win = {
+		ranBoosterBadge: {
+			update: (el, label, intent) => (
+				(el.textContent = label),
+				el.setAttribute('data-ran-booster-badge-intent', intent)
+			),
+		},
+	};
+	runAsset(readAsset('ran-booster-release-management-shared.js'), {
+		doc: mk('document', { body: row }),
+		win,
+		globals: { CustomEvent: TestCustomEvent },
+	});
+	const { syncPreviewToggleBadge } = win.ranBoosterReleaseShared;
+	const state = () => [
+		input.events.filter((e) => e.type === 'ran-booster:ui-switch-update')
+			.length,
+		badge.textContent,
+	];
+
+	syncPreviewToggleBadge(input, false);
+	assert.deepEqual(state(), [0, 'Inactive']);
+	input.checked = true;
+	syncPreviewToggleBadge(input, true);
+	assert.deepEqual(state(), [1, 'Active']);
+	button.setAttribute('aria-checked', 'true');
+	syncPreviewToggleBadge(input, true, true);
+	assert.deepEqual(state(), [1, 'Saving…']);
+	input.disabled = true;
+	syncPreviewToggleBadge(input, true);
+	assert.deepEqual(state(), [2, 'Active']);
+});

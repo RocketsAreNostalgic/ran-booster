@@ -415,16 +415,13 @@
 		return { fallback, mount, input, label };
 	}
 
-	function switchEngaged({ fallback, mount, input, label }, current) {
+	function switchEngaged({ fallback, input, label }) {
 		const active = input.ownerDocument.activeElement;
 		return (
 			label.matches(':active') ||
-			(!fallback.hidden &&
-				(fallback.contains(active) ||
-					fallback.matches(':active') ||
-					input.matches(':active'))) ||
-			(current?.switchInput === input &&
-				(mount.contains(active) || mount.matches(':active')))
+			fallback.contains(active) ||
+			fallback.matches(':active') ||
+			input.matches(':active')
 		);
 	}
 
@@ -449,6 +446,16 @@
 				pointerActive ||
 				activeKeys.size)
 		) {
+			return;
+		}
+		const attrs = ['aria-labelledby', 'aria-describedby', 'aria-invalid'];
+		const key = [
+			Boolean(input.checked),
+			Boolean(input.disabled),
+			...attrs.map((a) => input.getAttribute(a) ?? ''),
+		].join('\0');
+		const swBtn = 'button[role="switch"]';
+		if (current && current.key === key && q(mount, swBtn)) {
 			return;
 		}
 		const doc = input.ownerDocument;
@@ -480,14 +487,13 @@
 						input.dispatchEvent(
 							new Event('change', { bubbles: true })
 						);
+						if (roots.get(host) === entry) {
+							mountSwitch(host, true);
+						}
 					}
 				},
 			};
-			copyAttrs(
-				input,
-				['aria-labelledby', 'aria-describedby', 'aria-invalid'],
-				props
-			);
+			copyAttrs(input, attrs, props);
 			element.flushSync(() =>
 				entry.root.render(
 					element.createElement(
@@ -508,7 +514,7 @@
 					)
 				)
 			);
-			const button = q(mount, 'button[role="switch"]');
+			const button = q(mount, swBtn);
 			if (
 				!button ||
 				button.id !== props.id ||
@@ -519,6 +525,7 @@
 			) {
 				throw new Error();
 			}
+			entry.key = key;
 			fallback.hidden = true;
 			label.htmlFor = props.id;
 			host.setAttribute(mounted, '');

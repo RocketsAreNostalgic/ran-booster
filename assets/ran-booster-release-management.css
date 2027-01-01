@@ -27,8 +27,6 @@
 
 .ran-booster-admin .ran-booster-release-candidates {
 	margin: var(--ran-booster-space-16) 0 var(--ran-booster-space-18);
-	padding: 0;
-	border: 0;
 }
 
 .ran-booster-admin .ran-booster-release-candidates legend {
@@ -240,17 +238,6 @@
 	border-block-start: 1px solid var(--ran-booster-border);
 }
 
-.ran-booster-switch-confirmation__older-actions:where(:not([hidden])),
-.ran-booster-admin
-	.ran-booster-release-return__branch-row:where(:not([hidden])),
-.ran-booster-admin
-	.ran-booster-release-check-failure__actions:where(:not([hidden])) {
-	display: flex;
-	flex-wrap: wrap;
-	align-items: center;
-	gap: var(--ran-booster-space-8);
-}
-
 .ran-booster-switch-dialog__consent,
 .ran-booster-switch-confirmation__consent {
 	display: flex;
@@ -263,13 +250,6 @@
 .ran-booster-switch-confirmation__consent > input[type="checkbox"] {
 	flex-shrink: 0;
 	margin: 2px 0 0;
-}
-
-.ran-booster-switch-dialog__actions {
-	display: flex;
-	flex-wrap: wrap;
-	justify-content: flex-end;
-	gap: var(--ran-booster-space-8);
 }
 
 .ran-booster-switch-confirmation__changes :is(h3, h5) {
@@ -370,25 +350,9 @@
 	color: var(--ran-booster-status-error);
 }
 
-.ran-booster-admin .ran-booster-switch-panel__footer:where(:not([hidden])) {
-	display: flex;
-	flex-wrap: wrap;
-	align-items: center;
-	gap: var(--ran-booster-space-8);
+.ran-booster-admin .ran-booster-switch-panel__footer {
 	padding-block-start: var(--ran-booster-space-12);
 	border-block-start: 1px solid var(--ran-booster-border);
-}
-
-.ran-booster-admin .ran-booster-switch-panel__footer-end:where(:not([hidden])) {
-	display: inline-flex;
-	flex-wrap: wrap;
-	align-items: center;
-	gap: var(--ran-booster-space-8);
-	margin-inline-start: auto;
-}
-
-.ran-booster-admin .ran-booster-switch-panel__footer-end:empty {
-	display: none;
 }
 
 .ran-booster-admin .ran-booster-switch-releases__check-row {
@@ -689,10 +653,6 @@
 .ran-booster-transition-card__choices {
 	display: grid;
 	gap: var(--ran-booster-space-6);
-	margin: 0;
-	padding: 0;
-	border: 0;
-	min-inline-size: 0;
 }
 
 /* Compact radio-card variant of .ran-booster-choice-card inside transition dialogs (#2846). */
@@ -700,15 +660,19 @@
 	--_cc-check: none;
 	--_cc-pad-end: var(--ran-booster-space-8);
 
-	display: flex;
-	align-items: flex-start;
 	gap: var(--ran-booster-space-8);
 	min-block-size: 24px;
-	padding: var(--ran-booster-space-6) var(--ran-booster-space-8);
-	border: 1px solid var(--ran-booster-control-border);
-	border-radius: var(--ran-booster-radius-inset);
-	background-color: var(--ran-booster-surface);
-	cursor: pointer;
+	padding-block: var(--ran-booster-space-6);
+	padding-inline-start: var(--ran-booster-space-8);
+}
+
+/* Keep the circular checkmark and inset ring off checked transition radio cards (beats 25-admin-primitives (0,3,1)). */
+.ran-booster-transition-card
+	.ran-booster-choice-card.ran-booster-transition-card__choice:has(
+		input:checked
+	) {
+	--_cc-check: none;
+	--_cc-ring: none;
 }
 
 .ran-booster-transition-card__choice > input[type="radio"] {
@@ -723,25 +687,23 @@
 .ran-booster-transition-card.is-tone-mist
 	.ran-booster-transition-card__choice:has(input:checked) {
 	--ran-booster-choice-accent: var(--ran-booster-brand-surface);
+	--_cc-bg: #f3f7fc;
 
 	border-color: var(--ran-booster-brand-surface);
-	background-color: #f3f7fc;
 }
 
 .ran-booster-transition-card.is-tone-amber
 	.ran-booster-transition-card__choice:has(input:checked) {
 	--ran-booster-choice-accent: #8a5a00;
-
-	border-color: #8a5a00;
-	background-color: #fdf7e9;
+	--_cc-bg: #fdf7e9;
 }
 
 .ran-booster-transition-card.is-tone-danger
 	.ran-booster-transition-card__choice:has(input:checked) {
 	--ran-booster-choice-accent: var(--ran-booster-status-error-border);
+	--_cc-bg: var(--wpds-color-background-surface-error-weak);
 
 	border-color: var(--ran-booster-status-error-border);
-	background-color: var(--wpds-color-background-surface-error-weak);
 }
 
 /* Amber caution CTA for source-switch confirmations (dialog + no-JS inline) and warning AlertDialogs. */

@@ -48,6 +48,7 @@ import {
 	navigateToBoosterSection,
 	resetE2eLogs,
 	trackBrowserErrors,
+	wpEval,
 	writeStubManifest,
 } from '../helpers/session.mjs';
 import { readRuntimeState } from '../helpers/wp-env.mjs';
@@ -393,6 +394,40 @@ test.describe('J01: Switch to Releases (Plugin)', () => {
 			state: 'switch-to-releases-open',
 			media: 'reduced-motion',
 		});
+
+		// Verify Switch to releases preview toggle keeps @wordpress/ui Switch aria-checked and status pill in sync (#2866).
+		const previewSwitch = page.locator(
+			'[data-ran-booster-switch-to-releases-panel] [data-ran-booster-ui-switch="release-channel"][data-ran-booster-ui-mounted] button[role="switch"]'
+		);
+		const previewStatus = page.locator(
+			'[data-ran-booster-switch-to-releases-panel] .ran-booster-settings__switch-row [data-ran-booster-toggle-status]'
+		);
+		const clearCooldown = () =>
+			wpEval(
+				switchCheckTransients(
+					'plugin',
+					`${SWITCH_SLUG}/${SWITCH_SLUG}.php`
+				)
+					.map((k) => `delete_transient(${JSON.stringify(k)});`)
+					.join('')
+			);
+		await expect(previewSwitch).toHaveAttribute('aria-checked', 'false');
+		await expect(previewStatus).toHaveText('Inactive');
+		await previewSwitch.click();
+		await expect(previewSwitch).toHaveAttribute('aria-checked', 'true');
+		await expect(previewStatus).toHaveText('Active');
+		await expect(page.getByText(/8 of 8 ready/i).first()).toBeVisible({
+			timeout: 15_000,
+		});
+		clearCooldown();
+		await previewSwitch.focus();
+		await page.keyboard.press('Space');
+		await expect(previewSwitch).toHaveAttribute('aria-checked', 'false');
+		await expect(previewStatus).toHaveText('Inactive');
+		await expect(page.getByText(/8 of 8 ready/i).first()).toBeVisible({
+			timeout: 15_000,
+		});
+		clearCooldown();
 
 		// Run readiness check against our deterministic loopback stub and assert visible gate outcome.
 		const useReleasesButton = page.getByRole('button', {

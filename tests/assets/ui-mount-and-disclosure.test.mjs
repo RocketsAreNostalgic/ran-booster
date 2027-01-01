@@ -2,7 +2,13 @@
 // and receiver-tabs lifecycle in ran-booster-cards.js + ran-booster.js.
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { FakeElement, makeEl, readAsset, runAsset } from './helpers.mjs';
+import {
+	FakeElement,
+	makeEl,
+	readAsset,
+	runAsset,
+	TestCustomEvent,
+} from './helpers.mjs';
 
 const cardsSource = readAsset('ran-booster-cards.js');
 const mainSource = readAsset('ran-booster.js');
@@ -56,7 +62,13 @@ function bootCards({
 	runAsset(cardsSource, {
 		doc: d,
 		win,
-		globals: { Map, queueMicrotask: qm, setTimeout() {} },
+		globals: {
+			Map,
+			Event: TestCustomEvent,
+			CustomEvent: TestCustomEvent,
+			queueMicrotask: qm,
+			setTimeout() {},
+		},
 	});
 	return { doc: d, win };
 }
@@ -253,4 +265,173 @@ test('initReceiverTabs mounts via ranBoosterUiMount and restores panels on htmx:
 	assert.equal(container.hidden, false);
 	assert.equal(panelB.classList.contains('hide-if-js'), true);
 	assert.deepEqual(container.children, [panelA, panelB]);
+});
+
+function bootMountedSwitch(onChange = null) {
+	const matchers = {
+		'.ran-booster-admin': (n) => n.classList.contains('ran-booster-admin'),
+		form: (n) => n.tagName === 'FORM',
+		'input[role="switch"]': (n) =>
+			n.tagName === 'INPUT' && n.getAttribute('role') === 'switch',
+		'button[role="switch"]': (n) =>
+			n.tagName === 'BUTTON' && n.getAttribute('role') === 'switch',
+		'input[name]': (n) => n.tagName === 'INPUT' && n.hasAttribute('name'),
+		':active': () => false,
+	};
+	for (const [sel, attr] of [
+		['[data-ran-booster-ui-switch]', 'data-ran-booster-ui-switch'],
+		[
+			':scope > [data-ran-booster-ui-switch-fallback]',
+			'data-ran-booster-ui-switch-fallback',
+		],
+		[
+			':scope > [data-ran-booster-ui-switch-mount]',
+			'data-ran-booster-ui-switch-mount',
+		],
+		[
+			':scope > .ran-booster-settings__switch-control[aria-hidden="true"]',
+			'aria-hidden',
+		],
+	]) {
+		matchers[sel] = (n) => n.hasAttribute(attr);
+	}
+	const body = new FakeElement('body', { matchers });
+	const byId = new Map();
+	const doc = new FakeElement('document', {
+		matchers,
+		readyState: 'complete',
+		body,
+		activeElement: body,
+		createElement: (t) => mk(t),
+		querySelector: (s) => body.querySelector(s),
+		querySelectorAll: (s) => body.querySelectorAll(s),
+		getElementById: (id) => byId.get(id) ?? null,
+	});
+	const mk = (t, p = {}, a = {}) =>
+		new FakeElement(t, { matchers, ownerDocument: doc, ...p }, a);
+	const form = body
+		.appendChild(mk('div', {}, { class: 'ran-booster-admin' }))
+		.appendChild(mk('form'));
+	const id = 'ran-booster-release-channel-plugin';
+	const lbl = form.appendChild(
+		mk('label', { id: `${id}-label`, htmlFor: id })
+	);
+	const host = form.appendChild(
+		mk('span', {}, { 'data-ran-booster-ui-switch': 'release-channel' })
+	);
+	const fb = host.appendChild(
+		mk('span', {}, { 'data-ran-booster-ui-switch-fallback': '' })
+	);
+	const input = fb.appendChild(
+		mk(
+			'input',
+			{
+				id,
+				type: 'checkbox',
+				name: 'release_channel',
+				form,
+				dispatchEvent(ev) {
+					this.events.push(ev);
+					ev.target = this;
+					this.fire(ev.type, ev);
+					return ev.bubbles ? (doc.fire(ev.type, ev), true) : true;
+				},
+			},
+			{ role: 'switch', 'aria-labelledby': lbl.id }
+		)
+	);
+	byId.set(lbl.id, lbl).set(id, input);
+	fb.appendChild(mk('span', {}, { 'aria-hidden': 'true' }));
+	host.appendChild(
+		mk('span', {}, { 'data-ran-booster-ui-switch-mount': '' })
+	);
+	const renders = [];
+	const button = mk(
+		'button',
+		{ id: `${id}-ui`, type: 'button' },
+		{ role: 'switch', 'aria-checked': 'false' }
+	);
+	const microtasks = [];
+	bootCards({
+		doc,
+		microtasks,
+		ui: { version: '0.26.0', Switch: 'Switch' },
+		element: {
+			Component: class {},
+			createElement: (type, props, ...c) => ({
+				type,
+				props,
+				children: c.flat(),
+			}),
+			createRoot: (container) => ({
+				render(tree) {
+					const p = tree.children[0].props;
+					renders.push(p);
+					button.id = p.id;
+					button.disabled = Boolean(p.disabled);
+					button.setAttribute(
+						'aria-checked',
+						String(Boolean(p.checked))
+					);
+					if (button.parentElement !== container) {
+						container.appendChild(button);
+					}
+				},
+				unmount() {},
+			}),
+			flushSync: (fn) => fn(),
+		},
+	});
+	while (microtasks.length) {
+		microtasks.shift()();
+	}
+	if (onChange) {
+		doc.addEventListener('change', onChange);
+	}
+	return {
+		doc,
+		input,
+		button,
+		toggle: (checked) => renders.at(-1).onCheckedChange(checked),
+		state: () => [
+			renders.length,
+			button.getAttribute('aria-checked'),
+			button.disabled,
+		],
+	};
+}
+
+test('mountSwitch syncs controlled Switch on change, deduplicates renders, and honors listener reverts/locks', () => {
+	const env = bootMountedSwitch();
+	env.doc.activeElement = env.button;
+	env.toggle(true);
+	assert.deepEqual(env.state(), [2, 'true', false]);
+	assert.equal(env.input.checked, true);
+	assert.equal(env.doc.activeElement, env.button);
+	env.toggle(false);
+	assert.deepEqual(env.state(), [3, 'false', false]);
+	assert.equal(env.input.checked, false);
+
+	const emitUpdate = (e) =>
+		e.target.dispatchEvent(
+			new TestCustomEvent('ran-booster:ui-switch-update', {
+				bubbles: true,
+			})
+		);
+	for (const [onChange, expected] of [
+		[emitUpdate, [2, 'true', false]],
+		[(e) => (e.target.checked = false), [1, 'false', false]],
+		[
+			(e) => ((e.target.checked = false), (e.target.disabled = true)),
+			[2, 'false', true],
+		],
+		[
+			(e) => (emitUpdate(e), (e.target.checked = false)),
+			[3, 'false', false],
+		],
+	]) {
+		const caseEnv = bootMountedSwitch(onChange);
+		caseEnv.toggle(true);
+		assert.deepEqual(caseEnv.state(), expected);
+	}
 });

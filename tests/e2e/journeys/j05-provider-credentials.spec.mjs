@@ -41,7 +41,10 @@ import {
 	waitForPaintSettle,
 } from '../helpers/harness-state.mjs';
 import {
+	cleanupOwnedPlugins,
 	inspectEncryptedStorePosture,
+	readMaxPackageId,
+	seedOwnedPlugins,
 	verifyStoredSecret,
 } from '../helpers/journey-fixtures.mjs';
 import {
@@ -85,12 +88,14 @@ test.describe('J05: Provider Credentials & First-Run Secure Storage', () => {
 	let optionSnapshots = null;
 	let preTestMaxActivityId = 0;
 	let didArmCleanup = false;
+	let seededPluginCleanup = null;
 
 	test.beforeEach(() => {
 		storageSnapshot = null;
 		optionSnapshots = null;
 		preTestMaxActivityId = 0;
 		didArmCleanup = false;
+		seededPluginCleanup = null;
 	});
 
 	function setupJ05Harness(prefix, repositories = {}) {
@@ -126,13 +131,18 @@ test.describe('J05: Provider Credentials & First-Run Secure Storage', () => {
 		const shouldCleanupActivity = didArmCleanup;
 		const currentStorageSnapshot = storageSnapshot;
 		const currentOptionSnapshots = optionSnapshots;
+		const currentPluginCleanup = seededPluginCleanup;
 
 		storageSnapshot = null;
 		optionSnapshots = null;
 		didArmCleanup = false;
 		preTestMaxActivityId = 0;
+		seededPluginCleanup = null;
 
 		const steps = [];
+		if (currentPluginCleanup) {
+			steps.push(['owned-plugins-cleanup', currentPluginCleanup]);
+		}
 		if (shouldCleanupActivity) {
 			steps.push([
 				'activity-cleanup-validate',
@@ -472,12 +482,14 @@ test.describe('J05: Provider Credentials & First-Run Secure Storage', () => {
 			name: 'Delete repository credential?',
 		});
 		await expect(deleteDialog).toBeVisible();
-		await expect(deleteDialog).toContainText(CREDENTIAL_LABEL_ROTATED);
 		await expect(deleteDialog).toContainText(
-			'Deleting removes the credential from Booster’s encrypted store on this site only. Revoke the token at the Git provider to invalidate it everywhere, including copies in backups.'
+			`Permanently remove “${CREDENTIAL_LABEL_ROTATED}” from this site. Revoke it at GitHub to invalidate it elsewhere.`
 		);
 		await expect(deleteDialog).toContainText(
 			'Booster has verified that no managed package currently uses this credential.'
+		);
+		await expect(deleteDialog).not.toContainText(
+			'About deleting credentials'
 		);
 		await scanBoosterAccessibility(page, {
 			journey: 'J05',
@@ -855,6 +867,13 @@ test.describe('J05: Provider Credentials & First-Run Secure Storage', () => {
 			'page=ran-booster&tab=gh&view=signing-secrets&add_webhook_secret=1'
 		);
 		const hook = page.locator('#ran-booster-webhook-editor');
+		const noJsPopover = hook.locator('details[data-ran-booster-popover]');
+		await expect(noJsPopover).toHaveCount(1);
+		await noJsPopover.locator('> summary').click();
+		await expect(noJsPopover).toHaveAttribute('open', '');
+		await expect(
+			noJsPopover.locator('[data-ran-booster-popover-content]')
+		).toBeVisible();
 		await field(hook, 'Label (required)').fill('E2E J05 Native Hook');
 		await fillSecretInput(
 			hook.locator('#ran-booster-webhook-secret'),
@@ -870,6 +889,184 @@ test.describe('J05: Provider Credentials & First-Run Secure Storage', () => {
 		).toContainText('Enter the target for this webhook secret scope.');
 		await assertSecretInputEmpty(page, '#ran-booster-webhook-secret');
 		expect(await page.content()).not.toContain('too-short-canary-j05');
+
+		assertZeroBlockedOutbound();
+		await assertNoPhpErrors(page, { logOffset: phpLogOffset });
+		errors.assertClean();
+	});
+
+	test('renders framed delete-credential hierarchy, Dialog-portal Popover stacking/Escape, and swap parity for in-use public-lookup credentials', async ({
+		page,
+	}) => {
+		const runtime = setupJ05Harness('j05-delete-modal');
+		const errors = trackBrowserErrors(page);
+		const phpLogOffset = capturePhpLogOffset();
+		await page.setViewportSize(VIEWPORTS.desktop);
+		await loginAsAdmin(page, runtime);
+
+		const credsUrl = `${runtime.baseUrl}/wp-admin/admin.php?page=ran-booster&tab=gh&view=credentials`;
+		await page.goto(credsUrl, { waitUntil: 'domcontentloaded' });
+		for (const [label, token] of [
+			['E2E J05 Primary PAT', SYNTHETIC_TOKEN_INITIAL],
+			['E2E J05 Backup PAT', SYNTHETIC_TOKEN_ROTATED],
+		]) {
+			await link(page, 'Add credential').first().click();
+			const dlg = page.getByRole('dialog', {
+				name: 'Add GitHub repository credential',
+			});
+			await fillCred(dlg, label, token);
+			await btn(dlg, 'Save credential').click();
+			await expect(dlg).toHaveCount(0, { timeout: 20_000 });
+		}
+
+		const profiles = inspectEncryptedStorePosture(runtime.scratchDir, [
+			SYNTHETIC_TOKEN_INITIAL,
+			SYNTHETIC_TOKEN_ROTATED,
+		]).profiles;
+		const idOf = (label) => profiles.find((p) => p.label === label)?.id;
+		const [primaryId, backupId] = [
+			idOf('E2E J05 Primary PAT'),
+			idOf('E2E J05 Backup PAT'),
+		];
+		expect(primaryId && backupId).toBeTruthy();
+
+		const minPackageId = readMaxPackageId(runtime);
+		const slugPattern = '/^e2e-j05-modal-[a-z0-9-]+$/';
+		const slugs = ['e2e-j05-modal-alpha', 'e2e-j05-modal-beta'];
+		seededPluginCleanup = () =>
+			cleanupOwnedPlugins(
+				runtime,
+				{ slugPattern, slugs, provider: 'gh', minPackageId },
+				{ label: 'J05 delete modal plugin' }
+			);
+		seedOwnedPlugins(runtime, {
+			slugPattern,
+			plugins: slugs.map((slug, idx) => ({
+				slug,
+				name: idx === 0 ? 'Alpha Package' : 'Beta Package',
+				repo: `e2e-fixtures/${slug}`,
+				description: `J05 fixture ${idx + 1}`,
+				managedRow: {
+					repository: `e2e-fixtures/${slug}`,
+					providerRepositoryId: String(905201 + idx),
+					subdirectory: '',
+					deploymentPolicy: 'manual',
+				},
+			})),
+		});
+		wpEval(
+			"global $wpdb; $t = ran_booster_table_name(); $id = (string) getenv('E2E_CRED_ID'); $wpdb->query($wpdb->prepare(\"UPDATE {$t} SET credential_id = %s WHERE package IN (%s, %s)\", $id, 'e2e-j05-modal-alpha/e2e-j05-modal-alpha.php', 'e2e-j05-modal-beta/e2e-j05-modal-beta.php')); (new RAN\\Settings\\PublicRepositoryLookupProfileStore())->set('gh', $id);",
+			{ E2E_CRED_ID: primaryId }
+		);
+
+		await page.goto(credsUrl, { waitUntil: 'domcontentloaded' });
+		const primaryRow = page
+			.locator(
+				'tbody > tr:not(.ran-booster-provider-management-table__details):not(.ran-booster-provider-management-table__result)'
+			)
+			.filter({ hasText: 'E2E J05 Primary PAT' });
+		await link(primaryRow, 'Delete').click();
+
+		const dialog = page.getByRole('dialog', {
+			name: 'Delete repository credential?',
+		});
+		await expect(
+			dialog.locator('#ran-booster-delete-access-modal-description')
+		).toHaveText(
+			'Permanently remove “E2E J05 Primary PAT” from this site. Revoke it at GitHub to invalidate it elsewhere.'
+		);
+		const impact = dialog.locator('[data-delete-credential-impact]');
+		await expect(
+			impact.locator('#ran-booster-delete-credential-packages-title')
+		).toHaveText('Connected packages (2)');
+		const chips = impact.locator(
+			'.ran-booster-delete-credential-package-link'
+		);
+		await expect(chips).toHaveCount(2);
+		for (const i of [0, 1]) {
+			expect(
+				(await chips.nth(i).boundingBox())?.height ?? 0
+			).toBeGreaterThanOrEqual(24);
+		}
+		const publicRow = impact.locator(
+			'[data-delete-credential-public-default]'
+		);
+		await expect(publicRow).toContainText(
+			'Public lookup reverts to Anonymous.'
+		);
+		const select = dialog.locator('#ran-booster-delete-access-replacement');
+		await expect(select).toHaveAttribute(
+			'aria-describedby',
+			'ran-booster-delete-access-replacement-help'
+		);
+		await expect(
+			dialog.locator('#ran-booster-delete-access-replacement-help')
+		).toHaveText('Connected packages switch before deletion.');
+
+		await expect(
+			dialog.locator('.ran-booster-popover__trigger')
+		).toHaveCount(3);
+		const leadTrigger = btn(dialog, 'About deleting credentials');
+		await leadTrigger.click();
+		const popup = page.locator('.ran-booster-popover__popup');
+		await expect(popup).toContainText('encrypted store on this site only');
+		expect(
+			await popup.evaluate((el) => {
+				const r = el.getBoundingClientRect();
+				const hit = document.elementFromPoint(
+					r.left + r.width / 2,
+					r.top + r.height / 2
+				);
+				return Boolean(hit && el.contains(hit));
+			}),
+			'Popover must stack above open Dialog portal and backdrop.'
+		).toBe(true);
+		await scanBoosterAccessibility(page, {
+			journey: 'J05',
+			state: 'delete-credential-dialog-popover-open',
+			media: 'default',
+		});
+
+		await page.keyboard.press('Escape');
+		await expect(popup).toHaveCount(0);
+		await expect(dialog).toBeVisible();
+		await expect(leadTrigger).toBeFocused();
+
+		await select.selectOption(backupId);
+		const transfer = dialog.locator(
+			'[data-delete-credential-public-transfer-input]'
+		);
+		await expect(transfer).toBeChecked();
+		await expect(publicRow).toBeHidden();
+		await transfer.uncheck();
+		await expect(publicRow).toBeVisible();
+
+		await page.emulateMedia({
+			forcedColors: 'active',
+			reducedMotion: 'reduce',
+		});
+		await waitForPaintSettle(page);
+		await scanBoosterAccessibility(page, {
+			journey: 'J05',
+			state: 'delete-credential-dialog-forced-colors',
+			media: 'forced-colors+reduced-motion',
+		});
+		await page.emulateMedia({
+			forcedColors: 'none',
+			reducedMotion: 'no-preference',
+		});
+		await btn(dialog, 'Cancel').click();
+		await expect(dialog).toHaveCount(0);
+
+		await link(primaryRow, 'Swap consumers').click();
+		const swapDialog = page.getByRole('dialog', {
+			name: 'Swap credential consumers',
+		});
+		await expect(
+			swapDialog.locator('#ran-booster-swap-credential-packages-title')
+		).toHaveText('Connected packages (2)');
+		await btn(swapDialog, 'Cancel').click();
+		await expect(swapDialog).toHaveCount(0);
 
 		assertZeroBlockedOutbound();
 		await assertNoPhpErrors(page, { logOffset: phpLogOffset });

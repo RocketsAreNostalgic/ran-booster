@@ -86,6 +86,9 @@ class Dashboard {
 	/** @var array<string, true> Install-form load hooks already registered during this request. */
 	private static array $registered_install_update_hooks = array();
 
+	/** Whether the Activity older-rows HTMX fragment load hook was registered during this request. */
+	private static bool $registered_activity_fragment_hook = false;
+
 	/** @var array{token: string, operation: string, started_at: int}|null The recorded owner of a lock that refused this request's action. */
 	private ?array $updater_lock_owner = null;
 
@@ -223,6 +226,19 @@ class Dashboard {
 						$this->refresh_install_update_record( $type );
 					}
 				);
+			}
+		}
+
+		// Register the declarative HTMX Activity "Load older" fragment before WordPress outputs admin chrome.
+		if ( ! self::$registered_activity_fragment_hook
+			&& function_exists( 'doing_action' )
+			&& function_exists( 'get_plugin_page_hookname' )
+			&& ( doing_action( 'admin_init' ) || doing_action( 'admin_menu' ) || doing_action( 'network_admin_menu' ) )
+		) {
+			$activity_hook = get_plugin_page_hookname( 'ran-booster', 'ran-booster' );
+			if ( '' !== $activity_hook ) {
+				self::$registered_activity_fragment_hook = true;
+				add_action( 'load-' . $activity_hook, array( $this, 'maybe_send_activity_older_fragment' ) );
 			}
 		}
 	}
@@ -662,6 +678,66 @@ class Dashboard {
 		require __DIR__ . '/../views/troubleshooting.php';
 
 		return (string) ob_get_clean();
+	}
+
+	/** Serve the declarative HTMX Activity "Load older" fragment before WordPress outputs admin chrome. */
+	public function maybe_send_activity_older_fragment(): void {
+		// phpcs:ignore WordPress.Security.NonceVerification.Recommended -- Read-only Activity pagination; capability and cursor fingerprint checks gate access below.
+		$query = $_GET;
+		if ( 'GET' !== ( $_SERVER['REQUEST_METHOD'] ?? '' )
+			|| ! AdminHttpTransport::is_htmx_request()
+			|| 'ran-booster-activity-load-older-wrap' !== ( $_SERVER['HTTP_HX_TARGET'] ?? '' )
+			|| 'ran-booster' !== ( $query['page'] ?? null )
+			|| 'troubleshooting' !== ( $query['tab'] ?? null )
+			|| 'activity' !== ( $query['panel'] ?? null )
+			|| ! isset( $query['before'] )
+		) {
+			return;
+		}
+		if ( ! current_user_can( 'manage_options' ) || ( is_multisite() && ! is_network_admin() ) ) {
+			AdminHttpTransport::send_htmx_fragment( 403, '' );
+		}
+		$fragment = $this->render_activity_older_fragment();
+		AdminHttpTransport::send_htmx_fragment( $fragment['status'], $fragment['html'] );
+	}
+
+	/**
+	 * Render the Core-owned declarative HTMX Activity pagination fragment (`<table hx-swap-oob>` + next-page wrapper).
+	 *
+	 * @return array{status: int, html: string}
+	 */
+	public function render_activity_older_fragment(): array {
+		$provider_labels = array();
+		if ( null !== $this->admin_tabs ) {
+			foreach ( $this->admin_tabs->all() as $tab ) {
+				if ( $tab->is_provider() ) {
+					$provider_labels[ $tab->get_key() ] = $tab->get_label();
+				}
+			}
+		}
+		$deployment_activity = $this->deployment_admin->activity( $provider_labels );
+		if ( true === ( $deployment_activity['unavailable'] ?? false ) ) {
+			return array(
+				'status' => 503,
+				'html'   => '',
+			);
+		}
+		if ( 'list' !== ( $deployment_activity['mode'] ?? 'list' ) || true !== ( $deployment_activity['has_cursor'] ?? false ) ) {
+			return array(
+				'status' => 422,
+				'html'   => '',
+			);
+		}
+		$admin_base           = is_multisite() ? network_admin_url( 'admin.php' ) : admin_url( 'admin.php' );
+		$troubleshooting_base = $admin_base . '?page=ran-booster&tab=troubleshooting';
+		$activity_fragment    = true;
+		ob_start();
+		require __DIR__ . '/../views/attempts/index.php';
+
+		return array(
+			'status' => 200,
+			'html'   => trim( (string) ob_get_clean() ),
+		);
 	}
 
 	/** @return array{troubleshooting:array<string,mixed>} */

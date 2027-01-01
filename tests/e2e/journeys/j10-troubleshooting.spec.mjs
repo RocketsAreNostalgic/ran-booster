@@ -10,8 +10,11 @@
  * - Human click-path navigation (WP admin sidebar -> Booster -> Troubleshooting).
  * - Semantic `<nav aria-label="Troubleshooting views"><ul><li><a aria-current="page">`
  *   navigation (explicitly asserting zero ARIA `role="tab"` / `role="tablist"`),
- *   keyboard `Tab` + `Enter` traversal across Troubleshooting views, and
- *   post-HTMX-swap focus retention on the active `aria-current="page"` link.
+ *   keyboard `Tab` + `Enter` traversal across Troubleshooting views via standard
+ *   WordPress page links.
+ * - Declarative HTMX Activity "Load older" append UX (zero full-page reload,
+ *   row preservation, focus movement without dropping to `document.body`, scroll
+ *   stability, polite status announcement, plus native `@nojs` fallback).
  * - Read-only Installation inspection and interactive Diagnostics run (`Run diagnostics`),
  *   verifying rendered local and provider checks with lossless restoration of
  *   `ran_booster_diagnostic_runs` and test-created `diagnostics.run` Activity rows.
@@ -60,6 +63,41 @@ import {
 import { isHarnessOwnedSite, readRuntimeState } from '../helpers/wp-env.mjs';
 
 const DIAGNOSTIC_RUNS_OPTION = 'ran_booster_diagnostic_runs';
+
+function seedTroubleshootingActivityRows(count = 28) {
+	const seeded = Number(
+		wpEval(
+			`
+			global $wpdb;
+			$store  = new RAN\\Activity\\ActivityStore( $wpdb );
+			$total  = max( 1, (int) getenv( 'E2E_J10_ACTIVITY_COUNT' ) );
+			$seeded = 0;
+			for ( $i = 1; $i <= $total; $i++ ) {
+				$id = $store->begin(
+					'',
+					new RAN\\Activity\\ActivityRequest( 'diagnostics.run' ),
+					array(
+						'subject_type'     => 'site',
+						'subject_identity' => 'site',
+						'adoption_token'   => null,
+						'context'          => '',
+						'purpose'          => null,
+						'provenance'       => 'core',
+						'actor'            => 1,
+					)
+				);
+				if ( is_int( $id ) && $id > 0 ) {
+					$store->complete( $id, 'succeeded', 'diagnostics_passed', 'Seeded J10 activity row #' . $i );
+					$seeded++;
+				}
+			}
+			echo (string) $seeded;
+			`,
+			{ E2E_J10_ACTIVITY_COUNT: String(count) }
+		)
+	);
+	expect(seeded).toBe(count);
+}
 
 function inspectCaptureFilePosture() {
 	return JSON.parse(
@@ -252,18 +290,6 @@ test.describe('J10: Troubleshooting Support Workflow', () => {
 			name: 'Diagnostics',
 			exact: true,
 		});
-		const activityLink = troubleshootingNav.getByRole('link', {
-			name: 'Activity',
-			exact: true,
-		});
-		const loggingLink = troubleshootingNav.getByRole('link', {
-			name: 'Logging',
-			exact: true,
-		});
-		const supportReportLink = troubleshootingNav.getByRole('link', {
-			name: 'Diagnostic report',
-			exact: true,
-		});
 
 		await expect(installationLink).toHaveAttribute('aria-current', 'page');
 		await assertNoHorizontalOverflow(
@@ -360,7 +386,7 @@ test.describe('J10: Troubleshooting Support Workflow', () => {
 		);
 		await page.setViewportSize(VIEWPORTS.desktop);
 
-		// Keyboard Tab + Enter navigation: Installation -> Diagnostics, asserting post-HTMX-swap focus retention.
+		// Keyboard Tab + Enter navigation: Installation -> Diagnostics (standard WordPress page link).
 		await installationLink.focus();
 		await page.keyboard.press('Tab');
 		await expect(diagnosticsLink).toBeFocused();
@@ -369,8 +395,12 @@ test.describe('J10: Troubleshooting Support Workflow', () => {
 		await expect(
 			page.getByRole('heading', { name: 'Run diagnostics', level: 3 })
 		).toBeVisible({ timeout: 15_000 });
-		await expect(diagnosticsLink).toHaveAttribute('aria-current', 'page');
-		await expect(diagnosticsLink).toBeFocused();
+		await expect(page).toHaveURL(/panel=diagnostics/);
+		await expect(
+			page
+				.getByRole('navigation', { name: 'Troubleshooting views' })
+				.getByRole('link', { name: 'Diagnostics', exact: true })
+		).toHaveAttribute('aria-current', 'page');
 
 		// Execute safe read-only Diagnostics run via UI (no credential or repository selected).
 		await page
@@ -402,19 +432,143 @@ test.describe('J10: Troubleshooting Support Workflow', () => {
 			media: 'default',
 		});
 
-		// Keyboard Tab + Enter navigation: Diagnostics -> Activity -> Logging with focus retention.
-		await diagnosticsLink.focus();
+		// Seed >25 Activity rows so Activity pagination exercises declarative HTMX "Load older".
+		seedTroubleshootingActivityRows(28);
+
+		// Keyboard Tab + Enter navigation: Diagnostics -> Activity (standard WordPress page link).
+		const diagNav = page.getByRole('navigation', {
+			name: 'Troubleshooting views',
+		});
+		await diagNav
+			.getByRole('link', { name: 'Diagnostics', exact: true })
+			.focus();
 		await page.keyboard.press('Tab');
-		await expect(activityLink).toBeFocused();
+		await expect(
+			diagNav.getByRole('link', { name: 'Activity', exact: true })
+		).toBeFocused();
+		await page.keyboard.press('Enter');
+
+		await expect(
+			page.getByRole('heading', { name: 'Activity', level: 3 })
+		).toBeVisible({ timeout: 15_000 });
+		await expect(page).toHaveURL(/panel=activity/);
+		await expect(
+			page
+				.getByRole('navigation', { name: 'Troubleshooting views' })
+				.getByRole('link', { name: 'Activity', exact: true })
+		).toHaveAttribute('aria-current', 'page');
+
+		const activityRows = page.locator('[data-ran-booster-activity-row]');
+		await expect(activityRows).toHaveCount(25);
+		const loadOlderLink = page.locator(
+			'[data-ran-booster-activity-load-older]'
+		);
+		await expect(loadOlderLink).toBeVisible();
+		await expect(loadOlderLink).toHaveAttribute(
+			'hx-target',
+			'#ran-booster-activity-load-older-wrap'
+		);
+		await expect(loadOlderLink).toHaveAttribute(
+			'hx-swap',
+			'outerHTML show:none'
+		);
+
+		// Mark page instance and expand first row's disclosure to prove HTMX appends in place without reload.
+		await page.evaluate(() => {
+			window.__j10ActivitySentinel = 'alive';
+		});
+		const firstRowDetailsBtn = activityRows
+			.first()
+			.getByRole('button', { name: /View details:/ });
+		await firstRowDetailsBtn.click();
+		await expect(firstRowDetailsBtn).toHaveAttribute(
+			'aria-expanded',
+			'true'
+		);
+
+		// Activate "View older activity" via keyboard Enter and assert declarative HTMX append + focus/scroll stability.
+		await loadOlderLink.scrollIntoViewIfNeeded();
+		await loadOlderLink.focus();
+		const scrollBeforeLoad = await page.evaluate(() => window.scrollY);
+		const htmxRequestPromise = page.waitForRequest(
+			(req) =>
+				req.url().includes('panel=activity') &&
+				req.url().includes('before=') &&
+				req.headers()['hx-request'] === 'true'
+		);
+		await page.keyboard.press('Enter');
+		await htmxRequestPromise;
+
+		await expect
+			.poll(() => activityRows.count(), { timeout: 15_000 })
+			.toBeGreaterThan(25);
+		expect(
+			await page.evaluate(() => window.__j10ActivitySentinel),
+			'Declarative HTMX Load older must not trigger a full page reload.'
+		).toBe('alive');
+		await expect(firstRowDetailsBtn).toHaveAttribute(
+			'aria-expanded',
+			'true'
+		);
+		await expect(
+			page.locator('[data-ran-booster-activity-announcement]')
+		).toHaveText('Older activity loaded.');
+
+		// Focus must move cleanly to a control inside the newly loaded rows (never dropped to document.body).
+		const focusState = await page.evaluate(() => {
+			const rows = Array.from(
+				document.querySelectorAll('[data-ran-booster-activity-row]')
+			);
+			const doc = rows[0]?.ownerDocument || window.document;
+			const active = doc.activeElement;
+			const rowIndex = rows.findIndex((row) => row.contains(active));
+			return {
+				isBody: !active || active === doc.body,
+				rowIndex,
+				scrollY: window.scrollY,
+			};
+		});
+		expect(
+			focusState.isBody,
+			'Focus must not drop to document.body after HTMX Load older swap.'
+		).toBe(false);
+		expect(
+			focusState.rowIndex,
+			'Focus should land inside the first newly appended Activity row.'
+		).toBe(25);
+		expect(
+			Math.abs(focusState.scrollY - scrollBeforeLoad),
+			'Scroll position should stay stable across HTMX Load older swap.'
+		).toBeLessThanOrEqual(200);
+
+		await scanBoosterAccessibility(page, {
+			journey: 'J10',
+			state: 'troubleshooting-activity-loaded-older',
+			media: 'default',
+		});
+
+		// Keyboard Tab + Enter navigation: Activity -> Logging (standard WordPress page link).
+		const activityNav = page.getByRole('navigation', {
+			name: 'Troubleshooting views',
+		});
+		await activityNav
+			.getByRole('link', { name: 'Activity', exact: true })
+			.focus();
 		await page.keyboard.press('Tab');
-		await expect(loggingLink).toBeFocused();
+		await expect(
+			activityNav.getByRole('link', { name: 'Logging', exact: true })
+		).toBeFocused();
 		await page.keyboard.press('Enter');
 
 		await expect(
 			page.getByRole('heading', { name: 'Logging', level: 3 })
 		).toBeVisible({ timeout: 15_000 });
-		await expect(loggingLink).toHaveAttribute('aria-current', 'page');
-		await expect(loggingLink).toBeFocused();
+		await expect(page).toHaveURL(/panel=logging/);
+		await expect(
+			page
+				.getByRole('navigation', { name: 'Troubleshooting views' })
+				.getByRole('link', { name: 'Logging', exact: true })
+		).toHaveAttribute('aria-current', 'page');
 
 		// Exercise Temporary Debug Capture lifecycle: Start -> Active -> Stop -> Retained -> Delete.
 		const startCaptureButton = page.getByRole('button', {
@@ -480,17 +634,31 @@ test.describe('J10: Troubleshooting Support Workflow', () => {
 		expect(deletedCapture.state).toBe('inactive');
 		expect(deletedCapture.exists).toBe(false);
 
-		// Keyboard Tab + Enter navigation: Logging -> Diagnostic report with focus retention.
-		await loggingLink.focus();
+		// Keyboard Tab + Enter navigation: Logging -> Diagnostic report (standard WordPress page link).
+		const loggingNav = page.getByRole('navigation', {
+			name: 'Troubleshooting views',
+		});
+		await loggingNav
+			.getByRole('link', { name: 'Logging', exact: true })
+			.focus();
 		await page.keyboard.press('Tab');
-		await expect(supportReportLink).toBeFocused();
+		await expect(
+			loggingNav.getByRole('link', {
+				name: 'Diagnostic report',
+				exact: true,
+			})
+		).toBeFocused();
 		await page.keyboard.press('Enter');
 
 		await expect(
 			page.getByRole('heading', { name: 'Diagnostic report', level: 3 })
 		).toBeVisible({ timeout: 15_000 });
-		await expect(supportReportLink).toHaveAttribute('aria-current', 'page');
-		await expect(supportReportLink).toBeFocused();
+		await expect(page).toHaveURL(/panel=support-report/);
+		await expect(
+			page
+				.getByRole('navigation', { name: 'Troubleshooting views' })
+				.getByRole('link', { name: 'Diagnostic report', exact: true })
+		).toHaveAttribute('aria-current', 'page');
 
 		const reportTextarea = page.getByLabel('Sanitized JSON preview');
 		const downloadButton = page.getByRole('button', {
@@ -642,6 +810,32 @@ test.describe('J10: Troubleshooting Support Workflow', () => {
 		await expect(
 			page.getByRole('table', { name: 'Booster diagnostic results' })
 		).toContainText('local.runtime');
+
+		// Verify Activity "View older activity" no-JS fallback navigates cleanly via native GET link.
+		seedTroubleshootingActivityRows(28);
+		await page
+			.getByRole('navigation', { name: 'Troubleshooting views' })
+			.getByRole('link', { name: 'Activity', exact: true })
+			.click();
+		await expect(
+			page.getByRole('heading', { name: 'Activity', level: 3 })
+		).toBeVisible();
+		await expect(
+			page.locator('[data-ran-booster-activity-row]')
+		).toHaveCount(25);
+		await page
+			.getByRole('link', { name: 'View older activity', exact: true })
+			.click();
+		await expect(page).toHaveURL(/before=/);
+		await expect(
+			page.getByRole('link', {
+				name: 'View latest activity',
+				exact: true,
+			})
+		).toBeVisible();
+		await expect
+			.poll(() => page.locator('[data-ran-booster-activity-row]').count())
+			.toBeGreaterThan(0);
 
 		// Navigate to Diagnostic report via native link and generate report via native POST.
 		await page

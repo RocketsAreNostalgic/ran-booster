@@ -155,10 +155,10 @@ final class ProviderSettingsWebhooksAndRepositoriesViewTest extends Troubleshoot
 				'data-ran-booster-receiver-tabs',
 				'data-ran-booster-receiver-panel="automated"',
 				'hide-if-js" data-ran-booster-receiver-panel="manual"',
-				'hx-history="false"',
+				'aria-label="Repository integration views"',
 			)
 		);
-		self::assert_omits_all( $html, array( 'role="tablist"', 'role="tab"', 'role="tabpanel"' ) );
+		self::assert_omits_all( $html, array( 'role="tablist"', 'role="tab"', 'role="tabpanel"', 'hx-boost="true"', 'hx-history="false"', 'data-ran-booster-provider-task-progress' ) );
 		self::assertSame( 1.0, $this->xpath( $html )->evaluate( 'count(//form[contains(@class,"ran-booster-provider-receiver__form")]//input[@type="hidden" and @name="panel" and @value="repositories"])' ) );
 
 		foreach ( array(

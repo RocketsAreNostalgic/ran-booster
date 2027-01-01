@@ -1,7 +1,7 @@
-/* global DOMParser, htmx */
+/* global htmx */
 // Core Booster admin shell behaviors: sticky header offset (`--ran-booster-shell-offset`),
-// documentation deep links, Troubleshooting/Activity pagination, provider repository
-// filters, receiver setup, and HTMX hardening (`allowEval`/`allowScriptTags` disabled).
+// documentation deep links, declarative Activity pagination focus/announcements, provider
+// repository filters, receiver setup, and HTMX hardening (`allowEval`/`allowScriptTags` disabled).
 // Syncs offset across `resize` and HTMX swap/settle events.
 (function () {
 	'use strict';
@@ -16,8 +16,7 @@
 		initDocumentationDeepLinks();
 		initTroubleshootingCredentialChoices();
 		initProviderRepositoryFilter();
-		initProviderTaskNavigation();
-		initActivityHistoryAppend();
+		initActivityLoadOlder();
 		initAutoSubmitSelects();
 		initReceiverSetup();
 	});
@@ -276,8 +275,7 @@
 				.forEach(teardown);
 		}
 
-		// The provider tasks set hx-history="false", so htmx takes no history
-		// snapshot of this card; only a swap removes it.
+		// Teardown before HTMX replaces or cleans up this card.
 		const onDoc = (ev, fn) => document.addEventListener?.(ev, fn);
 		onDoc('htmx:beforeCleanupElement', (e) =>
 			teardownWithin(e.detail?.elt)
@@ -336,65 +334,55 @@
 		});
 	}
 
-	function initActivityHistoryAppend() {
-		const root = document.querySelector('[data-ran-booster-activity]');
-		const list = root?.querySelector('[data-ran-booster-activity-list]');
-		const loadOlder = root?.querySelector(
-			'[data-ran-booster-activity-load-older]'
-		);
-		if (
-			!root ||
-			!list ||
-			!loadOlder ||
-			loadOlder.dataset.ranBoosterActivityAppendBound === 'true' ||
-			!root.dataset.ranBoosterActivityFilter ||
-			typeof htmx === 'undefined' ||
-			typeof htmx.ajax !== 'function'
-		) {
+	function isLoginResponse(markup, responseUrl) {
+		let login =
+			markup.includes('id="loginform"') ||
+			markup.includes("id='loginform'");
+		if (!login && responseUrl) {
+			try {
+				login = new URL(responseUrl).pathname.endsWith('/wp-login.php');
+			} catch {}
+		}
+		return login;
+	}
+
+	// Declarative HTMX Activity "Load older" lifecycle: busy/progress state,
+	// login/fragment veto, rate-limit upgrade, accessible announcement, and
+	// focus retention on the first newly appended row or exhausted notice.
+	function initActivityLoadOlder() {
+		if (document.ranBoosterActivityLoadOlderBound) {
 			return;
 		}
+		document.ranBoosterActivityLoadOlderBound = true;
 
-		const progress = root.querySelector(
-			'[data-ran-booster-activity-progress]'
-		);
-		const error = root.querySelector('[data-ran-booster-activity-error]');
-		const announcement = root.querySelector(
-			'[data-ran-booster-activity-announcement]'
-		);
-		const { __ } = wp.i18n;
-		let inFlight = false;
-
-		function selection() {
+		const TARGET_ID = 'ran-booster-activity-load-older-wrap';
+		const isTarget = (event) => event.detail?.target?.id === TARGET_ID;
+		const els = () => {
+			const root = document.querySelector?.(
+				'[data-ran-booster-activity]'
+			);
 			return {
-				activityId:
-					root.querySelector('[name="activity_id"]')?.value || '',
-				filter: root.dataset.ranBoosterActivityFilter || '',
-				package:
-					root.querySelector('[name="activity_package"]')?.value ||
-					'',
-				provider:
-					root.querySelector('[name="activity_provider"]')?.value ||
-					'',
+				root,
+				list: root?.querySelector?.('[data-ran-booster-activity-list]'),
+				progress: root?.querySelector?.(
+					'[data-ran-booster-activity-progress]'
+				),
+				error: root?.querySelector?.(
+					'[data-ran-booster-activity-error]'
+				),
+				announcement: root?.querySelector?.(
+					'[data-ran-booster-activity-announcement]'
+				),
 			};
-		}
+		};
 
-		function showFailure() {
-			if (error) {
-				error.hidden = false;
-				window.ranBoosterAnnounce?.(
-					error.textContent,
-					'assertive',
-					error
-				);
-				error.focus?.({ preventScroll: true });
-				error.scrollIntoView?.({ block: 'nearest' });
-			}
-		}
+		let previousLastRow = null;
+		let pendingFocusRow = null;
+		let restoreFocus = false;
 
 		function setBusy(isBusy) {
-			root.setAttribute('aria-busy', isBusy ? 'true' : 'false');
-			loadOlder.setAttribute('aria-busy', isBusy ? 'true' : 'false');
-			loadOlder.setAttribute('aria-disabled', isBusy ? 'true' : 'false');
+			const { root, progress, error, announcement } = els();
+			root?.setAttribute?.('aria-busy', isBusy ? 'true' : 'false');
 			if (progress) {
 				const wasHidden = progress.hidden;
 				progress.hidden = !isBusy;
@@ -414,414 +402,11 @@
 			}
 		}
 
-		function activityUrl(value, filter) {
-			try {
-				const url = new URL(value, window.location.href);
-				const cursor = (url.searchParams.get('before') || '').match(
-					/^v1\|([a-f0-9]{64})\|\d{4}-\d{2}-\d{2} \d{2}:\d{2}:\d{2}\|(activity|deployment)\|[1-9][0-9]*$/
-				);
-				return url.origin === window.location.origin &&
-					url.pathname === window.location.pathname &&
-					url.searchParams.get('page') === 'ran-booster' &&
-					url.searchParams.get('tab') === 'troubleshooting' &&
-					url.searchParams.get('panel') === 'activity' &&
-					cursor?.[1] === filter
-					? url
-					: null;
-			} catch {
-				return null;
-			}
-		}
-
-		loadOlder.dataset.ranBoosterActivityAppendBound = 'true';
-		loadOlder.textContent = __('Load older activity', 'ran-booster');
-		loadOlder.addEventListener('click', function (event) {
-			if (
-				event.button === 1 ||
-				event.metaKey ||
-				event.ctrlKey ||
-				event.shiftKey
-			) {
-				return;
-			}
-			if (inFlight) {
-				event.preventDefault();
-				return;
-			}
-			const request = activityUrl(
-				loadOlder.getAttribute('href'),
-				root.dataset.ranBoosterActivityFilter
-			);
-			if (!request) {
-				return;
-			}
-			event.preventDefault();
-			inFlight = true;
-			setBusy(true);
-			const snapshot = selection();
-			const existing = new Set(
-				Array.from(
-					list.querySelectorAll('[data-ran-booster-activity-row]')
-				).map(function (row) {
-					return row.getAttribute('data-ran-booster-activity-row');
-				})
-			);
-			htmx.ajax('GET', request.href, {
-				source: loadOlder,
-				target: root,
-				handler(_element, responseInfo) {
-					try {
-						const response = responseInfo.xhr;
-						const responseUrl = activityUrl(
-							response.responseURL,
-							snapshot.filter
-						);
-						const responseDocument =
-							new DOMParser().parseFromString(
-								response.responseText,
-								'text/html'
-							);
-						const responseRoots = responseDocument.querySelectorAll(
-							'[data-ran-booster-activity]'
-						);
-						const responseRoot =
-							1 === responseRoots.length
-								? responseRoots[0]
-								: null;
-						const responseList = responseRoot?.querySelector(
-							'[data-ran-booster-activity-list]'
-						);
-						const current = selection();
-						const incomingRows = responseList
-							? Array.from(
-									responseList.querySelectorAll(
-										'[data-ran-booster-activity-row]'
-									)
-								)
-							: [];
-						const incoming = new Set();
-						const next = responseRoot?.querySelector(
-							'[data-ran-booster-activity-load-older]'
-						);
-						const nextUrl = next
-							? activityUrl(
-									next.getAttribute('href'),
-									snapshot.filter
-								)
-							: null;
-						const exhausted = Boolean(
-							responseRoot?.querySelector(
-								'[data-ran-booster-activity-exhausted]'
-							)
-						);
-						const validRows = exhausted
-							? !responseList && !next
-							: !exhausted &&
-								0 < incomingRows.length &&
-								25 >= incomingRows.length &&
-								incomingRows.every(function (row) {
-									const id = row.getAttribute(
-										'data-ran-booster-activity-row'
-									);
-									if (
-										!/^[1-9][0-9]*$/.test(id || '') ||
-										existing.has(id)
-									) {
-										return false;
-									}
-									incoming.add(id);
-									return (
-										incoming.size ===
-										incomingRows.indexOf(row) + 1
-									);
-								});
-						if (
-							200 !== response.status ||
-							!root.isConnected ||
-							!responseUrl ||
-							request.href !== responseUrl.href ||
-							!responseRoot ||
-							'0' !==
-								responseRoot.dataset
-									.ranBoosterActivityUnavailable ||
-							'1' !==
-								responseRoot.dataset
-									.ranBoosterActivityHasCursor ||
-							responseRoot.dataset.ranBoosterActivityFilter !==
-								snapshot.filter ||
-							responseRoot.dataset.ranBoosterActivityProvider !==
-								snapshot.provider ||
-							responseRoot.dataset.ranBoosterActivityPackage !==
-								snapshot.package ||
-							(responseRoot.dataset.ranBoosterActivityId ||
-								'') !== snapshot.activityId ||
-							current.filter !== snapshot.filter ||
-							current.provider !== snapshot.provider ||
-							current.package !== snapshot.package ||
-							current.activityId !== snapshot.activityId ||
-							!validRows ||
-							(next &&
-								(!nextUrl ||
-									nextUrl.searchParams.get('before') ===
-										request.searchParams.get('before') ||
-									nextUrl.searchParams.get(
-										'activity_provider'
-									) !==
-										request.searchParams.get(
-											'activity_provider'
-										) ||
-									nextUrl.searchParams.get(
-										'activity_package'
-									) !==
-										request.searchParams.get(
-											'activity_package'
-										) ||
-									nextUrl.searchParams.get('activity_id') !==
-										request.searchParams.get(
-											'activity_id'
-										)))
-						) {
-							showFailure();
-							return;
-						}
-						const hadFocus =
-							loadOlder.ownerDocument?.activeElement ===
-							loadOlder;
-						const responseRunner = responseRoot.querySelector(
-							'[data-ran-booster-activity-runner]'
-						);
-						if (
-							!root.querySelector(
-								'[data-ran-booster-activity-runner]'
-							) &&
-							responseRunner
-						) {
-							root.querySelector(
-								'.ran-booster-attempt-table'
-							)?.before(responseRunner);
-						}
-						if (!exhausted) {
-							list.append(...incomingRows);
-						}
-						incomingRows.forEach(function (row) {
-							htmx.process?.(row);
-							window.ranBoosterRateLimit?.upgrade?.(row);
-						});
-						if (next) {
-							loadOlder.setAttribute(
-								'href',
-								next.getAttribute('href')
-							);
-						} else {
-							loadOlder.parentElement?.remove();
-						}
-						if (exhausted) {
-							if (announcement) {
-								announcement.setAttribute(
-									'class',
-									'description ran-booster-activity__exhausted'
-								);
-								announcement.textContent = __(
-									'No older activity is available.',
-									'ran-booster'
-								);
-								if (hadFocus) {
-									announcement.setAttribute('tabindex', '-1');
-									announcement.focus?.({
-										preventScroll: true,
-									});
-								}
-							}
-						} else {
-							if (announcement) {
-								announcement.textContent = __(
-									'Older activity loaded.',
-									'ran-booster'
-								);
-							}
-							if (!next && hadFocus) {
-								incomingRows[0]
-									?.querySelector?.(
-										'a[href], button, [role="button"], summary'
-									)
-									?.focus?.({ preventScroll: true });
-							}
-						}
-					} catch {
-						showFailure();
-					}
-				},
-			})
-				.catch(showFailure)
-				.finally(function () {
-					inFlight = false;
-					setBusy(false);
-				});
-		});
-	}
-
-	function initProviderTaskNavigation() {
-		const taskRegion = document.getElementById(
-			'ran-booster-provider-tasks'
-		);
-		const detailRegion = document.getElementById(
-			'ran-booster-provider-profile-region'
-		);
-		if (
-			!taskRegion &&
-			!detailRegion?.querySelector?.('.ran-booster-repository-detail') &&
-			!document
-				.getElementById(
-					'ran-booster-troubleshooting-diagnostics-region'
-				)
-				?.querySelector?.('.ran-booster-troubleshooting__tabs')
-		) {
-			return;
-		}
-		let renderedUrl = new URL(window.location.href);
-		if (typeof htmx !== 'undefined' && htmx.config) {
-			htmx.config.refreshOnHistoryMiss = true;
-			// WordPress clears HTMX's history marker on a full admin page load.
-			window.addEventListener('popstate', function (event) {
-				if (event.state?.htmx) {
-					return;
-				}
-				const destination = new URL(window.location.href);
-				if (
-					destination.pathname === renderedUrl.pathname &&
-					destination.search !== renderedUrl.search &&
-					destination.searchParams.get('page') === 'ran-booster' &&
-					destination.searchParams.get('tab') ===
-						renderedUrl.searchParams.get('tab')
-				) {
-					window.location.reload();
-				}
-			});
-		}
-
-		document.addEventListener(
-			'click',
-			function (event) {
-				if (
-					typeof window.htmx?.process === 'function' &&
-					(event.ctrlKey || event.metaKey || event.shiftKey) &&
-					(event.target?.closest?.(
-						'.ran-booster-provider-task-tabs[data-ran-booster-ui-navigation="thin"] a[href][hx-get][data-ran-booster-provider-task]'
-					) ||
-						event.target?.closest?.(
-							'.ran-booster-troubleshooting__tabs a[href][hx-get]'
-						))
-				) {
-					event.stopPropagation();
-				}
-			},
-			true
-		);
-
-		function currentTaskRegion() {
-			return (
-				document.getElementById('ran-booster-provider-tasks') ||
-				document.getElementById(
-					'ran-booster-provider-profile-region'
-				) ||
-				document.getElementById(
-					'ran-booster-troubleshooting-diagnostics-region'
-				)
-			);
-		}
-
-		function handlesTaskRegion(event) {
-			const target = event.detail?.target;
-			const requestElement =
-				event.detail?.requestConfig?.elt || event.detail?.elt;
-
-			return (
-				target?.id === 'ran-booster-provider-task-panel' ||
-				target?.id === 'ran-booster-provider-tasks' ||
-				(target?.id === 'ran-booster-provider-profile-region' &&
-					Boolean(
-						requestElement?.closest?.(
-							'.ran-booster-repository-detail__tabs'
-						)
-					)) ||
-				(target?.id ===
-					'ran-booster-troubleshooting-diagnostics-region' &&
-					Boolean(
-						requestElement?.closest?.(
-							'.ran-booster-troubleshooting__tabs'
-						)
-					))
-			);
-		}
-
-		const troubleshootingRegion =
-			'ran-booster-troubleshooting-diagnostics-region';
-		const taskError = '[data-ran-booster-provider-task-error]';
-		const guardedRegions = new WeakSet();
-		let activeRequest = null;
-		let repositoryNavigation;
-
-		function repositoryTaskError(requestElement) {
-			return requestElement
-				?.closest?.('.ran-booster-repository-detail')
-				?.querySelector?.(taskError);
-		}
-
-		function setBusy(isBusy, requestElement) {
-			const region = currentTaskRegion();
-			if (!region) {
-				return;
-			}
-
-			const progress = region.querySelector(
-				'[data-ran-booster-provider-task-progress]'
-			);
-
-			if (isBusy) {
-				region.setAttribute('aria-busy', 'true');
-			} else {
-				region.removeAttribute('aria-busy');
-			}
-			if (progress) {
-				const wasHidden = progress.hidden;
-				progress.hidden = !isBusy;
-				if (isBusy && wasHidden) {
-					window.ranBoosterAnnounce?.(
-						progress.textContent,
-						'polite',
-						progress
-					);
-				}
-			}
-			if (isBusy) {
-				for (const error of [
-					region.querySelector(taskError),
-					repositoryTaskError(requestElement),
-				]) {
-					if (error) {
-						error.hidden = true;
-					}
-				}
-			}
-		}
-
-		function showFailure(event) {
-			if (!handlesTaskRegion(event)) {
-				return;
-			}
-
-			if (event.detail?.xhr !== activeRequest) {
-				return;
-			}
-			revealFailure(event.detail.requestConfig?.elt || event.detail.elt);
-		}
-
-		function revealFailure(requestElement) {
-			activeRequest = null;
+		function showError() {
 			setBusy(false);
-			const error =
-				repositoryTaskError(requestElement) ||
-				currentTaskRegion()?.querySelector(taskError);
+			restoreFocus = false;
+			pendingFocusRow = null;
+			const { error } = els();
 			if (error) {
 				error.hidden = false;
 				window.ranBoosterAnnounce?.(
@@ -834,264 +419,145 @@
 			}
 		}
 
-		function isStandaloneRegion(markup, response, region) {
-			const body = response.body;
-			const nodes = Array.from(body.childNodes);
-			if (
-				response.head.childElementCount ||
-				body.firstElementChild !== region ||
-				nodes.some(
-					(node) =>
-						node !== region &&
-						node.nodeName !== '#comment' &&
-						(node.nodeName !== '#text' || node.textContent.trim())
-				)
-			) {
-				return false;
-			}
-
-			// Match the region's source boundaries. DOMParser normalizes away
-			// document wrappers and can retain unclosed comments in the body.
-			markup = markup.replace(/\r\n?/g, '\n').replaceAll('\0', '\uFFFD');
-			const leadingComment = /\s*<!--(?:-?>|[\s\S]*?--!?>)/y;
-			let start = 0;
-			while (leadingComment.test(markup)) {
-				start = leadingComment.lastIndex;
-			}
-			const opening = /\s*<([^\s/>]+)(?=[\s/>])/y;
-			opening.lastIndex = start;
-			const tagName = region.tagName.toLowerCase();
-			if (opening.exec(markup)?.[1].toLowerCase() !== tagName) {
-				return false;
-			}
-
-			let end = markup.length;
-			for (let index = nodes.length - 1; ; index--) {
-				while (end > 0 && /\s/.test(markup[end - 1])) {
-					end--;
-				}
-				const node = nodes[index];
-				if (node === region) {
-					break;
-				}
-				if (node.nodeName === '#comment') {
-					const terminator = markup.endsWith('--!>', end)
-						? '--!>'
-						: '-->';
-					let comment = `<!--${node.data}${terminator}`;
-					if (!node.data && !markup.endsWith(comment, end)) {
-						comment = markup.endsWith('<!--->', end)
-							? '<!--->'
-							: '<!-->';
-					}
-					if (!markup.endsWith(comment, end)) {
-						return false;
-					}
-					end -= comment.length;
-				}
-			}
-			const closing = markup.slice(markup.lastIndexOf('<', end - 1), end);
-			return (
-				/^<\/([^\s/>]+)\s*>$/.exec(closing)?.[1].toLowerCase() ===
-				tagName
+		function focusLoadedTarget(root, firstNewRow) {
+			const exhausted = root?.querySelector?.(
+				'[data-ran-booster-activity-exhausted]'
 			);
-		}
-
-		// A swap must come back holding the region it replaces. A lapsed session
-		// answers 200 with the login page, and a proxy can answer 200 with its own
-		// page; hx-select would swap in nothing, and a bare swap the whole page.
-		// Returns 'swap' or, after cancelling the swap and its history push,
-		// 'login' for a sign-in response or 'failed'.
-		function checkRegionResponse(event, standalone) {
-			const detail = event.detail;
-			const id = detail.target?.id;
-			const markup = String(detail.serverResponse ?? '');
-			const response = new DOMParser().parseFromString(
-				markup,
-				'text/html'
-			);
-			const region = response.getElementById(id);
-			// Diagnostics posts swap the response directly, with no hx-select.
-			if (
-				region &&
-				(!standalone || isStandaloneRegion(markup, response, region))
-			) {
-				return 'swap';
-			}
-			detail.shouldSwap = false;
-			event.preventDefault?.();
-			let login = Boolean(response.getElementById('loginform'));
-			try {
-				login ||= new URL(
-					detail.xhr?.responseURL || ''
-				).pathname.endsWith('/wp-login.php');
-			} catch {}
-			return login ? 'login' : 'failed';
-		}
-
-		document.addEventListener('htmx:beforeRequest', function (event) {
-			const target = event.detail?.target;
-			const taskSwap = handlesTaskRegion(event);
-			if (
-				(target?.id === troubleshootingRegion || taskSwap) &&
-				!guardedRegions.has(target)
-			) {
-				// A response that lands after its target was replaced fires only
-				// on the detached node, never on document: the provider and
-				// repository tabs sync separately, and the Troubleshooting tabs
-				// and Diagnostics form can each outlive the other's swap.
-				guardedRegions.add(target);
-				target.addEventListener?.('htmx:beforeSwap', function (swap) {
-					if (
-						!target.isConnected &&
-						(target.id === troubleshootingRegion ||
-							handlesTaskRegion(swap))
-					) {
-						swap.detail.shouldSwap = false;
-						swap.preventDefault();
-					}
-				});
-			}
-			if (taskSwap) {
-				activeRequest = event.detail.xhr;
-				repositoryNavigation = undefined;
-				setBusy(
-					true,
-					event.detail.requestConfig?.elt || event.detail.elt
-				);
-			}
-		});
-
-		document.addEventListener(
-			'htmx:beforeSwap',
-			function (event) {
-				const detail = event.detail;
-				if (!detail?.shouldSwap) {
-					return;
-				}
-				const taskSwap = handlesTaskRegion(event);
-				const requestElement = detail.requestConfig?.elt || detail.elt;
-				const diagnosticsForm =
-					!taskSwap &&
-					detail.target?.id === troubleshootingRegion &&
-					requestElement?.closest?.(
-						'form[data-ran-booster-enhanced-mutation]'
-					);
-				if (!taskSwap && !diagnosticsForm) {
-					return;
-				}
-				if (taskSwap && detail.xhr !== activeRequest) {
-					// Cancel the swap and history push for a superseded request.
-					detail.shouldSwap = false;
-					event.preventDefault?.();
-					return;
-				}
-				const outcome = checkRegionResponse(
-					event,
-					Boolean(diagnosticsForm)
-				);
-				if (outcome === 'login') {
-					if (taskSwap) {
-						activeRequest = null;
-						setBusy(false);
-					}
-					const page = new URL(window.location.href);
-					page.hash = '';
-					window.location.assign(
-						requestElement?.getAttribute?.('href') || page.href
-					);
-				} else if (taskSwap) {
-					if (outcome === 'swap') {
-						repositoryNavigation =
-							window.ranBoosterUI?.repositoryNavigation?.snapshot(
-								detail.target
-							);
-					} else {
-						revealFailure(requestElement);
-					}
-				} else if (outcome === 'failed') {
-					// Run diagnostics clears busy controls and shows its form alert.
-					htmx.trigger(diagnosticsForm, 'htmx:swapError', detail);
-				}
-			},
-			true
-		);
-
-		document.addEventListener('htmx:afterSwap', function (event) {
-			if (!handlesTaskRegion(event)) {
-				return;
-			}
-
-			if (event.detail?.xhr !== activeRequest) {
-				return;
-			}
-			activeRequest = null;
-			setBusy(false);
-			const region = currentTaskRegion();
-			if (!region) {
-				return;
-			}
-
-			window.ranBoosterUI?.repositoryNavigation?.transfer(
-				region,
-				repositoryNavigation
-			);
-			repositoryNavigation = undefined;
-			renderedUrl = new URL(window.location.href);
-			initProviderRepositoryFilter(region);
-			const panel = region.querySelector(
-				'#ran-booster-provider-task-panel'
-			);
-			const currentTask = panel?.dataset.ranBoosterProviderTask || '';
-			let currentTab = window.ranBoosterUI?.setNavigationCurrent?.(
-				region,
-				currentTask
-			);
-			if (currentTab === undefined) {
-				currentTab = null;
-				region
-					.querySelectorAll('.ran-booster-provider-task-tab')
-					.forEach(function (tab) {
-						if (!tab.dataset.ranBoosterProviderTask) {
-							return;
-						}
-						const isCurrent =
-							tab.dataset.ranBoosterProviderTask === currentTask;
-						tab.classList.toggle('current', isCurrent);
-						if (isCurrent) {
-							tab.setAttribute('aria-current', 'page');
-							currentTab = tab;
-						} else {
-							tab.removeAttribute('aria-current');
-						}
-					});
-			}
-			const currentRepositoryTab =
-				region.querySelector(
-					'.ran-booster-repository-detail__tabs [aria-current="page"]'
+			const target =
+				exhausted ||
+				firstNewRow?.querySelector?.(
+					'a[href], button, [role="button"], summary'
 				) ||
-				region.querySelector(
-					'.ran-booster-troubleshooting__tabs [aria-current="page"]'
-				);
-			(currentRepositoryTab || currentTab)?.focus({
-				preventScroll: true,
-			});
+				root?.querySelector?.('[data-ran-booster-activity-load-older]');
+			target?.focus?.({ preventScroll: true });
+		}
 
-			region.dispatchEvent(
-				new CustomEvent('ran-booster:provider-tasks-ready', {
-					bubbles: true,
-					detail: { panel, root: region },
-				})
+		function findFirstNewRow(list) {
+			if (!list) {
+				return null;
+			}
+			if (previousLastRow && previousLastRow.isConnected !== false) {
+				let cursor = previousLastRow.nextElementSibling;
+				while (cursor) {
+					if (
+						cursor.hasAttribute?.('data-ran-booster-activity-row')
+					) {
+						return cursor;
+					}
+					cursor = cursor.nextElementSibling;
+				}
+			}
+			return null;
+		}
+
+		const ownerDoc = (node) => node?.ownerDocument || document;
+
+		document.addEventListener?.('htmx:beforeRequest', (event) => {
+			if (!isTarget(event)) {
+				return;
+			}
+			const { list } = els();
+			const rows = Array.from(
+				list?.querySelectorAll?.('[data-ran-booster-activity-row]') ||
+					[]
 			);
+			previousLastRow = rows.length ? rows[rows.length - 1] : null;
+			pendingFocusRow = null;
+			const wrap = event.detail.target;
+			const active = ownerDoc(wrap).activeElement;
+			const requestElt =
+				event.detail.requestConfig?.elt || event.detail.elt;
+			restoreFocus = Boolean(
+				active &&
+				(active === requestElt ||
+					active === wrap ||
+					wrap?.contains?.(active))
+			);
+			setBusy(true);
 		});
 
-		document.addEventListener('htmx:afterRequest', function (event) {
+		function guardSwap(event) {
+			const detail = event.detail;
+			const status = detail?.xhr?.status ?? 200;
 			if (
-				handlesTaskRegion(event) &&
-				event.detail?.xhr === activeRequest
+				!detail?.shouldSwap ||
+				!isTarget(event) ||
+				status < 200 ||
+				status >= 300
 			) {
-				setBusy(false);
+				return;
 			}
+			const markup = String(detail.serverResponse ?? '');
+			if (isLoginResponse(markup, detail.xhr?.responseURL)) {
+				detail.shouldSwap = false;
+				event.preventDefault?.();
+				setBusy(false);
+				const href = (
+					detail.requestConfig?.elt || detail.elt
+				)?.getAttribute?.('href');
+				window.location.assign(href || window.location.href);
+				return;
+			}
+			if (!markup.includes(TARGET_ID)) {
+				detail.shouldSwap = false;
+				event.preventDefault?.();
+				showError();
+			}
+		}
+
+		document.addEventListener?.('htmx:beforeSwap', guardSwap, true);
+
+		document.addEventListener?.('htmx:afterSwap', (event) => {
+			if (!isTarget(event)) {
+				return;
+			}
+			setBusy(false);
+			const { root, list, announcement } = els();
+			const firstNewRow = findFirstNewRow(list);
+			previousLastRow = null;
+			pendingFocusRow = firstNewRow;
+			if (list) {
+				window.ranBoosterRateLimit?.upgrade?.(list);
+			}
+			const exhausted = Boolean(
+				root?.querySelector?.('[data-ran-booster-activity-exhausted]')
+			);
+			const { __ } = window.wp?.i18n || { __: (text) => text };
+			if (announcement) {
+				let message = '';
+				if (exhausted) {
+					message = __(
+						'No older activity is available.',
+						'ran-booster'
+					);
+				} else if (firstNewRow) {
+					message = __('Older activity loaded.', 'ran-booster');
+				}
+				announcement.textContent = message;
+			}
+			if (restoreFocus) {
+				focusLoadedTarget(root, firstNewRow);
+			}
+		});
+
+		document.addEventListener?.('htmx:afterSettle', (event) => {
+			if (!isTarget(event)) {
+				return;
+			}
+			if (restoreFocus) {
+				const { root } = els();
+				const doc = ownerDoc(root);
+				const active = doc.activeElement;
+				const dropped =
+					!active ||
+					active === doc.body ||
+					active.isConnected === false;
+				if (dropped) {
+					focusLoadedTarget(root, pendingFocusRow);
+				}
+			}
+			restoreFocus = false;
+			pendingFocusRow = null;
 		});
 
 		[
@@ -1100,8 +566,12 @@
 			'htmx:swapError',
 			'htmx:targetError',
 			'htmx:timeout',
-		].forEach(function (eventName) {
-			document.addEventListener(eventName, showFailure);
+		].forEach((eventName) => {
+			document.addEventListener?.(eventName, (event) => {
+				if (isTarget(event)) {
+					showError();
+				}
+			});
 		});
 	}
 
@@ -1319,6 +789,48 @@
 		);
 	}
 
+	document.addEventListener?.(
+		'htmx:beforeSwap',
+		(event) => {
+			const detail = event.detail;
+			const targetId = 'ran-booster-troubleshooting-diagnostics-region';
+			if (!detail?.shouldSwap || detail.target?.id !== targetId) {
+				return;
+			}
+			const requestElement = detail.requestConfig?.elt || detail.elt;
+			const diagnosticsForm = requestElement?.closest?.(
+				'form[data-ran-booster-enhanced-mutation]'
+			);
+			if (!diagnosticsForm) {
+				return;
+			}
+			const status = detail.xhr?.status ?? 200;
+			if (status < 200 || status >= 300) {
+				return;
+			}
+			const markup = String(detail.serverResponse ?? '');
+			if (isLoginResponse(markup, detail.xhr?.responseURL)) {
+				detail.shouldSwap = false;
+				event.preventDefault?.();
+				const page = new URL(window.location.href);
+				page.hash = '';
+				window.location.assign(page.href);
+				return;
+			}
+			if (
+				!markup.includes(`id="${targetId}"`) &&
+				!markup.includes(`id='${targetId}'`)
+			) {
+				detail.shouldSwap = false;
+				event.preventDefault?.();
+				if (typeof htmx !== 'undefined') {
+					htmx.trigger?.(diagnosticsForm, 'htmx:swapError', detail);
+				}
+			}
+		},
+		true
+	);
+
 	['htmx:afterSwap', 'htmx:afterSettle'].forEach((ev) => {
 		document.addEventListener?.(ev, (event) => {
 			if (
@@ -1336,7 +848,6 @@
 			const swapped = ev === 'htmx:afterSwap';
 			if (swapped) {
 				initTroubleshootingCredentialChoices(region);
-				initActivityHistoryAppend();
 			}
 			focusTroubleshootingValidationError(region, swapped);
 		});

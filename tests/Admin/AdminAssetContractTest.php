@@ -39,14 +39,8 @@ final class AdminAssetContractTest extends AdminAssetContractTestCase {
 				'00-foundations.css',
 				'10-buttons.css',
 				'15-enhanced-mutations.css',
-				'20-repository-picker.css',
 				'25-admin-primitives.css',
 				'40-tables-and-pills.css',
-				'30-provider-cards.css',
-				'50-troubleshooting-and-activity.css',
-				'55-extensions.css',
-				'60-packages.css',
-				'65-package-settings.css',
 				'80-responsive.css',
 			),
 			$this->style_components()
@@ -71,6 +65,7 @@ final class AdminAssetContractTest extends AdminAssetContractTestCase {
 		// Component and satellite stylesheets must consume tokens rather than raw color literals.
 		self::assertSame( 0, preg_match_all( '/(?:#[0-9a-f]{3,8}|rgb\\()/i', $component_css ) );
 		self::assertSame( 0, preg_match_all( '/(?:#[0-9a-f]{3,8}|rgb\\()/i', $this->asset( 'ran-booster-onboarding.css' ) ) );
+		self::assertSame( 0, preg_match_all( '/(?:#[0-9a-f]{3,8}|rgb\\()/i', $this->asset( 'ran-booster-portability.css' ) ) );
 		self::assertSame( 0, preg_match_all( '/(?:#[0-9a-f]{3,8}|rgb\\()/i', $this->asset( 'ran-booster-documentation.css' ) ) );
 
 		// No Booster stylesheet bleeds into WordPress core nav tabs, and non-print stylesheets never touch #wpfooter.

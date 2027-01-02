@@ -489,6 +489,10 @@
 		align-self: flex-start;
 	}
 
+	.ran-booster-admin .ran-booster-package-table__package-header {
+		inline-size: 100%;
+	}
+
 	.ran-booster-admin .ran-booster-package-toolbar.tablenav.top .actions {
 		display: flex;
 		float: none;

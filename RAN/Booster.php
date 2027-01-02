@@ -42,13 +42,6 @@ class Booster {
 		'ran-booster-settings',
 	);
 
-	private const PACKAGE_PAGE_SLUGS = array(
-		'ran-booster-plugins-create',
-		'ran-booster-plugins',
-		'ran-booster-themes-create',
-		'ran-booster-themes',
-	);
-
 	private const PACKAGE_INDEX_PAGE_SLUGS = array(
 		'ran-booster-plugins',
 		'ran-booster-themes',
@@ -58,14 +51,8 @@ class Booster {
 		'00-foundations.css',
 		'10-buttons.css',
 		'15-enhanced-mutations.css',
-		'20-repository-picker.css',
 		'25-admin-primitives.css',
 		'40-tables-and-pills.css',
-		'30-provider-cards.css',
-		'50-troubleshooting-and-activity.css',
-		'55-extensions.css',
-		'60-packages.css',
-		'65-package-settings.css',
 		'80-responsive.css',
 	);
 
@@ -1669,12 +1656,19 @@ class Booster {
 			return;
 		}
 
-		$script_dependencies        = array();
-		$requested_tab              = null;
-		$is_transporter_page        = 'ran-booster-transporter' === $page_slug;
-		$is_package_page            = in_array( $page_slug, self::PACKAGE_PAGE_SLUGS, true );
-		$should_enqueue_portability = false;
-		$should_enqueue_htmx        = $is_transporter_page || 'ran-booster-settings' === $page_slug || $is_package_page;
+		$script_dependencies = array();
+		$requested_tab       = null;
+		$is_transporter_page = 'ran-booster-transporter' === $page_slug;
+		$is_settings_page    = 'ran-booster-settings' === $page_slug;
+		$is_extensions_page  = 'ran-booster-extensions' === $page_slug;
+		$is_package_create   = in_array( $page_slug, array( 'ran-booster-plugins-create', 'ran-booster-themes-create' ), true );
+		$is_package_index    = in_array( $page_slug, self::PACKAGE_INDEX_PAGE_SLUGS, true );
+		// phpcs:ignore WordPress.Security.NonceVerification.Recommended -- Read-only route inspection selects screen-scoped assets.
+		$is_package_edit = $is_package_index && isset( $_GET['package'] ) && is_string( $_GET['package'] ) && '' !== trim( wp_unslash( $_GET['package'] ) );
+		// phpcs:ignore WordPress.Security.NonceVerification.Recommended -- Read-only route inspection selects screen-scoped assets.
+		$is_package_recovery = $is_package_index && ! $is_package_edit && '1' === ( $_GET['recovery'] ?? null );
+		$is_package_form     = $is_package_create || $is_package_edit;
+		$is_package_page     = $is_package_create || $is_package_index;
 
 		if ( 'ran-booster' === $page_slug || $is_transporter_page ) {
 			// Read-only allowlisted navigation state; no action is performed from this value.
@@ -1685,15 +1679,17 @@ class Booster {
 				// phpcs:ignore WordPress.Security.NonceVerification.Recommended -- Read-only bounded list/navigation state does not authorize a mutation.
 				$requested_tab = sanitize_key( wp_unslash( $_GET['tab'] ) );
 			}
-
-			if ( $this->is_provider_admin_tab( $requested_tab ) || in_array( $requested_tab, array( 'portability', 'troubleshooting' ), true ) ) {
-				$should_enqueue_htmx = true;
-			}
 		}
 
-		if ( $should_enqueue_htmx ) {
-			$this->register_script( 'ran-booster-htmx', 'assets/lib/htmx/htmx.min.js' );
-			wp_enqueue_script( 'ran-booster-htmx' );
+		$is_provider_tab        = 'ran-booster' === $page_slug && $this->is_provider_admin_tab( $requested_tab );
+		$is_troubleshooting_tab = 'ran-booster' === $page_slug && 'troubleshooting' === $requested_tab;
+		$is_documentation_tab   = 'ran-booster' === $page_slug && 'documentation' === $requested_tab;
+		$is_portability_screen  = $is_transporter_page || ( 'ran-booster' === $page_slug && 'portability' === $requested_tab );
+		$is_addon_tab           = 'ran-booster' === $page_slug && ! $is_provider_tab && ! $is_troubleshooting_tab && ! $is_documentation_tab && ! $is_portability_screen && $this->is_addon_admin_tab( $requested_tab );
+		$is_overview_screen     = 'ran-booster' === $page_slug && ! $is_provider_tab && ! $is_troubleshooting_tab && ! $is_documentation_tab && ! $is_portability_screen && ! $is_addon_tab;
+
+		if ( $is_portability_screen || $is_settings_page || $is_package_page || $is_provider_tab || $is_troubleshooting_tab || $is_addon_tab ) {
+			$this->register_script( 'ran-booster-htmx', 'assets/lib/htmx/htmx.min.js', enqueue: true );
 			$script_dependencies[] = 'ran-booster-htmx';
 		}
 
@@ -1704,30 +1700,51 @@ class Booster {
 		$this->register_style( 'ran-booster-wp-ui-static', 'assets/lib/ran-booster-wp-ui-static.css', array( $this->design_tokens_handle() ) );
 		$style_dependencies = array( 'ran-booster-admin-shell', 'ran-booster-wp-ui-static' );
 		foreach ( self::ADMIN_STYLE_COMPONENTS as $style_component ) {
-			$style_handle = '80-responsive.css' === $style_component
-				? 'ran-booster-styles'
-				: 'ran-booster-' . basename( $style_component, '.css' );
+			$style_handle = 'ran-booster-' . basename( $style_component, '.css' );
 			$this->register_style( $style_handle, 'assets/ran-booster/' . $style_component, $style_dependencies );
 			$style_dependencies = array( $style_handle );
 		}
-		wp_enqueue_style( 'ran-booster-styles' );
 
-		$provider_dialog        = 'ran-booster' === $page_slug && $this->is_provider_admin_tab( $requested_tab );
-		$troubleshooting_screen = 'ran-booster' === $page_slug && 'troubleshooting' === $requested_tab;
-		// Settings, Troubleshooting, Transporter, Provider and Package background hints use the shared Popover.
-		$popover_screen = $is_transporter_page || 'ran-booster-settings' === $page_slug || $troubleshooting_screen || $provider_dialog || $is_package_page;
-		$this->load_ui_assets( $popover_screen || 'ran-booster-extensions' === $page_slug );
-		if ( $provider_dialog || $troubleshooting_screen ) {
+		foreach (
+			array(
+				array( $is_package_form, 'ran-booster-20-repository-picker', 'assets/ran-booster/20-repository-picker.css' ),
+				array( $is_provider_tab || $is_troubleshooting_tab || $is_package_edit || $is_addon_tab, 'ran-booster-30-provider-cards', 'assets/ran-booster/30-provider-cards.css' ),
+				array( $is_troubleshooting_tab, 'ran-booster-50-troubleshooting-and-activity', 'assets/ran-booster/50-troubleshooting-and-activity.css' ),
+				array( $is_extensions_page, 'ran-booster-55-extensions', 'assets/ran-booster/55-extensions.css' ),
+				array( $is_package_page || $is_troubleshooting_tab, 'ran-booster-60-packages', 'assets/ran-booster/60-packages.css' ),
+				array( $is_settings_page || $is_package_form || $is_package_recovery || $is_provider_tab || $is_addon_tab, 'ran-booster-65-package-settings', 'assets/ran-booster/65-package-settings.css' ),
+			) as list( $enqueue_style, $handle, $relative_path )
+		) {
+			if ( $enqueue_style ) {
+				$this->register_style( $handle, $relative_path, $style_dependencies, enqueue: true );
+				$style_dependencies = array( $handle );
+			}
+		}
+		$this->register_style( 'ran-booster-styles', null, $style_dependencies, enqueue: true );
+
+		if ( $is_overview_screen ) {
+			$this->register_style( 'ran-booster-onboarding', 'assets/ran-booster-onboarding.css', array( 'ran-booster-styles' ), enqueue: true );
+		} elseif ( $is_portability_screen || $is_addon_tab ) {
+			$this->register_style( 'ran-booster-portability', 'assets/ran-booster-portability.css', array( 'ran-booster-styles' ), enqueue: true );
+			$this->register_style( 'ran-booster-onboarding', null, array( 'ran-booster-portability' ) );
+		} elseif ( $is_documentation_tab ) {
+			$this->register_style( 'ran-booster-documentation', 'assets/ran-booster-documentation.css', array( 'ran-booster-styles' ), enqueue: true );
+		}
+
+		// Settings, Troubleshooting, Transporter, Provider, Package, and Add-on hints use the shared Popover.
+		$popover_screen = $is_transporter_page || $is_settings_page || $is_troubleshooting_tab || $is_provider_tab || $is_package_page || $is_addon_tab;
+		$this->load_ui_assets( $popover_screen || $is_extensions_page );
+		if ( $is_provider_tab || $is_troubleshooting_tab || $is_package_edit || $is_addon_tab ) {
 			wp_enqueue_script( 'ran-booster-dialog' );
 		}
 		if ( $popover_screen ) {
 			$this->register_script( 'ran-booster-popover', 'assets/ran-booster-popover.js', array( 'wp-element', 'wp-dom-ready', 'ran-booster-cards' ), enqueue: true );
 		}
-		if ( 'ran-booster-settings' === $page_slug ) {
+		if ( $is_settings_page ) {
 			$this->register_script( 'ran-booster-settings', 'assets/ran-booster-settings.js', array( 'wp-i18n', 'ran-booster-cards', 'ran-booster-announce' ), translated: true, enqueue: true );
 		}
 
-		if ( 'ran-booster-extensions' === $page_slug ) {
+		if ( $is_extensions_page ) {
 			// More Details opens its server-rendered section in the shared Dialog.
 			$this->register_announce_script();
 			$this->register_feedback_script();
@@ -1735,46 +1752,55 @@ class Booster {
 			return;
 		}
 
-		$this->register_announce_script();
-		$this->register_script( 'ran-booster-notice', 'assets/ran-booster-notice.js' );
-		$this->register_rate_limit_script();
-		$this->register_script( 'ran-booster-js', 'assets/ran-booster.js', array_merge( $script_dependencies, array( 'wp-dom-ready', 'wp-i18n', 'ran-booster-rate-limit', 'ran-booster-cards' ) ), translated: true );
-		$this->register_script( 'ran-booster-secure-inputs', 'assets/ran-booster-secure-inputs.js', array( 'ran-booster-js', 'ran-booster-announce', 'ran-booster-notice', 'wp-dom-ready', 'wp-i18n' ), translated: true );
-		$this->register_feedback_script();
-		$this->register_script( 'ran-booster-enhanced-mutations', 'assets/ran-booster-enhanced-mutations.js', array( 'ran-booster-js', 'ran-booster-announce', 'ran-booster-feedback', 'ran-booster-notice', 'wp-dom-ready', 'wp-i18n' ), translated: true );
-		$this->register_script( 'ran-booster-packages', 'assets/ran-booster-packages.js', array( 'ran-booster-enhanced-mutations', 'ran-booster-notice', 'wp-dom-ready', 'wp-i18n', 'ran-booster-cards' ), translated: true );
-		$this->register_script( 'ran-booster-repository-picker', 'assets/ran-booster-repository-picker.js', array( 'ran-booster-js', 'ran-booster-announce', 'ran-booster-notice', 'ran-booster-rate-limit', 'wp-dom-ready', 'wp-i18n' ), translated: true );
-
-		if ( 'ran-booster' === $page_slug || $is_transporter_page || 'ran-booster-settings' === $page_slug ) {
-			$this->register_style( 'ran-booster-onboarding', 'assets/ran-booster-onboarding.css', array( 'ran-booster-styles' ), enqueue: true );
-
-			if ( 'documentation' === $requested_tab ) {
-				$this->register_style( 'ran-booster-documentation', 'assets/ran-booster-documentation.css', array( 'ran-booster-styles' ), enqueue: true );
-			}
-
-			if ( 'portability' === $requested_tab ) {
-				$this->register_script( 'ran-booster-portability', 'assets/ran-booster-portability.js', array( 'ran-booster-secure-inputs', 'ran-booster-enhanced-mutations', 'ran-booster-notice', 'wp-dom-ready', 'wp-i18n' ), translated: true );
-				wp_localize_script(
-					'ran-booster-portability',
-					'ranBoosterPortability',
-					array(
-						'ajaxUrl' => admin_url( 'admin-ajax.php' ),
-					)
-				);
-				$should_enqueue_portability = true;
-			}
-		}
+		$this->register_script( 'ran-booster-js', 'assets/ran-booster.js', array_merge( $script_dependencies, array( 'wp-dom-ready', 'ran-booster-cards' ) ), enqueue: true );
 
 		$notice_preference_object = match ( true ) {
-			( 'ran-booster' === $page_slug && ! $provider_dialog ) || in_array( $page_slug, array( 'ran-booster-plugins-create', 'ran-booster-themes-create' ), true ) => 'ranBoosterDevelopmentSafetyNotice',
-			$provider_dialog && is_string( $requested_tab ) && $this->should_load_provider_trust_notice_script( $requested_tab ) => 'ranBoosterProviderTrustNotice',
+			( 'ran-booster' === $page_slug && ! $is_provider_tab ) || $is_package_create => 'ranBoosterDevelopmentSafetyNotice',
+			$is_provider_tab && is_string( $requested_tab ) && $this->should_load_provider_trust_notice_script( $requested_tab ) => 'ranBoosterProviderTrustNotice',
 			default => null,
 		};
 		if ( null !== $notice_preference_object ) {
 			$this->load_notice_preference_script( $notice_preference_object, \RAN\Admin\DevelopmentSafetyNoticeController::AJAX_ACTION, \RAN\Admin\DevelopmentSafetyNoticeController::NONCE_ACTION );
 		}
 
+		if ( $is_overview_screen ) {
+			return;
+		}
+		if ( $is_documentation_tab ) {
+			$this->register_script( 'ran-booster-documentation', 'assets/ran-booster-documentation.js', array( 'ran-booster-js', 'wp-dom-ready' ), enqueue: true );
+			return;
+		}
+
+		$this->register_announce_script();
+		$this->register_script( 'ran-booster-notice', 'assets/ran-booster-notice.js' );
+		$this->register_feedback_script();
+		$this->register_script( 'ran-booster-utilities', 'assets/ran-booster-utilities.js', array( 'ran-booster-js', 'ran-booster-announce', 'ran-booster-notice', 'wp-dom-ready', 'wp-i18n' ), translated: true, enqueue: true );
+		$this->register_script( 'ran-booster-enhanced-mutations', 'assets/ran-booster-enhanced-mutations.js', array( 'ran-booster-js', 'ran-booster-announce', 'ran-booster-feedback', 'ran-booster-notice', 'wp-dom-ready', 'wp-i18n' ), translated: true, enqueue: true );
+
+		if ( $is_provider_tab || $is_troubleshooting_tab || $is_package_page ) {
+			$this->register_rate_limit_script();
+		}
+		if ( $is_provider_tab || $is_troubleshooting_tab ) {
+			$this->register_script( 'ran-booster-section-tabs', 'assets/ran-booster-section-tabs.js', array( 'ran-booster-js', 'ran-booster-rate-limit', 'ran-booster-cards', 'wp-dom-ready', 'wp-i18n' ), translated: true, enqueue: true );
+		}
+		if ( $is_provider_tab || $is_package_edit || $is_addon_tab ) {
+			$this->register_script( 'ran-booster-secure-inputs', 'assets/ran-booster-secure-inputs.js', array( 'ran-booster-utilities', 'ran-booster-announce', 'ran-booster-notice', 'wp-dom-ready', 'wp-i18n' ), translated: true, enqueue: true );
+		}
+		if ( $is_portability_screen ) {
+			$this->register_script( 'ran-booster-portability', 'assets/ran-booster-portability.js', array( 'ran-booster-utilities', 'ran-booster-enhanced-mutations', 'ran-booster-notice', 'wp-dom-ready', 'wp-i18n' ), translated: true, enqueue: true );
+			wp_localize_script(
+				'ran-booster-portability',
+				'ranBoosterPortability',
+				array(
+					'ajaxUrl' => admin_url( 'admin-ajax.php' ),
+				)
+			);
+		}
 		if ( $is_package_page ) {
+			$this->register_script( 'ran-booster-packages', 'assets/ran-booster-packages.js', array( 'ran-booster-enhanced-mutations', 'ran-booster-notice', 'wp-dom-ready', 'wp-i18n', 'ran-booster-cards' ), translated: true, enqueue: true );
+		}
+		if ( $is_package_form ) {
+			$this->register_script( 'ran-booster-repository-picker', 'assets/ran-booster-repository-picker.js', array( 'ran-booster-js', 'ran-booster-announce', 'ran-booster-notice', 'ran-booster-rate-limit', 'wp-dom-ready', 'wp-i18n' ), translated: true, enqueue: true );
 			// The picker offers only choices the current user can save (#1350).
 			$package_settings = \RAN\Admin\ProviderSettingsPresenter::package_choices( $this->service( 'RAN\\Admin\\ProviderSettingsPresenter' )->build_package_form() );
 			if ( array() === $package_settings['providers'] ) {
@@ -1801,31 +1827,6 @@ class Booster {
 					'providers'          => $package_settings['providers'],
 				)
 			);
-		}
-
-		if ( in_array( $page_slug, self::PACKAGE_INDEX_PAGE_SLUGS, true ) ) {
-			wp_localize_script(
-				'ran-booster-packages',
-				'ranBoosterPackageProgress',
-				array(
-					'ajaxUrl'  => admin_url( 'admin-ajax.php' ),
-					'action'   => \RAN\Admin\PackageUpdateProgressController::AJAX_ACTION,
-					'nonce'    => wp_create_nonce( \RAN\Admin\PackageUpdateProgressController::NONCE_ACTION ),
-					'interval' => 3000,
-					'maxPolls' => 200,
-				)
-			);
-		}
-
-		wp_enqueue_script( 'ran-booster-js' );
-		wp_enqueue_script( 'ran-booster-secure-inputs' );
-		wp_enqueue_script( 'ran-booster-enhanced-mutations' );
-		if ( $should_enqueue_portability ) {
-			wp_enqueue_script( 'ran-booster-portability' );
-		}
-		if ( $is_package_page ) {
-			wp_enqueue_script( 'ran-booster-packages' );
-			wp_enqueue_script( 'ran-booster-repository-picker' );
 		}
 	}
 
@@ -1916,6 +1917,16 @@ class Booster {
 		}
 
 		return false;
+	}
+
+	/** Whether a top-level tab is owned by a registered public add-on tab. */
+	protected function is_addon_admin_tab( ?string $tab ): bool {
+		if ( null === $tab || '' === $tab ) {
+			return false;
+		}
+		$add_ons = $this->optional_service( AdminAddOnRegistry::class );
+
+		return $add_ons instanceof AdminAddOnRegistry && null !== $add_ons->get( $tab );
 	}
 
 	/**
@@ -2061,15 +2072,12 @@ class Booster {
 	 * @param list<non-empty-string> $dependencies
 	 */
 	private function register_script( string $handle, string $relative, array $dependencies = array(), bool $translated = false, bool $enqueue = false ): void {
-		$source  = $this->asset_url( $relative );
-		$version = $this->asset_version( $this->asset_path( $relative ) );
-		if ( $enqueue ) {
-			wp_enqueue_script( $handle, $source, $dependencies, $version, true );
-		} else {
-			wp_register_script( $handle, $source, $dependencies, $version, true );
-		}
+		wp_register_script( $handle, $this->asset_url( $relative ), $dependencies, $this->asset_version( $this->asset_path( $relative ) ), true );
 		if ( $translated ) {
 			wp_set_script_translations( $handle, 'ran-booster', $this->asset_path( 'languages' ) );
+		}
+		if ( $enqueue ) {
+			wp_enqueue_script( $handle );
 		}
 	}
 
@@ -2110,12 +2118,14 @@ class Booster {
 	}
 
 	/**
-	 * @param non-empty-string $handle
-	 * @param non-empty-string $relative
-	 * @param list<string>     $dependencies
+	 * @param non-empty-string  $handle
+	 * @param ?non-empty-string $relative
+	 * @param list<string>      $dependencies
 	 */
-	private function register_style( string $handle, string $relative, array $dependencies = array(), bool $enqueue = false ): void {
-		wp_register_style( $handle, $this->asset_url( $relative ), $dependencies, $this->asset_version( $this->asset_path( $relative ) ) );
+	private function register_style( string $handle, ?string $relative, array $dependencies = array(), bool $enqueue = false ): void {
+		$source  = null === $relative ? false : $this->asset_url( $relative );
+		$version = null === $relative ? ( defined( 'RAN_BOOSTER_VERSION' ) ? RAN_BOOSTER_VERSION : '1' ) : $this->asset_version( $this->asset_path( $relative ) );
+		wp_register_style( $handle, $source, $dependencies, $version );
 		if ( $enqueue ) {
 			wp_enqueue_style( $handle );
 		}

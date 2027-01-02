@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import test from 'node:test';
 import { loadFunction, readAsset } from './helpers.mjs';
 
-const source = readAsset('ran-booster-secure-inputs.js');
+const source = readAsset('ran-booster-utilities.js');
 const isAcceptableBlueprintPassword = loadFunction(
 	source,
 	'isAcceptableBlueprintPassword',

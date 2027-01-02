@@ -1,4 +1,4 @@
-// Behavioral and security tests for assets/ran-booster.js declarative HTMX
+// Behavioral and security tests for assets/ran-booster-section-tabs.js declarative HTMX
 // sub-tab glue (initSectionTabSwaps), provider repository filter i18n, and
 // Troubleshooting Diagnostics HTMX swap guards.
 import assert from 'node:assert/strict';
@@ -12,7 +12,7 @@ import {
 	TestCustomEvent,
 } from './helpers.mjs';
 
-const source = readAsset('ran-booster.js');
+const source = readAsset('ran-booster-section-tabs.js');
 const BASE_URL =
 	'https://example.test/wp-admin/admin.php?page=ran-booster&tab=gh';
 const DIAG_URL =

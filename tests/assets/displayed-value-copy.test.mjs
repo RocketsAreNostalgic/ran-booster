@@ -1,10 +1,10 @@
 // Non-E2E clipboard, fallback-selection, stale-async, and MutationObserver
-// tests for assets/ran-booster-secure-inputs.js displayed-value copy controls.
+// tests for assets/ran-booster-utilities.js displayed-value copy controls.
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import { makeEl, readAsset, runAsset } from './helpers.mjs';
 
-const source = readAsset('ran-booster-secure-inputs.js');
+const source = readAsset('ran-booster-utilities.js');
 
 function fixture(clipboard, text = '/private/proposed path') {
 	const timers = new Map();

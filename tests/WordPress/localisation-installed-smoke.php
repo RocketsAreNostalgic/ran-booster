@@ -68,7 +68,10 @@ if ( 'booster_page_ran-booster-plugins' !== $ran_booster_plugins_hook ) {
 	throw new RuntimeException( sprintf( 'The installed localisation smoke resolved an unexpected plugins submenu hook: %s.', esc_html( $ran_booster_plugins_hook ) ) );
 }
 
-$_GET = array( 'page' => 'ran-booster-plugins' ); // phpcs:ignore WordPress.Security.NonceVerification.Recommended -- Read-only route fixture.
+$_GET = array( // phpcs:ignore WordPress.Security.NonceVerification.Recommended -- Read-only route fixture.
+	'page'    => 'ran-booster-plugins',
+	'package' => 'sample/sample.php',
+);
 set_current_screen( $ran_booster_plugins_hook );
 // phpcs:ignore WordPress.NamingConventions.PrefixAllGlobals.NonPrefixedHooknameFound -- Exercise the WordPress-owned lifecycle hook consumed by the runtime.
 do_action( 'admin_enqueue_scripts', $ran_booster_plugins_hook );
@@ -82,6 +85,12 @@ $_GET = array( // phpcs:ignore WordPress.Security.NonceVerification.Recommended 
 set_current_screen( 'toplevel_page_ran-booster' );
 // phpcs:ignore WordPress.NamingConventions.PrefixAllGlobals.NonPrefixedHooknameFound -- Exercise the WordPress-owned lifecycle hook consumed by the runtime.
 do_action( 'admin_enqueue_scripts', 'toplevel_page_ran-booster' );
+$_GET = array( // phpcs:ignore WordPress.Security.NonceVerification.Recommended -- Read-only route fixture.
+	'page' => 'ran-booster',
+	'tab'  => 'troubleshooting',
+);
+// phpcs:ignore WordPress.NamingConventions.PrefixAllGlobals.NonPrefixedHooknameFound -- Exercise the WordPress-owned lifecycle hook consumed by the runtime.
+do_action( 'admin_enqueue_scripts', 'toplevel_page_ran-booster' );
 
 $ran_booster_styles  = wp_styles();
 $ran_booster_scripts = wp_scripts();
@@ -90,15 +99,20 @@ $ran_booster_scripts->all_deps( $ran_booster_scripts->queue );
 if ( array() !== $ran_booster_doing_it_wrong ) {
 	throw new RuntimeException( 'The installed localisation smoke observed unexpected _doing_it_wrong calls: ' . esc_html( implode( '; ', $ran_booster_doing_it_wrong ) ) );
 }
+$ran_booster_core_script = $ran_booster_scripts->registered['ran-booster-js'] ?? null;
+if ( ! $ran_booster_core_script instanceof _WP_Dependency || in_array( 'wp-i18n', $ran_booster_core_script->deps, true ) ) {
+	throw new RuntimeException( 'The ran-booster-js script should stay registered without wp-i18n once translated strings live in screen scripts.' );
+}
 foreach (
 	array(
 		'ran-booster-enhanced-mutations' => array( 'ran-booster-enhanced-mutations.js', 'Nous n’avons pas pu effectuer cette demande. Veuillez réessayer.' ),
-		'ran-booster-js'                 => array( 'ran-booster.js', '%d dépôt affiché' ),
 		'ran-booster-packages'           => array( 'ran-booster-packages.js', 'Réinstallation annulée.' ),
 		'ran-booster-portability'        => array( 'ran-booster-portability.js', 'Examen du plan…' ),
 		'ran-booster-release-management' => array( 'ran-booster-release-management.js', 'Mettre à jour vers %s' ),
 		'ran-booster-repository-picker'  => array( 'ran-booster-repository-picker.js', 'Fermer le sélecteur de dépôt' ),
+		'ran-booster-section-tabs'       => array( 'ran-booster-section-tabs.js', '%d dépôt affiché' ),
 		'ran-booster-secure-inputs'      => array( 'ran-booster-secure-inputs.js', 'Ajouter %s' ),
+		'ran-booster-utilities'          => array( 'ran-booster-utilities.js', 'Le mot de passe est trop court ou trop simple.' ),
 	) as $ran_booster_handle => [ $ran_booster_source_file, $ran_booster_expected_translation ]
 ) {
 	$ran_booster_registered      = $ran_booster_scripts->registered[ $ran_booster_handle ] ?? null;
@@ -119,4 +133,4 @@ foreach (
 	}
 }
 
-WP_CLI::success( 'Installed French PHP and all seven Jed translations passed.' ); // @phpstan-ignore class.notFound (External WP-CLI contract supplied by the installed eval-file process, outside the Composer-locked WordPress dependencies.)
+WP_CLI::success( 'Installed French PHP and all eight Jed translations passed.' ); // @phpstan-ignore class.notFound (External WP-CLI contract supplied by the installed eval-file process, outside the Composer-locked WordPress dependencies.)

@@ -8,9 +8,7 @@ const readCss = (relativePath) =>
 	fs.readFileSync(new URL(relativePath, import.meta.url), 'utf8');
 
 const buttonsCss = readCss('../../assets/ran-booster/10-buttons.css');
-const activityCss = readCss(
-	'../../assets/ran-booster/50-troubleshooting-and-activity.css'
-);
+const activityCss = readCss('../../assets/ran-booster/25-admin-primitives.css');
 const settingsCss = readCss('../../assets/ran-booster/65-package-settings.css');
 const tokensCss = readCss('../../assets/lib/ran-booster-wpds-tokens.css');
 
@@ -113,7 +111,7 @@ test('no-JS wrapping, status row, forced-colors framing, and release remediation
 
 	assert.match(
 		activityCss,
-		/@media\s*\(forced-colors:\s*active\)\s*\{\s*:is\(\.ran-booster-admin,\s*\.ran-booster-ui-dialog-portal\)\s+\.ran-booster-copy-value\s+>\s+code\[data-copy-value\]\s*\{\s*border:\s*1px solid CanvasText;\s*border-radius:\s*var\(--ran-booster-radius-control\);\s*\}\s*\}/
+		/@media\s*\(forced-colors:\s*active\)\s*\{[\s\S]*?:is\(\.ran-booster-admin,\s*\.ran-booster-ui-dialog-portal\)\s+\.ran-booster-copy-value\s+>\s+code\[data-copy-value\]\s*\{\s*border:\s*1px solid CanvasText;\s*border-radius:\s*var\(--ran-booster-radius-control\);\s*\}/
 	);
 
 	// Release remediation keeps its higher-specificity horizontal-scroll override.

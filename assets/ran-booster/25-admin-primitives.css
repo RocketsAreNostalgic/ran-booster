@@ -1141,6 +1141,13 @@
 	line-height: inherit;
 }
 
+/* Prevent inline-flex baseline strut drift inside disclosure headings vs disabled triggers. */
+.ran-booster-admin
+	[data-ran-booster-ui-disclosure-heading]
+	> .ran-booster-inline-label:not([hidden]) {
+	display: flex;
+}
+
 /*
  * The native disclosure fallback mirrors the public Disclosure header
  * geometry, so the control does not change size or style when it mounts.

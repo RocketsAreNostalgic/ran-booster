@@ -1706,13 +1706,10 @@ class Booster {
 		$this->register_style( 'ran-booster-wp-ui-static', 'assets/lib/ran-booster-wp-ui-static.css', array( $this->design_tokens_handle() ) );
 		$style_dependencies = array( 'ran-booster-admin-shell', 'ran-booster-wp-ui-static' );
 		foreach ( self::ADMIN_STYLE_COMPONENTS as $style_component ) {
-			$style_handle = '80-responsive.css' === $style_component
-				? 'ran-booster-styles'
-				: 'ran-booster-' . basename( $style_component, '.css' );
+			$style_handle = 'ran-booster-' . basename( $style_component, '.css' );
 			$this->register_style( $style_handle, 'assets/ran-booster/' . $style_component, $style_dependencies );
 			$style_dependencies = array( $style_handle );
 		}
-		wp_enqueue_style( 'ran-booster-styles' );
 
 		foreach (
 			array(
@@ -1722,14 +1719,22 @@ class Booster {
 				array( $is_extensions_page, 'ran-booster-55-extensions', 'assets/ran-booster/55-extensions.css' ),
 				array( $is_package_page || $is_troubleshooting_tab, 'ran-booster-60-packages', 'assets/ran-booster/60-packages.css' ),
 				array( $is_settings_page || $is_package_form || $is_package_recovery || $is_provider_tab || $is_addon_tab, 'ran-booster-65-package-settings', 'assets/ran-booster/65-package-settings.css' ),
-				array( $is_overview_screen, 'ran-booster-onboarding', 'assets/ran-booster-onboarding.css' ),
-				array( $is_portability_screen || $is_addon_tab, 'ran-booster-portability', 'assets/ran-booster-portability.css' ),
-				array( $is_documentation_tab, 'ran-booster-documentation', 'assets/ran-booster-documentation.css' ),
 			) as list( $enqueue_style, $handle, $relative_path )
 		) {
 			if ( $enqueue_style ) {
-				$this->register_style( $handle, $relative_path, array( 'ran-booster-styles' ), enqueue: true );
+				$this->register_style( $handle, $relative_path, $style_dependencies, enqueue: true );
+				$style_dependencies = array( $handle );
 			}
+		}
+		$this->register_style( 'ran-booster-styles', null, $style_dependencies, enqueue: true );
+
+		if ( $is_overview_screen ) {
+			$this->register_style( 'ran-booster-onboarding', 'assets/ran-booster-onboarding.css', array( 'ran-booster-styles' ), enqueue: true );
+		} elseif ( $is_portability_screen || $is_addon_tab ) {
+			$this->register_style( 'ran-booster-portability', 'assets/ran-booster-portability.css', array( 'ran-booster-styles' ), enqueue: true );
+			$this->register_style( 'ran-booster-onboarding', null, array( 'ran-booster-portability' ) );
+		} elseif ( $is_documentation_tab ) {
+			$this->register_style( 'ran-booster-documentation', 'assets/ran-booster-documentation.css', array( 'ran-booster-styles' ), enqueue: true );
 		}
 
 		// Settings, Troubleshooting, Transporter, Provider, Package, and Add-on hints use the shared Popover.
@@ -2120,12 +2125,14 @@ class Booster {
 	}
 
 	/**
-	 * @param non-empty-string $handle
-	 * @param non-empty-string $relative
-	 * @param list<string>     $dependencies
+	 * @param non-empty-string  $handle
+	 * @param ?non-empty-string $relative
+	 * @param list<string>      $dependencies
 	 */
-	private function register_style( string $handle, string $relative, array $dependencies = array(), bool $enqueue = false ): void {
-		wp_register_style( $handle, $this->asset_url( $relative ), $dependencies, $this->asset_version( $this->asset_path( $relative ) ) );
+	private function register_style( string $handle, ?string $relative, array $dependencies = array(), bool $enqueue = false ): void {
+		$source  = null === $relative ? false : $this->asset_url( $relative );
+		$version = null === $relative ? ( defined( 'RAN_BOOSTER_VERSION' ) ? RAN_BOOSTER_VERSION : '1' ) : $this->asset_version( $this->asset_path( $relative ) );
+		wp_register_style( $handle, $source, $dependencies, $version );
 		if ( $enqueue ) {
 			wp_enqueue_style( $handle );
 		}

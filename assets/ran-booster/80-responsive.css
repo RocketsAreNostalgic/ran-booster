@@ -1,7 +1,6 @@
 /*
- * Shared responsive breakpoints for Booster data tables, repository-list
- * records, and repository-picker toolbars (1100px, 782px). Loaded as the
- * ran-booster-styles anchor after 40-tables-and-pills.css; screen-specific
+ * Shared responsive breakpoints for Booster data tables and repository-list
+ * records (1100px, 782px). Loaded after 40-tables-and-pills.css; screen-specific
  * mobile overrides live in their owning screen stylesheets.
  */
 
@@ -30,11 +29,6 @@
 }
 
 @media screen and (max-width: 782px) {
-	.ran-booster-repository-picker__toolbar {
-		align-items: stretch;
-		flex-direction: column;
-	}
-
 	.ran-booster-admin .ran-booster-repository-record__action-group {
 		align-items: flex-start;
 		flex-direction: column;

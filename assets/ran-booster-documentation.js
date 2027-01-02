@@ -4,12 +4,15 @@
 (function () {
 	'use strict';
 
-	window.wp.domReady(initDocumentationDeepLinks);
-
-	const docSectionOf = (node) =>
-		node?.closest?.('[data-ran-booster-ui-disclosure="documentation"]') ||
-		node?.closest?.('.ran-booster-documentation__section') ||
-		null;
+	function docSectionOf(node) {
+		return (
+			node?.closest?.(
+				'[data-ran-booster-ui-disclosure="documentation"]'
+			) ||
+			node?.closest?.('.ran-booster-documentation__section') ||
+			null
+		);
+	}
 
 	function scrollStart(target) {
 		if (typeof target?.scrollIntoView !== 'function') {
@@ -416,4 +419,5 @@
 			documentationState(root);
 		});
 	}
+	window.wp.domReady(initDocumentationDeepLinks);
 })();

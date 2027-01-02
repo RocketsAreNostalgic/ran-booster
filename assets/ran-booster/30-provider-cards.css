@@ -1727,7 +1727,10 @@
 		line-height: 2.375;
 	}
 
-	.ran-booster-admin .ran-booster-public-lookup-profile__layout {
+	.ran-booster-admin .ran-booster-public-lookup-profile__layout,
+	.ran-booster-admin
+		.ran-booster-repository-record__details
+		.ran-booster-repository-record__details-layout {
 		grid-template-columns: minmax(0, 1fr);
 	}
 

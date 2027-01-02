@@ -106,8 +106,8 @@ fi
 shopt -s nullglob
 json_fixtures=( "$fixture_languages"/ran-booster-fr_FR-*.json )
 shopt -u nullglob
-if [[ ${#json_fixtures[@]} -ne 7 ]]; then
-	echo 'The installed localisation proof requires seven source-hashed French Jed JSON fixtures.' >&2
+if [[ ${#json_fixtures[@]} -ne 8 ]]; then
+	echo 'The installed localisation proof requires eight source-hashed French Jed JSON fixtures.' >&2
 	exit 2
 fi
 expected_php="${RAN_BOOSTER_TEST_PHP_VERSION-8.3}"
@@ -186,4 +186,4 @@ if ( "fr_FR" !== get_option( "WPLANG", "" ) ) {
 ' --path="$wordpress" >/dev/null
 "$php_bin" "$wp_cli" eval-file "$proof" --user=admin --path="$wordpress"
 
-echo 'Installed localisation proof passed: French PHP and all seven Jed translations loaded from the archive fixture.'
+echo 'Installed localisation proof passed: French PHP and all eight Jed translations loaded from the archive fixture.'

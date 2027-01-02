@@ -741,9 +741,17 @@ final class ReleaseManagementDisplay {
 					<span class="ran-booster-readiness-actions__meta" data-ran-booster-switch-checked-release<?php echo '' === $release_line ? ' hidden' : ''; ?>><?php echo esc_html( $release_line ); ?></span>
 					<span class="ran-booster-readiness-actions__meta" data-ran-booster-switch-checked-time<?php echo '' === $checked_html ? ' hidden' : ''; ?>><?php echo $checked_html; // phpcs:ignore WordPress.Security.EscapeOutput.OutputNotEscaped -- Check timestamp is escaped above. ?></span>
 				</div>
+				<?php
+				$has_switch_preflight = ! $toggle_disabled
+					&& null !== $track_nonce_action
+					&& null !== $preflight_action
+					&& '' !== $preflight_nonces['stable']
+					&& '' !== $preflight_nonces['prerelease'];
+				$switch_preflight_url = wp_make_link_relative( admin_url( 'admin-post.php' ) );
+				?>
 				<div class="ran-booster-switch-panel__footer">
 					<span class="ran-booster-reason-tooltip"<?php echo $use_releases_locked ? ' data-ran-booster-reason-tooltip' : ''; ?>>
-						<button type="submit" class="<?php echo esc_attr( \RAN\Admin\Component\ButtonClasses::primary() ); ?>" data-ran-booster-busy-label="<?php echo esc_attr( __( 'Switching…', 'ran-booster' ) ); ?>" data-ran-booster-busy-message="<?php echo esc_attr( __( 'Switching to published releases. This can take a few seconds.', 'ran-booster' ) ); ?>" form="<?php echo esc_attr( $track_form_id ); ?>" data-ran-booster-use-releases data-ran-booster-use-releases-ready="<?php echo $use_releases_locked ? 'false' : 'true'; ?>"<?php echo $repository_changed_blocked ? ' disabled="disabled" data-ran-booster-repository-changed="1"' : ''; ?> aria-disabled="<?php echo $use_releases_locked ? 'true' : 'false'; ?>"<?php echo $use_releases_locked ? ' aria-describedby="' . esc_attr( $describedby_id ) . '"' : ''; ?>><?php esc_html_e( 'Use releases', 'ran-booster' ); ?></button>
+						<button type="submit" class="<?php echo esc_attr( \RAN\Admin\Component\ButtonClasses::primary() ); ?>" data-ran-booster-busy-label="<?php echo esc_attr( __( 'Switching…', 'ran-booster' ) ); ?>" data-ran-booster-busy-message="<?php echo esc_attr( __( 'Switching to published releases. This can take a few seconds.', 'ran-booster' ) ); ?>" form="<?php echo esc_attr( $track_form_id ); ?>" data-ran-booster-use-releases data-ran-booster-use-releases-ready="<?php echo $use_releases_locked ? 'false' : 'true'; ?>"<?php echo $repository_changed_blocked ? ' disabled="disabled" data-ran-booster-repository-changed="1"' : ''; ?> aria-disabled="<?php echo $use_releases_locked ? 'true' : 'false'; ?>"<?php echo $use_releases_locked ? ' aria-describedby="' . esc_attr( $describedby_id ) . '"' : ''; ?><?php echo $has_switch_preflight ? ' hx-post="' . esc_url( $switch_preflight_url ) . '" hx-include="#' . esc_attr( $track_form_id ) . '" hx-target="#ran-booster-package-mutation-error" hx-select="unset" hx-swap="none" hx-sync="this:drop" data-ran-booster-switch-preflight-action="' . esc_attr( $preflight_action ) . '" data-ran-booster-switch-preflight-nonces="' . esc_attr( (string) wp_json_encode( $preflight_nonces ) ) . '"' : ''; ?>><?php esc_html_e( 'Use releases', 'ran-booster' ); ?></button>
 						<span id="<?php echo esc_attr( $reason_id ); ?>" class="ran-booster-reason-tooltip__bubble" role="tooltip" data-ran-booster-use-releases-reason hidden><?php echo esc_html( $use_releases_reason ); ?></span>
 					</span>
 					<a href="<?php echo esc_url( $cancel_href ); ?>" class="<?php echo esc_attr( $cancel_class ); ?>" data-ran-booster-switch-releases-cancel><?php esc_html_e( 'Cancel', 'ran-booster' ); ?></a>
@@ -983,15 +991,18 @@ final class ReleaseManagementDisplay {
 	}
 
 	/**
-	 * Render a Switch to releases preflight failure HTMX fragment (#1605).
+	 * Render a Switch to releases preflight failure HTMX notice fragment (#1605, #2891).
 	 *
 	 * @param array<string, mixed> $data
 	 */
 	public function render_switch_preflight_error_fragment( array $data, string $fallback_message ): void {
 		$message_html = $this->preflight_error_html( $data, $fallback_message );
-		?>
-		<div data-ran-booster-switch-preflight-error-fragment><?php echo $message_html; // phpcs:ignore WordPress.Security.EscapeOutput.OutputNotEscaped -- preflight_error_html() escapes every text fragment and closed http(s) URL. ?></div>
-		<?php
+		$markup       = \RAN\Admin\Component\NonceField::scoped_error_notice_markup(
+			'ran-booster-package-mutation-error',
+			$fallback_message,
+			message_html: $message_html
+		);
+		echo $markup; // phpcs:ignore WordPress.Security.EscapeOutput.OutputNotEscaped -- scoped_error_notice_markup() sanitizes $message_html and escapes all notice attributes.
 	}
 
 	/**
@@ -1275,6 +1286,7 @@ final class ReleaseManagementDisplay {
 						<label class="ran-booster-choice-card ran-booster-transition-card__choice">
 							<input
 								type="radio"
+								form="<?php echo esc_attr( $primary_form_id ); ?>"
 								name="ran_booster_switch_dialog_target"
 								value="<?php echo esc_attr( (string) $choice_index ); ?>"
 								<?php checked( 0 === $choice_index ); ?>
@@ -1283,6 +1295,7 @@ final class ReleaseManagementDisplay {
 								data-choice-tone="<?php echo esc_attr( $choice_tone ); ?>"
 								data-choice-older-field="<?php echo esc_attr( $choice_form['older_checkbox'] ); ?>"
 								data-choice-consent-label="<?php echo esc_attr( $choice_form['consent_label'] ); ?>"
+								data-choice-fields="<?php echo esc_attr( (string) wp_json_encode( $choice_form['hidden'], JSON_HEX_AMP | JSON_HEX_TAG | JSON_HEX_APOS | JSON_HEX_QUOT ) ); ?>"
 							>
 							<span class="ran-booster-choice-card__body">
 								<strong class="ran-booster-choice-card__title"><?php echo esc_html( $choice_form['version'] ); ?></strong>
@@ -1296,8 +1309,9 @@ final class ReleaseManagementDisplay {
 				<?php
 				$target_body = (string) ob_get_clean();
 			}
+			$post_url = admin_url( 'admin-post.php' );
 			?>
-			<div data-ran-booster-switch-dialog-fragment data-ran-booster-dialog-title="<?php echo esc_attr( $copy['heading'] ); ?>" data-ran-booster-dialog-tone="<?php echo esc_attr( $initial_tone ); ?>">
+			<div data-ran-booster-switch-dialog-fragment data-ran-booster-dialog-title="<?php echo esc_attr( $copy['heading'] ); ?>" data-ran-booster-dialog-tone="<?php echo esc_attr( $initial_tone ); ?>" data-ran-booster-dialog-class="ran-booster-switch-dialog">
 				<div class="ran-booster-switch-confirmation" data-ran-booster-switch-confirmation data-ran-booster-dialog-body>
 					<?php
 					self::render_transition_card(
@@ -1331,8 +1345,22 @@ final class ReleaseManagementDisplay {
 					}
 					echo '</div>';
 					?>
+					<?php
+					\RAN\Admin\Component\AdminNotice::print(
+						'error',
+						'<p data-ran-booster-ui-notice-primary></p>',
+						array(
+							'id'         => 'ran-booster-switch-dialog-error',
+							'attributes' => array(
+								'hidden'   => true,
+								'tabindex' => '-1',
+								'data-ran-booster-admin-mutation-error' => true,
+							),
+						)
+					);
+					?>
 					<?php if ( null !== $primary_form ) { ?>
-						<form id="<?php echo esc_attr( $primary_form_id ); ?>" action="<?php echo esc_url( admin_url( 'admin-post.php' ) ); ?>" method="post" class="ran-booster-switch-confirmation__form" data-ran-booster-source-transition data-ran-booster-package-mutation>
+						<form id="<?php echo esc_attr( $primary_form_id ); ?>" action="<?php echo esc_url( $post_url ); ?>" method="post" class="ran-booster-switch-confirmation__form" hx-post="<?php echo esc_url( wp_make_link_relative( $post_url ) ); ?>" hx-target="#ran-booster-switch-dialog-error" hx-swap="none" hx-sync="this:drop" data-ran-booster-enhanced-mutation data-ran-booster-error-target="#ran-booster-switch-dialog-error" data-ran-booster-source-transition data-ran-booster-package-mutation>
 							<?php $this->admin_post_fields( $operation, $package, $primary_form['nonce'] ); ?>
 							<div data-ran-booster-switch-choice-hidden>
 								<?php $this->render_double_encoded_hidden_inputs( $primary_form['hidden'] ); ?>
@@ -1342,14 +1370,15 @@ final class ReleaseManagementDisplay {
 						</form>
 					<?php } ?>
 					<?php if ( $has_matching ) { ?>
-						<?php foreach ( $forms as $choice_index => $choice_form ) { ?>
-							<template data-ran-booster-switch-choice-fields="<?php echo esc_attr( (string) $choice_index ); ?>">
-								<?php $this->render_double_encoded_hidden_inputs( $choice_form['hidden'] ); ?>
-							</template>
-							<template data-ran-booster-switch-choice-notice="<?php echo esc_attr( (string) $choice_index ); ?>">
-								<?php $this->render_switch_notice( $choice_form['notice'], $choice_form['notice_intent'] ); ?>
-							</template>
-						<?php } ?>
+						<div hidden data-ran-booster-switch-choice-notices>
+							<?php foreach ( $forms as $choice_index => $choice_form ) { ?>
+								<div data-ran-booster-switch-choice-notice="<?php echo esc_attr( (string) $choice_index ); ?>">
+									<?php if ( 0 !== $choice_index ) { ?>
+										<?php $this->render_switch_notice( $choice_form['notice'], $choice_form['notice_intent'] ); ?>
+									<?php } ?>
+								</div>
+							<?php } ?>
+						</div>
 					<?php } ?>
 				</div>
 				<div class="ran-booster-switch-dialog__actions" data-ran-booster-dialog-footer>
@@ -1554,10 +1583,9 @@ final class ReleaseManagementDisplay {
 					method="post"
 					action="<?php echo esc_url( $post_url ); ?>"
 					hx-post="<?php echo esc_url( wp_make_link_relative( $post_url ) ); ?>"
-					hx-target="#ran-booster-release-dialog-host"
-					hx-swap="innerHTML"
+					hx-target="#ran-booster-package-mutation-error"
+					hx-swap="none"
 					hx-sync="this:drop"
-					data-ran-booster-enhanced-mutation
 					data-ran-booster-error-target="#ran-booster-package-mutation-error"
 					data-ran-booster-managed-release-inspect-form
 				>
@@ -2576,7 +2604,7 @@ final class ReleaseManagementDisplay {
 		?>
 		<div class="ran-booster-release-return" data-ran-booster-switch-to-branch-panel<?php echo '' !== $retained_subdirectory ? ' data-ran-booster-return-subdirectory="' . esc_attr( $retained_subdirectory ) . '"' : ''; ?>>
 			<?php if ( $has_preflight && ! $showing_confirm ) { ?>
-				<template data-ran-booster-return-webhook-readiness><!-- ran-booster:return-branch-webhook-readiness --></template>
+				<ul hidden data-ran-booster-return-webhook-readiness><!-- ran-booster:return-branch-webhook-readiness --></ul>
 			<?php } ?>
 			<div class="ran-booster-return-step ran-booster-return-step--choose" data-ran-booster-return-step="choose"<?php echo $showing_confirm ? ' hidden' : ''; ?>>
 				<?php if ( '' !== $operation_notice_html || ! $enabled ) { ?>
@@ -2620,7 +2648,23 @@ final class ReleaseManagementDisplay {
 					}
 				}
 				?>
-				<form id="<?php echo esc_attr( $return_form_id ); ?>" action="<?php echo esc_url( admin_url( 'admin-post.php' ) ); ?>" method="post" class="ran-booster-release-return-form ran-booster-source-transition" data-ran-booster-source-transition data-ran-booster-return-form<?php echo $has_preflight ? ' data-ran-booster-return-preflight-url="' . esc_url( admin_url( 'admin-post.php' ) ) . '" data-ran-booster-return-preflight-action="ran_booster_branch_return_preflight" data-ran-booster-return-lookup-action="ran_booster_branch_return_lookup" data-ran-booster-return-preflight-nonce="' . esc_attr( $return_preflight_nonce ) . '"' . ( $return_branch_list_available ? ' data-ran-booster-return-list-action="ran_booster_branch_return_list"' : '' ) : ''; ?><?php echo $ready ? ' data-ran-booster-package-mutation' : ''; ?>>
+				<?php
+				$return_post_url          = admin_url( 'admin-post.php' );
+				$return_post_relative_url = wp_make_link_relative( $return_post_url );
+				$return_lookup_vals       = (string) wp_json_encode(
+					array(
+						'action'   => 'ran_booster_branch_return_lookup',
+						'_wpnonce' => $return_preflight_nonce,
+					)
+				);
+				$return_list_vals         = (string) wp_json_encode(
+					array(
+						'action'   => 'ran_booster_branch_return_list',
+						'_wpnonce' => $return_preflight_nonce,
+					)
+				);
+				?>
+				<form id="<?php echo esc_attr( $return_form_id ); ?>" action="<?php echo esc_url( $return_post_url ); ?>" method="post" class="ran-booster-release-return-form ran-booster-source-transition" data-ran-booster-source-transition data-ran-booster-return-form<?php echo $has_preflight ? ' hx-post="' . esc_url( $return_post_relative_url ) . '" hx-target="#ran-booster-return-step-confirm" hx-select="unset" hx-swap="innerHTML" hx-sync="this:drop" data-ran-booster-return-preflight-nonce="' . esc_attr( $return_preflight_nonce ) . '"' . ( $return_branch_list_available ? ' data-ran-booster-return-list-action="ran_booster_branch_return_list"' : '' ) : ''; ?><?php echo $ready && ! $has_preflight ? ' data-ran-booster-package-mutation' : ''; ?>>
 					<?php if ( $ready ) { ?>
 						<?php $this->admin_post_fields( 'return_to_branch', $package, $nonce_action ); ?>
 					<?php } ?>
@@ -2628,14 +2672,15 @@ final class ReleaseManagementDisplay {
 						<label for="ran-booster-return-target-branch" class="ran-booster-release-return__branch-label"><?php esc_html_e( 'Target branch', 'ran-booster' ); ?></label>
 						<div class="ran-booster-release-return__branch-row">
 							<input id="ran-booster-return-target-branch" type="text" name="target_branch" value="<?php echo esc_attr( $branch_value ); ?>" placeholder="<?php echo esc_attr( __( 'Repository default branch', 'ran-booster' ) ); ?>" maxlength="255" autocomplete="off" aria-describedby="<?php echo esc_attr( $branch_describedby ); ?>" data-error-target="<?php echo esc_attr( $branch_error_id ); ?>"<?php echo '' !== $branch_field_error ? ( $branch_autofocus ? ' aria-invalid="true" autofocus' : ' aria-invalid="true"' ) : ''; ?><?php echo $ready ? '' : ' disabled="disabled"'; ?>>
-							<button type="submit" name="return_branch_action" value="lookup" class="<?php echo esc_attr( \RAN\Admin\Component\ButtonClasses::secondary() ); ?>" data-ran-booster-return-lookup data-ran-booster-busy-label="<?php echo esc_attr( __( 'Looking up…', 'ran-booster' ) ); ?>" data-ran-booster-busy-message="<?php echo esc_attr( __( 'Looking up the branch on the Git provider.', 'ran-booster' ) ); ?>"<?php echo $ready ? '' : ' disabled="disabled"'; ?> aria-disabled="<?php echo $ready ? 'false' : 'true'; ?>"><?php esc_html_e( 'Look up', 'ran-booster' ); ?></button>
+							<button type="submit" name="return_branch_action" value="lookup" class="<?php echo esc_attr( \RAN\Admin\Component\ButtonClasses::secondary() ); ?>" data-ran-booster-return-lookup data-ran-booster-busy-label="<?php echo esc_attr( __( 'Looking up…', 'ran-booster' ) ); ?>" data-ran-booster-busy-message="<?php echo esc_attr( __( 'Looking up the branch on the Git provider.', 'ran-booster' ) ); ?>"<?php echo $has_preflight ? ' hx-post="' . esc_url( $return_post_relative_url ) . '" hx-include="#ran-booster-return-branch-form input[name^=\'expected_\'], #ran-booster-return-target-branch" hx-vals="' . esc_attr( $return_lookup_vals ) . '" hx-target="#ran-booster-return-lookup-stage" hx-select="unset" hx-swap="innerHTML" hx-sync="#ran-booster-return-branch-form:drop"' : ''; ?><?php echo $ready ? '' : ' disabled="disabled"'; ?> aria-disabled="<?php echo $ready ? 'false' : 'true'; ?>"><?php esc_html_e( 'Look up', 'ran-booster' ); ?></button>
 							<?php if ( $return_branch_list_available ) { ?>
-								<button type="submit" name="return_branch_action" value="list_branches" class="<?php echo esc_attr( \RAN\Admin\Component\ButtonClasses::secondary() ); ?>" data-ran-booster-return-branch-list data-ran-booster-busy-label="<?php echo esc_attr( __( 'Listing…', 'ran-booster' ) ); ?>" data-ran-booster-busy-message="<?php echo esc_attr( __( 'Listing branches on the Git provider.', 'ran-booster' ) ); ?>"<?php echo $ready ? '' : ' disabled="disabled"'; ?> aria-disabled="<?php echo $ready ? 'false' : 'true'; ?>"><?php esc_html_e( 'List branches', 'ran-booster' ); ?></button>
+								<button type="submit" name="return_branch_action" value="list_branches" class="<?php echo esc_attr( \RAN\Admin\Component\ButtonClasses::secondary() ); ?>" data-ran-booster-return-branch-list data-ran-booster-busy-label="<?php echo esc_attr( __( 'Listing…', 'ran-booster' ) ); ?>" data-ran-booster-busy-message="<?php echo esc_attr( __( 'Listing branches on the Git provider.', 'ran-booster' ) ); ?>"<?php echo $has_preflight ? ' hx-post="' . esc_url( $return_post_relative_url ) . '" hx-include="#ran-booster-return-branch-form input[name^=\'expected_\']" hx-vals="' . esc_attr( $return_list_vals ) . '" hx-target="#ran-booster-return-branch-picker-results" hx-select="unset" hx-swap="innerHTML" hx-sync="#ran-booster-return-branch-form:drop"' : ''; ?><?php echo $ready ? '' : ' disabled="disabled"'; ?> aria-disabled="<?php echo $ready ? 'false' : 'true'; ?>"><?php esc_html_e( 'List branches', 'ran-booster' ); ?></button>
 							<?php } ?>
 						</div>
 						<p id="<?php echo esc_attr( $branch_error_id ); ?>" class="ran-wp-ui-reset-p ran-wp-ui-validity-indicator is-invalid" data-ran-booster-return-branch-error<?php echo '' === $branch_field_error ? ' hidden' : ''; ?>><?php echo \RAN\Admin\Component\NoticeIcon::validity_error_markup(); // phpcs:ignore WordPress.Security.EscapeOutput.OutputNotEscaped -- Static SVG markup from @wordpress/icons error path. ?><span data-ran-booster-return-branch-error-text><?php echo esc_html( $branch_field_error ); ?></span></p>
 						<span id="ran-booster-release-return-branch-hint" class="description"><?php esc_html_e( 'Leave empty to use the repository’s default branch.', 'ran-booster' ); ?></span>
 						<p class="ran-booster-release-return__lookup-status<?php echo '' !== $lookup_message ? ' is-ok' : ''; ?>" data-ran-booster-return-lookup-status<?php echo '' === $lookup_message ? ' hidden' : ''; ?>><?php echo esc_html( $lookup_message ); ?></p>
+						<div id="ran-booster-return-lookup-stage" hidden data-ran-booster-return-lookup-stage></div>
 						<?php if ( $return_branch_list_available ) { ?>
 							<div class="ran-booster-repository-picker ran-booster-branch-picker" data-ran-booster-return-branch-picker-panel<?php echo $branch_list_open ? '' : ' hidden'; ?>>
 								<div class="ran-booster-repository-picker__toolbar ran-booster-branch-picker__toolbar">
@@ -2650,22 +2695,24 @@ final class ReleaseManagementDisplay {
 									! $branch_list_ok ? ( $branch_list_data['credential_link'] ?? null ) : null
 								);
 								?>
-								<div class="ran-booster-repository-picker__status ran-booster-branch-picker__status<?php echo $branch_list_open && ! $branch_list_ok ? ' is-error' : ''; ?>" data-ran-booster-branch-picker-status<?php echo '' === $branch_list_message ? ' hidden' : ''; ?>><?php echo $branch_list_status_html; // phpcs:ignore WordPress.Security.EscapeOutput.OutputNotEscaped -- ProviderTabLinks::message_with_credential_link_html() escapes text and closed http(s) URL. ?></div>
-								<ul class="ran-booster-repository-picker__list ran-booster-branch-picker__list" data-ran-booster-branch-picker-list<?php echo array() === $listed_branches ? ' hidden' : ''; ?>>
-									<?php foreach ( $listed_branches as $listed_branch ) { ?>
-										<?php $is_default_branch = '' !== $branch_list_default && hash_equals( $branch_list_default, $listed_branch ); ?>
-										<li class="ran-booster-repository-picker__item-row ran-booster-branch-picker__row">
-											<button type="submit" name="select_return_branch" value="<?php echo esc_attr( $listed_branch ); ?>" class="ran-booster-repository-picker__item ran-booster-branch-picker__item" data-ran-booster-branch-option="<?php echo esc_attr( $listed_branch ); ?>">
-												<span class="ran-booster-repository-picker__repo ran-booster-branch-picker__name">
-													<code class="ran-booster-branch-picker__branch"><?php echo esc_html( $listed_branch ); ?></code>
-													<?php if ( $is_default_branch ) { ?>
-														<?php echo \RAN\Admin\Component\StatusBadge::for_intent( __( 'Default', 'ran-booster' ), 'none', array( 'class' => 'ran-booster-branch-picker__default' ) ); // phpcs:ignore WordPress.Security.EscapeOutput.OutputNotEscaped -- StatusBadge escapes every value. ?>
-													<?php } ?>
-												</span>
-											</button>
-										</li>
-									<?php } ?>
-								</ul>
+								<div id="ran-booster-return-branch-picker-results" data-ran-booster-return-branch-picker-results>
+									<div class="ran-booster-repository-picker__status ran-booster-branch-picker__status<?php echo $branch_list_open && ! $branch_list_ok ? ' is-error' : ''; ?>" data-ran-booster-branch-picker-status<?php echo '' === $branch_list_message ? ' hidden' : ''; ?>><?php echo $branch_list_status_html; // phpcs:ignore WordPress.Security.EscapeOutput.OutputNotEscaped -- ProviderTabLinks::message_with_credential_link_html() escapes text and closed http(s) URL. ?></div>
+									<ul class="ran-booster-repository-picker__list ran-booster-branch-picker__list" data-ran-booster-branch-picker-list<?php echo array() === $listed_branches ? ' hidden' : ''; ?>>
+										<?php foreach ( $listed_branches as $listed_branch ) { ?>
+											<?php $is_default_branch = '' !== $branch_list_default && hash_equals( $branch_list_default, $listed_branch ); ?>
+											<li class="ran-booster-repository-picker__item-row ran-booster-branch-picker__row">
+												<button type="submit" name="select_return_branch" value="<?php echo esc_attr( $listed_branch ); ?>" class="ran-booster-repository-picker__item ran-booster-branch-picker__item" data-ran-booster-branch-option="<?php echo esc_attr( $listed_branch ); ?>">
+													<span class="ran-booster-repository-picker__repo ran-booster-branch-picker__name">
+														<code class="ran-booster-branch-picker__branch"><?php echo esc_html( $listed_branch ); ?></code>
+														<?php if ( $is_default_branch ) { ?>
+															<?php echo \RAN\Admin\Component\StatusBadge::for_intent( __( 'Default', 'ran-booster' ), 'none', array( 'class' => 'ran-booster-branch-picker__default' ) ); // phpcs:ignore WordPress.Security.EscapeOutput.OutputNotEscaped -- StatusBadge escapes every value. ?>
+														<?php } ?>
+													</span>
+												</button>
+											</li>
+										<?php } ?>
+									</ul>
+								</div>
 							</div>
 						<?php } ?>
 					</div>
@@ -2679,7 +2726,7 @@ final class ReleaseManagementDisplay {
 					<a href="<?php echo esc_url( $cancel_href ); ?>" class="<?php echo esc_attr( $cancel_class ); ?>" data-ran-booster-return-cancel><?php esc_html_e( 'Cancel', 'ran-booster' ); ?></a>
 				</div>
 			</div>
-			<div class="ran-booster-return-step ran-booster-return-step--confirm" data-ran-booster-return-step="confirm"<?php echo $showing_confirm ? '' : ' hidden'; ?>>
+			<div id="ran-booster-return-step-confirm" class="ran-booster-return-step ran-booster-return-step--confirm" data-ran-booster-return-step="confirm"<?php echo $showing_confirm ? '' : ' hidden'; ?>>
 				<?php if ( $showing_confirm && null !== $return_confirmation && null !== $nonce_action ) { ?>
 					<?php $this->render_return_confirmation( $package, $return_confirmation, $nonce_action, $resolved_cancel_url, $retained_subdirectory ); ?>
 				<?php } ?>
@@ -2871,8 +2918,7 @@ final class ReleaseManagementDisplay {
 					<button type="button" class="<?php echo esc_attr( $outline_button_class ); ?>" data-ran-booster-return-change-branch><?php esc_html_e( 'Choose another branch', 'ran-booster' ); ?></button>
 					<button type="button" class="<?php echo esc_attr( $outline_button_class ); ?>" data-ran-booster-return-cancel><?php esc_html_e( 'Cancel', 'ran-booster' ); ?></button>
 				</div>
-				<div hidden data-ran-booster-return-dialog-host></div>
-				<template data-ran-booster-return-dialog-template data-ran-booster-dialog-title="<?php esc_attr_e( 'Switch to branch?', 'ran-booster' ); ?>" data-ran-booster-dialog-tone="<?php echo esc_attr( $dialog_tone ); ?>">
+				<div hidden data-ran-booster-return-dialog-source data-ran-booster-dialog-title="<?php esc_attr_e( 'Switch to branch?', 'ran-booster' ); ?>" data-ran-booster-dialog-tone="<?php echo esc_attr( $dialog_tone ); ?>" data-ran-booster-dialog-class="ran-booster-switch-dialog">
 					<div class="ran-booster-switch-confirmation" data-ran-booster-return-confirmation data-ran-booster-dialog-body>
 						<?php
 						self::render_transition_card(
@@ -2900,8 +2946,21 @@ final class ReleaseManagementDisplay {
 						echo '<div class="ran-booster-switch-confirmation__notice-slot" data-ran-booster-switch-notice-slot>';
 						$this->render_switch_notice( $notice, $notice_intent );
 						echo '</div>';
+						\RAN\Admin\Component\AdminNotice::print(
+							'error',
+							'<p data-ran-booster-ui-notice-primary></p>',
+							array(
+								'id'         => 'ran-booster-return-dialog-error',
+								'attributes' => array(
+									'hidden'   => true,
+									'tabindex' => '-1',
+									'data-ran-booster-admin-mutation-error' => true,
+								),
+							)
+						);
+						$return_dialog_post_url = admin_url( 'admin-post.php' );
 						?>
-						<form id="<?php echo esc_attr( $dialog_form_id ); ?>" action="<?php echo esc_url( admin_url( 'admin-post.php' ) ); ?>" method="post" class="ran-booster-switch-confirmation__form" data-ran-booster-source-transition data-ran-booster-package-mutation>
+						<form id="<?php echo esc_attr( $dialog_form_id ); ?>" action="<?php echo esc_url( $return_dialog_post_url ); ?>" method="post" class="ran-booster-switch-confirmation__form" hx-post="<?php echo esc_url( wp_make_link_relative( $return_dialog_post_url ) ); ?>" hx-target="#ran-booster-return-dialog-error" hx-swap="none" hx-sync="this:drop" data-ran-booster-enhanced-mutation data-ran-booster-error-target="#ran-booster-return-dialog-error" data-ran-booster-source-transition data-ran-booster-package-mutation>
 							<input type="hidden" name="action" value="ran_booster_release_return_to_branch">
 							<input type="hidden" name="expected_type" value="<?php echo esc_attr( $package->type() ); ?>">
 							<input type="hidden" name="expected_identifier" value="<?php echo esc_attr( $package->identifier() ); ?>">
@@ -2923,7 +2982,7 @@ final class ReleaseManagementDisplay {
 						<button type="button" class="<?php echo esc_attr( $outline_button_class ); ?>" data-ran-booster-switch-dialog-cancel><?php esc_html_e( 'Cancel', 'ran-booster' ); ?></button>
 						<button type="submit" form="<?php echo esc_attr( $dialog_form_id ); ?>" class="<?php echo esc_attr( $confirm_classes ); ?>" data-ran-booster-return-confirm-submit data-ran-booster-busy-label="<?php esc_attr_e( 'Switching…', 'ran-booster' ); ?>" data-ran-booster-busy-message="<?php esc_attr_e( 'Switching to Branch. This can take a few seconds.', 'ran-booster' ); ?>" disabled><?php echo esc_html( $confirm_label ); ?></button>
 					</div>
-				</template>
+				</div>
 			</div>
 			<?php
 			return;
@@ -3292,7 +3351,7 @@ final class ReleaseManagementDisplay {
 		$go_back_inline    = $managed ? self::go_back_stable_version( $status, $browse_candidates ) : '';
 		$post_url          = admin_url( 'admin-post.php' );
 		?>
-		<form id="<?php echo esc_attr( $form_id ); ?>" action="<?php echo esc_url( $post_url ); ?>" method="post" class="<?php echo esc_attr( 'branch' === $mode ? 'ran-booster-release-switch-form' : 'ran-booster-release-channel-form' ); ?>"<?php echo 'branch' === $mode ? ' data-ran-booster-source-transition' : ''; ?><?php echo $has_preflight ? ' data-ran-booster-switch-preflight-url="' . esc_url( $post_url ) . '" data-ran-booster-switch-preflight-action="' . esc_attr( $preflight_action ) . '" data-ran-booster-switch-preflight-nonces="' . esc_attr( (string) wp_json_encode( $preflight_nonces ) ) . '"' : ''; ?><?php echo $has_mutation ? ' data-ran-booster-package-mutation' : ''; ?><?php echo $managed ? ' data-ran-booster-release-channel-current="' . esc_attr( (string) ( $selected_channel ?? '' ) ) . '"' : ''; ?><?php echo $managed && $has_mutation ? ' data-ran-booster-enhanced-mutation data-ran-booster-error-target="#ran-booster-package-mutation-error" hx-post="' . esc_url( wp_make_link_relative( $post_url ) ) . '" hx-target="#ran-booster-package-mutation-error" hx-swap="none" hx-sync="this:drop"' : ''; ?>>
+		<form id="<?php echo esc_attr( $form_id ); ?>" action="<?php echo esc_url( $post_url ); ?>" method="post" class="<?php echo esc_attr( 'branch' === $mode ? 'ran-booster-release-switch-form' : 'ran-booster-release-channel-form' ); ?>"<?php echo 'branch' === $mode ? ' data-ran-booster-source-transition' : ''; ?><?php echo $has_mutation && ! $has_preflight ? ' data-ran-booster-package-mutation' : ''; ?><?php echo $managed ? ' data-ran-booster-release-channel-current="' . esc_attr( (string) ( $selected_channel ?? '' ) ) . '"' : ''; ?><?php echo $managed && $has_mutation ? ' data-ran-booster-enhanced-mutation data-ran-booster-error-target="#ran-booster-package-mutation-error" hx-post="' . esc_url( wp_make_link_relative( $post_url ) ) . '" hx-target="#ran-booster-package-mutation-error" hx-swap="none" hx-sync="this:drop"' : ''; ?>>
 			<?php if ( $has_mutation ) { ?>
 				<?php $this->admin_post_fields( 'branch' === $mode ? 'enable' : 'change_channel', $package, $nonce_action ); ?>
 				<?php if ( $managed ) { ?>

@@ -6,15 +6,17 @@
 (() => {
 	'use strict';
 
-	const getTranslator = () =>
-		(typeof wp !== 'undefined' && wp?.i18n?.__) || ((text) => text);
+	const { __ = (text) => text } =
+		(typeof wp !== 'undefined' && wp?.i18n) || {};
 
 	/**
-	 * Map an HTMX fragment HTTP status to a localized release/branch error message.
+	 * Map an HTTP status code from a release or branch HTMX fragment request to
+	 * user-facing fallback error copy.
 	 *
-	 * @param {number}               status     HTTP status code.
-	 * @param {string}               [fallback] Fallback message for non-400/403/409 statuses.
-	 * @param {{ branch?: boolean }} [options]  Whether to use branch-switch wording.
+	 * @param {number}  status                 HTTP status code (0 for network/parse failure).
+	 * @param {string}  [fallback='']          Custom fallback copy for non-400/403/409 failures.
+	 * @param {Object}  [options={}]           Copy selection options.
+	 * @param {boolean} [options.branch=false] Whether to use branch-switch phrasing.
 	 * @return {string} Localized error message.
 	 */
 	const htmxFragmentError = (
@@ -22,7 +24,6 @@
 		fallback = '',
 		{ branch = false } = {}
 	) => {
-		const __ = getTranslator();
 		if (status === 400) {
 			return branch
 				? __(
@@ -61,19 +62,20 @@
 	};
 
 	/**
-	 * Normalize a same-origin HTTP(S) POST target URL; returns empty string otherwise.
+	 * Resolve a relative or absolute POST URL only when it stays on the current
+	 * HTTP(S) origin.
 	 *
-	 * @param {string} rawUrl Candidate relative or absolute URL.
-	 * @return {string} Normalized same-origin URL or empty string.
+	 * @param {string} rawUrl Candidate action URL.
+	 * @return {string} Resolved same-origin href, or empty string when rejected.
 	 */
 	const sameOriginPostUrl = (rawUrl) => {
 		const trimmed = typeof rawUrl === 'string' ? rawUrl.trim() : '';
-		const baseHref = trimmed ? window.location?.href : '';
-		if (!baseHref) {
+		const base = trimmed ? window.location?.href : '';
+		if (!base) {
 			return '';
 		}
 		try {
-			const parsed = new URL(trimmed, baseHref);
+			const parsed = new URL(trimmed, base);
 			return (parsed.protocol === 'http:' ||
 				parsed.protocol === 'https:') &&
 				parsed.origin === window.location?.origin
@@ -84,8 +86,8 @@
 		}
 	};
 
-	const normalizeHtmxValues = (body) => {
-		if (!body) {
+	const normalizeValues = (body) => {
+		if (!body || typeof body !== 'object') {
 			return {};
 		}
 		if (typeof FormData !== 'undefined' && body instanceof FormData) {
@@ -97,27 +99,23 @@
 		) {
 			return Object.fromEntries(body.entries());
 		}
-		if (typeof body === 'object') {
-			const values = {};
-			for (const [key, value] of Object.entries(body)) {
-				if (value !== undefined && value !== null) {
-					values[key] = String(value);
-				}
-			}
-			return values;
-		}
-		return {};
+		return Object.fromEntries(
+			Object.entries(body)
+				.filter(([, value]) => value !== undefined && value !== null)
+				.map(([key, value]) => [key, String(value)])
+		);
 	};
 
 	/**
-	 * Send a same-origin HTMX POST via `window.htmx.ajax`, validating the expected
-	 * fragment marker inside `htmx:beforeSwap` before swapping into a staging host.
+	 * POST form or key/value payload via HTMX into a hidden temporary stage,
+	 * validate optional marker text and status, strip any script tags, and return
+	 * the detached fragment matching `selector`.
 	 *
-	 * @param {string}                                           url      Endpoint URL.
-	 * @param {FormData|URLSearchParams|Record<string, unknown>} body     Form payload.
-	 * @param {string}                                           selector Expected fragment selector.
-	 * @param {string}                                           [marker] Optional substring guard.
-	 * @return {Promise<{ ok: boolean, status: number, fragment: Element|null }>} Swapped fragment outcome.
+	 * @param {string}                                     url         Same-origin endpoint URL.
+	 * @param {FormData|URLSearchParams|Object<string, *>} body        Request parameters.
+	 * @param {string}                                     selector    CSS selector for the expected root fragment.
+	 * @param {string}                                     [marker=''] Optional substring that must appear in the response HTML.
+	 * @return {Promise<{ok: boolean, status: number, fragment: Element|null}>} Detached fragment outcome.
 	 */
 	const postHtmxFragment = async (url, body, selector, marker = '') => {
 		const targetUrl = sameOriginPostUrl(url);
@@ -128,6 +126,7 @@
 		) {
 			return { ok: false, status: 0, fragment: null };
 		}
+		const values = normalizeValues(body);
 		const stage = document.createElement('div');
 		stage.hidden = true;
 		stage.setAttribute?.('data-ran-booster-htmx-stage', '');
@@ -137,21 +136,20 @@
 		const onBeforeSwap = (event) => {
 			status = Number(event.detail?.xhr?.status || 0);
 			const html = String(event.detail?.serverResponse || '');
-			const allow =
+			swapped =
 				status >= 200 &&
 				status < 300 &&
 				Boolean(html) &&
 				(!marker || html.includes(marker));
-			event.detail.shouldSwap = allow;
+			event.detail.shouldSwap = swapped;
 			event.detail.isError = false;
-			swapped = allow;
 		};
 		stage.addEventListener?.('htmx:beforeSwap', onBeforeSwap);
 		try {
 			await window.htmx.ajax('POST', targetUrl, {
 				target: stage,
 				swap: 'innerHTML',
-				values: normalizeHtmxValues(body),
+				values,
 				source: stage,
 			});
 			const fragment = swapped
@@ -175,11 +173,12 @@
 	};
 
 	/**
-	 * Replace `target` children with nodes from `content`, or a fallback text node.
+	 * Replace `target`'s children with the child nodes of a server fragment or a
+	 * plain-text fallback string.
 	 *
-	 * @param {Element|null}               target     Host element to update.
-	 * @param {Node|string|null|undefined} content    Source node or text.
-	 * @param {string}                     [fallback] Fallback text when content is empty.
+	 * @param {Element|null}        target        Container element to update.
+	 * @param {Element|string|null} content       Fragment element or plain-text message.
+	 * @param {string}              [fallback=''] Text used when `content` is empty.
 	 */
 	const replaceWithFragmentChildren = (target, content, fallback = '') => {
 		if (!target) {
@@ -200,45 +199,55 @@
 	};
 
 	/**
-	 * Mount a server-rendered dialog fragment inside `host` via `window.ranBoosterOpenDialog`.
+	 * Stage a server-rendered dialog fragment inside an off-form `host` and open
+	 * it with `window.ranBoosterOpenDialog`, clearing `host` fail-closed if the
+	 * overlay cannot mount or when the dialog closes.
 	 *
-	 * @param {Element|null}            trigger   Trigger element receiving focus on close.
-	 * @param {Element|null}            host      Dedicated dialog staging host.
-	 * @param {Element|null}            fragment  Swapped fragment containing dialog body/footer.
-	 * @param {Record<string, unknown>} [options] Dialog overrides passed to `ranBoosterOpenDialog`.
-	 * @return {{ handle: object, body: Element, footer: Element|null }|null} Mounted dialog handle and slots, or null.
+	 * @param {Element|null}               trigger                                Control that opened the dialog for focus restoration.
+	 * @param {Element|null}               host                                   Staging host element outside forms and `document.body`.
+	 * @param {Element|null}               fragment                               Fragment containing `[data-ran-booster-dialog-body]`.
+	 * @param {Object}                     [options={}]                           Dialog configuration overrides.
+	 * @param {string}                     [options.title]                        Explicit dialog title override.
+	 * @param {string}                     [options.description]                  Explicit dialog description override.
+	 * @param {string}                     [options.headerTone]                   Header tone override (`mist`, `amber`, `danger`).
+	 * @param {string}                     [options.size='medium']                Dialog size preset.
+	 * @param {string}                     [options.className]                    Popup CSS class name.
+	 * @param {string}                     [options.closeLabel]                   Accessible label for the close button.
+	 * @param {boolean}                    [options.disablePointerDismissal=true] Whether backdrop clicks are disabled.
+	 * @param {function(Element): boolean} [options.canClose]                     Guard called with dialog body before closing.
+	 * @param {function(): void}           [options.onClose]                      Callback invoked after host cleanup on close.
+	 * @return {{handle: Object, body: Element, footer: Element|null}|null} Mounted dialog parts, or `null` when unavailable.
 	 */
 	const openFragmentDialog = (trigger, host, fragment, options = {}) => {
-		if (!fragment || typeof window.ranBoosterOpenDialog !== 'function') {
-			return null;
-		}
-		const body = fragment.querySelector?.('[data-ran-booster-dialog-body]');
-		const footer = fragment.querySelector?.(
-			'[data-ran-booster-dialog-footer]'
+		const body = fragment?.querySelector?.(
+			'[data-ran-booster-dialog-body]'
 		);
 		if (
 			!body ||
 			!host ||
 			host === document.body ||
 			host.tagName?.toUpperCase?.() === 'FORM' ||
-			typeof host.replaceChildren !== 'function'
+			typeof host.replaceChildren !== 'function' ||
+			typeof window.ranBoosterOpenDialog !== 'function'
 		) {
 			return null;
 		}
+		const footer = fragment.querySelector?.(
+			'[data-ran-booster-dialog-footer]'
+		);
 		host.replaceChildren(body, ...(footer ? [footer] : []));
 		const canClose =
 			typeof options.canClose === 'function'
 				? () => options.canClose(body)
 				: undefined;
-		const attr = (name) => fragment.getAttribute?.(name) || '';
-		const __ = getTranslator();
+		const readAttr = (name) => fragment.getAttribute?.(name) || '';
 		const handle = window.ranBoosterOpenDialog(trigger, body, {
-			title: options.title || attr('data-ran-booster-dialog-title'),
+			title: options.title || readAttr('data-ran-booster-dialog-title'),
 			description:
 				options.description ??
-				attr('data-ran-booster-dialog-description'),
+				readAttr('data-ran-booster-dialog-description'),
 			headerTone:
-				options.headerTone ?? attr('data-ran-booster-dialog-tone'),
+				options.headerTone ?? readAttr('data-ran-booster-dialog-tone'),
 			footer: footer || undefined,
 			size: options.size || 'medium',
 			className: options.className || 'ran-booster-switch-dialog',
@@ -268,46 +277,40 @@
 		return { handle, body, footer };
 	};
 
-	const syncMountedPreviewSwitch = (input) => {
-		const host = input?.closest?.('[data-ran-booster-ui-switch]');
-		if (
-			!host?.hasAttribute?.('data-ran-booster-ui-mounted') ||
-			typeof CustomEvent !== 'function'
-		) {
-			return;
-		}
-		const button = host.querySelector?.('button[role="switch"]');
-		if (
-			!button ||
-			button.getAttribute?.('aria-checked') !==
-				String(Boolean(input.checked)) ||
-			Boolean(button.disabled) !== Boolean(input.disabled)
-		) {
-			input.dispatchEvent?.(
-				new CustomEvent('ran-booster:ui-switch-update', {
-					bubbles: true,
-				})
-			);
-		}
-	};
-
 	/**
-	 * Update the Active/Inactive/Saving status badge paired with a preview toggle
-	 * switch and synchronize any mounted `@wordpress/ui` Switch that drifted.
+	 * Synchronize the mounted `@wordpress/ui` Switch mirror and status badge pill
+	 * for a preview-releases checkbox or radio input.
 	 *
-	 * @param {Element|null} input    Switch checkbox input.
-	 * @param {boolean}      checked  Whether preview releases are active.
-	 * @param {boolean}      [saving] Whether a save request is in flight.
+	 * @param {HTMLInputElement|null} input          Underlying channel input.
+	 * @param {boolean}               checked        Whether preview/prerelease track is active.
+	 * @param {boolean}               [saving=false] Whether a channel save is currently in flight.
 	 */
 	const syncPreviewToggleBadge = (input, checked, saving = false) => {
-		syncMountedPreviewSwitch(input);
+		const host = input?.closest?.('[data-ran-booster-ui-switch]');
+		if (
+			host?.hasAttribute?.('data-ran-booster-ui-mounted') &&
+			typeof CustomEvent === 'function'
+		) {
+			const switchButton = host.querySelector?.('button[role="switch"]');
+			if (
+				!switchButton ||
+				switchButton.getAttribute?.('aria-checked') !==
+					String(Boolean(input.checked)) ||
+				Boolean(switchButton.disabled) !== Boolean(input.disabled)
+			) {
+				input.dispatchEvent?.(
+					new CustomEvent('ran-booster:ui-switch-update', {
+						bubbles: true,
+					})
+				);
+			}
+		}
 		const badge = input
 			?.closest?.('.ran-booster-settings__switch-row')
 			?.querySelector?.('[data-ran-booster-toggle-status]');
 		if (!badge) {
 			return;
 		}
-		const __ = getTranslator();
 		let label = checked
 			? __('Active', 'ran-booster')
 			: __('Inactive', 'ran-booster');
@@ -328,10 +331,11 @@
 	};
 
 	/**
-	 * Read or update a Booster disclosure host via `window.ranBoosterDisclosure` with native fallback.
+	 * Read whether a mounted `@wordpress/ui` disclosure or native `<details>`
+	 * fallback is currently expanded.
 	 *
 	 * @param {Element|null} host Disclosure host element.
-	 * @return {boolean} Whether the disclosure is currently open.
+	 * @return {boolean} True when open.
 	 */
 	const isDisclosureOpen = (host) => {
 		if (!host) {
@@ -349,16 +353,14 @@
 	};
 
 	/**
-	 * Open or close a Booster disclosure host via `window.ranBoosterDisclosure` with native fallback.
+	 * Expand or collapse a mounted `@wordpress/ui` disclosure or native
+	 * `<details>` fallback.
 	 *
 	 * @param {Element|null} host Disclosure host element.
-	 * @param {boolean}      open Desired open state.
+	 * @param {boolean}      open Desired expanded state.
 	 */
 	const setDisclosureOpen = (host, open) => {
-		if (!host) {
-			return;
-		}
-		if (window.ranBoosterDisclosure?.setOpen?.(host, open)) {
+		if (!host || window.ranBoosterDisclosure?.setOpen?.(host, open)) {
 			return;
 		}
 		const trigger = host.querySelector?.(
@@ -377,12 +379,12 @@
 	};
 
 	/**
-	 * Add or remove an ID token on an element's `aria-describedby` attribute.
+	 * Add or remove an ID token in an element's `aria-describedby` attribute.
 	 *
 	 * @param {Element|null} el              Target element.
-	 * @param {string}       id              Token ID.
-	 * @param {boolean}      present         Whether the token should be present.
-	 * @param {boolean}      [prepend=false] Insert at start when adding.
+	 * @param {string}       id              Described-by element ID token.
+	 * @param {boolean}      present         True to include `id`, false to remove it.
+	 * @param {boolean}      [prepend=false] True to place `id` ahead of existing tokens.
 	 */
 	const updateDescribedBy = (el, id, present, prepend = false) => {
 		if (!el || !id) {

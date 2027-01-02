@@ -2,8 +2,11 @@
  * Visual-parity diff runner, standalone HTML review sheet renderer, and CLI
  * for RAN Booster before/after screenshot comparisons (zero npm deps).
  *
- * Reuses `diffPngBuffers` from `./png-diff.mjs` and canonical containment
- * helpers from `../helpers/wp-env.mjs`.
+ * Defaults to `build/visual-parity` (`baseline/`, `current/`, `diff/`) and
+ * accepts `RAN_VISUAL_PARITY_DIR`, `RAN_VISUAL_BASELINE_DIR`,
+ * `RAN_VISUAL_CURRENT_DIR`, and `RAN_VISUAL_DIFF_DIR` overrides. Reuses
+ * `diffPngBuffers` from `./png-diff.mjs` and canonical containment helpers
+ * from `../helpers/wp-env.mjs`.
  */
 
 import fs from 'node:fs';
@@ -25,22 +28,16 @@ const { O_WRONLY, O_CREAT, O_TRUNC, O_NOFOLLOW = 0 } = fs.constants;
 const WRITE_FLAGS = O_WRONLY + O_CREAT + O_TRUNC + O_NOFOLLOW;
 
 const SHEET_CSS = `
-body { margin: 0; padding: 24px; font: 14px/1.4 system-ui, sans-serif; background: #f6f7f7; color: #1d2327; }
-body, main { display: grid; gap: 16px; }
-.head, .card { background: #fff; border: 1px solid #dcdcde; border-radius: 6px; padding: 16px; }
-.card { display: grid; gap: 12px; }
-.card-head { display: flex; flex-wrap: wrap; justify-content: space-between; align-items: center; gap: 8px; }
-.card-head h2 { margin: 0; font-size: 1rem; }
-.badge { padding: 2px 10px; border-radius: 999px; font-size: .82rem; font-weight: 600; }
-.ok { background: #edfaef; color: #005c12; }
-.warn { background: #fcf0f1; color: #8a2424; }
+body { margin: 0; padding: 20px; font: 14px/1.4 system-ui, sans-serif; color: #1d2327; }
+.head, .card { border: 1px solid #dcdcde; padding: 14px; margin-bottom: 14px; }
+.card-head { display: flex; flex-wrap: wrap; justify-content: space-between; gap: 8px; }
+.ok { background: #edfaef; color: #005c12; padding: 2px 8px; }
+.warn, .missing { background: #fcf0f1; color: #8a2424; padding: 2px 8px; }
 .grid { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 12px; }
 @media (max-width: 900px) { .grid { grid-template-columns: 1fr; } }
-figure { margin: 0; border: 1px solid #dcdcde; border-radius: 4px; }
-figcaption { padding: 6px 10px; font-size: .82rem; background: #f0f0f1; border-bottom: 1px solid #dcdcde; }
+figure { margin: 0; border: 1px solid #dcdcde; }
 figure a:focus-visible { outline: 2px solid #2271b1; outline-offset: 2px; }
-figure img { display: block; width: 100%; height: auto; }
-.missing { padding: 16px; color: #8a2424; margin: 0; }`;
+figure img { display: block; width: 100%; height: auto; }`;
 
 const lstat = (p) => fs.lstatSync(p, { throwIfNoEntry: false });
 const isChanged = (e) => e.status !== 'ok' || e.changedPixels > 0;
@@ -86,16 +83,18 @@ function assertSafeRelImg(src, maxUp = 1) {
 	return src;
 }
 
-function assertRegularFile(root, target, allowMissing = true) {
-	const parent = resolveCanonicalPath(path.dirname(target));
-	if (!isSameOrWithin(parent, root)) {
+function assertRegularFile(root, target, isOutput = true) {
+	if (!isSameOrWithin(resolveCanonicalPath(path.dirname(target)), root)) {
 		throw new Error('Path escapes visual-parity root');
 	}
 	const st = lstat(target);
-	const bad = st ? st.isSymbolicLink() || !st.isFile() : !allowMissing;
+	const bad = st
+		? st.isSymbolicLink() || !st.isFile() || (isOutput && st.nlink > 1)
+		: !isOutput;
 	if (bad) {
-		const base = path.basename(target);
-		throw new Error(`Refusing symlink or non-file: ${base}`);
+		throw new Error(
+			`Refusing symlink/hard-link/non-file: ${path.basename(target)}`
+		);
 	}
 }
 
@@ -173,27 +172,21 @@ export function renderVisualDiffHtml({ generatedAt, entries, maxUp = 1 }) {
 		if (e.status === 'dimension-mismatch') {
 			badge = `${e.status}${e.dimensions ? ` (${e.dimensions})` : ''} · ${pct}`;
 		}
-		const imgs = [
-			fig(e.name, 'Before', e.beforeSrc),
-			fig(e.name, 'After', e.afterSrc),
-			fig(e.name, 'Red Pixel-Diff Overlay', e.diffSrc),
-		].join('');
-		return [
-			`<article class="card"><header class="card-head"><h2><code>${h(e.name)}</code></h2>`,
-			`<span class="badge ${tone}">${h(badge)}</span></header>`,
-			`<div class="grid">${imgs}</div></article>`,
-		].join('\n');
+		return `<article class="card"><header class="card-head"><h2><code>${h(e.name)}</code></h2>
+<span class="badge ${tone}">${h(badge)}</span></header><div class="grid">
+${fig(e.name, 'Before', e.beforeSrc)}
+${fig(e.name, 'After', e.afterSrc)}
+${fig(e.name, 'Red Pixel-Diff Overlay', e.diffSrc)}
+</div></article>`;
 	});
-	return [
-		'<!DOCTYPE html><html lang="en"><head><meta charset="utf-8">',
-		'<meta name="viewport" content="width=device-width,initial-scale=1">',
-		'<title>RAN Booster — Visual Parity Diff Sheet</title>',
-		`<style>${SHEET_CSS}</style></head><body>`,
-		'<header class="head"><h1>RAN Booster — Visual Parity Diff Sheet</h1>',
-		`<p>Generated ${h(generatedAt)} · Captures: <strong>${h(entries.length)}</strong>`,
-		` · Changed/missing: <strong>${h(changed)}</strong></p></header>`,
-		`<main>${cards.join('\n')}</main></body></html>`,
-	].join('\n');
+	return `<!DOCTYPE html><html lang="en"><head><meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>RAN Booster — Visual Parity Diff Sheet</title>
+<style>${SHEET_CSS}</style></head><body>
+<header class="head"><h1>RAN Booster — Visual Parity Diff Sheet</h1>
+<p>Generated ${h(generatedAt)} · Captures: <strong>${h(entries.length)}</strong>
+ · Changed/missing: <strong>${h(changed)}</strong></p></header>
+<main>${cards.join('\n')}</main></body></html>`;
 }
 
 /**
@@ -214,6 +207,9 @@ export function runVisualDiff(opts = resolveVisualDirs()) {
 	const diffDir = assertDir(root, opts.diffDir, 'diffDir', true);
 	const overlaysDir = path.join(diffDir, 'overlays');
 	const canonOv = assertDir(root, overlaysDir, 'overlaysDir', true);
+	if (sameDir(baseDir, currDir)) {
+		throw new Error('baselineDir and currentDir must not match');
+	}
 	const outDirs = [diffDir, canonOv];
 	if (outDirs.some((o) => sameDir(o, baseDir) || sameDir(o, currDir))) {
 		throw new Error('Output dir must not match baselineDir or currentDir');
@@ -232,7 +228,8 @@ export function runVisualDiff(opts = resolveVisualDirs()) {
 		const parts = path.relative(diffDir, to).split(path.sep);
 		return assertSafeRelImg(parts.map(encSeg).join('/'), maxUp);
 	};
-	const [tol, read] = [opts.tolerance ?? 0, fs.readFileSync];
+	const tol = opts.tolerance ?? 0;
+	const read = fs.readFileSync;
 	const overlays = [];
 	const entries = names.map((name) => {
 		const bPath = baseSet.has(name) ? path.join(baseDir, name) : '';

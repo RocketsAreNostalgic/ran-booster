@@ -78,26 +78,23 @@
 	display: none;
 }
 
-/* Keep source-card popover triggers at full contrast while dimming disabled card copy and controls. */
-.ran-booster-admin
-	.ran-booster-package-source-shell:is(:disabled, .is-disabled)
-	.ran-booster-source-choice
-	:is(
-		.ran-booster-source-choice__header,
-		small,
-		.ran-booster-source-choice__meta
-	) {
-	opacity: 0.62;
-}
-
+/* Mute disabled source-choice cards via surface and token colors rather than opacity so all copy and Popover triggers stay >= 4.5:1. */
 .ran-booster-admin
 	.ran-booster-package-source-shell:is(:disabled, .is-disabled)
 	.ran-booster-source-choice,
 .ran-booster-admin
 	.ran-booster-package-source-shell:is(:disabled, .is-disabled)
-	.ran-booster-source-choice:is(:hover, :focus, :focus-within) {
+	.ran-booster-source-choice:is(:hover, :focus, :focus-within),
+.ran-booster-admin
+	.ran-booster-source-choice:is(
+		.is-disabled,
+		:has(.ran-booster-source-choice__input:disabled),
+		:has(.ran-booster-source-choice__input[aria-disabled="true"])
+	) {
 	--_cc-border: var(--ran-booster-control-border);
 	--_cc-bg: var(--ran-booster-surface-subtle);
+	--_sc-heading: var(--ran-booster-text-muted);
+	--_sc-copy: var(--ran-booster-text-subtle);
 
 	color: var(--ran-booster-text-subtle);
 	cursor: not-allowed;
@@ -228,33 +225,20 @@
 }
 
 .ran-booster-source-choice strong {
-	color: var(--ran-booster-text);
+	color: var(--_sc-heading, var(--ran-booster-text));
 	font-size: var(--ran-booster-font-size-md);
 }
 
 .ran-booster-source-choice small {
 	margin-block-start: var(--ran-booster-space-5);
-	color: var(--ran-booster-text);
+	color: var(--_sc-copy, var(--ran-booster-text));
 	font-size: var(--ran-booster-font-size-md);
 	line-height: var(--ran-booster-line-height-heading);
 }
 
-.ran-booster-admin
-	.ran-booster-package-source-shell:is(:disabled, .is-disabled)
-	.ran-booster-source-choice
-	small,
-.ran-booster-source-choice:is(
-		.is-disabled,
-		:has(.ran-booster-source-choice__input:disabled),
-		:has(.ran-booster-source-choice__input[aria-disabled="true"])
-	)
-	small {
-	color: var(--ran-booster-text-subtle);
-}
-
 .ran-booster-source-choice__meta {
 	margin-block-start: var(--ran-booster-space-6);
-	color: var(--ran-booster-text-subtle);
+	color: var(--_sc-meta, var(--ran-booster-text-subtle));
 	font-size: var(--ran-booster-font-size-sm);
 	font-weight: 400;
 	line-height: var(--ran-booster-line-height-heading);
@@ -1520,8 +1504,35 @@
 
 	.ran-booster-admin
 		.ran-booster-package-source-shell:is(:disabled, .is-disabled)
-		.ran-booster-source-choice {
+		.ran-booster-source-choice,
+	.ran-booster-admin
+		.ran-booster-package-source-shell:is(:disabled, .is-disabled)
+		.ran-booster-source-choice:is(:hover, :focus, :focus-within),
+	.ran-booster-admin
+		.ran-booster-source-choice:is(
+			.is-disabled,
+			:has(.ran-booster-source-choice__input:disabled),
+			:has(.ran-booster-source-choice__input[aria-disabled="true"])
+		) {
+		--_sc-heading: GrayText;
+		--_sc-copy: GrayText;
+		--_sc-meta: GrayText;
+
 		border-color: GrayText;
+		color: GrayText;
+	}
+
+	.ran-booster-admin
+		.ran-booster-package-source-shell:is(:disabled, .is-disabled)
+		.ran-booster-source-choice
+		.ran-booster-icon,
+	.ran-booster-admin
+		.ran-booster-source-choice:is(
+			.is-disabled,
+			:has(.ran-booster-source-choice__input:disabled),
+			:has(.ran-booster-source-choice__input[aria-disabled="true"])
+		)
+		.ran-booster-icon {
 		color: GrayText;
 	}
 

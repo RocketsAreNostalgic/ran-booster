@@ -824,11 +824,24 @@
 			}
 		}
 
+		function settlePostApply() {
+			const resolve = pendingPostApplyResolve;
+			pendingPostApplyResolve = null;
+			resolve?.();
+		}
+
 		function cancelActiveReview() {
 			reviewEpoch += 1;
 			const superseded = activeReviewXhr;
+			const wasPreview =
+				activeReviewKind === 'preview' && Boolean(superseded);
 			activeReviewXhr = null;
+			activeReviewKind = 'preview';
 			superseded?.abort();
+			if (wasPreview) {
+				showMessage('', 'info');
+			}
+			settlePostApply();
 		}
 
 		function setReviewBusy(busy) {
@@ -879,9 +892,7 @@
 			setPreviewBusy(false);
 			setReviewBusy(false);
 			activeReviewKind = 'preview';
-			const resolve = pendingPostApplyResolve;
-			pendingPostApplyResolve = null;
-			resolve?.();
+			settlePostApply();
 		}
 
 		function resetReview() {
@@ -1051,6 +1062,7 @@
 				showReviewError(false);
 				setReviewBusy(true);
 				if (activeReviewKind !== 'post-apply') {
+					activeReviewKind = 'preview';
 					if (
 						results &&
 						apply?.getAttribute('aria-busy') !== 'true'

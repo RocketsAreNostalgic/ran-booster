@@ -1728,10 +1728,7 @@ PHP;
 	}
 
 	public function test_htmx_preview_preserves_empty_selection_lookup_decisions_and_paginated_cursor(): void {
-		$now        = 0.0;
-		$clock      = static function () use ( &$now ): float {
-			return $now;
-		};
+		$clock      = (object) array( 'now' => 0.0 );
 		$catalog    = new ProviderSecretPolicyCatalog();
 		$secrets    = $this->saved_profile_secrets( $catalog );
 		$lookups    = new InMemoryPublicRepositoryLookupProfileStore();
@@ -1739,14 +1736,19 @@ PHP;
 			'gh',
 			'GitHub',
 			$this->provider_policy( $secrets ),
-			static function ( RepositoryLookupRequest $r ) use ( &$now ): RepositoryDescriptor {
-				$now += 9.0;
-				$slug = substr( $r->locator, 6 );
-				return new RepositoryDescriptor( ProviderCode::parse( 'gh' ), $r->locator, $slug, 'repository-id', false, 'main', $r->credential_id );
+			static function ( RepositoryLookupRequest $r ) use ( $clock ): RepositoryDescriptor {
+				$clock->now += 9.0;
+				return new RepositoryDescriptor( ProviderCode::parse( 'gh' ), $r->locator, substr( $r->locator, 6 ), 'repository-id', false, 'main', $r->credential_id );
 			}
 		);
 		$registry   = new ProviderRegistry( array( $provider ), $catalog );
-		$controller = $this->make_controller( registry: $registry, secrets: $secrets, providers: $registry, public_lookup_profiles: $lookups, verifier_clock: $clock );
+		$controller = $this->make_controller(
+			registry: $registry,
+			secrets: $secrets,
+			providers: $registry,
+			public_lookup_profiles: $lookups,
+			verifier_clock: static fn (): float => $clock->now
+		);
 		$packages   = array_map( static fn ( string $n ): BlueprintPackage => new BlueprintPackage( 'plugin', $n . '/' . $n . '.php', ucfirst( $n ), 'gh', 'repository-id', 'owner/' . $n, 'main', null ), array( 'alpha', 'bravo', 'charlie' ) );
 		$blueprint  = new PackageBlueprint( $packages, array( $this->blueprint_credential( 'gh', 'Dual-Use PAT', 'ghp_' . str_repeat( 'k', 36 ), array( $packages[2] ), 'classic', array( 'owner' => '' ), true ) ) );
 
@@ -1770,7 +1772,7 @@ PHP;
 
 		$this->with_uploaded_blueprint(
 			$blueprint,
-			function () use ( $htmx_preview, $lookups, &$now ): void {
+			function () use ( $htmx_preview, $lookups, $clock ): void {
 				// Batch 2 (review_start=1): bravo checked by default; hidden state, offered rows, lookup IDs, and hx-vals emitted.
 				list( $batch_two ) = $htmx_preview( array( 'review_start' => '1' ) );
 				$digest_two        = self::extract_attr( $batch_two, '/name="review_credentials_digest" value="([^"]+)"/' );
@@ -1779,31 +1781,25 @@ PHP;
 
 				// Credential refresh on batch 2 with 0 rows checked + lookup=import keeps cursor=1, 0 checked, lookup=import.
 				$common            = array(
-					'review_current_start'    => '1',
-					'selected_rows_submitted' => '1',
-					'selected_rows_offered'   => '1',
-					'credential_decisions'    => array( 0 => self::decision( 'target', 'saved-profile' ) ),
-					'lookup_decisions'        => array( 0 => self::lookup_decision( 'import', '', '' ) ),
+					'review_start'              => '1',
+					'review_current_start'      => '1',
+					'review_credentials_digest' => $digest_two,
+					'selected_rows_submitted'   => '1',
+					'selected_rows_offered'     => '1',
+					'credential_decisions'      => array( 0 => self::decision( 'target', 'saved-profile' ) ),
+					'lookup_decisions'          => array( 0 => self::lookup_decision( 'import', '', '' ) ),
 				);
-				list( $refreshed ) = $htmx_preview(
-					array(
-						'review_start'              => '1',
-						'review_credentials_digest' => $digest_two,
-					) + $common
-				);
+				list( $refreshed ) = $htmx_preview( $common );
 				self::assert_contains_all( $refreshed, array( 'name="review_current_start" value="1"', '0 selected' ) );
 				self::assertDoesNotMatchRegularExpression( '/name="selected_rows\[\]"[^>]*checked/', $refreshed );
 				self::assertMatchesRegularExpression( '/name="lookup_decisions\[0\]\[action\]" value="import"[^>]*checked/', $refreshed );
 
 				// S4 wrap-around: advancing batch 2 -> 3 keeps offered row 1 unchecked while newly offered row 2 defaults to checked, and resets lookup on live change.
-				$lookups->profiles  = array( 'gh' => 'saved-profile' );
-				$now                = -10.0;
-				list( $post_apply ) = $htmx_preview(
-					array(
-						'review_start'              => '2',
-						'review_credentials_digest' => self::extract_attr( $refreshed, '/name="review_credentials_digest" value="([^"]+)"/' ),
-					) + $common
-				);
+				$lookups->profiles                   = array( 'gh' => 'saved-profile' );
+				$clock->now                          = -10.0;
+				$common['review_start']              = '2';
+				$common['review_credentials_digest'] = self::extract_attr( $refreshed, '/name="review_credentials_digest" value="([^"]+)"/' );
+				list( $post_apply )                  = $htmx_preview( $common );
 				self::assertStringContainsString( 'name="review_current_start" value="2"', $post_apply );
 				self::assertMatchesRegularExpression( '/name="selected_rows\[\]"[^>]*value="2"[^>]*checked/', $post_apply );
 				self::assertDoesNotMatchRegularExpression( '/name="selected_rows\[\]"[^>]*value="1"[^>]*checked/', $post_apply );
@@ -1813,27 +1809,20 @@ PHP;
 				list( , $rejected ) = $htmx_preview( array( 'selected_rows_offered' => 'bad' ) );
 				self::assertSame( array( 400, '#ran-booster-portability-import-preview-message', 'outerHTML', 'unset' ), array( $rejected->status, $rejected->header( 'HX-Retarget' ), $rejected->header( 'HX-Reswap' ), $rejected->header( 'HX-Reselect' ) ) );
 
-				// Explicit empty selection survives a credential state that blocks previously offered row 2 (leave -> target).
-				$now             = 0.0;
-				list( $leaving ) = $htmx_preview(
-					array(
-						'review_start'            => '2',
-						'selected_rows_submitted' => '1',
-						'selected_rows_offered'   => '2',
-						'credential_decisions'    => array( 0 => self::decision( 'leave' ) ),
-					)
-				);
-				$offered_leaving = self::extract_attr( $leaving, '/name="selected_rows_offered" value="([^"]+)"/' );
-				self::assertContains( '2', explode( ',', $offered_leaving ) );
-				list( $restored ) = $htmx_preview(
-					array(
-						'review_start'            => '2',
-						'selected_rows_submitted' => '1',
-						'selected_rows_offered'   => $offered_leaving,
-						'credential_decisions'    => array( 0 => self::decision( 'target', 'saved-profile' ) ),
-					)
-				);
-				self::assertDoesNotMatchRegularExpression( '/name="selected_rows\[\]"[^>]*value="2"[^>]*checked/', $restored );
+				// Explicit opt-outs survive both empty and mixed (row 0 checked, row 2 unchecked) selections across leave -> target.
+				foreach ( array( array(), array( 'selected_rows' => array( '0' ) ) ) as $kept ) {
+					$clock->now                      = 0.0;
+					$base                            = array( 'review_start' => '2' ) + $kept;
+					$base['selected_rows_submitted'] = '1';
+					$base['selected_rows_offered']   = '0,2';
+					$base['credential_decisions']    = array( 0 => self::decision( 'leave' ) );
+					list( $leaving )                 = $htmx_preview( $base );
+					$base['selected_rows_offered']   = self::extract_attr( $leaving, '/name="selected_rows_offered" value="([^"]+)"/' );
+					self::assertContains( '2', explode( ',', $base['selected_rows_offered'] ) );
+					$base['credential_decisions'] = array( 0 => self::decision( 'target', 'saved-profile' ) );
+					list( $restored )             = $htmx_preview( $base );
+					self::assertDoesNotMatchRegularExpression( '/name="selected_rows\[\]"[^>]*value="2"[^>]*checked/', $restored );
+				}
 			},
 			self::PASSWORD
 		);

@@ -159,27 +159,12 @@ test('setReviewBusy locks active controls, restores blurred lookup focus, and di
 	const q = (el, sel) => el?.querySelector?.(sel) ?? null;
 	const qa = (el, sel) => Array.from(el?.querySelectorAll?.(sel) ?? []);
 	const actionableRows = Function(
-		'review',
-		'q',
-		'qa',
-		`"use strict"; return (${source
-			.slice(
-				source.indexOf(
-					"() =>\n\t\t\tqa(\n\t\t\t\treview,\n\t\t\t\t'[data-portability-row]"
-				),
-				source.indexOf('\n\t\tconst selectedRows')
-			)
-			.replace(/;\s*$/, '')});`
+		'review,q,qa',
+		`"use strict"; return (${source.slice(source.indexOf("() =>\n\t\t\tqa(\n\t\t\t\treview,\n\t\t\t\t'[data-portability-row]"), source.indexOf('\n\t\tconst selectedRows')).replace(/;\s*$/, '')});`
 	)({ querySelectorAll: () => [badAdopt] }, q, qa);
 	let synced = 0;
 	const setReviewBusy = Function(
-		'review',
-		'q',
-		'qa',
-		'syncReviewControls',
-		'actionableRows',
-		'updateSelectionControls',
-		'focusElement',
+		'review,q,qa,syncReviewControls,actionableRows,updateSelectionControls,focusElement',
 		`"use strict"; let busyFocusedId = ''; let reviewConfirmed = true; return (${source.slice(source.indexOf('\t\tfunction setReviewBusy('), source.indexOf('\n\t\tfunction finishReview('))});`
 	)(
 		review,
@@ -211,6 +196,18 @@ test('setReviewBusy locks active controls, restores blurred lookup focus, and di
 		],
 		[false, false, true, 1, true, 1]
 	);
+
+	const events = [];
+	const cancelActiveReview = Function(
+		'showMessage,xhr,done',
+		`"use strict"; let reviewEpoch = 0, activeReviewXhr = xhr, activeReviewKind = 'preview', pendingPostApplyResolve = done; ${source.slice(source.indexOf('\t\tfunction settlePostApply('), source.indexOf('\n\t\tfunction setReviewBusy('))}; return cancelActiveReview;`
+	)(
+		(t, i) => events.push(['msg', t, i]),
+		{ abort: () => events.push(['abort']) },
+		() => events.push(['settled'])
+	);
+	cancelActiveReview();
+	assert.deepEqual(events, [['abort'], ['msg', '', 'info'], ['settled']]);
 });
 
 test('portability export password errors delegate to ranBoosterNotice.setFieldError while preserving aria-describedby hints', () => {

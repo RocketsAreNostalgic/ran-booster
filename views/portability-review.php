@@ -472,10 +472,9 @@ $portability_print_refresh_attrs   = static function () use ( $portability_ajax_
 <?php endif; ?>
 <div id="ran-booster-portability-package-review" class="ran-booster-collection">
 	<?php
-	$portability_preserve_empty_selection = ! $has_actionable_rows && array() === $portability_selected_rows;
-	$portability_emitted_offered_rows     = array() === $portability_selected_rows && is_array( $portability_offered_rows )
-		? array_values( array_unique( array_merge( $portability_offered_rows, array_keys( $portability_actionable_rows ) ) ) )
-		: array_keys( $portability_actionable_rows );
+	$portability_opted_out                = null === $portability_selected_rows ? array() : array_diff( $portability_offered_rows ?? array(), $portability_selected_rows );
+	$portability_preserve_empty_selection = ! $has_actionable_rows && ( array() === $portability_selected_rows || array() !== $portability_opted_out );
+	$portability_emitted_offered_rows     = array_values( array_unique( array_merge( $portability_opted_out, array_keys( $portability_actionable_rows ) ) ) );
 	?>
 	<?php if ( $has_actionable_rows || $portability_preserve_empty_selection ) : ?>
 		<input type="hidden" name="selected_rows_submitted" value="1" data-portability-review-state>

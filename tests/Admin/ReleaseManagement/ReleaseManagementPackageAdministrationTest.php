@@ -764,7 +764,7 @@ final class ReleaseManagementPackageAdministrationTest extends TestCase {
 			self::assertStringNotContainsString( 'version 2.0 is available.', $pane, $failure_code );
 			$action = $this->render_source_actions( $b_ctl, $type, $identifier, $package->source_revision() );
 			self::assertStringNotContainsString( 'data-ran-booster-managed-release-native-update', $action, $failure_code );
-			self::assert_contains_all( $action, array( 'aria-disabled="true"', 'data-ran-booster-review-available="0"' ), $failure_code );
+			self::assert_contains_all( $action, array( 'aria-disabled="true"', 'Resolve the repository notice above before reviewing a release.' ), $failure_code );
 			self::assertSame( array(), $b_track->calls, $failure_code );
 		}
 

@@ -143,12 +143,21 @@
 	document.addEventListener('htmx:beforeOnLoad', (event) => {
 		const xhr = event.detail?.xhr;
 		const elt = event.detail?.elt || event.target;
+		const sourceForm = elt?.form || elt;
+		const suppressesLeaveGuard =
+			sourceForm === packageLeaveForm ||
+			Boolean(
+				sourceForm?.hasAttribute?.(
+					'data-ran-booster-suppresses-leave-guard'
+				) ||
+				elt?.hasAttribute?.('data-ran-booster-suppresses-leave-guard')
+			);
 		if (
 			event.defaultPrevented ||
 			!xhr ||
 			!packageLeaveState ||
 			!packageLeaveForm ||
-			(elt?.form || elt) !== packageLeaveForm
+			!suppressesLeaveGuard
 		) {
 			return;
 		}
@@ -720,6 +729,7 @@
 					);
 					const selected = tabs.find(function (tab) {
 						return (
+							tab.checked === true ||
 							tab.getAttribute?.('aria-pressed') === 'true' ||
 							tab.classList?.contains?.('is-selected')
 						);
@@ -1051,7 +1061,14 @@
 										false
 									);
 								}
-								card.setAttribute?.('aria-pressed', 'false');
+								if (card.type === 'radio') {
+									card.checked = false;
+								} else {
+									card.setAttribute?.(
+										'aria-pressed',
+										'false'
+									);
+								}
 								const cardBadge = cardHost.querySelector?.(
 									'[data-ran-booster-source-badge]'
 								);
@@ -1103,7 +1120,10 @@
 					sourceControls
 						.querySelectorAll?.('[data-ran-booster-source-choice]')
 						?.forEach(function (choice) {
-							if (choice.tagName === 'BUTTON') {
+							if (
+								choice.tagName === 'BUTTON' ||
+								choice.tagName === 'INPUT'
+							) {
 								choice.disabled = controlsDisabled;
 							}
 						});
@@ -1232,10 +1252,14 @@
 						if (cardHost && cardHost !== candidate) {
 							cardHost.classList.toggle('is-selected', selected);
 						}
-						candidate.setAttribute(
-							'aria-pressed',
-							selected ? 'true' : 'false'
-						);
+						if (candidate.type === 'radio') {
+							candidate.checked = selected;
+						} else {
+							candidate.setAttribute(
+								'aria-pressed',
+								selected ? 'true' : 'false'
+							);
+						}
 					});
 					panes.forEach(function (pane) {
 						pane.hidden =
@@ -1280,12 +1304,17 @@
 				};
 
 				tabs.forEach(function (tab) {
-					if (tab.tagName !== 'BUTTON') {
-						return;
+					if (tab.tagName === 'BUTTON') {
+						tab.addEventListener('click', function () {
+							selectTab(tab);
+						});
+					} else if (tab.tagName === 'INPUT') {
+						tab.addEventListener('change', function () {
+							if (tab.checked) {
+								selectTab(tab);
+							}
+						});
 					}
-					tab.addEventListener('click', function () {
-						selectTab(tab);
-					});
 				});
 			});
 	}

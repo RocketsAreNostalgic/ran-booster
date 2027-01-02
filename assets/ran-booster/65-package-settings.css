@@ -214,9 +214,23 @@
 
 .ran-booster-source-choice:has(
 	.ran-booster-source-choice__trigger:focus-visible
-) {
+),
+.ran-booster-source-choice:has(input:focus-visible) {
 	outline: 2px solid var(--ran-booster-focus-color);
 	outline-offset: 2px;
+}
+
+.ran-booster-admin
+	.ran-booster-source-choice:has(
+		.ran-booster-source-choice__trigger[aria-pressed="true"],
+		input:checked
+	) {
+	--_cc-check: block;
+	--_cc-fc-bw: 2px;
+	--_cc-fc-bc: Highlight;
+	--_cc-border: var(--_cc-tone);
+	--_cc-bg: var(--ran-booster-surface-info);
+	--_cc-ring: inset 0 0 0 1px var(--_cc-tone);
 }
 
 .ran-booster-source-choice__badge[hidden],
@@ -246,7 +260,12 @@
 	.ran-booster-package-source-shell:is(:disabled, .is-disabled)
 	.ran-booster-source-choice
 	small,
-.ran-booster-source-choice.is-disabled small {
+.ran-booster-source-choice:is(
+		.is-disabled,
+		:has(input:disabled),
+		:has([aria-disabled="true"])
+	)
+	small {
 	color: var(--ran-booster-text-subtle);
 }
 
@@ -1507,6 +1526,10 @@
 	.ran-booster-source-choice:has(
 		.ran-booster-source-choice__trigger:focus-visible
 	) {
+		outline-color: Highlight;
+	}
+
+	.ran-booster-source-choice:has(input:focus-visible) {
 		outline-color: Highlight;
 	}
 

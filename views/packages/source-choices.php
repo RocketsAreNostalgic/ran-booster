@@ -46,6 +46,7 @@ $source_companion_notes  = array(
 			$source_heading          = $source_choice['heading'];
 			$source_slug             = preg_replace( '/[^a-z0-9_-]/', '', strtolower( (string) $source_key ) );
 			$tab_id                  = 'ran-booster-source-tab-' . $source_slug;
+			$badge_id                = $tab_id . '-badge';
 			$description_id          = $tab_id . '-description';
 			$meta_id                 = $tab_id . '-meta';
 			$note_id                 = $tab_id . '-note';
@@ -75,7 +76,7 @@ $source_companion_notes  = array(
 						<button id="<?php echo esc_attr( $tab_id ); ?>" aria-pressed="<?php echo $is_selected ? 'true' : 'false'; ?>" aria-labelledby="<?php echo esc_attr( $tab_id . '-heading' ); ?>" aria-describedby="<?php echo esc_attr( $described_by ); ?>"<?php echo $is_choice_disabled ? ' aria-disabled="true"' : ''; ?><?php disabled( $source_choices_disabled ); ?> type="button" class="ran-booster-source-choice__trigger<?php echo $is_selected ? ' is-selected' : ''; ?><?php echo $is_choice_disabled ? ' is-disabled' : ''; ?>" data-ran-booster-source-choice="<?php echo esc_attr( $source_key ); ?>" data-ran-booster-source-hydratable="<?php echo $source_choice['client_hydratable'] ? '1' : '0'; ?>">
 							<span class="ran-booster-inline-label"><?php \RAN\Admin\Component\AdminIcon::print( $source_choice_icon, 'ran-booster-icon--muted', 16 ); ?><strong id="<?php echo esc_attr( $tab_id . '-heading' ); ?>" data-ran-booster-source-heading><?php echo esc_html( $source_heading ); ?></strong></span>
 						</button>
-						<span class="ran-booster-source-choice__badge" data-ran-booster-source-badge hidden></span>
+						<span id="<?php echo esc_attr( $badge_id ); ?>" class="ran-booster-source-choice__badge" data-ran-booster-source-badge hidden></span>
 					</span>
 					<small id="<?php echo esc_attr( $description_id ); ?>" data-ran-booster-source-description><?php echo $source_description_html; // phpcs:ignore WordPress.Security.EscapeOutput.OutputNotEscaped -- Escaped above with wp_kses() or esc_html(). ?></small>
 					<?php if ( null !== $companion_note ) { ?>

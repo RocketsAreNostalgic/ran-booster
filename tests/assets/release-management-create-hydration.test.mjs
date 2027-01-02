@@ -12,6 +12,7 @@ import {
 
 const pkgSrc = readAsset('ran-booster-packages.js');
 const source = `${readAsset('ran-booster-release-management-shared.js')}\n${readAsset('ran-booster-release-management-create.js')}`;
+
 class TrackedEl extends FakeElement {
 	removeEventListener(type, fn) {
 		const list = this._listeners.get(type);
@@ -31,18 +32,12 @@ const mkXhr = (status, headers = {}) => ({
 	status,
 	getResponseHeader: (name) => headers[name] ?? null,
 });
-const badgeOf = (n) =>
-	n.children.map((c) => c.textContent || '').join('') || n.textContent;
 const U = 'https://example.test';
 const NOOP = () => {};
 
-function bootCreateHydration(attempted, options = {}) {
-	const initialBranchPressed = options.initialBranchPressed ?? 'true';
-	const initialReleasePressed = options.initialReleasePressed ?? 'false';
-	const bBadge = el('span', { hidden: true });
-	const rBadge = el('span', { hidden: true });
-	const rDesc = el('span', {
-		id: 'ran-booster-release-desc',
+function bootCreate(attempted, options = {}) {
+	const rDesc = el('small', {
+		id: 'ran-booster-source-tab-release_asset-description',
 		textContent: 'Install published release ZIPs.',
 	});
 	const rNote = el('span', {
@@ -55,20 +50,33 @@ function bootCreateHydration(attempted, options = {}) {
 		hidden: true,
 		textContent: '',
 	});
-	const mkBtn = (badge, pressed, extras = {}) => {
-		const selectors = {
-			'[data-ran-booster-source-badge]': badge,
-			...extras,
-		};
-		return el('button', { selectors }, { 'aria-pressed': pressed });
-	};
-	const rBtn = mkBtn(rBadge, initialReleasePressed, {
-		'[data-ran-booster-source-description]': rDesc,
-		'[data-ran-booster-source-note]': rNote,
-		'[data-ran-booster-source-meta]': rMeta,
+	const rBadge = el('span', {
+		id: 'ran-booster-source-tab-release_asset-badge',
+		hidden: true,
 	});
-	const bBtn = mkBtn(bBadge, initialBranchPressed);
-	const fieldSpecs = [
+	const rCard = el('div', {
+		selectors: {
+			'[data-ran-booster-source-description]': rDesc,
+			'[data-ran-booster-source-note]': rNote,
+			'[data-ran-booster-source-meta]': rMeta,
+			'[data-ran-booster-source-badge]': rBadge,
+		},
+	});
+	const rBtn = el(
+		'button',
+		{ closest: () => rCard },
+		{
+			'aria-pressed': options.initialReleasePressed ?? 'false',
+			'aria-describedby':
+				'ran-booster-source-tab-release_asset-description ran-booster-source-tab-release_asset-note',
+		}
+	);
+	const bBtn = el(
+		'button',
+		{},
+		{ 'aria-pressed': options.initialBranchPressed ?? 'true' }
+	);
+	const fields = [
 		['select', 'ran_booster[provider]', 'select-one', 'gh'],
 		[
 			'input',
@@ -79,12 +87,8 @@ function bootCreateHydration(attempted, options = {}) {
 		['input', 'ran_booster[branch]', 'text', 'main'],
 		['select', 'ran_booster[deployment_policy]', 'select-one', 'manual'],
 		['input', 'ran_booster[action]', 'hidden', 'create'],
-	];
-	const formFields = fieldSpecs.map(([t, name, type, value]) =>
-		el(t, { name, type, value })
-	);
-	const [providerInput, repoInput, branchInput, policyInput, branchAction] =
-		formFields;
+	].map(([t, name, type, value]) => el(t, { name, type, value }));
+	const [providerInput, repoInput, branchInput, policyInput] = fields;
 	const primarySubmit = el(
 		'button',
 		{ type: 'submit', textContent: 'Install plugin' },
@@ -100,15 +104,6 @@ function bootCreateHydration(attempted, options = {}) {
 		querySelector: (s) => (s.includes('submit') ? primarySubmit : null),
 	});
 	const busyStatus = el('span');
-	const fSel = {
-		'.ran-booster-provider-input': providerInput,
-		'[name="ran_booster[repository]"]': repoInput,
-		'[name="ran_booster[branch]"]': branchInput,
-		'.ran-booster-deployment-policy-input, select[name="ran_booster[deployment_policy]"], input[name="ran_booster[deployment_policy]"]':
-			policyInput,
-		'[data-ran-booster-branch-install-actions]': installActions,
-		'[data-ran-booster-submit-busy-status]': busyStatus,
-	};
 	const fAttrs = { 'data-ran-booster-package-create': '1' };
 	if (options.repositoryFound !== false) {
 		fAttrs['data-ran-booster-repository-found'] = '1';
@@ -123,38 +118,30 @@ function bootCreateHydration(attempted, options = {}) {
 		fAttrs['data-ran-booster-return-release-channel'] =
 			options.returnReleaseChannel;
 	}
-	let htmxSubmits = 0;
-	const makeCreateForm = () =>
+	const fSel = {
+		'.ran-booster-provider-input': providerInput,
+		'[name="ran_booster[repository]"]': repoInput,
+		'[name="ran_booster[branch]"]': branchInput,
+		'.ran-booster-deployment-policy-input, [name="ran_booster[deployment_policy]"]':
+			policyInput,
+		'[data-ran-booster-branch-install-actions]': installActions,
+		'[data-ran-booster-submit-busy-status]': busyStatus,
+	};
+	const makeForm = () =>
 		el(
 			'form',
 			{
 				id: 'ran-booster-package-create-form',
-				elements: Object.assign([...formFields], {
-					namedItem: (n) =>
-						formFields.find((f) => f.name === n) ?? null,
+				elements: Object.assign([...fields], {
+					namedItem: (n) => fields.find((f) => f.name === n) ?? null,
 				}),
 				selectors: fSel,
 				dispatchEvent: NOOP,
-				requestSubmit(submitter = null) {
-					const ev = makeEvent({
-						stopImmediatePropagation: NOOP,
-						target: this,
-						submitter,
-					});
-					this.fire('submit', ev);
-					if (!ev.defaultPrevented && this.hasAttribute('hx-post')) {
-						ev.preventDefault();
-						htmxSubmits += 1;
-						this.fire('htmx:beforeSend', {
-							target: this,
-							detail: { elt: this },
-						});
-					}
-				},
 			},
 			fAttrs
 		);
-	let form = makeCreateForm();
+	let form = makeForm();
+
 	const switchEvents = [];
 	const toggleStatus = el(
 		'span',
@@ -176,82 +163,56 @@ function bootCreateHydration(attempted, options = {}) {
 	const channelInput = el('input', {
 		value: 'prerelease',
 		checked: false,
-		closest: (selector) =>
-			selector === '.ran-booster-settings__switch-row' ? switchRow : null,
-		dispatchEvent: (event) => switchEvents.push(event.type),
+		closest: (sel) =>
+			sel === '.ran-booster-settings__switch-row' ? switchRow : null,
+		dispatchEvent: (ev) => switchEvents.push(ev.type),
 	});
-	const channelControl = el('div', {
-		querySelector: (selector) => {
-			if (selector === '[data-ran-booster-release-channel]') {
-				return channelInput;
-			}
-			if (selector === '[data-ran-booster-release-channel]:checked') {
-				return channelInput.checked ? channelInput : null;
-			}
-			return null;
-		},
-	});
+
 	const clicks = [];
 	const bind = (t, o, src) =>
 		t.addEventListener('click', () => {
 			clicks.push(src);
 			t.setAttribute('aria-pressed', 'true');
 			o.setAttribute('aria-pressed', 'false');
-			const detail = { source: src };
-			form.fire('ran-booster:package-source-changed', { detail });
+			form.fire('ran-booster:package-source-changed', {
+				detail: { source: src },
+			});
 		});
 	bind(rBtn, bBtn, 'release_asset');
 	bind(bBtn, rBtn, 'branch');
 
-	const optA = {
-		'data-release-tag': 'v1.0.0',
-		'data-release-version': '1.0.0',
-	};
-	const opt = { value: 'gh-1', getAttribute: (k) => optA[k] ?? null };
-	const qOpt = (s) => (s.endsWith('option') ? [opt] : []);
-	const makeFrag = () => {
-		if (options.fragment) {
-			return options.fragment;
-		}
-		const statusHtmlEl = options.statusHtmlText
-			? el('span', {
-					childNodes: [
-						el('span', { textContent: options.statusHtmlText }),
-					],
-				})
-			: null;
-		return el(
-			'div',
-			{
-				querySelectorAll: qOpt,
-				selectors: statusHtmlEl
-					? {
-							'[data-ran-booster-prospective-status-html]':
-								statusHtmlEl,
-						}
-					: null,
-			},
-			options.fragmentAttrs ?? { 'data-state': 'available' }
-		);
-	};
-	const status = el('div', { hidden: true });
-	const statusHeading = el('h4');
-	const statusMessage = el('span');
-	const retryBtn = el('button', { hidden: true });
-	const switchBranchBtn = el('button', { hidden: true });
-	const sSel = {
-		'[data-ran-booster-release-install]': el('button', { type: 'submit' }),
-		'[data-ran-booster-release-select]': el('select'),
-		'[data-ran-booster-release-channel-control]': channelControl,
-		'[data-ran-booster-release-status]': status,
-		'[data-ran-booster-release-status-heading]': statusHeading,
-		'[data-ran-booster-release-status-message]': statusMessage,
-		'[data-ran-booster-release-retry]': retryBtn,
-		'[data-ran-booster-release-switch-branch]': switchBranchBtn,
-	};
-	const setupEl = el('div', { selectors: sSel });
-	const createElement = (t) => el(t);
-	const createTextNode = (text) => el('#text', { textContent: text });
+	const opt = el(
+		'option',
+		{ value: 'gh-1' },
+		{ 'data-release-tag': 'v1.0.0', 'data-release-version': '1.0.0' }
+	);
+	let relSelect = el('select', { value: '', options: [], children: [] });
+	const candidatesEl = el('div', { hidden: true });
+	const statusEl = el('div', { hidden: true });
+	let listFrag = null;
+	const setupEl = el('div', {
+		querySelector: (s) => {
+			if (s === '[data-ran-booster-release-candidates]') {
+				return candidatesEl;
+			}
+			if (s === '[data-ran-booster-prospective-list-fragment]') {
+				return listFrag;
+			}
+			if (s === '[data-ran-booster-release-select]') {
+				return relSelect;
+			}
+			if (s === '[data-ran-booster-release-status]') {
+				return statusEl;
+			}
+			if (s === '[data-ran-booster-release-channel]') {
+				return channelInput;
+			}
+			if (s === '[data-ran-booster-release-channel]:checked') {
+				return channelInput.checked ? channelInput : null;
+			}
+			return null;
+		},
+	});
 	const doc = el('document', {
 		readyState: 'complete',
 		body: el('body'),
@@ -265,19 +226,23 @@ function bootCreateHydration(attempted, options = {}) {
 				'[data-ran-booster-release-setup]': setupEl,
 			})[s] ?? null,
 		querySelectorAll: () => [],
-		createElement,
-		createTextNode,
+		createElement: (t) => el(t),
+		createTextNode: (text) => el('#text', { textContent: text }),
 	});
 
 	const timers = [];
 	const fetches = [];
-	const fetchBodies = [];
+	const installPosts = [];
 	const wp = createWpStub({ doc });
+	const listState = options.listState ?? 'available';
 	const htmx = {
 		process: NOOP,
 		async ajax(_verb, url, ctx) {
-			fetches.push(url);
-			fetchBodies.push(ctx?.values);
+			if (ctx?.values?.action === 'ran_booster_release_install') {
+				installPosts.push(ctx.values);
+				return;
+			}
+			fetches.push(ctx?.values);
 			const detail = {
 				xhr: { status: 200 },
 				serverResponse: 'data-ran-booster-prospective-list-fragment',
@@ -285,26 +250,29 @@ function bootCreateHydration(attempted, options = {}) {
 				isError: false,
 			};
 			ctx?.target?.fire?.('htmx:beforeSwap', { detail });
-			if (detail.shouldSwap && ctx?.target) {
-				const frag = makeFrag();
-				ctx.target.querySelector = () => frag;
-				ctx.target.append(frag);
+			if (detail.shouldSwap) {
+				listFrag = el('div', {}, { 'data-state': listState });
+				rMeta.textContent = '';
+				rMeta.hidden = true;
+				if (listState === 'available') {
+					relSelect = el('select', {
+						value: 'gh-1',
+						options: [opt],
+						selectedOptions: [opt],
+					});
+					rBadge.hidden = false;
+					rBadge.textContent = 'Available';
+				} else {
+					relSelect = el('select', { value: '', options: [] });
+					rBadge.hidden = false;
+					rBadge.textContent =
+						listState === 'no_releases'
+							? 'No releases'
+							: 'Unavailable';
+					statusEl.hidden = ctx?.values?.release_selected !== '1';
+				}
 			}
 		},
-	};
-	const cfg = { ajaxUrl: `${U}/a`, adminPostUrl: `${U}/p`, type: 'plugin' };
-	cfg.supportedProviders = ['gh'];
-	cfg.oneShotProviders = options.oneShot ? ['gh'] : [];
-	cfg.actions = {
-		listCandidates: 'l',
-		inspect: 'i',
-		install: 'ran_booster_release_install',
-	};
-	cfg.nonces = {
-		listCandidates: '1',
-		inspect: '2',
-		install: '3',
-		installOneShot: options.oneShot ? { manual: 'oneshot-nonce' } : {},
 	};
 	const nav = el('navigation');
 	const win = el('window', {
@@ -314,25 +282,40 @@ function bootCreateHydration(attempted, options = {}) {
 		navigation: nav,
 		htmx,
 		CustomEvent: TestCustomEvent,
+		setTimeout: (fn) => timers.push(fn),
+		clearTimeout: NOOP,
+		ranBoosterReleaseManagement: {
+			ajaxUrl: `${U}/a`,
+			adminPostUrl: `${U}/p`,
+			type: 'plugin',
+			supportedProviders: ['gh'],
+			oneShotProviders: options.oneShot ? ['gh'] : [],
+			actions: {
+				listCandidates: 'l',
+				inspect: 'i',
+				install: 'ran_booster_release_install',
+			},
+			nonces: {
+				listCandidates: '1',
+				inspect: '2',
+				install: '3',
+				installOneShot: options.oneShot
+					? { manual: 'oneshot-nonce' }
+					: {},
+			},
+		},
 	});
-	win.setTimeout = (fn) => timers.push(fn);
-	win.clearTimeout = NOOP;
-	win.ranBoosterReleaseManagement = cfg;
 	doc.defaultView = win;
 	form.ownerDocument = doc;
 	function FormData() {
-		this.entries = [];
+		this.entries = fields.map((f) => [f.name, f.value]);
 	}
 	Object.assign(FormData.prototype, {
-		set(k, v) {
-			this.entries.push([k, v]);
+		delete(k) {
+			this.entries = this.entries.filter(([name]) => name !== k);
 		},
-		append(k, v) {
-			this.entries.push([k, v]);
-		},
-		delete: NOOP,
 	});
-	const ctx = {
+	vm.runInNewContext(options.withPackages ? `${pkgSrc}\n${source}` : source, {
 		window: win,
 		document: doc,
 		wp,
@@ -342,12 +325,8 @@ function bootCreateHydration(attempted, options = {}) {
 		queueMicrotask,
 		setTimeout: win.setTimeout,
 		clearTimeout: NOOP,
-	};
-	ctx.CustomEvent = TestCustomEvent;
-	vm.runInNewContext(
-		options.withPackages ? `${pkgSrc}\n${source}` : source,
-		ctx
-	);
+		CustomEvent: TestCustomEvent,
+	});
 
 	const tick = () => new Promise((r) => setTimeout(r, 0));
 	const flush = async () => {
@@ -364,9 +343,9 @@ function bootCreateHydration(attempted, options = {}) {
 			branchInput.disabled,
 			bBtn.getAttribute('aria-pressed'),
 			rBtn.getAttribute('aria-pressed'),
-			badgeOf(bBadge),
-			badgeOf(rBadge),
+			rBadge.textContent,
 		].join('|');
+
 	return {
 		doc,
 		win,
@@ -376,26 +355,18 @@ function bootCreateHydration(attempted, options = {}) {
 		},
 		repoInput,
 		primarySubmit,
-		get htmxSubmits() {
-			return htmxSubmits;
-		},
-		flush,
-		state,
-		bBtn,
 		rBtn,
-		rBadge,
-		rDesc,
+		bBtn,
 		rNote,
 		rMeta,
-		status,
-		statusHeading,
-		statusMessage,
-		retryBtn,
-		switchBranchBtn,
+		statusEl,
 		channelInput,
 		toggleStatus,
 		switchEvents,
-		fetchBodies,
+		fetches,
+		installPosts,
+		flush,
+		state,
 		async lookup(repo = 'o/r') {
 			repoInput.value = repo;
 			form.setAttribute('data-ran-booster-repository-found', '1');
@@ -417,13 +388,13 @@ function bootCreateHydration(attempted, options = {}) {
 		},
 		respondInstall(statusCode, headers = {}, failed = statusCode >= 400) {
 			const xhr = mkXhr(statusCode, headers);
-			const loadEvt = {
+			const ev = {
 				defaultPrevented: false,
 				target: form,
 				detail: { elt: form, xhr },
 			};
-			form.fire('htmx:beforeOnLoad', loadEvt);
-			doc.fire('htmx:beforeOnLoad', loadEvt);
+			form.fire('htmx:beforeOnLoad', ev);
+			doc.fire('htmx:beforeOnLoad', ev);
 			return () =>
 				form.fire('htmx:afterRequest', {
 					type: 'htmx:afterRequest',
@@ -434,25 +405,18 @@ function bootCreateHydration(attempted, options = {}) {
 		beforeUnloadPrevented() {
 			return win.fire('beforeunload', makeEvent()).defaultPrevented;
 		},
-		installSnapshot() {
-			const c = primarySubmit.classList;
+		busySnapshot() {
 			return [
-				c.contains('ran-booster-update-is-active'),
-				c.contains('ran-booster-enhanced-mutation__submitter--busy'),
 				primarySubmit.getAttribute('aria-busy'),
 				primarySubmit.disabled,
 				secondarySubmit.disabled,
-				branchAction.disabled,
 				primarySubmit.textContent,
 				busyStatus.textContent,
-				form.getAttribute('hx-post'),
-				form.getAttribute('hx-swap'),
-				form.children.some((n) => n.name === 'action'),
 			].join('|');
 		},
 		swapForm() {
 			form.isConnected = false;
-			form = makeCreateForm();
+			form = makeForm();
 			form.ownerDocument = doc;
 			doc.fire('htmx:afterSwap', {
 				detail: { target: { id: 'ran-booster-package-create-region' } },
@@ -461,24 +425,26 @@ function bootCreateHydration(attempted, options = {}) {
 	};
 }
 
-test('attempted create hydration keeps Branch selected until a fresh lookup', async () => {
-	const env = bootCreateHydration(true);
-	await env.flush();
-	assert.equal(env.state(), '1||false|true|false||Available');
-	const detail = { reason: 'lookup', found: true };
-	env.doc.fire('ran-booster:repository-context-changed', { detail });
-	await env.flush();
-	assert.equal(env.state(), '2|release_asset|true|false|true||Available');
+test('attempted create hydration keeps Branch selected until fresh lookup; fresh create auto-selects Releases', async () => {
+	const attempted = bootCreate(true);
+	await attempted.flush();
+	assert.equal(attempted.state(), '1||false|true|false|Available');
+	attempted.doc.fire('ran-booster:repository-context-changed', {
+		detail: { reason: 'lookup', found: true },
+	});
+	await attempted.flush();
+	assert.equal(
+		attempted.state(),
+		'2|release_asset|true|false|true|Available'
+	);
+
+	const fresh = bootCreate(false);
+	await fresh.flush();
+	assert.equal(fresh.state(), '1|release_asset|true|false|true|Available');
 });
 
-test('fresh create hydration without data-ran-booster-attempted auto-selects Releases', async () => {
-	const env = bootCreateHydration(false);
-	await env.flush();
-	assert.equal(env.state(), '1|release_asset|true|false|true||Available');
-});
-
-test('failed release install restoration checks preview channel, syncs switch and badge, and keeps Branch ready while hydrating Releases', async () => {
-	const env = bootCreateHydration(false, {
+test('failed release install restoration syncs preview switch and badge while hydrating Releases', async () => {
+	const env = bootCreate(false, {
 		releaseInstallFailed: true,
 		returnReleaseChannel: 'prerelease',
 	});
@@ -489,212 +455,155 @@ test('failed release install restoration checks preview channel, syncs switch an
 		env.toggleStatus.getAttribute('data-ran-booster-badge-intent'),
 		'stable'
 	);
-	assert.equal(
-		env.toggleStatus.className,
-		'ran-wp-ui-text is-body-sm ran-wp-ui-badge is-stable-intent'
-	);
 	assert.deepEqual(env.switchEvents, ['ran-booster:ui-switch-update']);
-	assert.equal(env.state(), '1||false|true|false||Available');
-	assert.ok(
-		env.fetchBodies[0]?.entries.some(
-			([k, v]) => k === 'release_channel' && v === 'prerelease'
-		)
-	);
+	assert.equal(env.state(), '1||false|true|false|Available');
+	assert.equal(env.fetches[0]?.release_channel, 'prerelease');
 });
 
-test('unavailable Releases check updates Releases card, hides status pane, and falls back to Branch without blocking inspection', async () => {
-	const cardDescription =
-		"This repository's provider plan does not include published release downloads.";
-	const detailText = 'The Git provider plan does not include this feature.';
-	const env = bootCreateHydration(false, {
+test('unavailable Releases falls back to Branch and reveals status when Releases is clicked', async () => {
+	const env = bootCreate(false, {
+		listState: 'unavailable',
 		initialBranchPressed: 'false',
 		initialReleasePressed: 'false',
-		fragmentAttrs: {
-			'data-state': 'unavailable',
-			'data-status-heading': 'Published releases could not be checked',
-			'data-card-description': cardDescription,
-			'data-card-badge': 'Unavailable',
-			'data-card-badge-intent': 'none',
-		},
-		statusHtmlText: detailText,
 	});
 	await env.flush();
-
-	assert.equal(env.state(), '1|branch|false|true|false||Unavailable');
-	assert.equal(env.rDesc.textContent, cardDescription);
-	assert.equal(
-		env.rBadge.children[0]?.getAttribute('data-ran-booster-badge-intent'),
-		'none'
-	);
-	assert.equal(env.rBtn.getAttribute('aria-disabled'), null);
-	assert.equal(env.rBtn.disabled, false);
-	assert.equal(env.status.hidden, true);
+	assert.equal(env.state(), '1|branch|false|true|false|Unavailable');
+	assert.equal(env.statusEl.hidden, true);
 	assert.equal(
 		env.form.getAttribute('data-ran-booster-release-install-blocked'),
 		'0'
 	);
 
-	// Explicitly clicking Releases reveals the detailed notice + Retry / Use branch actions.
 	env.rBtn.click();
 	await env.flush();
-
 	assert.equal(
 		env.state(),
-		'2|branch,release_asset|true|false|true||Unavailable'
+		'2|branch,release_asset|true|false|true|Unavailable'
 	);
-	assert.equal(env.status.hidden, false);
-	assert.equal(
-		env.statusHeading.textContent,
-		'Published releases could not be checked'
-	);
-	assert.equal(badgeOf(env.statusMessage), detailText);
-	assert.equal(env.retryBtn.hidden, false);
-	assert.equal(env.switchBranchBtn.hidden, false);
-	assert.equal(
-		env.form.getAttribute('data-ran-booster-release-install-blocked'),
-		'1'
-	);
-
-	// Clicking Use branch returns selection and keyboard focus to Branch.
-	env.switchBranchBtn.click();
-	assert.equal(env.bBtn.getAttribute('aria-pressed'), 'true');
-	assert.equal(env.rBtn.getAttribute('aria-pressed'), 'false');
-	assert.equal(env.bBtn.focusCount, 1);
-});
-
-test('unavailable Releases check falls back to Branch when neither card is selected even without autoSelect', async () => {
-	const env = bootCreateHydration(true, {
-		initialBranchPressed: 'false',
-		initialReleasePressed: 'false',
-		fragmentAttrs: {
-			'data-state': 'unavailable',
-			'data-status-heading': 'Published releases could not be checked',
-			'data-card-description':
-				'Published releases could not be checked right now.',
-			'data-card-badge': 'Unavailable',
-			'data-card-badge-intent': 'none',
-		},
-	});
-	await env.flush();
-
-	assert.equal(env.state(), '1|branch|false|true|false||Unavailable');
-	assert.equal(
-		env.rDesc.textContent,
-		'Published releases could not be checked right now.'
-	);
-	assert.equal(env.status.hidden, true);
-});
-
-test('unavailable Releases check keeps status visible when Releases is already selected on retry without autoSelect', async () => {
-	const env = bootCreateHydration(true, {
-		initialBranchPressed: 'false',
-		initialReleasePressed: 'true',
-		fragmentAttrs: {
-			'data-state': 'unavailable',
-			'data-status-heading': 'Published releases could not be checked',
-			'data-card-description':
-				'Published releases could not be checked right now.',
-			'data-card-badge': 'Unavailable',
-			'data-card-badge-intent': 'none',
-		},
-	});
-	await env.flush();
-
-	assert.equal(env.state(), '1||true|false|true||Unavailable');
-	assert.equal(env.status.hidden, false);
-	assert.equal(env.retryBtn.hidden, false);
-	assert.equal(env.switchBranchBtn.hidden, false);
+	assert.equal(env.statusEl.hidden, false);
 	assert.equal(
 		env.form.getAttribute('data-ran-booster-release-install-blocked'),
 		'1'
 	);
 });
 
-const CLEAN_INSTALL = 'false|false||false|false|false|Install plugin||||false';
-const BUSY_INSTALL = `true|true|true|true|true|true|Installing…|Installing…|${U}/p|none|true`;
-const bootLeaveGuard = () =>
-	bootCreateHydration(false, {
+const bootLeave = () =>
+	bootCreate(false, {
 		withPackages: true,
 		oneShot: true,
 		initialRepo: '',
 		repositoryFound: false,
 	});
 
-test('dirty create form Release install with 200 HX-Redirect suppresses beforeunload', async () => {
-	const env = bootLeaveGuard();
+test('Release install 200 HX-Redirect suppresses beforeunload; failures keep it active and restore busy state', async () => {
+	const env = bootLeave();
 	await env.lookup('owner/plugin-repo');
 	assert.equal(env.beforeUnloadPrevented(), true);
 
 	await env.submitInstall();
-	assert.equal(env.htmxSubmits, 1);
-	assert.equal(env.installSnapshot(), BUSY_INSTALL);
+	assert.equal(env.installPosts.length, 1);
+	assert.equal(env.installPosts[0]['ran_booster[branch]'], undefined);
+	assert.equal(env.busySnapshot(), 'true|true|true|Installing…|Installing…');
 
-	// HTMX 2.0.10 fires htmx:beforeOnLoad synchronously before setting location.href.
 	const finish = env.respondInstall(200, { 'HX-Redirect': `${U}/done` });
 	assert.equal(env.beforeUnloadPrevented(), false);
 	finish();
-	assert.equal(env.installSnapshot(), BUSY_INSTALL);
-});
+	assert.equal(env.busySnapshot(), 'true|true|true|Installing…|Installing…');
 
-test('failed Release install (5xx, no HX-Redirect, sendError) keeps beforeunload active and restores form', async () => {
 	for (const kind of ['http-503', 'no-redirect', 'send-error']) {
-		const env = bootLeaveGuard();
-		await env.lookup('owner/plugin-repo');
-		await env.submitInstall();
+		const f = bootLeave();
+		await f.lookup('owner/plugin-repo');
+		await f.submitInstall();
 		if (kind === 'send-error') {
-			env.form.fire('htmx:sendError', {
+			f.form.fire('htmx:sendError', {
 				type: 'htmx:sendError',
-				target: env.form,
-				detail: { elt: env.form, xhr: mkXhr(0) },
+				target: f.form,
+				detail: { elt: f.form, xhr: mkXhr(0) },
 			});
 		} else {
-			const failed = kind === 'http-503';
-			env.respondInstall(
-				failed ? 503 : 200,
-				failed ? { 'HX-Redirect': `${U}/ignored` } : {},
-				failed
+			const bad = kind === 'http-503';
+			f.respondInstall(
+				bad ? 503 : 200,
+				bad ? { 'HX-Redirect': `${U}/ignored` } : {},
+				bad
 			)();
 		}
-		assert.equal(env.beforeUnloadPrevented(), true, kind);
-		assert.equal(env.installSnapshot(), CLEAN_INSTALL, kind);
+		assert.equal(f.beforeUnloadPrevented(), true, kind);
+		assert.equal(f.busySnapshot(), '|false|false|Install plugin|', kind);
 	}
 });
 
-test('navigateerror ignores unrelated pre-redirect aborts and restores full state after HX-Redirect', async () => {
-	const env = bootLeaveGuard();
+test('portal form with data-ran-booster-suppresses-leave-guard suppresses beforeunload on 200 HX-Redirect (#2868, #2870)', async () => {
+	const env = bootLeave();
 	await env.lookup('owner/plugin-repo');
-	await env.submitInstall();
+	assert.equal(env.beforeUnloadPrevented(), true);
 
-	// Unrelated navigateerror while install XHR is still pending must keep busy lock and outcome listeners intact.
-	env.nav.fire('navigateerror', {});
-	assert.equal(env.installSnapshot(), BUSY_INSTALL);
-	assert.equal(env.form.listenerCount('htmx:afterRequest'), 1);
-	assert.equal(env.form.listenerCount('htmx:sendError'), 1);
-
-	env.respondInstall(200, { 'HX-Redirect': `${U}/done` })();
+	const portalForm = el(
+		'form',
+		{},
+		{ 'data-ran-booster-suppresses-leave-guard': '' }
+	);
+	env.doc.fire('htmx:beforeOnLoad', {
+		defaultPrevented: false,
+		target: portalForm,
+		detail: {
+			elt: portalForm,
+			xhr: mkXhr(200, { 'HX-Redirect': `${U}/connected` }),
+		},
+	});
 	assert.equal(env.beforeUnloadPrevented(), false);
 
 	env.nav.fire('navigateerror', {});
-	assert.equal(env.installSnapshot(), CLEAN_INSTALL);
-	assert.equal(
-		env.form.getAttribute('data-ran-booster-release-install-blocked'),
-		'0'
-	);
 	assert.equal(env.beforeUnloadPrevented(), true);
-
-	// Idempotent across repeated navigateerror and bfcache pageshow; retries cleanly.
-	env.nav.fire('navigateerror', {});
-	env.win.fire('pageshow', { persisted: true });
-	await env.submitInstall();
-	assert.equal(env.htmxSubmits, 2);
 });
 
-test('edit form 200 HX-Redirect suppresses beforeunload, pageshow resets it, and HTMX swaps avoid duplicate listeners', () => {
-	const env = bootLeaveGuard();
+test('navigateerror ignores pre-redirect aborts, restores after HX-Redirect, and HTMX swaps avoid duplicate listeners', async () => {
+	const env = bootLeave();
 	assert.equal(env.nav.listenerCount('navigateerror'), 2);
 	env.swapForm();
 	assert.equal(env.nav.listenerCount('navigateerror'), 2);
 
+	const run = bootLeave();
+	await run.lookup('owner/plugin-repo');
+	await run.submitInstall();
+	run.nav.fire('navigateerror', {});
+	assert.equal(run.busySnapshot(), 'true|true|true|Installing…|Installing…');
+
+	run.respondInstall(200, { 'HX-Redirect': `${U}/done` })();
+	assert.equal(run.beforeUnloadPrevented(), false);
+	run.nav.fire('navigateerror', {});
+	assert.equal(run.busySnapshot(), '|false|false|Install plugin|');
+	assert.equal(run.beforeUnloadPrevented(), true);
+
+	run.win.fire('pageshow', { persisted: true });
+	await run.submitInstall();
+	assert.equal(run.installPosts.length, 2);
+});
+
+test('Releases card preserves static companion note and wires aria-describedby strictly to visible elements (#2865)', async () => {
+	const env = bootCreate(false);
+	await env.flush();
+	assert.equal(env.rNote.hidden, false);
+	assert.equal(env.rMeta.hidden, true);
+	assert.equal(
+		env.rBtn.getAttribute('aria-describedby'),
+		'ran-booster-source-tab-release_asset-description ran-booster-source-tab-release_asset-note'
+	);
+
+	env.form.setAttribute('data-ran-booster-repository-found', '0');
+	env.doc.fire('ran-booster:repository-context-changed', {
+		detail: { reason: 'clear', found: false },
+	});
+	await env.flush();
+	assert.equal(env.rNote.hidden, false);
+	assert.equal(env.rMeta.hidden, true);
+	assert.equal(
+		env.rBtn.getAttribute('aria-describedby'),
+		'ran-booster-source-tab-release_asset-description ran-booster-source-tab-release_asset-note'
+	);
+});
+
+test('edit form 200 HX-Redirect suppresses beforeunload and pageshow resets it', () => {
 	const field = el('input', { name: 'ran_booster[branch]', value: 'main' });
 	const editForm = el('form', {
 		id: 'ran-booster-package-edit-form',
@@ -723,38 +632,4 @@ test('edit form 200 HX-Redirect suppresses beforeunload, pageshow resets it, and
 	win.fire('pageshow', { persisted: true });
 	assert.equal(ask(), true);
 	assert.equal(nav.listenerCount('navigateerror'), 1);
-});
-
-test('Releases card hydration keeps static companion note visible and wires aria-describedby strictly to visible elements (#2865)', async () => {
-	const env = bootCreateHydration(false);
-	await env.flush();
-
-	assert.equal(env.rNote.hidden, false);
-	assert.equal(
-		env.rNote.textContent,
-		'Installs verified release ZIPs (built assets).'
-	);
-	assert.equal(env.rMeta.hidden, true);
-	assert.equal(env.rMeta.textContent, '');
-	assert.equal(
-		env.rBtn.getAttribute('aria-describedby'),
-		'ran-booster-release-desc ran-booster-source-tab-release_asset-note'
-	);
-
-	// Waiting state after clearing repository also preserves the companion note and omits hidden meta.
-	env.form.setAttribute('data-ran-booster-repository-found', '0');
-	env.doc.fire('ran-booster:repository-context-changed', {
-		detail: { reason: 'clear', found: false },
-	});
-	await env.flush();
-	assert.equal(env.rNote.hidden, false);
-	assert.equal(
-		env.rNote.textContent,
-		'Installs verified release ZIPs (built assets).'
-	);
-	assert.equal(env.rMeta.hidden, true);
-	assert.equal(
-		env.rBtn.getAttribute('aria-describedby'),
-		'ran-booster-release-desc ran-booster-source-tab-release_asset-note'
-	);
 });

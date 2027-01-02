@@ -89,19 +89,20 @@ function buildInstallFormHtml({
 		<label for="ran-booster-repository-name">Repository</label>
 		<input id="ran-booster-repository-name" type="text" name="ran_booster[repository]" class="ran-booster-repository-input" value="owner/example" />
 
-		<div data-ran-booster-source-card>
-			<button type="button" data-ran-booster-source-choice="release_asset" aria-pressed="${releasePressed}">
-				<span data-ran-booster-source-heading>Published releases</span>
-				<span data-ran-booster-source-description>Install published releases.</span>
-				<span data-ran-booster-source-badge hidden></span>
-				<span data-ran-booster-source-meta></span>
+		<div data-ran-booster-source-card="release_asset">
+			<button id="ran-booster-source-tab-release_asset" type="button" data-ran-booster-source-choice="release_asset" aria-pressed="${releasePressed}">
+				<span id="ran-booster-source-tab-release_asset-heading" data-ran-booster-source-heading>Published releases</span>
 			</button>
+			<span id="ran-booster-source-tab-release_asset-badge" data-ran-booster-source-badge hidden></span>
+			<small id="ran-booster-source-tab-release_asset-description" data-ran-booster-source-description>Install published releases.</small>
+			<span id="ran-booster-source-tab-release_asset-meta" data-ran-booster-source-meta hidden></span>
 		</div>
-		<div data-ran-booster-source-card>
-			<button type="button" data-ran-booster-source-choice="branch" aria-pressed="${branchPressed}">
-				<span data-ran-booster-source-description>Install from branch.</span>
-				<span data-ran-booster-source-badge hidden></span>
+		<div data-ran-booster-source-card="branch">
+			<button id="ran-booster-source-tab-branch" type="button" data-ran-booster-source-choice="branch" aria-pressed="${branchPressed}">
+				<span id="ran-booster-source-tab-branch-heading" data-ran-booster-source-heading>Branch</span>
 			</button>
+			<span id="ran-booster-source-tab-branch-badge" data-ran-booster-source-badge hidden></span>
+			<small id="ran-booster-source-tab-branch-description" data-ran-booster-source-description>Install from branch.</small>
 		</div>
 
 		<div data-ran-booster-source-pane="branch"${branchPaneHidden}>
@@ -116,11 +117,11 @@ function buildInstallFormHtml({
 			<input type="hidden" name="ran_booster_release_install_nonce" value="" />
 			${releaseChannelMarkup}
 			<input type="hidden" name="ran_booster_release_install_another" value="" />
-			<div data-ran-booster-release-status hidden>
+			<div id="ran-booster-prospective-status" data-ran-booster-release-status hidden>
 				<p data-ran-booster-release-status-heading></p>
 				<p data-ran-booster-release-status-message></p>
 			</div>
-			<div data-ran-booster-release-candidates hidden>
+			<div id="ran-booster-prospective-candidates" data-ran-booster-release-candidates hidden>
 				<label for="ran-booster-release-select">Release</label>
 				<select id="ran-booster-release-select" data-ran-booster-release-select></select>
 			</div>
@@ -174,28 +175,38 @@ function buildInstallFormHtml({
 </html>`;
 }
 
-function buildCandidatesFragment(provider) {
+function buildCandidatesFragment(provider, channel = 'stable') {
+	const trackLabel =
+		channel === 'prerelease' ? 'Preview track' : 'Stable track';
 	if (provider === 'bb') {
-		return `<div data-ran-booster-prospective-list-fragment data-state="available" data-status-heading="Releases loaded" data-status-message="1 release found.">
-			<select data-ran-booster-prospective-options>
+		return `<div id="ran-booster-prospective-candidates" data-ran-booster-release-candidates data-ran-booster-prospective-list-fragment data-state="available">
+			<label for="ran-booster-release-select">Release</label>
+			<select id="ran-booster-release-select" name="ran_booster_release_candidate" data-ran-booster-release-select>
 				<option
 					value="bb-2.0.0"
 					data-release-tag="v2.0.0"
 					data-release-version="2.0.0"
 					data-publication-immutable="0"
 					data-provenance-verified="0"
+					selected
 				>v2.0.0</option>
 			</select>
-		</div>`;
+		</div>
+		<span id="ran-booster-source-tab-release_asset-badge" data-ran-booster-source-badge hx-swap-oob="outerHTML"><span class="ran-wp-ui-text is-body-sm ran-wp-ui-badge is-stable-intent" data-ran-booster-badge data-ran-booster-badge-intent="stable">Available</span></span>
+		<small id="ran-booster-source-tab-release_asset-description" data-ran-booster-source-description hx-swap-oob="outerHTML">v2.0.0 · ${trackLabel}</small>
+		<span id="ran-booster-source-tab-release_asset-meta" data-ran-booster-source-meta hidden hx-swap-oob="outerHTML"></span>
+		<div id="ran-booster-prospective-status" class="screen-reader-text" data-ran-booster-release-status hx-swap-oob="outerHTML"><p data-ran-booster-release-status-heading>Releases loaded</p><p data-ran-booster-release-status-message>1 release found.</p></div>`;
 	}
-	return `<div data-ran-booster-prospective-list-fragment data-state="available" data-status-heading="Releases loaded" data-status-message="2 releases found.">
-		<select data-ran-booster-prospective-options>
+	return `<div id="ran-booster-prospective-candidates" data-ran-booster-release-candidates data-ran-booster-prospective-list-fragment data-state="available">
+		<label for="ran-booster-release-select">Release</label>
+		<select id="ran-booster-release-select" name="ran_booster_release_candidate" data-ran-booster-release-select>
 			<option
 				value="gh-1.2.3"
 				data-release-tag="v1.2.3"
 				data-release-version="1.2.3"
 				data-publication-immutable="0"
 				data-provenance-verified="0"
+				selected
 			>v1.2.3</option>
 			<option
 				value="gh-1.2.4"
@@ -205,7 +216,11 @@ function buildCandidatesFragment(provider) {
 				data-provenance-verified="0"
 			>v1.2.4</option>
 		</select>
-	</div>`;
+	</div>
+	<span id="ran-booster-source-tab-release_asset-badge" data-ran-booster-source-badge hx-swap-oob="outerHTML"><span class="ran-wp-ui-text is-body-sm ran-wp-ui-badge is-stable-intent" data-ran-booster-badge data-ran-booster-badge-intent="stable">Available</span></span>
+	<small id="ran-booster-source-tab-release_asset-description" data-ran-booster-source-description hx-swap-oob="outerHTML">v1.2.3 · ${trackLabel}</small>
+	<span id="ran-booster-source-tab-release_asset-meta" data-ran-booster-source-meta hidden hx-swap-oob="outerHTML"></span>
+	<div id="ran-booster-prospective-status" class="screen-reader-text" data-ran-booster-release-status hx-swap-oob="outerHTML"><p data-ran-booster-release-status-heading>Releases loaded</p><p data-ran-booster-release-status-message>2 releases found.</p></div>`;
 }
 
 async function mountInstallForm(
@@ -274,10 +289,11 @@ async function mountInstallForm(
 				(providerMatch ? providerMatch[1] : '') ||
 				'gh'
 			).trim();
+			const channel = (params.get('release_channel') || 'stable').trim();
 			await route.fulfill({
 				status: 200,
 				contentType: 'text/html; charset=utf-8',
-				body: buildCandidatesFragment(provider),
+				body: buildCandidatesFragment(provider, channel),
 			});
 			return;
 		}
@@ -610,7 +626,7 @@ test.describe('J18: Install form release immutability warning @smoke', () => {
 		);
 		const statusPill = page.locator('[data-ran-booster-toggle-status]');
 		const summary = page.locator(
-			'[data-ran-booster-source-choice="release_asset"] [data-ran-booster-source-description]'
+			'#ran-booster-source-tab-release_asset-description'
 		);
 		const expectTrack = async (on) => {
 			await expect(switchBtn).toHaveAttribute('aria-checked', String(on));

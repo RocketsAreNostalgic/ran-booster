@@ -61,27 +61,15 @@ function bootTabs({
 	});
 	const region = makeEl({
 		id: regionId,
-		querySelector(sel) {
-			if (sel === '.ran-booster-provider-task-tabs') {
-				return nav;
-			}
-			if (sel.includes('task-progress')) {
-				return progress;
-			}
-			if (sel.includes('task-error')) {
-				return error;
-			}
-			if (sel === `#${PROVIDER_PANEL_ID}`) {
-				return panel;
-			}
-			if (
-				sel ===
-				'.ran-booster-troubleshooting__tabs [aria-current="page"]'
-			) {
-				return activeTroubleshootingTab;
-			}
-			return null;
-		},
+		querySelector: (sel) =>
+			({
+				'.ran-booster-provider-task-tabs': nav,
+				'[data-ran-booster-provider-task-progress]': progress,
+				'[data-ran-booster-provider-task-error]': error,
+				[`#${PROVIDER_PANEL_ID}`]: panel,
+				'.ran-booster-troubleshooting__tabs [aria-current="page"]':
+					activeTroubleshootingTab,
+			})[sel] ?? null,
 		querySelectorAll: (sel) =>
 			sel === '.ran-booster-provider-task-tab' ? [repoTab, pushTab] : [],
 	});
@@ -190,12 +178,13 @@ test('section tab swaps enable refreshOnHistoryMiss, reload unmarked popstate, a
 	const linkTarget = {
 		closest: (sel) => (sel === 'a[href][hx-get]' ? fx.repoTab : null),
 	};
-	for (const mod of [
-		{ metaKey: true, button: 0 },
-		{ ctrlKey: true, button: 0 },
-		{ shiftKey: true, button: 0 },
-		{ altKey: true, button: 0 },
-		{ button: 1 },
+	for (const [expectStopped, mod] of [
+		[true, { metaKey: true, button: 0 }],
+		[true, { ctrlKey: true, button: 0 }],
+		[true, { shiftKey: true, button: 0 }],
+		[true, { altKey: true, button: 0 }],
+		[true, { button: 1 }],
+		[false, { button: 0 }],
 	]) {
 		let stopped = false;
 		const ev = makeEvent({
@@ -204,19 +193,9 @@ test('section tab swaps enable refreshOnHistoryMiss, reload unmarked popstate, a
 			...mod,
 		});
 		fx.doc.fire('click', ev);
-		assert.equal(stopped, true, JSON.stringify(mod));
+		assert.equal(stopped, expectStopped, JSON.stringify(mod));
 		assert.equal(ev.defaultPrevented, false, JSON.stringify(mod));
 	}
-	let ordinaryStopped = false;
-	fx.doc.fire(
-		'click',
-		makeEvent({
-			target: linkTarget,
-			button: 0,
-			stopPropagation: () => (ordinaryStopped = true),
-		})
-	);
-	assert.equal(ordinaryStopped, false);
 });
 
 test('provider sub-tab swap manages busy state, login/missing-target/superseded guards, aria-current, and ready event', () => {
@@ -313,59 +292,52 @@ test('troubleshooting panel-region swap transfers indicator, restores focus, and
 			},
 		},
 	});
-	const target = { id: TROUBLESHOOTING_PANEL_ID };
 	const link = makeEl({}, { href: DIAG_URL });
 	fx.doc.activeElement = fx.activeTroubleshootingTab;
-	const xhr = { status: 200, responseURL: DIAG_URL };
 	const detail = {
-		target,
+		target: { id: TROUBLESHOOTING_PANEL_ID },
 		elt: link,
 		requestConfig: { elt: link },
-		xhr,
+		xhr: { status: 200, responseURL: DIAG_URL },
 		shouldSwap: true,
 		serverResponse: `<div id="${TROUBLESHOOTING_PANEL_ID}"></div>`,
 	};
-
-	fx.doc.fire('htmx:beforeRequest', makeEvent({ detail }));
-	fx.doc.fire('htmx:beforeSwap', makeEvent({ detail }));
-	fx.doc.fire('htmx:afterSwap', makeEvent({ detail }));
+	for (const ev of [
+		'htmx:beforeRequest',
+		'htmx:beforeSwap',
+		'htmx:afterSwap',
+	]) {
+		fx.fire(ev, { detail });
+	}
 	assert.equal(snapshots.length, 1);
 	assert.equal(transfers.length, 1);
 	assert.equal(fx.activeTroubleshootingTab.focusCount, 1);
 
 	// Moving focus outside the tab strip before swap prevents focus theft.
-	const xhr2 = { status: 200, responseURL: DIAG_URL };
-	const detail2 = { ...detail, xhr: xhr2, shouldSwap: true };
+	const detail2 = {
+		...detail,
+		xhr: { status: 200, responseURL: DIAG_URL },
+		shouldSwap: true,
+	};
 	fx.doc.activeElement = fx.activeTroubleshootingTab;
-	fx.doc.fire('htmx:beforeRequest', makeEvent({ detail: detail2 }));
+	fx.fire('htmx:beforeRequest', { detail: detail2 });
 	fx.doc.activeElement = makeEl();
-	fx.doc.fire('htmx:beforeSwap', makeEvent({ detail: detail2 }));
-	fx.doc.fire('htmx:afterSwap', makeEvent({ detail: detail2 }));
+	fx.fire('htmx:beforeSwap', { detail: detail2 });
+	fx.fire('htmx:afterSwap', { detail: detail2 });
 	assert.equal(fx.activeTroubleshootingTab.focusCount, 1);
 });
 
 test('diagnostics form beforeSwap vetoes login, full-HTML, and non-fragment 200 responses while allowing valid regions', () => {
-	const assigned = [];
 	const triggered = [];
-	const doc = makeEl({
-		readyState: 'complete',
-		getElementById: () => null,
-		querySelector: () => null,
-		querySelectorAll: () => [],
-	});
-	const win = {
-		location: {
-			href: `${DIAG_URL}#ran-booster-troubleshooting-results`,
-			assign: (url) => assigned.push(url),
+	const fx = bootTabs({
+		regionId: null,
+		url: `${DIAG_URL}#ran-booster-troubleshooting-results`,
+		htmx: {
+			config: {},
+			trigger: (elt, name, detail) =>
+				triggered.push({ elt, name, detail }),
 		},
-		addEventListener() {},
-	};
-	const htmx = {
-		config: {},
-		trigger: (elt, name, detail) => triggered.push({ elt, name, detail }),
-	};
-	runAsset(source, { doc, win, globals: { htmx, URL } });
-
+	});
 	const diagForm = makeEl();
 	const elt = {
 		closest: (sel) =>
@@ -383,7 +355,7 @@ test('diagnostics form beforeSwap vetoes login, full-HTML, and non-fragment 200 
 			xhr: { status, responseURL },
 		};
 		const event = makeEvent({ detail });
-		doc.fire('htmx:beforeSwap', event);
+		fx.doc.fire('htmx:beforeSwap', event);
 		return { detail, event };
 	};
 
@@ -393,23 +365,20 @@ test('diagnostics form beforeSwap vetoes login, full-HTML, and non-fragment 200 
 	);
 	assert.equal(login.detail.shouldSwap, false);
 	assert.equal(login.event.defaultPrevented, true);
-	assert.deepEqual(assigned, [DIAG_URL]);
+	assert.deepEqual(fx.assigned, [DIAG_URL]);
 	assert.deepEqual(triggered, []);
 
-	const proxyErr = fireSwap('<p>Blocked by proxy</p>', DIAG_URL);
-	assert.equal(proxyErr.detail.shouldSwap, false);
-	assert.equal(proxyErr.event.defaultPrevented, true);
-	assert.equal(triggered.length, 1);
+	for (const html of [
+		'<p>Blocked by proxy</p>',
+		`<!DOCTYPE html><html><body><section id="${DIAG_REGION_ID}"></section></body></html>`,
+	]) {
+		const res = fireSwap(html, DIAG_URL);
+		assert.equal(res.detail.shouldSwap, false);
+		assert.equal(res.event.defaultPrevented, true);
+	}
+	assert.equal(triggered.length, 2);
 	assert.equal(triggered[0].elt, diagForm);
 	assert.equal(triggered[0].name, 'htmx:swapError');
-
-	const fullDoc = fireSwap(
-		`<!DOCTYPE html><html><body><section id="${DIAG_REGION_ID}"></section></body></html>`,
-		DIAG_URL
-	);
-	assert.equal(fullDoc.detail.shouldSwap, false);
-	assert.equal(fullDoc.event.defaultPrevented, true);
-	assert.equal(triggered.length, 2);
 
 	const valid = fireSwap(
 		`<section id="${DIAG_REGION_ID}"></section>`,
@@ -435,7 +404,12 @@ test('provider task progress spinner delays reveal by 200ms with reduced-motion 
 	);
 });
 
-test('sub-tab prefetch debounces hover/focus, caches with TTL/LRU/invalidation, handles in-flight hits and invalid fallback', async () => {
+function bootPrefetch({
+	regionId = PROVIDER_REGION_ID,
+	panelId = PROVIDER_PANEL_ID,
+	url = `${BASE_URL}&panel=push-to-deploy`,
+	onTrigger,
+} = {}) {
 	const fetches = [];
 	const swaps = [];
 	const pushed = [];
@@ -445,12 +419,15 @@ test('sub-tab prefetch debounces hover/focus, caches with TTL/LRU/invalidation, 
 	let now = 1_000_000;
 	const htmx = {
 		config: {},
+		trigger: (elt, name) => onTrigger?.(elt, name, fx),
 		swap(target, html, spec, opts) {
 			swaps.push({ target, html, spec, opts });
 			fx.fire('htmx:afterSwap', { detail: opts.eventInfo });
 		},
 	};
 	const fx = bootTabs({
+		regionId,
+		url,
 		htmx,
 		extraGlobals: { Date: { now: () => now } },
 		extraWin: {
@@ -465,28 +442,44 @@ test('sub-tab prefetch debounces hover/focus, caches with TTL/LRU/invalidation, 
 				return id;
 			},
 			clearTimeout: (id) => timers.delete(id),
-			fetch: (url, opts) => {
-				const entry = { url, opts };
+			fetch: (u, opts) => {
+				const entry = { url: u, opts };
 				fetches.push(entry);
-				return new Promise((resolve) => (entry.resolve = resolve));
+				return new Promise((r) => (entry.resolve = r));
 			},
 		},
 	});
-	const mkTab = (slug, origin = 'https://example.test') => {
-		const href = `${origin}/wp-admin/admin.php?page=ran-booster&tab=gh&panel=${slug}`;
+	const mkTab = (href) => {
 		const el = makeEl(
 			{},
-			{ href, 'hx-get': href, 'aria-controls': PROVIDER_PANEL_ID }
+			{ href, 'hx-get': href, 'aria-controls': panelId }
 		);
 		el.closest = (sel) => (sel.includes('a[href][hx-get]') ? el : null);
 		return el;
 	};
-	const resolveHtml = (
-		entry,
-		html = `<section id="${PROVIDER_PANEL_ID}"></section>`
-	) => entry.resolve({ ok: true, url: entry.url, text: async () => html });
-	const tab = mkTab('repositories');
-	const cross = mkTab('evil', 'https://evil.example');
+	const resolveHtml = (entry, html = `<div id="${panelId}"></div>`) =>
+		entry.resolve({ ok: true, url: entry.url, text: async () => html });
+	return {
+		...fx,
+		fetches,
+		swaps,
+		pushed,
+		timers,
+		mkTab,
+		resolveHtml,
+		getAborts: () => aborts,
+		advance: (ms) => (now += ms),
+	};
+}
+
+test('sub-tab prefetch debounces hover/focus, caches with TTL/LRU/invalidation, handles in-flight hits and invalid fallback', async () => {
+	const fx = bootPrefetch();
+	const mkProv = (slug, origin = 'https://example.test') =>
+		fx.mkTab(
+			`${origin}/wp-admin/admin.php?page=ran-booster&tab=gh&panel=${slug}`
+		);
+	const tab = mkProv('repositories');
+	const cross = mkProv('evil', 'https://evil.example');
 	fx.doc.getElementById = (id) =>
 		({ [PROVIDER_REGION_ID]: fx.region, [PROVIDER_PANEL_ID]: fx.panel })[
 			id
@@ -495,21 +488,21 @@ test('sub-tab prefetch debounces hover/focus, caches with TTL/LRU/invalidation, 
 	// Touch pointerenter and cross-origin links are ignored; hover-out < 65ms cancels.
 	fx.fire('pointerenter', { target: tab, pointerType: 'touch' });
 	fx.fire('pointerenter', { target: cross, pointerType: 'mouse' });
-	assert.equal(timers.size, 0);
+	assert.equal(fx.timers.size, 0);
 	fx.fire('pointerenter', { target: tab, pointerType: 'mouse' });
-	assert.equal(timers.size, 1);
-	assert.equal([...timers.values()][0].ms, 65);
+	assert.equal(fx.timers.size, 1);
+	assert.equal([...fx.timers.values()][0].ms, 65);
 	fx.fire('pointerleave', { target: tab });
-	assert.equal(timers.size, 0);
+	assert.equal(fx.timers.size, 0);
 
 	// Focusin schedules 65ms fetch; resolved cache swaps synchronously without spinner.
 	fx.fire('focusin', { target: tab });
-	[...timers.values()][0].fn();
-	timers.clear();
-	assert.equal(fetches.length, 1);
-	assert.equal(fetches[0].opts.credentials, 'same-origin');
-	assert.equal(fetches[0].opts.headers['HX-Request'], 'true');
-	resolveHtml(fetches[0]);
+	[...fx.timers.values()][0].fn();
+	fx.timers.clear();
+	assert.equal(fx.fetches.length, 1);
+	assert.equal(fx.fetches[0].opts.credentials, 'same-origin');
+	assert.equal(fx.fetches[0].opts.headers['HX-Request'], 'true');
+	fx.resolveHtml(fx.fetches[0]);
 	await new Promise((r) => setImmediate(r));
 
 	// Modified click bypasses prefetch; unmodified click hits cache with zero duplicate fetch.
@@ -523,44 +516,86 @@ test('sub-tab prefetch debounces hover/focus, caches with TTL/LRU/invalidation, 
 	fx.doc.fire('click', modEv);
 	assert.equal(stopped, true);
 	assert.equal(modEv.defaultPrevented, false);
-	assert.equal(swaps.length, 0);
+	assert.equal(fx.swaps.length, 0);
 
 	const hitEv = makeEvent({ target: tab, button: 0 });
 	fx.doc.fire('click', hitEv);
 	assert.equal(hitEv.defaultPrevented, true);
 	assert.equal(fx.progress.hidden, true);
-	assert.equal(swaps.length, 1);
-	assert.equal(pushed[0].s.ranBoosterPrefetch, true);
-	assert.equal(pushed[0].u, tab.getAttribute('href'));
-	assert.equal(fetches.length, 1);
+	assert.equal(fx.swaps.length, 1);
+	assert.equal(fx.pushed[0].s.ranBoosterPrefetch, true);
+	assert.equal(fx.pushed[0].u, tab.getAttribute('href'));
+	assert.equal(fx.fetches.length, 1);
 
 	// In-flight pointerdown + click awaits promise and swaps once resolved; login response falls back to assign().
-	now += 16_000; // TTL (>15s) expires earlier entry.
+	fx.advance(16_000);
 	fx.fire('pointerdown', { target: tab, button: 0 });
-	assert.equal(fetches.length, 2);
+	assert.equal(fx.fetches.length, 2);
 	const inflightEv = makeEvent({ target: tab, button: 0 });
 	fx.doc.fire('click', inflightEv);
 	assert.equal(inflightEv.defaultPrevented, true);
 	assert.equal(fx.progress.hidden, false);
-	resolveHtml(fetches[1], '<form id="loginform"></form>');
+	fx.resolveHtml(fx.fetches[1], '<form id="loginform"></form>');
 	await new Promise((r) => setImmediate(r));
 	assert.deepEqual(fx.assigned, [tab.getAttribute('href')]);
 
 	// >8 distinct prefetches evict oldest entry; non-GET htmx:afterRequest aborts & prevents stale caching.
 	for (let i = 1; i <= 9; i++) {
-		fx.fire('pointerdown', { target: mkTab(`p${i}`), button: 0 });
+		fx.fire('pointerdown', { target: mkProv(`p${i}`), button: 0 });
 	}
-	assert.equal(fetches.length, 11);
-	fx.fire('pointerdown', { target: mkTab('p1'), button: 0 });
-	assert.equal(fetches.length, 12);
-	const beforeAbort = aborts;
+	assert.equal(fx.fetches.length, 11);
+	fx.fire('pointerdown', { target: mkProv('p1'), button: 0 });
+	assert.equal(fx.fetches.length, 12);
+	const beforeAbort = fx.getAborts();
 	fx.fire('htmx:afterRequest', {
 		detail: { requestConfig: { verb: 'post' } },
 	});
-	assert.ok(aborts > beforeAbort);
-	resolveHtml(fetches[11]);
+	assert.ok(fx.getAborts() > beforeAbort);
+	fx.resolveHtml(fx.fetches[11]);
 	await new Promise((r) => setImmediate(r));
-	const missEv = makeEvent({ target: mkTab('p1'), button: 0 });
+	const missEv = makeEvent({ target: mkProv('p1'), button: 0 });
 	fx.doc.fire('click', missEv);
 	assert.equal(missEv.defaultPrevented, false);
+});
+
+test('troubleshooting prefetch click aborts in-flight diagnostics POST and completes resolved and in-flight swaps', async () => {
+	const triggered = [];
+	const diagRegion = makeEl({ id: DIAG_REGION_ID });
+	const fx = bootPrefetch({
+		regionId: TROUBLESHOOTING_PANEL_ID,
+		panelId: TROUBLESHOOTING_PANEL_ID,
+		url: DIAG_URL,
+		onTrigger(elt, name, ctx) {
+			triggered.push({ elt, name });
+			if (elt === diagRegion && name === 'htmx:abort') {
+				ctx.fire('htmx:afterRequest', {
+					detail: { requestConfig: { verb: 'post' } },
+				});
+			}
+		},
+	});
+	fx.doc.getElementById = (id) =>
+		({
+			[TROUBLESHOOTING_PANEL_ID]: fx.region,
+			[DIAG_REGION_ID]: diagRegion,
+		})[id] ?? null;
+	const tab = fx.mkTab(DIAG_URL.replace('diagnostics', 'activity'));
+
+	// 1. Resolved cache hit aborts diagnostics POST and swaps synchronously despite cache invalidation.
+	fx.fire('pointerdown', { target: tab, button: 0 });
+	fx.resolveHtml(fx.fetches[0]);
+	await new Promise((r) => setImmediate(r));
+	fx.fire('click', { target: tab, button: 0 });
+	assert.deepEqual(triggered, [{ elt: diagRegion, name: 'htmx:abort' }]);
+	assert.equal(fx.swaps.length, 1);
+
+	// 2. In-flight pointerdown prefetch invalidated by POST abort re-fetches and swaps cleanly on resolve.
+	fx.fire('pointerdown', { target: tab, button: 0 });
+	fx.fire('click', { target: tab, button: 0 });
+	assert.equal(triggered.length, 2);
+	assert.equal(fx.fetches.length, 3);
+	fx.resolveHtml(fx.fetches[1]); // Aborted fetch must not swap.
+	fx.resolveHtml(fx.fetches[2]); // Re-fetched response completes swap.
+	await new Promise((r) => setImmediate(r));
+	assert.equal(fx.swaps.length, 2);
 });

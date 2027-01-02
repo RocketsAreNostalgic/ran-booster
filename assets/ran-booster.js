@@ -574,6 +574,7 @@
 		const PROV_PANEL = 'ran-booster-provider-task-panel';
 		const PROV_REGION = 'ran-booster-provider-tasks';
 		const TRBL_PANEL = 'ran-booster-troubleshooting-panel-region';
+		const DIAG_REGION = 'ran-booster-troubleshooting-diagnostics-region';
 		const TARGETS = [PROV_PANEL, TRBL_PANEL];
 		const SEL = {
 			progressSel: '[data-ran-booster-provider-task-progress]',
@@ -767,7 +768,7 @@
 					isModifiedClick(ev) || typeof htmx?.swap !== 'function'
 						? null
 						: tabPrefetchInfo(ev.target, TARGETS);
-				const entry = info ? cached(info.key) : null;
+				let entry = info ? cached(info.key) : null;
 				if (!entry) {
 					return;
 				}
@@ -777,6 +778,12 @@
 				ev.stopImmediatePropagation?.();
 				const seq = ++swapSeq;
 				activeXhr?.abort?.();
+				const syncEl = idEl(
+					info.targetId === TRBL_PANEL ? DIAG_REGION : PROV_REGION
+				);
+				if (syncEl) {
+					htmx.trigger?.(syncEl, 'htmx:abort');
+				}
 				const reg = regionOf(info.targetId);
 				const nav = navOf(reg);
 				restoreFocus = isFocusInside(nav, { elt: info.link });
@@ -784,8 +791,12 @@
 					applyPrefetch(info, entry, seq);
 					return;
 				}
+				if (cache.get(info.key) !== entry) {
+					startPrefetch(info);
+					entry = cached(info.key);
+				}
 				setRegionBusy(reg, true, SEL);
-				entry.promise?.then((res) => {
+				(entry?.promise || Promise.resolve(null)).then((res) => {
 					if (seq === swapSeq) {
 						restoreFocus = restoreFocus && !hasMovedFocusAway(nav);
 						applyPrefetch(info, res, seq);

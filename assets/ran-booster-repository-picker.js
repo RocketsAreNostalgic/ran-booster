@@ -903,12 +903,12 @@
 		if (!form) {
 			return false;
 		}
+		const releaseChoice = form.querySelector?.(
+			'[data-ran-booster-source-choice="release_asset"]'
+		);
 		if (
-			form
-				.querySelector?.(
-					'[data-ran-booster-source-choice="release_asset"]'
-				)
-				?.getAttribute?.('aria-pressed') === 'true'
+			releaseChoice?.checked === true ||
+			releaseChoice?.getAttribute?.('aria-pressed') === 'true'
 		) {
 			return true;
 		}
@@ -1553,11 +1553,14 @@
 				'.ran-booster-credential-input, [name="ran_booster[credential_id]"]'
 			);
 		const pressedSource =
-			form
-				?.querySelector?.(
+			(
+				form?.querySelector?.(
+					'[data-ran-booster-source-choice]:checked'
+				) ||
+				form?.querySelector?.(
 					'[data-ran-booster-source-choice][aria-pressed="true"]'
 				)
-				?.getAttribute?.('data-ran-booster-source-choice') || '';
+			)?.getAttribute?.('data-ran-booster-source-choice') || '';
 		const branch = String(branchInput?.value || '').trim();
 		const autoFilled = String(autoFilledInput?.value || '').trim();
 		return {
@@ -1644,6 +1647,7 @@
 				choiceBtn &&
 				!choiceBtn.disabled &&
 				choiceBtn.getAttribute?.('aria-disabled') !== 'true' &&
+				choiceBtn.checked !== true &&
 				choiceBtn.getAttribute?.('aria-pressed') !== 'true'
 			) {
 				choiceBtn.click?.();
@@ -1705,12 +1709,16 @@
 		let lastFoundContext = null;
 		let activeManagedMatchKey = '';
 		const currentOption = () => select.selectedOptions?.[0] || null;
-		const isReleasesSelected = () =>
-			form
-				.querySelector(
-					'[data-ran-booster-source-choice="release_asset"]'
-				)
-				?.getAttribute('aria-pressed') === 'true';
+		const isReleasesSelected = () => {
+			const choice = form.querySelector(
+				'[data-ran-booster-source-choice="release_asset"]'
+			);
+			return Boolean(
+				choice &&
+				(choice.checked === true ||
+					choice.getAttribute('aria-pressed') === 'true')
+			);
+		};
 		const hasReplaceDialog = () =>
 			!dialogRuntimeFailed &&
 			typeof window.ranBoosterOpenDialog?.consent === 'function';
@@ -1926,6 +1934,7 @@
 						choiceBtn &&
 						!choiceBtn.disabled &&
 						choiceBtn.getAttribute?.('aria-disabled') !== 'true' &&
+						choiceBtn.checked !== true &&
 						choiceBtn.getAttribute?.('aria-pressed') !== 'true'
 					) {
 						choiceBtn.click?.();

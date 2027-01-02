@@ -669,9 +669,11 @@ test.describe('J16: Step 3 HTMX fragments, #954/#998/#1977/#1284 & no-JS fallbac
 		// Branch lookup non-Booster HTML must also fall back to Booster error copy instead of injecting raw HTML
 		// (tested while SECOND_REPO is found and the Branch source controls are enabled).
 		nonBoosterMode = '500';
-		const branchTab = page.locator('#ran-booster-source-tab-branch');
-		if (await branchTab.isVisible().catch(() => false)) {
-			await branchTab.click();
+		const branchLabel = page.locator(
+			'label[for="ran-booster-source-tab-branch"]'
+		);
+		if (await branchLabel.isVisible().catch(() => false)) {
+			await branchLabel.click();
 		}
 		const branchLookupBtn = page.locator(
 			'[data-ran-booster-branch-lookup]'
@@ -1124,12 +1126,13 @@ test.describe('J16: Step 3 HTMX fragments, #954/#998/#1977/#1284 & no-JS fallbac
 		const statusEl = by('#ran-booster-repository-lookup-status');
 		const releaseTab = by('#ran-booster-source-tab-release_asset');
 		const branchTab = by('#ran-booster-source-tab-branch');
+		const branchLabel = by('label[for="ran-booster-source-tab-branch"]');
 		const installBtn = by('[data-ran-booster-install-submit="primary"]');
 		const lookupReleases = async () => {
 			await by('#ran-booster-repository-name').fill(SECOND_REPO);
 			await by('[data-ran-booster-repository-lookup]').click();
 			await expect(statusEl).toContainText('Repository found.', opts);
-			await expect(releaseTab).toHaveAttribute('aria-pressed', 'true');
+			await expect(releaseTab).toBeChecked();
 		};
 
 		// 6a. Fresh lookup auto-selects Releases; Release install fails (destination exists) and retains PRG params per #998.
@@ -1151,7 +1154,7 @@ test.describe('J16: Step 3 HTMX fragments, #954/#998/#1977/#1284 & no-JS fallbac
 
 		// 6c. Re-lookup, switch to Branch, submit failing Branch POST -> clean URL, only Branch error, Branch stays selected.
 		await lookupReleases();
-		await branchTab.click();
+		await branchLabel.click();
 		await Promise.all([
 			page.waitForEvent('load', opts),
 			installBtn.click(),
@@ -1171,8 +1174,8 @@ test.describe('J16: Step 3 HTMX fragments, #954/#998/#1977/#1284 & no-JS fallbac
 			'Available',
 			opts
 		);
-		await expect(branchTab).toHaveAttribute('aria-pressed', 'true');
-		await expect(releaseTab).toHaveAttribute('aria-pressed', 'false');
+		await expect(branchTab).toBeChecked();
+		await expect(releaseTab).not.toBeChecked();
 		await expect(by('[data-ran-booster-source-card="branch"]')).toHaveClass(
 			/is-selected/
 		);

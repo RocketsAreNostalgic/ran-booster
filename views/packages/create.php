@@ -530,6 +530,7 @@ $create_form_action_url = add_query_arg(
 							'error',
 							'',
 							array(
+								'id'         => 'ran-booster-release-install-error',
 								'attributes' => array(
 									'data-ran-booster-release-install-error' => true,
 									'hidden' => true,

@@ -601,9 +601,11 @@ test.describe('J10: Troubleshooting Support Workflow', () => {
 		});
 		expect(focusState.isBody).toBe(false);
 		expect(focusState.rowIndex).toBe(25);
+		const scrollDelta = Math.abs(focusState.scrollY - scrollBeforeLoad);
 		expect(
-			Math.abs(focusState.scrollY - scrollBeforeLoad)
-		).toBeLessThanOrEqual(200);
+			scrollDelta,
+			`Activity View older scrollY delta (${scrollDelta}px) must stay anchored`
+		).toBeLessThanOrEqual(2);
 
 		await scanBoosterAccessibility(page, {
 			journey: 'J10',

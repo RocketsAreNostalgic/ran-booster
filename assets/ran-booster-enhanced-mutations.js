@@ -1,33 +1,65 @@
 /**
- * HTMX mutation request lifecycle, scoped swap tracking, busy-state, and feedback coordination.
- * Owns `[data-ran-booster-enhanced-mutation]` forms, `[data-ran-booster-general-form]` swap targets,
- * and `[data-reinstall-confirm-message]` / `.button-update-package` click confirmation.
+ * Declarative HTMX 2.0 mutation shell, busy-state, reinstall confirmation, reason tooltip, and dialog mounter.
+ * Owns `[data-ran-booster-enhanced-mutation]`, `[data-ran-booster-submit-busy]`, `[data-ran-booster-dialog-host]`,
+ * `[data-reinstall-confirm-message]` / `.button-update-package`, and `[data-ran-booster-reason-tooltip]`.
  */
 (function () {
 	'use strict';
+
+	const FORM_SEL = '[data-ran-booster-enhanced-mutation]';
+	const EDIT_ID = 'ran-booster-package-edit-region';
+	const ERR_ID = 'ran-booster-package-mutation-error';
+	const LOCK_ID = 'ran-booster-updater-lock-owner';
+	const DIALOG_ATTR = 'data-ran-booster-dialog-host';
+	const DISC_SEL =
+		'[data-ran-booster-package-disclosure], [data-ran-booster-logging-disclosure]';
+	const CONFIRMED = new Set([400, 403, 409, 422, 429]);
+	const BUSY_CLS = [
+		'ran-booster-enhanced-mutation__submitter--busy',
+		'ran-booster-update-is-active',
+	];
+
+	const listen = (name, fn, cap) => document.addEventListener(name, fn, cap);
+	const query = (root, sel) => root?.querySelector?.(sel) || null;
+	const queryAll = (root, sel) => [...(root?.querySelectorAll?.(sel) || [])];
+	const byId = (id) => document.getElementById(id);
+	const attr = (el, name) => el?.getAttribute?.(name) || '';
+	const has = (el, name) => Boolean(el?.hasAttribute?.(name));
+	const hasId = (html, id) =>
+		Boolean(
+			id && (html.includes(`id="${id}"`) || html.includes(`id='${id}'`))
+		);
+	const formFrom = (el) =>
+		el?.matches?.(FORM_SEL) ? el : el?.closest?.(FORM_SEL) || null;
+	const reqForm = (ev) =>
+		formFrom(ev.detail?.requestConfig?.elt) ||
+		formFrom(ev.detail?.elt || ev.target);
+	const noticeText = (el) =>
+		(
+			query(el, '[data-ran-booster-ui-notice-primary]')?.textContent ||
+			query(el, 'p')?.textContent ||
+			el?.textContent ||
+			''
+		).trim();
+
+	const submitters = new WeakMap();
+	const busyStates = new WeakMap();
+	const redirecting = new WeakSet();
+	let pending = null;
 
 	window.wp.domReady(initEnhancedMutationFeedback);
 	initSubmitBusy();
 	if (!window.ranBoosterActionConfirmInitialized) {
 		window.ranBoosterActionConfirmInitialized = true;
-		document.addEventListener('click', handlePackageReinstallClick, true);
+		listen('click', handlePackageReinstallClick, true);
 	}
 	initReasonTooltip();
 
-	/**
-	 * Swap a submitter's content for its data-ran-booster-busy-label and announce
-	 * its data-ran-booster-busy-message. Shared by plain POST forms and HTMX
-	 * package mutations. Returns what restoreBusyLabel needs, or null when the
-	 * submitter has no busy label.
-	 *
-	 * @param {HTMLFormElement} form      The submitted form.
-	 * @param {HTMLElement}     submitter The submitting control.
-	 */
+	// Swap a submitter's content for its busy label and announce its busy message.
 	function showBusyLabel(form, submitter) {
 		const busyLabel = submitter?.getAttribute?.(
 			'data-ran-booster-busy-label'
 		);
-		// A switch panel shows a held submitter's busy label itself.
 		if (
 			!busyLabel ||
 			form?.getAttribute?.('data-ran-booster-progress-held') === '1' ||
@@ -39,12 +71,8 @@
 			nodes: Array.from(submitter.childNodes),
 			minInlineSize: submitter.style.minInlineSize,
 		};
-		// Credential Validate buttons reserve their busy-label width in CSS via
-		// ::after; pinning a flex-grown width here would inflate flex-basis on
-		// wrapped action rows.
+		// Credential Validate buttons reserve busy-label width in CSS via ::after (#2898).
 		if (!form?.hasAttribute?.('data-ran-booster-credential-validation')) {
-			// Pin the exact width first so a shorter label does not shrink the
-			// button. Rounding up would push a grown flex button onto a new line.
 			const width = submitter.getBoundingClientRect().width;
 			if (width > 0) {
 				submitter.style.minInlineSize = `${width}px`;
@@ -63,14 +91,12 @@
 		return saved;
 	}
 
-	// A button that is its own enhanced element announces through the status
-	// inside the form it belongs to.
 	function busyStatus(form, submitter) {
-		const selector = '[data-ran-booster-submit-busy-status]';
+		const sel = '[data-ran-booster-submit-busy-status]';
 		return (
-			form.querySelector?.(selector) ||
-			submitter.form?.querySelector?.(selector) ||
-			form.form?.querySelector?.(selector) ||
+			form.querySelector?.(sel) ||
+			submitter.form?.querySelector?.(sel) ||
+			form.form?.querySelector?.(sel) ||
 			null
 		);
 	}
@@ -88,45 +114,41 @@
 	}
 
 	function confirmPackageReinstall(button, onConfirm) {
-		const message =
-			button.getAttribute('data-reinstall-confirm-message') || '';
-		if (!message) {
+		const msg = button.getAttribute('data-reinstall-confirm-message') || '';
+		if (!msg) {
 			return 'proceed';
 		}
-		const initialTitle =
-			button.getAttribute('data-reinstall-confirm-title') || '';
-		let title = initialTitle;
-		let branchChanged = false;
+		const init = button.getAttribute('data-reinstall-confirm-title') || '';
+		let title = init;
+		let changed = false;
 		if (button.hasAttribute?.('data-ran-booster-settings-reinstall')) {
-			const branchInput = button.ownerDocument?.querySelector?.(
+			const input = button.ownerDocument?.querySelector?.(
 				'#ran-booster-repository-branch'
 			);
-			if (branchInput && typeof branchInput.value === 'string') {
-				const liveBranch = branchInput.value.trim();
-				title =
-					liveBranch !== ''
-						? wp.i18n.sprintf(
-								/* translators: %s: repository branch name. */
-								wp.i18n.__('Reinstall from %s?', 'ran-booster'),
-								liveBranch
-							)
-						: wp.i18n.__(
-								'Reinstall from the default branch?',
-								'ran-booster'
-							);
-				const hasSavedBranch =
-					typeof branchInput.defaultValue === 'string' ||
-					typeof branchInput.getAttribute === 'function';
-				const savedBranch =
-					typeof branchInput.defaultValue === 'string'
-						? branchInput.defaultValue.trim()
-						: (branchInput.getAttribute?.('value') || '').trim();
-				branchChanged = hasSavedBranch
-					? liveBranch !== savedBranch
-					: title !== initialTitle;
+			if (input && typeof input.value === 'string') {
+				const live = input.value.trim();
+				title = live
+					? wp.i18n.sprintf(
+							/* translators: %s: repository branch name. */
+							wp.i18n.__('Reinstall from %s?', 'ran-booster'),
+							live
+						)
+					: wp.i18n.__(
+							'Reinstall from the default branch?',
+							'ran-booster'
+						);
+				const prev =
+					typeof input.defaultValue === 'string'
+						? input.defaultValue.trim()
+						: (input.getAttribute?.('value') || '').trim();
+				changed =
+					typeof input.defaultValue === 'string' ||
+					typeof input.getAttribute === 'function'
+						? live !== prev
+						: title !== init;
 			}
 		}
-		const context = branchChanged
+		const context = changed
 			? ''
 			: button.getAttribute('data-reinstall-confirm-context') || '';
 		const confirmButtonText =
@@ -136,170 +158,123 @@
 			window.ranBoosterOpenDialog?.confirm?.(
 				button,
 				title,
-				message,
+				msg,
 				() => onConfirm?.(),
 				() => {},
-				{
-					context,
-					confirmButtonText,
-				}
+				{ context, confirmButtonText }
 			)
 		) {
 			return 'dialog';
 		}
-
-		const fallbackMessage = [title, context, message]
-			.filter(Boolean)
-			.join('\n\n');
 		// eslint-disable-next-line no-alert -- Native fallback when the shared confirmation is unavailable.
-		return window.confirm(fallbackMessage) ? 'proceed' : 'cancel';
+		return window.confirm(
+			[title, context, msg].filter(Boolean).join('\n\n')
+		)
+			? 'proceed'
+			: 'cancel';
 	}
 
 	function handlePackageReinstallClick(event) {
-		const button =
-			event.target?.closest?.('.button-update-package') ||
-			event.target?.closest?.('button[data-reinstall-confirm-message]');
-		if (!button) {
+		const btn = event.target?.closest?.(
+			'.button-update-package, button[data-reinstall-confirm-message]'
+		);
+		if (!btn) {
 			return;
 		}
-		const bypassed =
-			handlePackageReinstallClick.bypassed ||
-			(handlePackageReinstallClick.bypassed = new WeakSet());
-		if (bypassed.has(button)) {
-			bypassed.delete(button);
-			if (!markPackageUpdateSubmitting(button)) {
-				event.preventDefault();
-				event.stopPropagation?.();
-			}
-			if (event.detail > 0) {
-				button.blur?.();
-			}
-			return;
-		}
-		if (
-			button.getAttribute('aria-disabled') === 'true' ||
-			!markPackageUpdateSubmitting(button)
-		) {
+		const bypassed = (handlePackageReinstallClick.bypassed ||=
+			new WeakSet());
+		const blocked =
+			btn.getAttribute('aria-disabled') === 'true' ||
+			btn.getAttribute('aria-busy') === 'true';
+		const stop = () => {
 			event.preventDefault();
 			event.stopPropagation?.();
+		};
+		if (bypassed.delete(btn) || blocked) {
+			if (blocked) {
+				stop();
+			}
 			if (event.detail > 0) {
-				button.blur?.();
+				btn.blur?.();
 			}
 			return;
 		}
-		const decision = confirmPackageReinstall(button, () => {
+		const decision = confirmPackageReinstall(btn, () => {
 			if (
-				button.isConnected === false ||
-				button.disabled ||
-				button.getAttribute('aria-disabled') === 'true'
+				btn.isConnected !== false &&
+				!btn.disabled &&
+				btn.getAttribute('aria-disabled') !== 'true'
 			) {
-				return;
+				bypassed.add(btn);
+				btn.click();
 			}
-			bypassed.add(button);
-			button.click();
 		});
 		if (decision !== 'proceed') {
-			event.preventDefault();
-			event.stopPropagation?.();
+			stop();
 		}
 		if (decision !== 'dialog' && event.detail > 0) {
-			button.blur?.();
+			btn.blur?.();
 		}
 	}
 
-	function markPackageUpdateSubmitting(button) {
-		return button.getAttribute('aria-busy') !== 'true';
-	}
-
-	/**
-	 * Reason tooltip for a visible control that is inactive (aria-disabled, so it
-	 * stays focusable). The wrapper carries data-ran-booster-reason-tooltip and
-	 * holds the control (aria-describedby) and its role="tooltip" bubble. Shown on
-	 * hover and keyboard focus, hidden on leave, blur, Escape and scroll.
-	 * Activation of the aria-disabled control is ignored. Kept small and generic
-	 * so the Popover API component planned in issue 783 can replace it.
-	 */
+	/** Reason tooltip for aria-disabled controls: hover/focus open, leave/blur/Escape/scroll close. */
 	function initReasonTooltip() {
 		if (window.ranBoosterReasonTooltipInitialized) {
 			return;
 		}
 		window.ranBoosterReasonTooltipInitialized = true;
-
-		const wrapperSelector = '[data-ran-booster-reason-tooltip]';
-		let visible = null;
-
-		function hide() {
-			if (visible) {
-				visible.hidden = true;
-				visible = null;
+		let visibleBubble = null;
+		const findWrapper = (node) =>
+			node?.closest?.('[data-ran-booster-reason-tooltip]') || null;
+		const hide = () => {
+			if (visibleBubble) {
+				visibleBubble.hidden = true;
+				visibleBubble = null;
 			}
-		}
-
-		function show(wrapper) {
+		};
+		const show = (wrapper) => {
 			const bubble = wrapper.querySelector('[role="tooltip"]');
 			if (!bubble) {
 				return;
 			}
-			if (visible && visible !== bubble) {
+			if (visibleBubble && visibleBubble !== bubble) {
 				hide();
 			}
 			bubble.hidden = false;
-			visible = bubble;
-			const anchor = (
+			visibleBubble = bubble;
+			const rect = (
 				wrapper.querySelector('[aria-describedby]') || wrapper
 			).getBoundingClientRect();
-			const margin = 8;
 			const left = Math.min(
-				anchor.left,
-				document.documentElement.clientWidth -
-					bubble.offsetWidth -
-					margin
+				rect.left,
+				document.documentElement.clientWidth - bubble.offsetWidth - 8
 			);
-			let top = anchor.bottom + 6;
-			if (top + bubble.offsetHeight > window.innerHeight - margin) {
-				top = Math.max(margin, anchor.top - bubble.offsetHeight - 6);
-			}
-			bubble.style.left = `${Math.max(margin, left)}px`;
-			bubble.style.top = `${top}px`;
-		}
-
-		function wrapperOf(node) {
-			return node?.closest?.(wrapperSelector) || null;
-		}
-
-		function leaving(event) {
-			const wrapper = wrapperOf(event.target);
+			const top = rect.bottom + 6;
+			bubble.style.left = `${Math.max(8, left)}px`;
+			bubble.style.top = `${top + bubble.offsetHeight > window.innerHeight - 8 ? Math.max(8, rect.top - bubble.offsetHeight - 6) : top}px`;
+		};
+		const onLeave = (event) => {
+			const wrapper = findWrapper(event.target);
 			if (wrapper && !wrapper.contains(event.relatedTarget)) {
 				hide();
 			}
-		}
-
-		document.addEventListener('mouseover', function (event) {
-			const wrapper = wrapperOf(event.target);
-			if (wrapper) {
-				show(wrapper);
-			}
-		});
-		document.addEventListener('focusin', function (event) {
-			const wrapper = wrapperOf(event.target);
-			if (wrapper) {
-				show(wrapper);
-			}
-		});
-		document.addEventListener('mouseout', leaving);
-		document.addEventListener('focusout', leaving);
-		document.addEventListener('keydown', function (event) {
-			if (event.key === 'Escape') {
-				hide();
-			}
-		});
-		document.addEventListener('scroll', hide, true);
-		// Capture phase: ignore activation (click, Enter, Space) while inactive,
-		// and show the reason so a tap on touch screens explains it.
-		document.addEventListener(
+		};
+		['mouseover', 'focusin'].forEach((name) =>
+			listen(name, (event) => {
+				const wrapper = findWrapper(event.target);
+				if (wrapper) {
+					show(wrapper);
+				}
+			})
+		);
+		listen('mouseout', onLeave);
+		listen('focusout', onLeave);
+		listen('keydown', (event) => event.key === 'Escape' && hide());
+		listen('scroll', hide, true);
+		listen(
 			'click',
-			function (event) {
-				const wrapper = wrapperOf(event.target);
+			(event) => {
+				const wrapper = findWrapper(event.target);
 				const control = event.target?.closest?.(
 					'[aria-disabled="true"]'
 				);
@@ -330,42 +305,29 @@
 	}
 
 	function restoreControlDisabledStates(controls, clearBusyAttr = false) {
-		controls.forEach(function (controlState) {
-			controlState.control.disabled = controlState.disabled;
-			if (clearBusyAttr && !controlState.disabled) {
-				controlState.control.removeAttribute?.(
-					'data-ran-booster-busy-disabled'
-				);
+		controls.forEach(({ control, disabled, ariaDisabled }) => {
+			control.disabled = disabled;
+			if (clearBusyAttr && !disabled) {
+				control.removeAttribute?.('data-ran-booster-busy-disabled');
 			}
-			if (controlState.ariaDisabled === null) {
-				controlState.control.removeAttribute?.('aria-disabled');
+			if (ariaDisabled === null) {
+				control.removeAttribute?.('aria-disabled');
 			} else {
-				controlState.control.setAttribute?.(
-					'aria-disabled',
-					controlState.ariaDisabled
-				);
+				control.setAttribute?.('aria-disabled', ariaDisabled);
 			}
 		});
 	}
 
-	/**
-	 * Plain POST + redirect forms opt in with data-ran-booster-submit-busy. The
-	 * pressed button must stay enabled so its name and value still submit; the
-	 * browser builds the entry list after the submit event, so only the other
-	 * buttons are disabled. Reuses the shared busy classes and styling.
-	 */
+	/** Plain POST + redirect busy lock with Navigation API abort and bfcache recovery. */
 	function initSubmitBusy() {
 		if (window.ranBoosterSubmitBusyInitialized) {
 			return;
 		}
 		window.ranBoosterSubmitBusyInitialized = true;
-
-		const formSelector = 'form[data-ran-booster-submit-busy]';
 		const states = new WeakMap();
 		const busyForms = new Set();
-		const nativeSubmitters = new WeakMap();
-
-		function resetSubmitBusy(form) {
+		const armedMap = new WeakMap();
+		const reset = (form) => {
 			const state = states.get(form);
 			if (!state) {
 				return;
@@ -373,19 +335,17 @@
 			states.delete(form);
 			busyForms.delete(form);
 			restoreControlDisabledStates(state.others);
-			const submitter = state.submitter;
-			restoreBusyLabel(form, submitter, state.saved);
-			submitter.removeAttribute('aria-busy');
-			submitter.classList.remove(
+			restoreBusyLabel(form, state.submitter, state.saved);
+			state.submitter.removeAttribute('aria-busy');
+			state.submitter.classList.remove(
 				'ran-booster-enhanced-mutation__submitter--busy',
 				'ran-booster-update-is-active'
 			);
 			form.removeAttribute('aria-busy');
 			form.classList.remove('ran-booster-enhanced-mutation-is-busy');
 			dispatchEnhancedMutationIdle(form);
-		}
-
-		function applySubmitBusy(form, submitter) {
+		};
+		const apply = (form, submitter) => {
 			if (
 				!form ||
 				states.has(form) ||
@@ -394,27 +354,20 @@
 			) {
 				return false;
 			}
-
-			const others = Array.from(
-				new Set([
+			const others = [
+				...new Set([
 					...(form.querySelectorAll?.('button[type="submit"]') || []),
-					...Array.from(form.elements || []).filter(
-						function (control) {
-							return control.matches?.('button[type="submit"]');
-						}
+					...Array.from(form.elements || []).filter((control) =>
+						control.matches?.('button[type="submit"]')
 					),
-				])
-			)
-				.filter(function (control) {
-					return control !== submitter;
-				})
-				.map(function (control) {
-					return {
-						control,
-						disabled: control.disabled,
-						ariaDisabled: control.getAttribute('aria-disabled'),
-					};
-				});
+				]),
+			]
+				.filter((control) => control !== submitter)
+				.map((control) => ({
+					control,
+					disabled: control.disabled,
+					ariaDisabled: control.getAttribute('aria-disabled'),
+				}));
 			states.set(form, {
 				submitter,
 				others,
@@ -423,9 +376,9 @@
 			busyForms.add(form);
 			form.setAttribute('aria-busy', 'true');
 			form.classList.add('ran-booster-enhanced-mutation-is-busy');
-			others.forEach(function (other) {
-				other.control.disabled = true;
-				other.control.setAttribute('aria-disabled', 'true');
+			others.forEach(({ control }) => {
+				control.disabled = true;
+				control.setAttribute('aria-disabled', 'true');
 			});
 			submitter.setAttribute('aria-busy', 'true');
 			submitter.classList.add(
@@ -433,909 +386,688 @@
 				'ran-booster-update-is-active'
 			);
 			return true;
-		}
-
-		function startSubmitBusy(event) {
+		};
+		document.addEventListener('submit', (event) => {
 			const form = event.target;
-			const armedSubmitter = form ? nativeSubmitters.get(form) : null;
+			const armed = form ? armedMap.get(form) : null;
 			if (
 				event.defaultPrevented ||
-				(!form?.matches?.(formSelector) && !armedSubmitter)
+				(!form?.matches?.('form[data-ran-booster-submit-busy]') &&
+					!armed)
 			) {
 				return;
 			}
 			if (states.has(form)) {
-				// A second submit while the first is in flight.
 				event.preventDefault();
 				return;
 			}
-			const submitter = armedSubmitter || event.submitter;
-			// A submitter outside the form (a footer band) names it with form=.
+			const submitter = armed || event.submitter;
 			if (
-				!armedSubmitter &&
-				!(form.contains(submitter) || submitter?.form === form)
+				(armed ||
+					form.contains(submitter) ||
+					submitter?.form === form) &&
+				apply(form, submitter)
 			) {
-				return;
+				queueMicrotask(() => event.defaultPrevented && reset(form));
 			}
-
-			if (applySubmitBusy(form, submitter)) {
-				queueMicrotask(function () {
-					if (event.defaultPrevented) {
-						resetSubmitBusy(form);
-					}
-				});
-			}
-		}
-
-		document.addEventListener('submit', startSubmitBusy);
-		document.addEventListener(
-			'ran-booster:native-submit-busy',
-			function (event) {
-				const form = event.detail?.form;
-				const submitter = event.detail?.submitter || null;
-				if (!form) {
-					return;
-				}
-				if (event.detail?.mode === 'apply') {
-					applySubmitBusy(form, submitter);
-					return;
-				}
-				if (submitter) {
-					nativeSubmitters.set(form, submitter);
-				} else {
-					nativeSubmitters.delete(form);
-				}
-			}
-		);
-		function resetAllSubmitBusy() {
-			Array.from(busyForms).forEach(resetSubmitBusy);
-		}
-
-		// Clear the busy lock when a cancelled navigation aborts (for example,
-		// choosing Stay in a beforeunload prompt) on browsers with the
-		// Navigation API; other browsers keep the duplicate-submit lock intact.
-		if (
-			window.navigation &&
-			typeof window.navigation.addEventListener === 'function'
-		) {
-			window.navigation.addEventListener('navigateerror', function () {
-				resetAllSubmitBusy();
-			});
-		}
-		// Back/forward cache restores the page exactly as it was left.
-		window.addEventListener('pageshow', function (event) {
-			if (!event.persisted) {
-				return;
-			}
-			resetAllSubmitBusy();
 		});
+		document.addEventListener('ran-booster:native-submit-busy', (event) => {
+			const { form, submitter = null, mode } = event.detail || {};
+			if (!form) {
+				return;
+			}
+			if (mode === 'apply') {
+				apply(form, submitter);
+			} else if (submitter) {
+				armedMap.set(form, submitter);
+			} else {
+				armedMap.delete(form);
+			}
+		});
+		const resetAll = () => busyForms.forEach(reset);
+		window.navigation?.addEventListener?.('navigateerror', resetAll);
+		window.addEventListener(
+			'pageshow',
+			(event) => event.persisted && resetAll()
+		);
 	}
 
-	/**
-	 * Keep the interaction layer deliberately inert until a Core-rendered form
-	 * opts in. The server remains responsible for choosing the HTMX request,
-	 * rendering an authoritative region and emitting a safe named success event.
-	 */
+	const fallbackCopy = (unconfirmed, status) => {
+		if (!unconfirmed && status === 409) {
+			return wp.i18n.__(
+				'Package settings changed before this request. Reload the page and try again.',
+				'ran-booster'
+			);
+		}
+		return unconfirmed
+			? wp.i18n.__(
+					"Booster didn't get a reply, so this may have finished. Reload the page to check.",
+					'ran-booster'
+				)
+			: wp.i18n.__(
+					'We could not complete that request. Please try again.',
+					'ran-booster'
+				);
+	};
+
+	const errorRegion = (el) => {
+		const sel =
+			el?.dataset?.ranBoosterErrorTarget ||
+			attr(el, 'data-ran-booster-error-target');
+		if (/^#[A-Za-z][A-Za-z0-9_-]*$/.test(sel)) {
+			return byId(sel.slice(1));
+		}
+		return has(el, 'data-ran-booster-package-mutation')
+			? query(
+					document,
+					'.ran-booster-admin :is(.notice-error, .error):not([data-ran-booster-provider-storage-notice]):not([data-ran-booster-assistance-site-notice])'
+				) || byId(ERR_ID)
+			: null;
+	};
+
+	const dialogErrorRegion = (form, host, trigger, intent) => {
+		const found =
+			errorRegion(form) ||
+			errorRegion(trigger) ||
+			errorRegion(host) ||
+			byId(ERR_ID);
+		if (found) {
+			return found;
+		}
+		const anchor =
+			host?.parentElement || trigger?.parentElement || document.body;
+		const reused = query(anchor, '[data-ran-booster-dialog-error]');
+		if (reused || !anchor) {
+			return reused;
+		}
+		const created = window.ranBoosterNotice?.create?.(intent);
+		const node = created?.host || document.createElement('div');
+		if (created?.content) {
+			const primary = document.createElement('p');
+			primary.setAttribute('data-ran-booster-ui-notice-primary', '');
+			created.content.append(primary);
+		}
+		node.setAttribute('data-ran-booster-dialog-error', '');
+		node.setAttribute('data-ran-booster-admin-mutation-error', '');
+		node.setAttribute('tabindex', '-1');
+		anchor.appendChild?.(node);
+		return node;
+	};
+
+	const canSwap = (form, target, retarget, html, isDialog, status) => {
+		if (!html.trim()) {
+			return false;
+		}
+		if (form?.dataset?.ranBoosterSettingsScope && !retarget) {
+			return hasId(html, target?.id);
+		}
+		if (isDialog) {
+			return (
+				status < 500 ||
+				/data-ran-booster-(?:dialog-body|admin-mutation-error)/.test(
+					html
+				)
+			);
+		}
+		if (retarget) {
+			return true;
+		}
+		return target?.id === EDIT_ID
+			? hasId(html, EDIT_ID)
+			: /data-ran-booster-(?:admin-mutation-error|credential-result|package-form-validation-failed|dialog-body)/.test(
+					html
+				) || hasId(html, target?.id);
+	};
+
+	const focusEl = (el) => {
+		if (pending) {
+			pending.scrollY = null;
+		}
+		el.focus?.({ preventScroll: true });
+		el.scrollIntoView?.({ block: 'nearest' });
+	};
+
+	const clearPending = () => {
+		pending = null;
+		if (window.ranBoosterUI) {
+			window.ranBoosterUI.rememberedDisclosureStates = undefined;
+		}
+	};
+
+	const matchedPending = (xhr) =>
+		pending && xhr && pending.xhr === xhr ? pending : null;
+
+	const syncCredRow = (region) => {
+		const row = region?.closest?.(
+			'.ran-booster-provider-management-table__result'
+		);
+		if (!row) {
+			return;
+		}
+		const notice = query(region, '[data-ran-booster-ui-notice]');
+		const shown = !region.hidden && Boolean(notice && !notice.hidden);
+		row.hidden = !shown;
+		if (shown && has(notice, 'data-feedback-key')) {
+			window.ranBoosterFeedback?.consume?.();
+		}
+	};
+
+	function captureState(form, xhr) {
+		const doc = form.ownerDocument || document;
+		const active = doc?.activeElement;
+		const disclosures = {
+			...Object.fromEntries(
+				queryAll(document, DISC_SEL)
+					.filter((el) => el.id)
+					.map((el) => [el.id, el.open])
+			),
+			...(window.ranBoosterUI?.disclosureOpenStates?.() ?? {}),
+		};
+		pending = {
+			form,
+			xhr,
+			scrollY: window.scrollY,
+			focusId:
+				active &&
+				active !== doc.body &&
+				(has(form, 'data-ran-booster-package-settings-save') ||
+					active === form ||
+					form.contains?.(active))
+					? active.id || null
+					: null,
+			disclosures,
+			followUp: false,
+		};
+		if (window.ranBoosterUI) {
+			window.ranBoosterUI.rememberedDisclosureStates = disclosures;
+		}
+	}
+
+	function restoreState(complete) {
+		const state = pending;
+		if (!state) {
+			return;
+		}
+		queryAll(document, DISC_SEL).forEach((details) => {
+			if (has(details, 'data-ran-booster-force-open')) {
+				details.open = true;
+			} else if (typeof state.disclosures?.[details.id] === 'boolean') {
+				details.open = state.disclosures[details.id];
+			}
+		});
+		if (
+			typeof state.scrollY === 'number' &&
+			window.scrollY !== state.scrollY
+		) {
+			window.scrollTo(0, state.scrollY);
+		}
+		if (!complete) {
+			return;
+		}
+		clearPending();
+		const doc = state.form?.ownerDocument || document;
+		const target =
+			state.focusId &&
+			(!doc?.activeElement || doc.activeElement === doc.body)
+				? doc.getElementById?.(state.focusId) || byId(state.focusId)
+				: null;
+		if (
+			target &&
+			!target.disabled &&
+			attr(target, 'aria-disabled') !== 'true'
+		) {
+			target.focus?.({ preventScroll: true });
+		}
+	}
+
+	function setBusy(form, xhr) {
+		const sub =
+			attr(form, 'aria-busy') === 'true'
+				? null
+				: submitters.get(form) ||
+					(form.matches?.('a, button')
+						? form
+						: query(form, '[type="submit"]:not([disabled])'));
+		if (!sub) {
+			return;
+		}
+		const formHeld = attr(form, 'data-ran-booster-progress-held') === '1';
+		const held = formHeld || has(sub, 'data-ran-booster-progress-held');
+		const formEls =
+			form.elements ||
+			(has(form, 'data-ran-booster-package-settings-save')
+				? form.form?.elements || []
+				: []);
+		const controls =
+			formHeld ||
+			has(form, 'hx-disabled-elt') ||
+			has(form, 'data-hx-disabled-elt')
+				? []
+				: [...new Set([...Array.from(formEls), form, sub])]
+						.filter((ctrl) => !(held && ctrl === sub))
+						.map((control) => ({
+							control,
+							disabled: control.disabled === true,
+							ariaDisabled:
+								control.getAttribute?.('aria-disabled'),
+						}));
+		busyStates.set(form, {
+			xhr,
+			controls,
+			sub,
+			held,
+			subAriaBusy: sub.getAttribute('aria-busy'),
+			savedLabel: formHeld ? null : showBusyLabel(form, sub),
+		});
+		form.setAttribute('aria-busy', 'true');
+		if (formHeld) {
+			return;
+		}
+		form.classList.add('ran-booster-enhanced-mutation-is-busy');
+		controls.forEach(({ control, disabled }) => {
+			control.disabled = true;
+			control.setAttribute?.('aria-disabled', 'true');
+			if (!disabled) {
+				control.setAttribute?.('data-ran-booster-busy-disabled', '1');
+			}
+		});
+		if (!held) {
+			sub.setAttribute('aria-busy', 'true');
+			sub.classList.add(...BUSY_CLS);
+		}
+	}
+
+	function resetBusy(form, xhr) {
+		const state = busyStates.get(form);
+		if (state?.xhr && state.xhr !== xhr) {
+			return;
+		}
+		if (state) {
+			restoreControlDisabledStates(state.controls, true);
+			if (!state.held) {
+				if (state.subAriaBusy === null) {
+					state.sub.removeAttribute('aria-busy');
+				} else {
+					state.sub.setAttribute('aria-busy', state.subAriaBusy);
+				}
+				state.sub.classList.remove(...BUSY_CLS);
+				restoreBusyLabel(form, state.sub, state.savedLabel);
+			}
+			busyStates.delete(form);
+		}
+		if (attr(form, 'data-ran-booster-progress-held') !== '1') {
+			form.removeAttribute('aria-busy');
+			form.classList.remove('ran-booster-enhanced-mutation-is-busy');
+			dispatchEnhancedMutationIdle(form);
+		}
+	}
+
+	function focusError(
+		form,
+		fallback,
+		region = errorRegion(form),
+		intent = 'error'
+	) {
+		if (!region) {
+			return;
+		}
+		const isCred = has(form, 'data-ran-booster-credential-validation');
+		const cred = isCred
+			? query(region, '[data-ran-booster-credential-result]')
+			: null;
+		const msg = (
+			fallback || (cred ? cred.textContent : noticeText(region))
+		).trim();
+		if (!msg) {
+			region.hidden = true;
+			if (isCred) {
+				syncCredRow(region);
+			}
+			return;
+		}
+		if (fallback && cred) {
+			cred.textContent = msg;
+			cred.className = 'ran-booster-credential-health__error';
+			cred.hidden = false;
+		} else if (fallback) {
+			if (has(region, 'data-ran-booster-ui-notice')) {
+				window.ranBoosterNotice.setIntent(region, intent);
+			}
+			const primary = query(
+				region,
+				'[data-ran-booster-ui-notice-primary]'
+			);
+			if (primary) {
+				primary.textContent = msg;
+				const actions = query(
+					region,
+					'[data-ran-booster-ui-notice-actions]'
+				);
+				if (actions) {
+					actions.replaceChildren?.();
+					actions.hidden = true;
+				}
+			} else if (!has(region, 'data-ran-booster-ui-notice')) {
+				region.textContent = msg;
+			}
+		}
+		region.hidden = false;
+		if (isCred) {
+			const notice = cred?.closest?.('[data-ran-booster-ui-notice]');
+			if (notice) {
+				window.ranBoosterNotice.setIntent(
+					notice,
+					fallback ? intent : 'error'
+				);
+				notice.hidden = false;
+			}
+			syncCredRow(region);
+			region.removeAttribute?.('role');
+			focusEl(region);
+			window.ranBoosterAnnounce(
+				msg,
+				fallback && intent === 'warning' ? 'polite' : 'assertive',
+				notice
+			);
+			return;
+		}
+		const field = !fallback && attr(region, 'data-ran-booster-error-field');
+		const ind =
+			field &&
+			queryAll(form, '[data-ran-booster-field-error]').find(
+				(el) => attr(el, 'data-ran-booster-field-error') === field
+			);
+		const ctrl =
+			ind?.id &&
+			queryAll(form, '[data-error-target]').find(
+				(el) => !el.disabled && attr(el, 'data-error-target') === ind.id
+			);
+		if (ctrl) {
+			window.ranBoosterNotice?.clearFieldErrors?.(form);
+			window.ranBoosterNotice?.setFieldError?.(ctrl, msg, {
+				indicator: ind,
+			});
+			region.hidden = true;
+			region.removeAttribute?.('role');
+			if (attr(form, 'aria-describedby') === region.id) {
+				form.removeAttribute?.('aria-describedby');
+			}
+			window.ranBoosterAnnounce?.(msg, 'assertive');
+			focusEl(ctrl);
+			return;
+		}
+		if (!has(region, 'tabindex')) {
+			region.setAttribute('tabindex', '-1');
+		}
+		const regionIntent = attr(region, 'data-ran-booster-ui-notice-intent');
+		window.ranBoosterAnnounce(
+			msg,
+			regionIntent === 'warning' || regionIntent === 'info'
+				? 'polite'
+				: 'assertive',
+			region
+		);
+		focusEl(region);
+		if (has(region, 'data-feedback-key')) {
+			window.ranBoosterFeedback?.consume?.();
+		}
+	}
+
+	function focusRenderedFailure(form, scope, allowNonError) {
+		const isVisibleNotice = (el) =>
+			(has(el, 'data-ran-booster-repository-branch-check') ||
+				has(el, 'data-ran-booster-admin-mutation-error') ||
+				el.closest?.('.ran-booster-admin')) &&
+			!has(el, 'data-ran-booster-provider-storage-notice') &&
+			!has(el, 'data-ran-booster-assistance-site-notice') &&
+			el.hidden !== true &&
+			noticeText(el) !== '';
+		const pick = (sel, extra = () => true) =>
+			[
+				...(scope?.matches?.(sel) ? [scope] : []),
+				...queryAll(scope, sel),
+			].find((el) => isVisibleNotice(el) && extra(el));
+		const primarySel = allowNonError
+			? '.notice-error, .error, .notice-warning[data-feedback-key]'
+			: '.notice-error, .error';
+		const notice =
+			pick(primarySel) ||
+			(allowNonError
+				? pick(
+						'.notice-info',
+						(el) =>
+							attr(el, 'data-feedback-key') !==
+								'package_saved_before_reinstall' &&
+							(has(el, 'data-feedback-key') ||
+								el.parentElement === scope ||
+								el.parentElement?.id === EDIT_ID ||
+								el.parentElement?.classList?.contains?.(
+									'ran-booster-admin'
+								))
+					)
+				: null);
+		if (notice) {
+			focusError(form, undefined, notice);
+		}
+		return Boolean(notice);
+	}
+
+	function mountDialogHost(host, form, trigger, status) {
+		const frag =
+			query(host, '[data-ran-booster-dialog-title]') ||
+			host.firstElementChild;
+		const body = query(frag, '[data-ran-booster-dialog-body]');
+		const failClosed = () => {
+			host.replaceChildren?.();
+			const unconfirmed =
+				status >= 500 || (status >= 400 && !CONFIRMED.has(status));
+			const intent = unconfirmed ? 'warning' : 'error';
+			focusError(
+				form,
+				fallbackCopy(unconfirmed, status),
+				dialogErrorRegion(form, host, trigger, intent),
+				intent
+			);
+		};
+		if (!body || typeof window.ranBoosterOpenDialog !== 'function') {
+			failClosed();
+			return;
+		}
+		const footer = query(frag, '[data-ran-booster-dialog-footer]');
+		const handle = window.ranBoosterOpenDialog(trigger, body, {
+			title: attr(frag, 'data-ran-booster-dialog-title'),
+			description: attr(frag, 'data-ran-booster-dialog-description'),
+			headerTone: attr(frag, 'data-ran-booster-dialog-tone'),
+			footer: footer || undefined,
+			size: attr(frag, 'data-ran-booster-dialog-size') || 'medium',
+			className: attr(frag, 'data-ran-booster-dialog-class') || undefined,
+			closeLabel:
+				attr(frag, 'data-ran-booster-dialog-close-label') ||
+				wp.i18n.__('Close', 'ran-booster'),
+			disablePointerDismissal: true,
+			canClose: () => !query(body, '[aria-busy="true"]'),
+			onClose: () => host.replaceChildren?.(),
+		});
+		if (!handle) {
+			failClosed();
+			return;
+		}
+		const staleErr =
+			errorRegion(form) ||
+			errorRegion(trigger) ||
+			errorRegion(host) ||
+			byId(ERR_ID) ||
+			query(
+				host?.parentElement || document.body,
+				'[data-ran-booster-dialog-error]'
+			);
+		if (
+			staleErr &&
+			has(staleErr, 'data-ran-booster-admin-mutation-error')
+		) {
+			staleErr.hidden = true;
+		}
+		// Reprocess moved portal nodes so HTMX binds controls inserted before settlement.
+		window.htmx?.process?.(body);
+		if (footer) {
+			window.htmx?.process?.(footer);
+		}
+		queryAll(
+			footer || body,
+			'[data-ran-booster-dialog-cancel], [data-ran-booster-switch-dialog-cancel], [data-ran-booster-branch-switch-dialog-cancel]'
+		).forEach((btn) =>
+			btn.addEventListener(
+				'click',
+				() =>
+					!btn.disabled &&
+					!query(body, '[aria-busy="true"]') &&
+					handle.close()
+			)
+		);
+	}
+
+	function focusValidationFailure(updated) {
+		const err = byId(ERR_ID);
+		if (err) {
+			err.hidden = true;
+		}
+		byId(LOCK_ID)?.remove();
+		const invalid = query(updated, '[aria-invalid="true"]');
+		if (!invalid) {
+			return;
+		}
+		const trig = query(
+			invalid.closest?.('[data-ran-booster-ui-disclosure]'),
+			'[role="button"]'
+		);
+		if (attr(trig, 'aria-expanded') === 'false') {
+			trig.click?.();
+		}
+		const det = invalid.closest?.('details');
+		if (det) {
+			det.open = true;
+		}
+		const active = (updated.ownerDocument || document)?.activeElement;
+		if (
+			(!active ||
+				active === document.body ||
+				updated.contains?.(active) ||
+				active.isConnected === false) &&
+			!invalid.disabled &&
+			attr(invalid, 'aria-disabled') !== 'true'
+		) {
+			focusEl(invalid);
+		}
+		const text = (
+			query(
+				updated,
+				'[data-ran-booster-package-error-summary] [data-ran-booster-ui-notice-primary]'
+			)?.textContent ||
+			query(updated, '[data-ran-booster-field-error]:not([hidden])')
+				?.textContent ||
+			''
+		).trim();
+		if (text) {
+			window.ranBoosterAnnounce?.(text, 'assertive');
+		}
+	}
+
+	/** Declarative HTMX 2.0 mutation coordinator for Core and Admin Interaction API 3 forms. */
 	function initEnhancedMutationFeedback() {
 		if (window.ranBoosterEnhancedMutationFeedbackInitialized) {
 			return;
 		}
+		window.ranBoosterEnhancedMutationFeedbackInitialized = true;
 
-		const enhancedFormSelector = '[data-ran-booster-enhanced-mutation]';
-		const submitters = new WeakMap();
-		const busyStates = new WeakMap();
-		let pendingInteractionState = null;
-		let sourceRequest = null;
-		const requests = new WeakMap();
-		const redirectingXhrs = new WeakSet();
-		const swappedScopedFailures = new WeakSet();
-		const pendingBeforeRequestRollbacks = new WeakMap();
-		let armedSuccess = null;
-		let nextRequestSeq = 0;
-		const requestSeqs = new WeakMap();
-		const errorRegionSeqsById = new Map();
-		const errorRegionSeqs = new WeakMap();
-
-		function parseHxLocation(location) {
-			if (typeof location !== 'string' || !location) {
-				return null;
-			}
-			try {
-				const parsed = JSON.parse(location);
-				if (parsed && typeof parsed === 'object') {
-					return {
-						path:
-							typeof parsed.path === 'string' && parsed.path
-								? parsed.path
-								: location,
-						swap:
-							typeof parsed.swap === 'string' ? parsed.swap : '',
-					};
+		listen(
+			'submit',
+			(ev) => {
+				if (
+					ev.target.id === 'ran-booster-package-edit-form' &&
+					attr(
+						byId('ran-booster-package-settings-save'),
+						'aria-busy'
+					) === 'true'
+				) {
+					ev.preventDefault();
+					return;
 				}
-			} catch {
-				// A plain path is the header's other form.
-			}
-			return { path: location, swap: '' };
-		}
-
-		function hxLocationScrollsToTop(hxLocation) {
-			return /\b(?:show|scroll):window:top\b/i.test(
-				hxLocation?.swap || ''
-			);
-		}
-
-		function getErrorRegionSeq(region) {
-			if (!region) {
-				return 0;
-			}
-			return region.id
-				? errorRegionSeqsById.get(region.id) || 0
-				: errorRegionSeqs.get(region) || 0;
-		}
-
-		function setErrorRegionSeq(region, seq) {
-			if (!region) {
-				return;
-			}
-			if (region.id) {
-				if (seq) {
-					errorRegionSeqsById.set(region.id, seq);
+				const form = formFrom(ev.target);
+				if (form && ev.submitter) {
+					submitters.set(form, ev.submitter);
+				}
+			},
+			true
+		);
+		listen(
+			'click',
+			(ev) =>
+				window.htmx &&
+				formFrom(ev.target)?.matches?.(
+					'[type="submit"][form][hx-post]'
+				) &&
+				ev.preventDefault()
+		);
+		listen('ran-booster:package-save-submitter', (ev) => {
+			const target = formFrom(ev.detail?.target);
+			if (target?.matches?.('[data-ran-booster-package-settings-save]')) {
+				if (ev.detail?.submitter) {
+					submitters.set(target, ev.detail.submitter);
 				} else {
-					errorRegionSeqsById.delete(region.id);
+					submitters.delete(target);
 				}
-			} else if (seq) {
-				errorRegionSeqs.set(region, seq);
-			} else {
-				errorRegionSeqs.delete(region);
 			}
-		}
-
-		function isStaleErrorOwner(form, xhr) {
-			if (!form || !xhr || !requestSeqs.has(xhr)) {
-				return false;
-			}
-			const region = errorRegion(form);
-			return Boolean(
-				region && getErrorRegionSeq(region) > requestSeqs.get(xhr)
-			);
-		}
-
-		function clearSourceRequest() {
-			sourceRequest = null;
-		}
-
-		function captureRequest(event, form) {
-			const detail = event.detail;
-			const general = form.matches?.('[data-ran-booster-general-form]');
-			const operation = (form.form || form).elements?.namedItem(
-				'ran_booster[action]'
-			)?.value;
-			const packageType = form.matches?.(
-				'[data-ran-booster-package-settings-save]'
-			)
-				? /^edit-(plugin|theme)$/.exec(operation || '')?.[1]
-				: null;
-			const identifierField =
-				packageType === 'plugin'
-					? 'ran_booster[file]'
-					: 'ran_booster[stylesheet]';
-			const identifier = packageType
-				? form.form.elements.namedItem(identifierField)?.value
-				: null;
-			if (
-				!detail?.xhr ||
-				!detail.target?.id ||
-				(general &&
-					![
-						'ran-booster-general-region',
-						'ran-booster-general-hide_github',
-						'ran-booster-general-self_update_discovery',
-						'ran-booster-general-branch_sources',
-						'ran-booster-general-mutable_release_auto_updates',
-						'ran-booster-general-deployment_failure_emails',
-						'ran-booster-general-security_advisories',
-						'ran-booster-general-numeric',
-					].includes(detail.target.id)) ||
-				(packageType &&
-					(!identifier ||
-						detail.target.id !== 'ran-booster-package-edit-region'))
-			) {
+		});
+		listen('htmx:beforeRequest', (ev) => {
+			const form = !ev.defaultPrevented ? reqForm(ev) : null;
+			const scope = form?.dataset?.ranBoosterSettingsScope;
+			if (!form || (scope && scope !== 'numeric')) {
 				return;
 			}
-			if (packageType) {
-				// An earlier source-choice read targets the enclosing WordPress page.
-				clearSourceRequest();
-			}
-			const record = {
-				target: detail.target,
-				form,
-				xhr: detail.xhr,
-				payload: null,
-				general,
-				packageType,
-				identifierField,
-				identifier,
-				operation,
-			};
-			requests.set(detail.xhr, record);
-			requests.set(detail.target, record);
-			const onLoad = (response) => {
-				if (response.detail?.xhr !== record.xhr) {
-					return;
-				}
-				if (
-					document.getElementById(record.target.id) !==
-						record.target ||
-					!record.target.isConnected ||
-					!form.isConnected ||
-					(general && !record.target.contains(form)) ||
-					(!general && isStaleSourceRequest(response, form))
-				) {
-					response.preventDefault();
-					return;
-				}
-				record.ready = true;
-				record.suppress = form.hasAttribute?.(
-					'data-ran-booster-general-unconfirmed'
-				);
-				try {
-					const header = record.xhr.getResponseHeader(
-						'HX-Trigger-After-Swap'
-					);
-					record.payload =
-						JSON.parse(header)?.[
-							'ran-booster:admin-mutation-success'
-						];
-				} catch {
-					record.payload = null;
-				}
-				record.providerSave =
-					operation === 'save-public-lookup-profile' &&
-					record.target.id ===
-						'ran-booster-public-lookup-profile-region' &&
-					record.payload?.operation === undefined;
-				if (
-					operation === 'save-public-lookup-profile' &&
-					!record.providerSave
-				) {
-					record.payload = null;
-				}
-			};
-			const cleanup = () => {
-				form.removeEventListener('htmx:beforeOnLoad', onLoad, true);
-				detail.xhr.removeEventListener?.('loadend', onLoadEnd);
-			};
-			const onLoadEnd = () => {
-				cleanup();
-				pendingBeforeRequestRollbacks.get(detail.xhr)?.commit();
-				const endedXhr = detail.xhr;
-				queueMicrotask(() => {
-					releaseTerminalRequestState(endedXhr);
-				});
-			};
-			form.addEventListener('htmx:beforeOnLoad', onLoad, true);
-			detail.xhr.addEventListener('loadend', onLoadEnd, { once: true });
-			return { record, cleanup, packageType };
-		}
-
-		function releaseRequestRecord(xhr) {
-			if (!xhr) {
+			if (attr(form, 'aria-busy') === 'true') {
+				ev.preventDefault();
 				return;
 			}
-			const record = requests.get(xhr);
-			if (!record) {
-				return;
+			const xhr = ev.detail?.xhr;
+			if (!scope) {
+				captureState(form, xhr);
 			}
-			if (requests.get(record.target) === record) {
-				requests.delete(record.target);
-			}
-			requests.delete(xhr);
-		}
-
-		function releaseTerminalRequestState(xhr) {
-			if (!xhr || redirectingXhrs.has(xhr)) {
-				return;
-			}
-			const record = requests.get(xhr);
-			const recordAwaitingSettle = Boolean(record?.awaitingSettle);
-			const interactionMatches = Boolean(
-				pendingInteractionState && pendingInteractionState.xhr === xhr
-			);
-			const interactionAwaitingSettle = Boolean(
-				interactionMatches &&
-				(pendingInteractionState.awaitingSettle ||
-					pendingInteractionState.awaitingFollowUp)
-			);
-			if (
-				xhr === sourceRequest &&
-				!recordAwaitingSettle &&
-				!interactionAwaitingSettle
-			) {
-				clearSourceRequest();
-			}
-			if (interactionMatches && !interactionAwaitingSettle) {
-				clearPendingInteractionState(pendingInteractionState);
-			}
-			if (!recordAwaitingSettle) {
-				if (
-					record?.form &&
-					(busyStates.has(record.form) ||
-						record.form.getAttribute?.('aria-busy') === 'true')
-				) {
-					resetBusy(record.form, xhr);
-				}
-				releaseRequestRecord(xhr);
-			}
-		}
-
-		function enhancedFormFrom(element) {
-			if (!element) {
-				return null;
-			}
-
-			if (element.matches?.(enhancedFormSelector)) {
-				return element;
-			}
-
-			return element.closest?.(enhancedFormSelector) || null;
-		}
-
-		function requestForm(event) {
-			return (
-				enhancedFormFrom(event.detail?.requestConfig?.elt) ||
-				enhancedFormFrom(event.detail?.elt || event.target)
-			);
-		}
-
-		function isStaleSourceRequest(event, form) {
-			const record = requests.get(event.detail?.xhr);
-			return (
-				(form?.hasAttribute?.('data-ran-booster-source-choice') &&
-					event.detail?.xhr !== sourceRequest) ||
-				(record && requests.get(record.target) !== record)
-			);
-		}
-
-		function isPackageMutation(form) {
-			return form?.hasAttribute?.('data-ran-booster-package-mutation');
-		}
-
-		// Confirmed rejections: server refused the request before applying changes (#954).
-		function isConfirmedFailureStatus(status) {
-			return (
-				status === 400 ||
-				status === 403 ||
-				status === 409 ||
-				status === 422 ||
-				status === 429
-			);
-		}
-
-		// Statuses where Core can intentionally return a scoped HTMX error fragment.
-		function isScopedFailureStatus(status) {
-			return (
-				status === 400 ||
-				status === 403 ||
-				status === 409 ||
-				status === 422 ||
-				status === 500
-			);
-		}
-
-		// Any transport failure, timeout, swap/target error, or non-confirmed status (5xx, 401, 404)
-		// leaves the server outcome uncertain — never advise a blind retry (#954).
-		function isUnconfirmedOutcome(eventName, status) {
-			return (
-				eventName !== 'htmx:responseError' ||
-				!isConfirmedFailureStatus(status)
-			);
-		}
-
-		function fallbackFailureCopy(unconfirmed) {
-			return unconfirmed
-				? wp.i18n.__(
-						"Booster didn't get a reply, so this may have finished. Reload the page to check.",
-						'ran-booster'
-					)
-				: wp.i18n.__(
-						'We could not complete that request. Please try again.',
-						'ran-booster'
-					);
-		}
-
-		// Only swap a failure response when the server emitted a Core-rendered fragment;
-		// bare HTTP 500 / WP critical error pages must not blank the Booster content area.
-		function canSwapScopedFailure(form, event) {
-			if (form?.hasAttribute?.('data-ran-booster-source-choice')) {
-				return false;
-			}
-			const xhr = event.detail?.xhr;
-			if (xhr?.getResponseHeader?.('HX-Retarget')) {
-				return true;
-			}
-			const html =
-				typeof xhr?.responseText === 'string' ? xhr.responseText : '';
-			if (!html) {
-				return false;
-			}
-			if (
-				html.includes('data-ran-booster-admin-mutation-error') ||
-				html.includes('data-ran-booster-credential-result') ||
-				html.includes('data-ran-booster-package-form-validation-failed')
-			) {
-				return true;
-			}
-			const targetId = event.detail?.target?.id || '';
-			return Boolean(
-				targetId &&
-				(html.includes(`id="${targetId}"`) ||
-					html.includes(`id='${targetId}'`))
-			);
-		}
-
-		function packageRowIdentifier(form, row) {
-			const rowInput = row?.querySelector?.(
-				'input[name="ran_booster[identifiers][]"]'
-			);
-			const elements = (form.form || form).elements;
-			return (
-				rowInput?.value ||
-				elements?.namedItem?.('expected_identifier')?.value ||
-				elements?.namedItem?.('ran_booster[file]')?.value ||
-				elements?.namedItem?.('ran_booster[stylesheet]')?.value ||
-				''
-			);
-		}
-
-		function packageActionName(form) {
-			const elements = (form.form || form).elements;
-			return (
-				elements?.namedItem?.('action')?.value ||
-				elements?.namedItem?.('ran_booster[action]')?.value ||
-				''
-			);
-		}
-
-		function isFocusableControl(element) {
-			return Boolean(
-				element &&
-				!element.disabled &&
-				element.getAttribute?.('aria-disabled') !== 'true' &&
-				typeof element.focus === 'function'
-			);
-		}
-
-		function captureFocusTarget(form) {
-			const doc = form.ownerDocument || document;
-			const active = doc?.activeElement || null;
-			if (form.matches?.('[data-ran-booster-package-settings-save]')) {
-				return {
-					focusId: active?.id || null,
-					rowFocus: null,
-				};
-			}
-			const withinForm = Boolean(
-				active &&
-				active !== doc.body &&
-				(active === form || form.contains?.(active))
-			);
-			if (!withinForm) {
-				return { focusId: null, rowFocus: null };
-			}
-			if (active.id) {
-				return { focusId: active.id, rowFocus: null };
-			}
-			const row = form.closest?.('.ran-booster-package-row--primary');
-			const identifier = packageRowIdentifier(form, row);
-			if (!identifier) {
-				return { focusId: null, rowFocus: null };
-			}
-			const actionGroup = row?.querySelector?.(
-				'.ran-booster-package-row__action-group'
-			);
-			const groupForms = actionGroup?.querySelectorAll
-				? Array.from(actionGroup.querySelectorAll('form'))
-				: [];
-			return {
-				focusId: null,
-				rowFocus: {
-					identifier,
-					actionName: packageActionName(form),
-					formAction: form.getAttribute?.('action') || '',
-					actionIndex: groupForms.indexOf(form),
-				},
-			};
-		}
-
-		function resolveRestoredFocusTarget(state, doc) {
-			if (state.focusId) {
-				const byId =
-					doc.getElementById?.(state.focusId) ||
-					document.getElementById?.(state.focusId);
-				if (isFocusableControl(byId)) {
-					return byId;
-				}
-			}
-			const rowFocus = state.rowFocus;
-			if (!rowFocus?.identifier) {
-				return null;
-			}
-			const root = doc.querySelectorAll ? doc : document;
-			const rows = Array.from(
-				root.querySelectorAll?.('.ran-booster-package-row--primary') ||
-					[]
-			);
-			const matchedRow = rows.find(
-				(row) =>
-					row.querySelector?.(
-						'input[name="ran_booster[identifiers][]"]'
-					)?.value === rowFocus.identifier
-			);
-			const forms = matchedRow
-				? Array.from(
-						matchedRow.querySelectorAll?.(
-							'.ran-booster-package-row__action-group form, form[data-ran-booster-package-mutation]'
-						) || []
-					)
-				: Array.from(
-						root.querySelectorAll?.(
-							'form[data-ran-booster-package-mutation]'
-						) || []
-					).filter(
-						(candidate) =>
-							packageRowIdentifier(candidate, null) ===
-							rowFocus.identifier
-					);
-			let matchedForm = forms.find(
-				(candidate) =>
-					rowFocus.actionName &&
-					packageActionName(candidate) === rowFocus.actionName
-			);
-			if (
-				!matchedForm &&
-				rowFocus.actionIndex >= 0 &&
-				forms[rowFocus.actionIndex] &&
-				(!rowFocus.formAction ||
-					(forms[rowFocus.actionIndex].getAttribute?.('action') ||
-						'') === rowFocus.formAction)
-			) {
-				matchedForm = forms[rowFocus.actionIndex];
-			}
-			const matchedButton = matchedForm?.querySelector?.(
-				'button[type="submit"], [type="submit"]'
-			);
-			if (isFocusableControl(matchedButton)) {
-				return matchedButton;
-			}
-			if (matchedRow) {
-				const fallbackControls = Array.from(
-					matchedRow.querySelectorAll?.(
-						'.ran-booster-package-row__action-group a[href], .ran-booster-package-row__action-group button'
-					) || []
-				);
-				const fallback = fallbackControls.find(isFocusableControl);
-				if (fallback) {
-					return fallback;
-				}
-			}
-			return null;
-		}
-
-		function captureInteractionState(form, xhr) {
-			const { focusId, rowFocus } = captureFocusTarget(form);
-			pendingInteractionState = {
-				disclosureStates: {
-					...Object.fromEntries(
-						Array.from(
-							document.querySelectorAll(
-								'[data-ran-booster-package-disclosure], [data-ran-booster-logging-disclosure]'
-							),
-							(disclosure) => [disclosure.id, disclosure.open]
-						).filter(([id]) => id)
-					),
-					...(window.ranBoosterUI?.disclosureOpenStates?.() ?? {}),
-				},
-				form,
-				xhr,
-				scrollY: window.scrollY,
-				focusId,
-				rowFocus,
-				awaitingFollowUp: false,
-				followUpPath: null,
-			};
-			if (window.ranBoosterUI) {
-				window.ranBoosterUI.rememberedDisclosureStates =
-					pendingInteractionState.disclosureStates;
-			}
-		}
-
-		function releaseOverflowAnchor(state) {
-			if (!state?.overflowAnchorHeld) {
-				return;
-			}
-			state.overflowAnchorHeld = false;
-			if (document.documentElement?.style) {
-				document.documentElement.style.overflowAnchor =
-					state.previousOverflowAnchor;
-			}
-		}
-
-		function holdOverflowAnchor(xhr) {
-			const state = pendingInteractionState;
-			if (
-				!state ||
-				state.overflowAnchorHeld ||
-				(state.xhr && xhr && state.xhr !== xhr) ||
-				!document.documentElement?.style
-			) {
-				return;
-			}
-			state.previousOverflowAnchor =
-				document.documentElement.style.overflowAnchor || '';
-			state.overflowAnchorHeld = true;
-			document.documentElement.style.overflowAnchor = 'none';
-		}
-
-		function clearPendingInteractionState(state = pendingInteractionState) {
-			if (!state) {
-				return;
-			}
-			state.detachSettleListener?.();
-			state.detachSettleListener = null;
-			state.settlingTarget = null;
-			state.awaitingFollowUp = false;
-			state.followUpPath = null;
-			state.form = null;
-			state.xhr = null;
-			releaseOverflowAnchor(state);
-			if (pendingInteractionState === state) {
-				pendingInteractionState = null;
-				if (window.ranBoosterUI) {
-					window.ranBoosterUI.rememberedDisclosureStates = undefined;
-				}
-			}
-		}
-
-		function releaseSettlingInteractionOnCleanup(element) {
-			const settlingTarget = pendingInteractionState?.settlingTarget;
-			if (
-				pendingInteractionState?.awaitingSettle &&
-				settlingTarget &&
-				(element === settlingTarget ||
-					element?.contains?.(settlingTarget))
-			) {
-				const settlingXhr = pendingInteractionState.xhr;
-				clearPendingInteractionState(pendingInteractionState);
-				releaseRequestRecord(settlingXhr);
-			}
-		}
-
-		function restoreInteractionState(complete = false) {
-			const state = pendingInteractionState;
-			if (!state) {
-				return;
-			}
-
-			Array.from(
-				document.querySelectorAll(
-					'[data-ran-booster-package-disclosure], [data-ran-booster-logging-disclosure]'
-				)
-			).forEach(function (disclosure) {
-				if (disclosure.hasAttribute?.('data-ran-booster-force-open')) {
-					disclosure.open = true;
-					if (
-						window.ranBoosterUI?.rememberedDisclosureStates &&
-						disclosure.id
-					) {
-						window.ranBoosterUI.rememberedDisclosureStates[
-							disclosure.id
-						] = true;
+			setBusy(form, xhr);
+			queueMicrotask(() => {
+				if (ev.defaultPrevented) {
+					resetBusy(form, xhr);
+					if (matchedPending(xhr)) {
+						clearPending();
 					}
-					return;
-				}
-				const open = state.disclosureStates?.[disclosure.id];
-				if (typeof open === 'boolean') {
-					disclosure.open = open;
 				}
 			});
-			if (!complete) {
-				if (
-					typeof state.scrollY === 'number' &&
-					window.scrollY !== state.scrollY
-				) {
-					window.scrollTo(0, state.scrollY);
-				}
-				return;
-			}
-
-			pendingInteractionState = null;
-			state.detachSettleListener?.();
-			state.detachSettleListener = null;
-			state.settlingTarget = null;
-			const doc = state.form?.ownerDocument || document;
-			if (!doc?.activeElement || doc.activeElement === doc.body) {
-				resolveRestoredFocusTarget(state, doc)?.focus?.({
-					preventScroll: true,
-				});
-			}
-			state.form = null;
-			state.xhr = null;
-			if (window.ranBoosterUI) {
-				window.ranBoosterUI.rememberedDisclosureStates = undefined;
-			}
-			if (typeof state.scrollY === 'number') {
-				if (window.scrollY !== state.scrollY) {
-					window.scrollTo(0, state.scrollY);
-				}
-				window.requestAnimationFrame(function () {
-					if (window.scrollY !== state.scrollY) {
-						window.scrollTo(0, state.scrollY);
-					}
-					releaseOverflowAnchor(state);
-				});
-			} else {
-				releaseOverflowAnchor(state);
-			}
-		}
-
-		function clearLockOwner() {
-			document.getElementById('ran-booster-updater-lock-owner')?.remove();
-		}
-
-		function errorRegion(form) {
-			const target = form.dataset?.ranBoosterErrorTarget || '';
-			if (/^#[A-Za-z][A-Za-z0-9_-]*$/.test(target)) {
-				return document.getElementById(target.slice(1));
-			}
-
-			if (!isPackageMutation(form)) {
-				return null;
-			}
-
-			return (
-				document.querySelector(
-					'.ran-booster-admin .notice-error:not([data-ran-booster-provider-storage-notice]):not([data-ran-booster-assistance-site-notice]), .ran-booster-admin .error:not([data-ran-booster-provider-storage-notice]):not([data-ran-booster-assistance-site-notice])'
-				) ||
-				document.getElementById('ran-booster-package-mutation-error')
-			);
-		}
-
-		function setBusy(form, xhr) {
-			if (form.getAttribute('aria-busy') === 'true') {
-				return;
-			}
-
-			const submitter =
-				submitters.get(form) ||
-				(form.matches?.('a, button')
-					? form
-					: form.querySelector?.('[type="submit"]:not([disabled])'));
-			if (!submitter) {
-				return;
-			}
-			// A switch panel shows this submitter's progress itself and keeps it
-			// enabled, so it holds keyboard focus; repeat presses are ignored there.
-			const formHeld =
-				form.getAttribute?.('data-ran-booster-progress-held') === '1';
-			const held =
-				formHeld ||
-				Boolean(
-					submitter.hasAttribute?.('data-ran-booster-progress-held')
-				);
-			if (formHeld) {
-				busyStates.set(form, {
-					xhr,
-					controls: [],
-					submitter,
-					held: true,
-					formHeld: true,
-					submitterAriaBusy: null,
-					savedLabel: null,
-				});
-				form.setAttribute('aria-busy', 'true');
-				return;
-			}
-
-			const switchScope = [
-				'hide_github',
-				'self_update_discovery',
-				'branch_sources',
-				'mutable_release_auto_updates',
-				'deployment_failure_emails',
-				'security_advisories',
-			].includes(form.dataset?.ranBoosterSettingsScope);
-			const controls = Array.from(
-				new Set([
-					...Array.from(
-						form.elements ||
-							(form.hasAttribute?.(
-								'data-ran-booster-package-settings-save'
-							)
-								? form.form?.elements || []
-								: [])
-					),
-					...(submitter === form ? [submitter] : [form, submitter]),
-				])
-			)
-				.filter(
-					(control) =>
-						!(held && control === submitter) &&
-						!(
-							form.dataset?.ranBoosterSettingsScope &&
-							(control.matches?.(
-								'input[role="switch"], fieldset'
-							) ||
-								(switchScope &&
-									control.closest?.(
-										'[data-ran-booster-ui-switch="general-preference"][data-ran-booster-ui-mounted] > [data-ran-booster-ui-switch-mount]'
-									)))
-						)
-				)
-				.map(function (control) {
-					return {
-						ariaDisabled: control.getAttribute?.('aria-disabled'),
-						disabled: control.disabled === true,
-						control,
-					};
-				});
-			busyStates.set(form, {
-				xhr,
-				controls,
-				submitter,
-				held,
-				submitterAriaBusy: submitter.getAttribute('aria-busy'),
-				// Only submitters carrying data-ran-booster-busy-label opt in.
-				savedLabel: switchScope ? null : showBusyLabel(form, submitter),
-			});
-			form.setAttribute('aria-busy', 'true');
-			if (!switchScope) {
-				form.classList.add('ran-booster-enhanced-mutation-is-busy');
-			}
-			controls.forEach(function (state) {
-				state.control.disabled = true;
-				state.control.setAttribute?.('aria-disabled', 'true');
-				if (!state.disabled) {
-					state.control.setAttribute?.(
-						'data-ran-booster-busy-disabled',
-						'1'
-					);
-				}
-			});
-			if (held) {
-				return;
-			}
-			submitter.setAttribute('aria-busy', 'true');
-			if (!switchScope) {
-				submitter.classList.add(
-					'ran-booster-enhanced-mutation__submitter--busy'
-				);
-				if (!form.hasAttribute?.('data-ran-booster-source-choice')) {
-					submitter.classList.add('ran-booster-update-is-active');
-				}
-			}
-		}
-
-		// Handle HX-Redirect on package settings saves (clear dirty leave guard) and
-		// track HX-Location follow-up GETs for list-row scroll/focus preservation.
-		function handleBeforeOnLoad(event) {
-			const xhr = event.detail?.xhr;
+		});
+		listen(
+			'htmx:beforeCleanupElement',
+			(ev) =>
+				ev.target?.matches?.(
+					'[data-ran-booster-credential-validation]'
+				) && window.htmx?.trigger?.(ev.target, 'htmx:abort')
+		);
+		listen(
+			'htmx:beforeTransition',
+			(ev) => reqForm(ev) && ev.preventDefault()
+		);
+		listen('htmx:beforeOnLoad', (ev) => {
+			const xhr = ev.detail?.xhr;
 			if (
-				event.defaultPrevented ||
+				ev.defaultPrevented ||
 				!xhr ||
 				xhr.status < 200 ||
 				xhr.status >= 300
 			) {
 				return;
 			}
-			const form = requestForm(event);
-			const redirectUrl = xhr.getResponseHeader?.('HX-Redirect');
-			if (redirectUrl) {
-				redirectingXhrs.add(xhr);
+			const form = reqForm(ev);
+			if (xhr.getResponseHeader?.('HX-Redirect')) {
+				redirecting.add(xhr);
 				if (
-					form?.hasAttribute?.(
-						'data-ran-booster-package-settings-save'
-					) &&
-					typeof document.dispatchEvent === 'function' &&
+					has(form, 'data-ran-booster-package-settings-save') &&
 					typeof window.CustomEvent === 'function'
 				) {
 					document.dispatchEvent(
@@ -1349,1402 +1081,278 @@
 				}
 				return;
 			}
-			const location = xhr.getResponseHeader?.('HX-Location');
-			if (!location) {
-				return;
-			}
-			const parsedLocation = parseHxLocation(location);
-			const locationPath = parsedLocation?.path || location;
+			const loc = xhr.getResponseHeader?.('HX-Location');
 			if (
-				pendingInteractionState &&
-				pendingInteractionState.xhr === xhr &&
-				!hxLocationScrollsToTop(parsedLocation) &&
-				sameScreen(window.location.href, locationPath)
+				loc &&
+				matchedPending(xhr) &&
+				!/\b(?:show|scroll):window:top\b/i.test(loc)
 			) {
-				pendingInteractionState.awaitingFollowUp = true;
-				pendingInteractionState.followUpPath = locationPath;
-			}
-		}
-
-		function samePage(first, second) {
-			try {
-				const a = new URL(first, window.location.href);
-				const b = new URL(second, window.location.href);
-				return a.pathname === b.pathname && a.search === b.search;
-			} catch {
-				return false;
-			}
-		}
-
-		function sameScreen(first, second) {
-			try {
-				const a = new URL(first, window.location.href);
-				const b = new URL(second, window.location.href);
-				return (
-					a.origin === b.origin &&
-					a.pathname === b.pathname &&
-					a.searchParams.get('page') === b.searchParams.get('page') &&
-					a.searchParams.get('tab') === b.searchParams.get('tab') &&
-					a.searchParams.get('package') ===
-						b.searchParams.get('package')
-				);
-			} catch {
-				return false;
-			}
-		}
-
-		function captureFollowUp(event) {
-			const requestPath = event.detail?.pathInfo?.requestPath;
-			const followUpXhr = event.detail?.xhr;
-			if (
-				followUpXhr &&
-				!requestForm(event) &&
-				pendingInteractionState?.awaitingFollowUp &&
-				requestPath &&
-				samePage(requestPath, pendingInteractionState.followUpPath)
-			) {
-				pendingInteractionState.xhr = followUpXhr;
-				pendingInteractionState.awaitingFollowUp = false;
-				pendingInteractionState.followUpPath = null;
-			}
-		}
-
-		function resetBusy(form, xhr) {
-			const state = busyStates.get(form);
-			if (state?.xhr && state.xhr !== xhr) {
-				return;
-			}
-			const stillFormHeld =
-				form.getAttribute?.('data-ran-booster-progress-held') === '1';
-			if (state) {
-				restoreControlDisabledStates(state.controls, true);
-				const submitter = state.submitter;
-				if (!state.held) {
-					if (state.submitterAriaBusy === null) {
-						submitter.removeAttribute('aria-busy');
-					} else {
-						submitter.setAttribute(
-							'aria-busy',
-							state.submitterAriaBusy
-						);
-					}
-					submitter.classList.remove(
-						'ran-booster-enhanced-mutation__submitter--busy'
-					);
-					submitter.classList.remove('ran-booster-update-is-active');
-					restoreBusyLabel(form, submitter, state.savedLabel);
-				}
-				busyStates.delete(form);
-			}
-
-			if (stillFormHeld) {
-				return;
-			}
-			form.removeAttribute('aria-busy');
-			form.classList.remove('ran-booster-enhanced-mutation-is-busy');
-			dispatchEnhancedMutationIdle(form);
-		}
-
-		// A credential result fills its own table row, shown only while a result Notice is visible.
-		function syncCredentialResultRow(region) {
-			const row = region?.closest?.(
-				'.ran-booster-provider-management-table__result'
-			);
-			if (row) {
-				const notice = region.querySelector?.(
-					'[data-ran-booster-ui-notice]'
-				);
-				const hasNotice = !region.hidden && !!notice && !notice.hidden;
-				row.hidden = !hasNotice;
-				if (hasNotice && notice.hasAttribute('data-feedback-key')) {
-					window.ranBoosterFeedback?.consume?.();
-				}
-			}
-		}
-
-		function clearInlineFieldErrors(form) {
-			form?.querySelectorAll?.('[data-error-target]')?.forEach(
-				(control) => {
-					control.removeAttribute?.('aria-invalid');
-					const targetId =
-						control.getAttribute?.('data-error-target') || '';
-					if (!targetId) {
-						return;
-					}
-					const indicator =
-						(form.ownerDocument || document)?.getElementById?.(
-							targetId
-						) || null;
-					const remaining = (
-						control.getAttribute?.('aria-describedby') || ''
-					)
-						.split(/\s+/)
-						.filter((token) => token && token !== targetId);
-					if (remaining.length) {
-						control.setAttribute?.(
-							'aria-describedby',
-							remaining.join(' ')
-						);
-					} else {
-						control.removeAttribute?.('aria-describedby');
-					}
-					if (indicator) {
-						const text = indicator.querySelector?.('span');
-						if (text) {
-							text.textContent = '';
-						} else {
-							indicator.textContent = '';
-						}
-						indicator.hidden = true;
-					}
-				}
-			);
-		}
-
-		function applyInlineFieldError(form, region, message) {
-			const errorField =
-				region?.getAttribute?.('data-ran-booster-error-field') || '';
-			if (!errorField || !form) {
-				return false;
-			}
-			const indicator = Array.from(
-				form.querySelectorAll?.('[data-ran-booster-field-error]') || []
-			).find(
-				(candidate) =>
-					candidate.getAttribute?.('data-ran-booster-field-error') ===
-					errorField
-			);
-			const indicatorId = indicator?.id || '';
-			if (!indicator || !indicatorId) {
-				return false;
-			}
-			const control = Array.from(
-				form.querySelectorAll?.('[data-error-target]') || []
-			).find(
-				(candidate) =>
-					!candidate.disabled &&
-					candidate.getAttribute?.('data-error-target') ===
-						indicatorId
-			);
-			if (!control) {
-				return false;
-			}
-			clearInlineFieldErrors(form);
-			const text = indicator.querySelector?.('span');
-			if (text) {
-				text.textContent = message;
-			} else {
-				indicator.textContent = message;
-			}
-			indicator.hidden = false;
-			control.setAttribute?.('aria-invalid', 'true');
-			const existing = (control.getAttribute?.('aria-describedby') || '')
-				.split(/\s+/)
-				.filter(Boolean);
-			if (!existing.includes(indicatorId)) {
-				control.setAttribute?.(
-					'aria-describedby',
-					[indicatorId, ...existing].join(' ')
-				);
-			}
-			region.hidden = true;
-			region.removeAttribute?.('role');
-			if (form.getAttribute?.('aria-describedby') === region.id) {
-				form.removeAttribute?.('aria-describedby');
-			}
-			window.ranBoosterAnnounce?.(message, 'assertive');
-			if (pendingInteractionState) {
-				pendingInteractionState.scrollY = null;
-			}
-			control.focus?.({ preventScroll: true });
-			control.scrollIntoView?.({ block: 'nearest' });
-			return true;
-		}
-
-		function focusError(
-			form,
-			fallbackMessage,
-			region = errorRegion(form),
-			fallbackIntent = 'error'
-		) {
-			if (!region) {
-				return;
-			}
-
-			const isCredential = form.hasAttribute(
-				'data-ran-booster-credential-validation'
-			);
-			const isBranchNotice =
-				form.dataset.ranBoosterErrorTarget ===
-					'#ran-booster-repository-branch-check-error' &&
-				region.hasAttribute?.('data-ran-booster-ui-notice');
-			const credentialResult = isCredential
-				? region.querySelector?.('[data-ran-booster-credential-result]')
-				: null;
-			const message = (
-				fallbackMessage ||
-				(credentialResult
-					? credentialResult.textContent
-					: renderedFailureMessage(region))
-			).trim();
-			if (!message) {
-				region.hidden = true;
-				if (isCredential) {
-					syncCredentialResultRow(region);
-				}
-				return;
-			}
-			if (fallbackMessage) {
-				if (isBranchNotice) {
-					window.ranBoosterNotice.setIntent(region, fallbackIntent);
-				}
-				if (credentialResult) {
-					credentialResult.textContent = message;
-					credentialResult.className =
-						'ran-booster-credential-health__error';
-					credentialResult.hidden = false;
-				} else {
-					const primary = region.querySelector?.(
-						'[data-ran-booster-ui-notice-primary]'
-					);
-					if (primary) {
-						if (isBranchNotice && primary.childElementCount) {
-							const retained = document.createElement('div');
-							retained.hidden = true;
-							retained.setAttribute(
-								'data-ran-booster-ui-notice-detail',
-								''
-							);
-							retained.append(...primary.childNodes);
-							primary.parentElement.append(retained);
-						}
-						primary.textContent = message;
-						const actions = region.querySelector?.(
-							'[data-ran-booster-ui-notice-actions]'
-						);
-						if (actions) {
-							actions.replaceChildren?.();
-							actions.hidden = true;
-						}
-						region
-							.querySelectorAll(
-								'[data-ran-booster-ui-notice-detail]'
-							)
-							.forEach((detail) => {
-								detail.hidden = true;
-								detail.setAttribute('hx-disable', '');
-								// HTMX cleans disabled subtrees without initializing them.
-								window.htmx?.process?.(detail);
-							});
-						region
-							.querySelectorAll(
-								'[data-ran-booster-ui-notice-request-field]'
-							)
-							.forEach((field) => {
-								field.textContent = '';
-							});
-					} else if (
-						!region.hasAttribute?.('data-ran-booster-ui-notice')
-					) {
-						region.textContent = message;
-					}
-				}
-			}
-			region.hidden = false;
-			if (isCredential) {
-				const notice = credentialResult?.closest?.(
-					'[data-ran-booster-ui-notice]'
-				);
-				if (notice) {
-					window.ranBoosterNotice.setIntent(
-						notice,
-						fallbackMessage ? fallbackIntent : 'error'
-					);
-					notice.hidden = false;
-				}
-				syncCredentialResultRow(region);
-				region.removeAttribute?.('role');
-				if (pendingInteractionState) {
-					pendingInteractionState.scrollY = null;
-				}
-				region.focus?.({ preventScroll: true });
-				// Scroll-margin keeps the failure clear of the sticky Admin Shell.
-				region.scrollIntoView?.({ block: 'nearest' });
-				window.ranBoosterAnnounce(
-					message,
-					fallbackMessage && fallbackIntent === 'warning'
-						? 'polite'
-						: 'assertive',
-					notice
-				);
-				return;
-			}
-			if (
-				!fallbackMessage &&
-				applyInlineFieldError(form, region, message)
-			) {
-				return;
-			}
-			if (!region.hasAttribute('tabindex')) {
-				region.setAttribute('tabindex', '-1');
-			}
-			const politeness =
-				region.getAttribute?.('data-ran-booster-ui-notice-intent') ===
-				'warning'
-					? 'polite'
-					: 'assertive';
-			window.ranBoosterAnnounce(message, politeness, region);
-			const focus = () => {
-				if (
-					region.isConnected !== false &&
-					renderedFailureMessage(region) === message
-				) {
-					if (pendingInteractionState) {
-						pendingInteractionState.scrollY = null;
-					}
-					region.focus?.({ preventScroll: true });
-					region.scrollIntoView?.({ block: 'nearest' });
-				}
-			};
-			if (isBranchNotice) {
-				// Intent changes can queue a second initialization after restore.
-				queueMicrotask(() => queueMicrotask(focus));
-			} else {
-				focus();
-			}
-		}
-
-		function focusFallbackError(form, region, unconfirmed) {
-			const intent = unconfirmed ? 'warning' : 'error';
-			if (
-				region?.hasAttribute?.(
-					'data-ran-booster-admin-mutation-error'
-				) &&
-				region.hasAttribute?.('data-ran-booster-ui-notice')
-			) {
-				window.ranBoosterNotice?.setIntent?.(region, intent);
-			}
-			focusError(form, fallbackFailureCopy(unconfirmed), region, intent);
-		}
-
-		function renderedFailureNotice(scope, allowGeneric) {
-			const selectors = ['.notice-error, .error'];
-			if (allowGeneric) {
-				selectors.push('.notice-warning[data-feedback-key]');
-			}
-			return selectors
-				.flatMap((selector) => [
-					...(scope?.matches?.(selector) ? [scope] : []),
-					...Array.from(scope?.querySelectorAll?.(selector) || []),
-				])
-				.find(function (candidate) {
-					return (
-						(candidate.hasAttribute?.(
-							'data-ran-booster-repository-branch-check'
-						) ||
-							candidate.hasAttribute?.(
-								'data-ran-booster-admin-mutation-error'
-							) ||
-							candidate.closest?.('.ran-booster-admin')) &&
-						!candidate.hasAttribute?.(
-							'data-ran-booster-provider-storage-notice'
-						) &&
-						!candidate.hasAttribute?.(
-							'data-ran-booster-assistance-site-notice'
-						) &&
-						candidate.hidden !== true &&
-						renderedFailureMessage(candidate) !== ''
-					);
-				});
-		}
-
-		// The shown error keeps a coded failure's closed key, so the feedback host points at it (#755 R4).
-		function pointToFailure(region, notice) {
-			if (!region) {
-				return;
-			}
-			const key = notice?.getAttribute?.('data-feedback-key') || '';
-			// The region is reused: clearing the taken mark retires an earlier
-			// failure's pointer and lets the host take this one.
-			region.removeAttribute('data-ran-booster-feedback-taken');
-			if (region.hidden || !/^[a-z0-9_]{1,64}$/.test(key)) {
-				region.removeAttribute('data-feedback-key');
-			} else {
-				region.setAttribute('data-feedback-key', key);
-			}
-			window.ranBoosterFeedback?.consume?.();
-		}
-
-		function renderedFailureMessage(notice) {
-			if (!notice) {
-				return '';
-			}
-
-			const primary =
-				notice.querySelector?.(
-					'[data-ran-booster-ui-notice-primary]'
-				) || notice.querySelector?.('p');
-			return (
-				primary ? primary.textContent : notice.textContent || ''
-			).trim();
-		}
-
-		function focusRenderedFailure(form, scope, allowGeneric) {
-			const notice = renderedFailureNotice(scope, allowGeneric);
-			if (!notice) {
-				return false;
-			}
-			focusError(form, undefined, notice);
-			return true;
-		}
-
-		function cleanPackageResultUrl() {
-			const confirmed = document.querySelector(
-				'#wpbody-content [data-ran-booster-confirmed-package-result]'
-			);
-			if (confirmed) {
-				window.ranBoosterFeedback?.cleanResultUrl();
-			}
-			return !!confirmed;
-		}
-
-		document.addEventListener(
-			'submit',
-			function (event) {
-				if (
-					event.target.id === 'ran-booster-package-edit-form' &&
-					document
-						.getElementById('ran-booster-package-settings-save')
-						?.getAttribute('aria-busy') === 'true'
-				) {
-					event.preventDefault();
-					return;
-				}
-				const form = enhancedFormFrom(event.target);
-				if (form && event.submitter) {
-					submitters.set(form, event.submitter);
-				}
-			},
-			true
-		);
-
-		document.addEventListener('click', function (event) {
-			const submitter = enhancedFormFrom(event.target);
-			if (
-				window.htmx &&
-				submitter?.matches?.('[type="submit"][form][hx-post]')
-			) {
-				event.preventDefault();
+				pending.followUp = true;
 			}
 		});
-
-		document.addEventListener(
-			'ran-booster:package-save-submitter',
-			function (event) {
-				const target = enhancedFormFrom(event.detail?.target);
-				if (
-					!target?.matches?.(
-						'[data-ran-booster-package-settings-save]'
-					)
-				) {
-					return;
-				}
-				if (event.detail?.submitter) {
-					submitters.set(target, event.detail.submitter);
-				} else {
-					submitters.delete(target);
-				}
-			}
-		);
-
-		document.addEventListener('htmx:beforeRequest', function (event) {
-			if (event.defaultPrevented) {
-				return;
-			}
-			const form = requestForm(event);
-			if (!form) {
-				return;
-			}
-			if (form.getAttribute('aria-busy') === 'true') {
-				event.preventDefault();
-				return;
-			}
-
-			let previousSourceRequest = sourceRequest;
-			if (form.hasAttribute?.('data-ran-booster-source-choice')) {
-				if (
-					document
-						.getElementById('ran-booster-package-settings-save')
-						?.getAttribute?.('aria-busy') === 'true'
-				) {
-					event.preventDefault();
-					return;
-				}
-				sourceRequest = event.detail.xhr;
-			}
-			const xhr = event.detail?.xhr;
-			const seq = ++nextRequestSeq;
-			if (xhr) {
-				requestSeqs.set(xhr, seq);
-			}
-			let rollbackErrorRegion = errorRegion(form);
-			const previousErrorRegionSeq =
-				getErrorRegionSeq(rollbackErrorRegion);
-			setErrorRegionSeq(rollbackErrorRegion, seq);
-			let previousInteractionState = pendingInteractionState;
-			const target = event.detail?.target;
-			let previousTargetRecord = target
-				? requests.get(target)
-				: undefined;
-			const captured = captureRequest(event, form);
-			if (!form.dataset?.ranBoosterSettingsScope) {
-				captureInteractionState(form, event.detail.xhr);
-			}
-			setBusy(form, event.detail.xhr);
-			const rollbackKey = xhr || form;
-			let settled = false;
-			const clearPending = function () {
-				previousTargetRecord = undefined;
-				previousSourceRequest = undefined;
-				previousInteractionState = undefined;
-				rollbackErrorRegion = undefined;
-				if (pendingBeforeRequestRollbacks.get(rollbackKey) === entry) {
-					pendingBeforeRequestRollbacks.delete(rollbackKey);
-				}
-			};
-			const entry = {
-				commit() {
-					if (settled) {
-						return;
-					}
-					settled = true;
-					clearPending();
-				},
-				rollback() {
-					if (settled) {
-						return;
-					}
-					settled = true;
-					const priorTargetRecord = previousTargetRecord;
-					const priorSourceRequest = previousSourceRequest;
-					const priorInteractionState = previousInteractionState;
-					const priorErrorRegion = rollbackErrorRegion;
-					clearPending();
-					if (xhr) {
-						requestSeqs.delete(xhr);
-					}
-					if (
-						priorErrorRegion &&
-						getErrorRegionSeq(priorErrorRegion) === seq
-					) {
-						setErrorRegionSeq(
-							priorErrorRegion,
-							previousErrorRegionSeq
-						);
-					}
-					if (captured) {
-						captured.cleanup();
-						if (requests.get(xhr) === captured.record) {
-							requests.delete(xhr);
-						}
-						if (
-							target &&
-							requests.get(target) === captured.record
-						) {
-							if (priorTargetRecord) {
-								requests.set(target, priorTargetRecord);
-							} else {
-								requests.delete(target);
-							}
-						}
-						if (
-							captured.packageType &&
-							priorSourceRequest &&
-							!sourceRequest
-						) {
-							sourceRequest = priorSourceRequest;
-						}
-					}
-					if (
-						pendingInteractionState &&
-						pendingInteractionState.form === form &&
-						(!xhr || pendingInteractionState.xhr === xhr)
-					) {
-						releaseOverflowAnchor(pendingInteractionState);
-						pendingInteractionState = priorInteractionState;
-						if (window.ranBoosterUI) {
-							window.ranBoosterUI.rememberedDisclosureStates =
-								priorInteractionState?.disclosureStates;
-						}
-					}
-					if (
-						form.hasAttribute?.('data-ran-booster-source-choice') &&
-						sourceRequest === xhr
-					) {
-						sourceRequest = priorSourceRequest;
-					}
-					resetBusy(form, xhr);
-				},
-			};
-			pendingBeforeRequestRollbacks.set(rollbackKey, entry);
-			queueMicrotask(function () {
-				if (
-					event.defaultPrevented ||
-					(window.htmx &&
-						typeof xhr?.send === 'function' &&
-						pendingBeforeRequestRollbacks.get(rollbackKey) ===
-							entry)
-				) {
-					entry.rollback();
-				}
-			});
-		});
-
-		document.addEventListener('htmx:before-request', function (event) {
-			const rollbackKey = event.detail?.xhr || requestForm(event);
-			if (!rollbackKey) {
-				return;
-			}
-			const entry = pendingBeforeRequestRollbacks.get(rollbackKey);
-			if (!entry) {
-				return;
-			}
-			if (event.defaultPrevented) {
-				entry.rollback();
-				return;
-			}
-			queueMicrotask(function () {
-				if (event.defaultPrevented) {
-					entry.rollback();
-				}
-			});
-		});
-
-		document.addEventListener(
-			'htmx:beforeCleanupElement',
-			function (event) {
-				const element = event.target;
-				if (
-					element?.matches?.(
-						'[data-ran-booster-credential-validation]'
-					)
-				) {
-					window.htmx?.trigger(element, 'htmx:abort');
-				}
-				if (typeof releaseSettlingInteractionOnCleanup === 'function') {
-					releaseSettlingInteractionOnCleanup(element);
-				}
-			}
-		);
-
-		document.addEventListener('htmx:beforeTransition', function (event) {
-			if (requestForm(event)) {
-				// The browser's View Transition snapshot occupies the top layer,
-				// where feedback cannot remain visible. Keep the existing
-				// Core-owned busy feedback without a view transition.
-				event.preventDefault();
+		listen('htmx:beforeSend', (ev) => {
+			const xhr = ev.detail?.xhr;
+			if (xhr && !reqForm(ev) && pending?.followUp) {
+				pending.xhr = xhr;
+				pending.followUp = false;
 			}
 		});
-
-		function promoteForcedDisclosures(doc) {
-			if (!doc?.querySelectorAll) {
+		listen('htmx:beforeSwap', (ev) => {
+			const xhr = ev.detail?.xhr;
+			const target = ev.detail?.target || ev.target;
+			const form = reqForm(ev);
+			const isDialog = has(target, DIALOG_ATTR);
+			if (!form && !isDialog) {
 				return;
 			}
-			Array.from(
-				doc.querySelectorAll('[data-ran-booster-force-open]')
-			).forEach(function (disclosure) {
-				if (!disclosure.id) {
-					return;
+			const status = Number(xhr?.status || 0);
+			const retarget = xhr?.getResponseHeader?.('HX-Retarget') || '';
+			const html =
+				typeof xhr?.responseText === 'string' ? xhr.responseText : '';
+			if (status >= 400) {
+				const allow =
+					(CONFIRMED.has(status) || status === 500) &&
+					canSwap(form, target, retarget, html, isDialog, status);
+				ev.detail.shouldSwap = allow;
+				ev.detail.isError = !allow;
+				if (!allow && isDialog) {
+					target.replaceChildren?.();
 				}
-				if (pendingInteractionState?.disclosureStates) {
-					pendingInteractionState.disclosureStates[disclosure.id] =
-						true;
-				}
-				if (window.ranBoosterUI?.rememberedDisclosureStates) {
-					window.ranBoosterUI.rememberedDisclosureStates[
-						disclosure.id
-					] = true;
-				}
-			});
-		}
-
-		document.addEventListener('htmx:beforeSwap', function (event) {
-			const save = requests.get(event.detail?.xhr);
-			if (save?.packageType) {
-				const response = new window.DOMParser().parseFromString(
-					event.detail.xhr.responseText,
-					'text/html'
-				);
-				const region = response.getElementById(save.target.id);
-				const edit = region?.querySelector(
-					'#ran-booster-package-edit-form'
-				);
-				const failed = isScopedFailureStatus(event.detail.xhr.status);
-				const samePackage =
-					edit?.elements.namedItem('ran_booster[action]')?.value ===
-						save.operation &&
-					edit.elements.namedItem(save.identifierField)?.value ===
-						save.identifier;
-				const attempted = edit?.hasAttribute(
-					'data-ran-booster-attempted'
-				);
-				const validationFailed =
-					event.detail.xhr.status === 400 &&
-					Boolean(
-						edit?.hasAttribute?.(
-							'data-ran-booster-package-form-validation-failed'
-						)
-					);
-				if (
-					samePackage &&
-					attempted &&
-					(event.detail.xhr.status === 409 || validationFailed) &&
-					save.ready &&
-					requests.get(save.target) === save
-				) {
-					// A 409 conflict carries refreshed expected values for a retry;
-					// a 400 field-validation failure carries inline ValidityIndicator errors.
-					event.detail.shouldSwap = true;
-					swappedScopedFailures.add(event.detail.xhr);
-					if (validationFailed) {
-						save.validationFailed = true;
-						if (!isStaleErrorOwner(save.form, event.detail.xhr)) {
-							const noticeRegion = errorRegion(save.form);
-							if (noticeRegion) {
-								noticeRegion.hidden = true;
-							}
-							clearLockOwner();
-						}
-					}
-					promoteForcedDisclosures(response);
-					holdOverflowAnchor(event.detail.xhr);
-					return;
-				}
-				if (failed || !samePackage || attempted) {
-					event.detail.shouldSwap = false;
-					if (
-						pendingInteractionState &&
-						(!pendingInteractionState.xhr ||
-							pendingInteractionState.xhr === event.detail.xhr)
-					) {
-						restoreInteractionState(true);
-					}
-					if (isStaleErrorOwner(save.form, event.detail.xhr)) {
-						return;
-					}
-					const notice = renderedFailureNotice(
-						region || response,
-						true
-					);
-					const renderedMsg = renderedFailureMessage(notice);
-					const unconfirmed =
-						!renderedMsg &&
-						!isConfirmedFailureStatus(event.detail.xhr.status);
-					const regionTarget = errorRegion(save.form);
-					const noticeIsWarning =
-						notice?.getAttribute?.(
-							'data-ran-booster-ui-notice-intent'
-						) === 'warning';
-					const intent =
-						(notice && noticeIsWarning) || (!notice && unconfirmed)
-							? 'warning'
-							: 'error';
-					if (
-						regionTarget?.hasAttribute?.(
-							'data-ran-booster-ui-notice'
-						)
-					) {
-						window.ranBoosterNotice?.setIntent?.(
-							regionTarget,
-							intent
-						);
-					}
-					focusError(
-						save.form,
-						renderedMsg || fallbackFailureCopy(unconfirmed),
-						regionTarget,
-						intent
-					);
-					swappedScopedFailures.add(event.detail.xhr);
-					pointToFailure(regionTarget, notice);
-					// A lock refusal names its Booster owner beside the error; any other failure clears it.
-					clearLockOwner();
-					const owner =
-						samePackage && attempted
-							? region.querySelector(
-									'#ran-booster-updater-lock-owner'
-								)
-							: null;
-					if (owner) {
-						errorRegion(save.form)?.after(owner);
-					}
-					return;
-				}
-				promoteForcedDisclosures(response);
-				holdOverflowAnchor(event.detail.xhr);
-				return;
-			}
-			const form = requestForm(event);
-			if (form && isScopedFailureStatus(event.detail?.xhr?.status)) {
-				const allowed = canSwapScopedFailure(form, event);
-				event.detail.shouldSwap = allowed;
-				if (allowed && event.detail?.xhr) {
-					swappedScopedFailures.add(event.detail.xhr);
-				}
-			}
-			if (event.detail?.shouldSwap !== false) {
-				const html = event.detail?.xhr?.responseText;
-				if (
-					pendingInteractionState &&
-					(!pendingInteractionState.xhr ||
-						pendingInteractionState.xhr === event.detail?.xhr) &&
-					typeof html === 'string' &&
-					html.includes('data-ran-booster-force-open') &&
-					typeof window.DOMParser === 'function'
-				) {
-					promoteForcedDisclosures(
-						new window.DOMParser().parseFromString(
-							html,
-							'text/html'
-						)
-					);
-				}
-				holdOverflowAnchor(event.detail?.xhr);
-			}
-		});
-
-		document.addEventListener('htmx:afterSwap', function (event) {
-			const general = requests.get(event.detail?.xhr);
-			const region = document.getElementById(
-				general?.target.id || 'ran-booster-general-region'
-			);
-			if (
-				general?.payload &&
-				!general.consumed &&
-				region &&
-				region !== general.target &&
-				(general.general
-					? region.hasAttribute('data-ran-booster-general-saved')
-					: general.ready &&
-						general.xhr.status >= 200 &&
-						general.xhr.status < 300 &&
-						requests.get(general.target) === general)
+			} else if (
+				target?.id === EDIT_ID &&
+				!retarget &&
+				!isDialog &&
+				!hasId(html, EDIT_ID)
 			) {
-				general.suppress ||= general.form.hasAttribute?.(
-					'data-ran-booster-general-unconfirmed'
-				);
-				armedSuccess = general;
-				queueMicrotask(() => {
-					if (armedSuccess === general) {
-						armedSuccess = null;
-					}
-				});
-			}
-			const matchingInteraction =
-				pendingInteractionState &&
-				(!pendingInteractionState.xhr ||
-					pendingInteractionState.xhr === event.detail?.xhr)
-					? pendingInteractionState
-					: null;
-			const form = requestForm(event) || matchingInteraction?.form;
-			if (form?.dataset?.ranBoosterSettingsScope) {
-				if (general) {
-					general.awaitingSettle = true;
-				}
-				return;
-			}
-			if (!form || isStaleSourceRequest(event, form)) {
-				return;
-			}
-			if (general) {
-				general.awaitingSettle = true;
-			}
-			if (form.hasAttribute?.('data-ran-booster-credential-validation')) {
-				const result = errorRegion(form);
-				if (event.target && event.target !== result) {
-					// The out-of-band Health label reports its own swap.
-					return;
-				}
-				// Before the success trigger looks for the visible result.
-				syncCredentialResultRow(result);
+				ev.detail.shouldSwap = false;
+				ev.detail.isError = true;
 			}
 			if (
-				pendingInteractionState &&
-				(!pendingInteractionState.xhr ||
-					pendingInteractionState.xhr === event.detail?.xhr)
+				ev.detail.shouldSwap !== false &&
+				(target?.id === ERR_ID || retarget === `#${ERR_ID}`)
 			) {
-				const state = pendingInteractionState;
-				const settlingTarget = event.target;
-				const settlingXhr = event.detail?.xhr;
-				state.detachSettleListener?.();
-				state.awaitingSettle = true;
-				state.settlingTarget = settlingTarget || null;
-				if (settlingTarget?.addEventListener) {
-					const onDetachedSettle = (settleEvent) => {
-						if (
-							settleEvent.detail?.xhr &&
-							settlingXhr &&
-							settleEvent.detail.xhr !== settlingXhr
-						) {
-							return;
-						}
-						if (
-							settlingTarget.isConnected === false &&
-							pendingInteractionState === state
-						) {
-							clearPendingInteractionState(state);
-							releaseRequestRecord(settlingXhr);
-						}
-					};
-					settlingTarget.addEventListener(
-						'htmx:afterSettle',
-						onDetachedSettle,
-						{ once: true }
-					);
-					state.detachSettleListener = () => {
-						settlingTarget.removeEventListener?.(
-							'htmx:afterSettle',
-							onDetachedSettle
-						);
-					};
-				}
-				restoreInteractionState();
+				byId(LOCK_ID)?.remove();
 			}
-			const save = requests.get(event.detail?.xhr);
-			if (
-				save?.validationFailed &&
-				save.ready &&
-				!save.consumed &&
-				requests.get(save.target) === save
-			) {
-				save.consumed = true;
-				const updated =
-					document.getElementById(save.target.id) || event.target;
-				const firstInvalid = updated?.querySelector?.(
-					'[aria-invalid="true"]'
-				);
-				if (firstInvalid) {
-					const disclosureHost = firstInvalid.closest?.(
-						'[data-ran-booster-ui-disclosure]'
-					);
-					const disclosureTrigger =
-						disclosureHost?.querySelector?.('[role="button"]');
-					if (
-						disclosureTrigger?.getAttribute?.('aria-expanded') ===
-						'false'
-					) {
-						disclosureTrigger.click?.();
-					}
-					const disclosure = firstInvalid.closest?.('details');
-					if (disclosure && !disclosure.open) {
-						disclosure.open = true;
-					}
-					const doc = updated.ownerDocument || document;
-					const active = doc?.activeElement || null;
-					const canClaimFocus =
-						!active ||
-						active === doc.body ||
-						updated.contains?.(active) ||
-						active.isConnected === false;
-					if (canClaimFocus && isFocusableControl(firstInvalid)) {
-						if (pendingInteractionState) {
-							pendingInteractionState.scrollY = null;
-						}
-						firstInvalid.focus({ preventScroll: true });
-						firstInvalid.scrollIntoView?.({ block: 'nearest' });
-					}
-					const summary = updated.querySelector?.(
-						'[data-ran-booster-package-error-summary]'
-					);
-					const firstError = updated.querySelector?.(
-						'[data-ran-booster-field-error]:not([hidden])'
-					);
-					const announcement = summary
-						? summary
-								.querySelector?.(
-									'[data-ran-booster-ui-notice-primary]'
-								)
-								?.textContent?.trim() || ''
-						: firstError?.textContent?.trim() || '';
-					if (announcement) {
-						window.ranBoosterAnnounce?.(announcement, 'assertive');
-					}
-				}
-				return;
-			}
-
-			const success = cleanPackageResultUrl();
-			if (success && !isScopedFailureStatus(event.detail?.xhr?.status)) {
-				const updated = save && document.getElementById(save.target.id);
-				if (
-					save?.ready &&
-					!save.packageType &&
-					save.xhr.status >= 200 &&
-					save.xhr.status < 300 &&
-					updated &&
-					updated !== save.target
-				) {
-					save.resultRegion = updated;
-					save.resultMessage = Array.from(
-						updated.querySelectorAll(
-							'[data-ran-booster-package-success]:not([data-ran-booster-update-summary])'
-						)
-					)
-						.filter((notice) => {
-							const live = notice.closest(
-								'[role="status"], [role="alert"], [aria-live]'
-							);
-							return (
-								notice.getClientRects().length > 0 &&
-								(!live ||
-									live.getAttribute('aria-live') === 'off')
-							);
-						})
-						.map((notice) => notice.textContent.trim())
-						.filter(Boolean)
-						.join(' ');
-				}
-				return;
-			}
-
-			const scope = event.detail?.elt || event.target;
-			const failed = isScopedFailureStatus(event.detail?.xhr?.status);
-
-			if (form && failed) {
-				if (
-					form.hasAttribute('data-ran-booster-credential-validation')
-				) {
-					focusError(form);
-					return;
-				}
-				const target = form.dataset.ranBoosterErrorTarget || '';
-				const explicit = /^#[A-Za-z][A-Za-z0-9_-]*$/.test(target)
-					? document.getElementById(target.slice(1))
-					: null;
-				if (
-					explicit &&
-					(scope === explicit || scope?.contains?.(explicit)) &&
-					renderedFailureMessage(explicit)
-				) {
-					focusError(form);
-				} else if (
-					!focusRenderedFailure(form, scope, true) &&
-					explicit
-				) {
-					focusFallbackError(
+		});
+		listen('htmx:afterSwap', (ev) => {
+			const xhr = ev.detail?.xhr;
+			const target = ev.detail?.target || ev.target;
+			const matched = matchedPending(xhr);
+			const form = reqForm(ev) || matched?.form || null;
+			const status = Number(xhr?.status || 0);
+			if (has(target, DIALOG_ATTR)) {
+				mountDialogHost(
+					target,
+					form,
+					(form && submitters.get(form)) ||
+						ev.detail?.requestConfig?.elt ||
+						ev.detail?.elt ||
 						form,
-						explicit,
-						!isConfirmedFailureStatus(event.detail?.xhr?.status)
-					);
-				}
+					status
+				);
 				return;
 			}
-
-			if (isPackageMutation(form) && errorRegion(form)) {
+			if (!form || form.dataset?.ranBoosterSettingsScope) {
+				return;
+			}
+			if (has(form, 'data-ran-booster-credential-validation')) {
+				const result = errorRegion(form);
+				if (ev.target && ev.target !== result) {
+					return;
+				}
+				syncCredRow(result);
+			}
+			if (matched || (pending && !pending.xhr)) {
+				restoreState(false);
+			}
+			const scope =
+				(target?.id && byId(target.id)) || ev.detail?.elt || target;
+			if (
+				status === 400 &&
+				query(
+					scope,
+					'[data-ran-booster-package-form-validation-failed]'
+				)
+			) {
+				focusValidationFailure(scope);
+			} else if (
+				status < 400 &&
+				query(
+					document,
+					'#wpbody-content [data-ran-booster-confirmed-package-result]'
+				)
+			) {
+				window.ranBoosterFeedback?.cleanResultUrl?.();
+			} else if (status >= 400) {
+				if (has(form, 'data-ran-booster-credential-validation')) {
+					focusError(form);
+					return;
+				}
+				const exp = errorRegion(form);
+				if (
+					exp &&
+					(scope === exp || scope?.contains?.(exp)) &&
+					noticeText(exp)
+				) {
+					focusError(form, undefined, exp);
+				} else if (!focusRenderedFailure(form, scope, true) && exp) {
+					const unconfirmed = !CONFIRMED.has(status);
+					focusError(
+						form,
+						fallbackCopy(unconfirmed, status),
+						exp,
+						unconfirmed ? 'warning' : 'error'
+					);
+				}
+			} else if (
+				has(form, 'data-ran-booster-package-mutation') &&
+				errorRegion(form)
+			) {
 				focusRenderedFailure(form, scope, false);
 			}
 		});
-
-		document.addEventListener('htmx:afterSettle', function (event) {
-			const matchingInteraction =
-				pendingInteractionState &&
-				(!pendingInteractionState.xhr ||
-					pendingInteractionState.xhr === event.detail?.xhr)
-					? pendingInteractionState
-					: null;
-			const form = requestForm(event) || matchingInteraction?.form;
-			if (form?.dataset?.ranBoosterSettingsScope) {
-				releaseRequestRecord(event.detail?.xhr);
+		listen('htmx:afterSettle', (ev) => {
+			const xhr = ev.detail?.xhr;
+			const matched = matchedPending(xhr);
+			const form = reqForm(ev) || matched?.form || null;
+			if (
+				form &&
+				!form.dataset?.ranBoosterSettingsScope &&
+				(matched || (pending && !pending.xhr))
+			) {
+				restoreState(true);
+			}
+		});
+		listen('ran-booster:admin-mutation-success', (ev) => {
+			const msg = ev.detail?.message || ev.detail?.value?.message;
+			if (typeof msg !== 'string' || !msg.trim()) {
 				return;
 			}
-			if (form && !isStaleSourceRequest(event, form)) {
-				const state = pendingInteractionState;
-				const save = requests.get(event.detail?.xhr);
-				if (!state?.xhr || state.xhr === event.detail?.xhr) {
-					restoreInteractionState(true);
-				}
-				if (
-					form.hasAttribute?.('data-ran-booster-source-choice') &&
-					event.detail?.xhr === sourceRequest
-				) {
-					sourceRequest = null;
-				}
-				if (
-					save?.resultMessage &&
-					!save.consumed &&
-					requests.get(save.target) === save &&
-					document.getElementById(save.target.id) ===
-						save.resultRegion
-				) {
-					save.consumed = true;
-					window.ranBoosterAnnounce(save.resultMessage);
-				}
-				releaseRequestRecord(event.detail?.xhr);
-			}
-		});
-
-		document.addEventListener(
-			'ran-booster:admin-mutation-success',
-			function (event) {
-				const message =
-					event.detail?.message || event.detail?.value?.message;
-				if (
-					typeof message !== 'string' ||
-					!message ||
-					armedSuccess?.payload?.message !== message
-				) {
-					return;
-				}
-				const confirmed = armedSuccess;
-				confirmed.consumed = true;
-				armedSuccess = null;
-				if (confirmed.suppress) {
-					return;
-				}
-				const region = document.getElementById(confirmed.target.id);
-				if (!region || region === confirmed.target) {
-					return;
-				}
-				const returned = confirmed.providerSave
-					? Array.from(region.querySelectorAll('form')).filter(
-							(form) =>
-								form.elements.namedItem('ran_booster[action]')
-									?.value === confirmed.operation
-						)
-					: [];
-				const control =
-					returned
-						.flatMap((form) =>
-							Array.from(form.querySelectorAll('[type="submit"]'))
-						)
-						.find(
-							(button) =>
-								!button.disabled &&
-								button.getClientRects().length > 0
-						) ||
-					(confirmed.providerSave &&
-						region.querySelector(
-							'[data-ran-booster-provider-profile-focus]'
-						)) ||
-					submitters.get(confirmed.form);
-				// Every confirmed in-place Core success uses a 1-line Snackbar (#1284).
-				if (
-					window.ranBoosterFeedback?.show(message, {
-						returnControl: control,
-					})
-				) {
-					if (
-						confirmed.form?.hasAttribute?.(
-							'data-ran-booster-credential-validation'
-						)
-					) {
-						const inlineNotice = region.querySelector?.(
-							'[data-ran-booster-ui-notice]'
-						);
-						if (inlineNotice) {
-							inlineNotice.hidden = true;
-						}
-						syncCredentialResultRow(region);
+			const source =
+				ev.target?.isConnected && ev.target !== document.body
+					? ev.target
+					: null;
+			const form = formFrom(source);
+			const recorded = form ? submitters.get(form) : null;
+			const returnControl =
+				query(source, '[data-ran-booster-provider-profile-focus]') ||
+				(recorded?.isConnected ? recorded : null) ||
+				query(source, '[type="submit"]:not([disabled])') ||
+				null;
+			if (window.ranBoosterFeedback?.show?.(msg, { returnControl })) {
+				if (has(form, 'data-ran-booster-credential-validation')) {
+					const result = errorRegion(form);
+					const notice = query(
+						result,
+						'[data-ran-booster-ui-notice]'
+					);
+					if (notice) {
+						notice.hidden = true;
 					}
-					return;
+					syncCredRow(result);
 				}
-				const existing = Array.from(region.querySelectorAll('p')).find(
-					(node) =>
-						node.getClientRects().length > 0 &&
-						node.textContent.trim() === message
-				);
+				return;
+			}
+			let existing = null;
+			if (source) {
+				existing =
+					queryAll(source, 'p').find(
+						(node) =>
+							(node.getClientRects?.().length ?? 1) > 0 &&
+							node.textContent.trim() === msg
+					) || null;
 				if (!existing) {
 					const feedback = document.createElement('p');
-					feedback.textContent = message;
-					const anchor = region.querySelector?.(
-						'[data-ran-booster-success-feedback]'
-					);
-					if (anchor) {
-						feedback.className = 'screen-reader-text';
-						anchor.append(feedback);
-					} else {
-						const result =
-							region.tagName === 'TR'
-								? region.cells[region.cells.length - 1] ||
-									region.insertCell()
-								: region;
-						result.append(feedback);
-					}
+					feedback.textContent = msg;
+					const host =
+						query(source, '[data-ran-booster-success-feedback]') ||
+						(source.tagName === 'TR'
+							? source.cells?.[source.cells.length - 1] ||
+								source.insertCell?.()
+							: source);
+					host?.append?.(feedback);
 				}
-				window.ranBoosterAnnounce(message, 'polite', existing);
 			}
-		);
-
-		document.addEventListener('htmx:beforeOnLoad', handleBeforeOnLoad);
-		document.addEventListener('htmx:beforeSend', function (event) {
-			const sendXhr = event.detail?.xhr;
-			if (sendXhr) {
-				pendingBeforeRequestRollbacks.get(sendXhr)?.commit();
-			}
-			const form = requestForm(event);
-			if (form) {
-				pendingBeforeRequestRollbacks.get(form)?.commit();
-			}
-			captureFollowUp(event);
+			window.ranBoosterAnnounce?.(msg, 'polite', existing);
 		});
-		document.addEventListener('htmx:afterRequest', function (event) {
-			const afterXhr = event.detail?.xhr;
-			if (
-				pendingInteractionState?.awaitingFollowUp &&
-				afterXhr &&
-				pendingInteractionState.xhr === afterXhr
-			) {
-				pendingInteractionState.awaitingFollowUp = false;
-				pendingInteractionState.followUpPath = null;
-			}
-			const form = requestForm(event);
-			if (form && !(afterXhr && redirectingXhrs.has(afterXhr))) {
-				resetBusy(form, afterXhr);
-			}
-			const isCurrentSource =
-				Boolean(sourceRequest) && afterXhr === sourceRequest;
-			const capturedInteraction =
-				pendingInteractionState &&
-				(!pendingInteractionState.xhr ||
-					pendingInteractionState.xhr === afterXhr)
-					? pendingInteractionState
-					: null;
-			const hasTrackedRecord = Boolean(
-				afterXhr && requests.has(afterXhr)
-			);
-			if (
-				(isCurrentSource || capturedInteraction || hasTrackedRecord) &&
-				!capturedInteraction?.awaitingSettle &&
-				!capturedInteraction?.awaitingFollowUp &&
-				!(afterXhr && redirectingXhrs.has(afterXhr))
-			) {
-				queueMicrotask(() => {
-					if (afterXhr) {
-						releaseTerminalRequestState(afterXhr);
-					}
-					if (
-						capturedInteraction &&
-						pendingInteractionState === capturedInteraction &&
-						!capturedInteraction.awaitingSettle &&
-						!capturedInteraction.awaitingFollowUp
-					) {
-						clearPendingInteractionState(pendingInteractionState);
-					}
-				});
+		listen('htmx:afterRequest', (ev) => {
+			const xhr = ev.detail?.xhr;
+			const form = reqForm(ev);
+			if (form && !(xhr && redirecting.has(xhr))) {
+				resetBusy(form, xhr);
 			}
 		});
-
 		[
 			'htmx:responseError',
 			'htmx:sendError',
 			'htmx:swapError',
 			'htmx:targetError',
 			'htmx:timeout',
-		].forEach(function (eventName) {
-			document.addEventListener(eventName, function (event) {
-				const errorXhr = event.detail?.xhr;
-				const form = requestForm(event);
+		].forEach((evName) =>
+			listen(evName, (ev) => {
+				const xhr = ev.detail?.xhr;
+				const target = ev.detail?.target || ev.target;
+				const form = reqForm(ev);
+				const isDialog = has(target, DIALOG_ATTR);
+				if (isDialog) {
+					target.replaceChildren?.();
+				}
 				if (
-					!form &&
-					pendingInteractionState &&
-					((errorXhr && pendingInteractionState.xhr === errorXhr) ||
-						(eventName === 'htmx:targetError' &&
-							!errorXhr &&
-							pendingInteractionState.awaitingFollowUp))
+					pending &&
+					(!xhr || pending.xhr === xhr || pending.form === form)
 				) {
-					clearPendingInteractionState(pendingInteractionState);
+					clearPending();
 				}
 				if (form) {
-					resetBusy(form, errorXhr);
-				}
-				if (form && !isStaleSourceRequest(event, form)) {
-					if (
-						eventName === 'htmx:responseError' &&
-						errorXhr &&
-						swappedScopedFailures.has(errorXhr)
-					) {
-						return;
-					}
-
-					if (
-						form.dataset?.ranBoosterSettingsScope &&
-						window.ranBoosterSettingsInitialized
-					) {
-						releaseRequestRecord(errorXhr);
-						return;
-					}
-					if (
-						pendingInteractionState &&
-						(errorXhr
-							? !pendingInteractionState.xhr ||
-								pendingInteractionState.xhr === errorXhr
-							: pendingInteractionState.form === form)
-					) {
-						clearPendingInteractionState(pendingInteractionState);
-					}
-					if (!isStaleErrorOwner(form, errorXhr)) {
-						if (
-							isPackageMutation(form) ||
-							form.hasAttribute?.(
-								'data-ran-booster-source-choice'
-							) ||
-							errorRegion(form)?.id ===
-								'ran-booster-package-mutation-error'
-						) {
-							// This failure names no lock owner, so an earlier refusal's notice goes.
-							clearLockOwner();
-						}
-						const region = errorRegion(form);
-						focusFallbackError(
-							form,
-							region,
-							isUnconfirmedOutcome(eventName, errorXhr?.status)
-						);
-						// The generic sentence replaced any coded failure shown there.
-						if (
-							region?.hasAttribute?.(
-								'data-ran-booster-admin-mutation-error'
-							)
-						) {
-							pointToFailure(region, null);
-						}
-					}
-					if (
-						form.hasAttribute?.('data-ran-booster-source-choice') &&
-						errorXhr === sourceRequest
-					) {
-						clearSourceRequest();
-					}
+					resetBusy(form, xhr);
 				}
 				if (
-					eventName !== 'htmx:responseError' ||
-					!errorXhr ||
-					!swappedScopedFailures.has(errorXhr)
+					(!form && !isDialog) ||
+					(form?.dataset?.ranBoosterSettingsScope &&
+						window.ranBoosterSettingsInitialized)
 				) {
-					releaseRequestRecord(errorXhr);
+					return;
 				}
-			});
-		});
-
-		document.addEventListener('htmx:sendAbort', function (event) {
-			const abortedXhr = event.detail?.xhr;
-			if (abortedXhr === sourceRequest && sourceRequest) {
-				clearSourceRequest();
+				const status = Number(xhr?.status || 0);
+				const unconfirmed =
+					evName !== 'htmx:responseError' || !CONFIRMED.has(status);
+				const intent = unconfirmed ? 'warning' : 'error';
+				const trigger =
+					(form && submitters.get(form)) ||
+					ev.detail?.requestConfig?.elt ||
+					ev.detail?.elt ||
+					null;
+				const region = isDialog
+					? dialogErrorRegion(form, target, trigger, intent)
+					: errorRegion(form);
+				if (
+					has(form, 'data-ran-booster-package-mutation') ||
+					region?.id === ERR_ID
+				) {
+					byId(LOCK_ID)?.remove();
+				}
+				if (has(region, 'data-ran-booster-admin-mutation-error')) {
+					region.removeAttribute('data-feedback-key');
+					region.removeAttribute('data-ran-booster-feedback-taken');
+				}
+				focusError(
+					form,
+					fallbackCopy(unconfirmed, status),
+					region,
+					intent
+				);
+				window.ranBoosterFeedback?.consume?.();
+			})
+		);
+		listen('htmx:sendAbort', (ev) => {
+			const xhr = ev.detail?.xhr;
+			if (pending && (!pending.xhr || pending.xhr === xhr)) {
+				clearPending();
 			}
-			if (
-				pendingInteractionState &&
-				(!pendingInteractionState.xhr ||
-					pendingInteractionState.xhr === abortedXhr)
-			) {
-				clearPendingInteractionState(pendingInteractionState);
-			}
-			releaseRequestRecord(abortedXhr);
-			const form = requestForm(event);
+			const form = reqForm(ev);
 			if (form) {
-				resetBusy(form, abortedXhr);
+				resetBusy(form, xhr);
 			}
 		});
-
-		window.ranBoosterEnhancedMutationFeedbackInitialized = true;
 	}
 })();

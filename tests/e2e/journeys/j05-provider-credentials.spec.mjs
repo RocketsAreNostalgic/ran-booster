@@ -271,8 +271,11 @@ test.describe('J05: Provider Credentials & First-Run Secure Storage', () => {
 		await expiryPopoverTrigger.click();
 		const expiryPopup = page.locator('.ran-booster-popover__popup');
 		await expect(expiryPopup).toContainText(
-			'A known Git provider expiry is the latest date allowed.'
+			'Sets an expiry reminder in Booster. If automatic removal is checked, Booster stops using the credential and deletes it after that day (UTC) — Booster does not revoke the token from your Git provider. If your Git provider reports an expiry date, you can choose an earlier date, but not a later one.'
 		);
+		await expect(
+			expiryPopup.locator('[data-ran-booster-popover-content] p em')
+		).toHaveText('not');
 		await expect(autoRemoveCheckbox).not.toBeChecked();
 		await scanBoosterAccessibility(page, {
 			journey: 'J05',
@@ -1047,9 +1050,14 @@ test.describe('J05: Provider Credentials & First-Run Secure Storage', () => {
 		await expect(expiryNoJsPopover).toHaveCount(1);
 		await expiryNoJsPopover.locator('> summary').click();
 		await expect(expiryNoJsPopover).toHaveAttribute('open', '');
-		await expect(
-			expiryNoJsPopover.locator('[data-ran-booster-popover-content]')
-		).toBeVisible();
+		const expiryNoJsContent = expiryNoJsPopover.locator(
+			'[data-ran-booster-popover-content]'
+		);
+		await expect(expiryNoJsContent).toBeVisible();
+		await expect(expiryNoJsContent).toContainText(
+			'Sets an expiry reminder in Booster. If automatic removal is checked, Booster stops using the credential and deletes it after that day (UTC) — Booster does not revoke the token from your Git provider. If your Git provider reports an expiry date, you can choose an earlier date, but not a later one.'
+		);
+		await expect(expiryNoJsContent.locator('p em')).toHaveText('not');
 		await expect(autoRm).not.toBeChecked();
 		const ownerNoJsPopover = ed
 			.locator('details[data-ran-booster-popover]')

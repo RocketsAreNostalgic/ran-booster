@@ -1045,7 +1045,15 @@ PHP;
 		self::assertSame( 'ran-booster-access-expires-on-error', self::xpath_string( $active_xpath, '//input[@id="ran-booster-access-expires-on"]/@aria-describedby' ) );
 		self::assert_xpath_count( 1, $active_xpath, '//div[contains(@class,"ran-booster-popover-anchor")][label[@for="ran-booster-access-self-destruct"]]/details[@data-ran-booster-popover and not(@id)]' );
 		self::assertSame( 'About expiry and automatic removal', self::xpath_text( $active_xpath, '//div[contains(@class,"ran-booster-popover-anchor")][label[@for="ran-booster-access-self-destruct"]]/details/summary' ) );
-		self::assertStringContainsString( 'A known Git provider expiry is the latest date allowed.', self::xpath_text( $active_xpath, '//div[contains(@class,"ran-booster-popover-anchor")][label[@for="ran-booster-access-self-destruct"]]//*[@data-ran-booster-popover-content]' ) );
+		self::assertSame(
+			'Sets an expiry reminder in Booster. If automatic removal is checked, Booster stops using the credential and deletes it after that day (UTC) — Booster does not revoke the token from your Git provider. If your Git provider reports an expiry date, you can choose an earlier date, but not a later one.',
+			self::xpath_text( $active_xpath, '//div[contains(@class,"ran-booster-popover-anchor")][label[@for="ran-booster-access-self-destruct"]]//*[@data-ran-booster-popover-content]' )
+		);
+		self::assert_xpath_count( 1, $active_xpath, '//div[contains(@class,"ran-booster-popover-anchor")][label[@for="ran-booster-access-self-destruct"]]//*[@data-ran-booster-popover-content]/p/em' );
+		self::assertSame(
+			'not',
+			self::xpath_text( $active_xpath, '//div[contains(@class,"ran-booster-popover-anchor")][label[@for="ran-booster-access-self-destruct"]]//*[@data-ran-booster-popover-content]/p/em' )
+		);
 		self::assert_xpath_count( 1, $active_xpath, '//input[@id="ran-booster-access-self-destruct"][not(@aria-describedby)]' );
 
 		$empty_xpath = $this->xpath(

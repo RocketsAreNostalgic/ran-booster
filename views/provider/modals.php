@@ -359,7 +359,10 @@ if ( $render_access_editor ) {
 					<?php
 					\RAN\Admin\Component\Popover::print(
 						__( 'About expiry and automatic removal', 'ran-booster' ),
-						'<p>' . esc_html__( 'Enter the Git provider expiry date, or choose an earlier one. If automatic removal is enabled, Booster removes the saved credential after this date. A known Git provider expiry is the latest date allowed.', 'ran-booster' ) . '</p>'
+						'<p>' . wp_kses(
+							__( 'Sets an expiry reminder in Booster. If automatic removal is checked, Booster stops using the credential and deletes it after that day (UTC) — Booster does <em>not</em> revoke the token from your Git provider. If your Git provider reports an expiry date, you can choose an earlier date, but not a later one.', 'ran-booster' ),
+							array( 'em' => array() )
+						) . '</p>'
 					);
 					?>
 				</div>

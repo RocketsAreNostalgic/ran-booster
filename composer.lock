@@ -4,20 +4,20 @@
         "Read more about it at https://getcomposer.org/doc/01-basic-usage.md#installing-dependencies",
         "This file is @generated automatically"
     ],
-    "content-hash": "38f7990665549ede7a6b76b200845385",
+    "content-hash": "097c99093fc7d370089cdaf55e4592a8",
     "packages": [
         {
             "name": "rocketsarenostalgic/booster-github",
-            "version": "v1.0.0-beta.42",
+            "version": "v1.0.0-beta.43",
             "source": {
                 "type": "git",
                 "url": "https://github.com/RocketsAreNostalgic/ran-booster-github.git",
-                "reference": "18d4558b8a687be7d6d9f890844f5bf0d4e250d3"
+                "reference": "72cd064b5d58eaeef7f8d1c1c29a10edaef56186"
             },
             "dist": {
                 "type": "zip",
-                "url": "https://api.github.com/repos/RocketsAreNostalgic/ran-booster-github/zipball/18d4558b8a687be7d6d9f890844f5bf0d4e250d3",
-                "reference": "18d4558b8a687be7d6d9f890844f5bf0d4e250d3",
+                "url": "https://api.github.com/repos/RocketsAreNostalgic/ran-booster-github/zipball/72cd064b5d58eaeef7f8d1c1c29a10edaef56186",
+                "reference": "72cd064b5d58eaeef7f8d1c1c29a10edaef56186",
                 "shasum": ""
             },
             "require": {
@@ -31,7 +31,7 @@
                 "phpcompatibility/phpcompatibility-wp": "3.0.0-alpha2",
                 "phpstan/phpstan": "^2.1",
                 "phpunit/phpunit": "^11.0",
-                "ran/coding-standards": "1.0.1",
+                "rocketsarenostalgic/coding-standards": "^2.0",
                 "szepeviktor/phpstan-wordpress": "^2.0"
             },
             "type": "library",
@@ -109,7 +109,7 @@
                 "security": "https://github.com/RocketsAreNostalgic/ran-booster-github/security/advisories/new",
                 "source": "https://github.com/RocketsAreNostalgic/ran-booster-github"
             },
-            "time": "2026-12-28T15:31:18+00:00"
+            "time": "2027-01-02T12:52:05+00:00"
         },
         {
             "name": "rocketsarenostalgic/updater-support",

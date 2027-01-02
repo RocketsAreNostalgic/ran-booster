@@ -1079,12 +1079,16 @@ class ProviderProfileAdminController {
 		if ( null === $target ) {
 			return null;
 		}
-		$profiles           = array();
-		$repository_profile = null;
-		$can_save_secret    = false;
-		$save_disabled      = '';
-		$storage_on_save    = false;
-		$scheme             = '';
+		$authority           = CredentialAuthority::held();
+		$scope_labels        = array_column( $metadata->admin->webhook_scopes ?? array(), 'label', 'code' );
+		$file_mods_disabled  = PackageMutationGuard::file_mods_disabled();
+		$file_mods_cause     = $file_mods_disabled ? SecretsStorageSetupPresenter::file_mods_disabled_cause_sentence( $authority ) : null;
+		$storage_state       = $readiness->storage_state( $provider->value );
+		$storage_unavailable = WebhookReadiness::STORAGE_UNAVAILABLE === $storage_state;
+		$profiles            = array();
+		$repository_profile  = null;
+		$stored_webhooks     = 0;
+		$scheme              = '';
 		try {
 			$policy = $instance->get_webhook_policy();
 			if ( $policy instanceof WebhookVerificationSchemePolicy && WebhookVerificationSchemePolicy::STANDARD_WEBHOOKS === $policy->get_verification_scheme() ) {
@@ -1093,46 +1097,41 @@ class ProviderProfileAdminController {
 		} catch ( \Throwable ) {
 			$scheme = '';
 		}
-		if ( CredentialAuthority::held() ) {
-			$scope_labels = array_column( $metadata->admin->webhook_scopes ?? array(), 'label', 'code' );
+		if ( $authority ) {
 			try {
 				$raw_profiles       = array_map(
 					static fn ( array $p ): array => $p + array( 'editable' => empty( $p['immutable'] ) && 'file' === ( $p['source'] ?? 'file' ) && isset( $scope_labels[ (string) ( $p['scope'] ?? '' ) ] ) ),
 					$this->secrets->webhook_profiles( $provider )
 				);
+				$stored_webhooks    = count( array_filter( $raw_profiles, static fn ( array $p ): bool => 'file' === ( $p['source'] ?? 'file' ) ) );
 				$matched            = WebhookReadiness::applicable_webhook_profiles( $target['repository_id'], $target['repository'], $raw_profiles, $scope_labels );
 				$profiles           = $matched['profiles'];
 				$repository_profile = $matched['replaceable_repository_profile'];
-				$has_repo           = array() !== array_filter( $profiles, static fn ( array $item ): bool => ! empty( $item['is_repository'] ) );
-				$save_disabled      = PackageMutationGuard::file_mods_disabled() ? __( 'This site does not allow file changes, so Booster cannot change saved credentials.', 'ran-booster' ) : '';
-				$can_save_secret    = '' === $save_disabled && isset( $scope_labels['repository'] ) && ( null !== $repository_profile || ! $has_repo );
-				$storage_on_save    = WebhookReadiness::STORAGE_SETUP_AVAILABLE === $readiness->storage_state( $provider->value );
 			} catch ( \Throwable ) {
-				unset( $matched );
+				$profiles = array();
 			}
 		}
-		$vals         = wp_json_encode(
-			array(
-				'ran_booster_interaction[operation]' => 'core:save-webhook-profile',
-				'ran_booster_interaction[target]'    => self::TARGET_KEY,
-			)
-		);
-		$manual_setup = array(
-			'provider_code'               => $provider->value,
-			'provider_label'              => $metadata->label,
-			'repository'                  => $target['repository'],
-			'webhooks_url'                => null,
-			'payload_url'                 => $target['endpoint'],
-			'event'                       => __( 'Push events', 'ran-booster' ),
-			'profiles'                    => $profiles,
-			'selected_profile_id'         => $profiles[0]['id'] ?? '',
-			'repository_profile'          => $repository_profile,
-			'can_save_secret'             => $can_save_secret,
-			'save_disabled_reason'        => $save_disabled,
-			'storage_setup_on_save'       => $storage_on_save,
-			'interaction_values'          => is_string( $vals ) ? $vals : '{}',
-			'field_prefix'                => 'ran-booster-manual-webhook',
-			'webhook_verification_scheme' => $scheme,
+		$webhook_limit = SecretsFile::webhook_profile_limit();
+		$webhooks_url  = $this->providers->resolve_repository_webhook_settings_url( $provider->value, $target['repository'], $target['repository_id'], $target['preselected_credential_id'] );
+		$manual_setup  = ProviderProfileListPresenter::manual_setup_context(
+			$provider->value,
+			$metadata->label,
+			$target['repository'],
+			$webhooks_url,
+			$target['endpoint'],
+			null !== $metadata->admin?->setup ? $metadata->admin->setup->webhook_event : '',
+			$profiles,
+			$repository_profile,
+			$authority,
+			! $storage_unavailable && array() !== $scope_labels,
+			isset( $scope_labels['repository'] ),
+			$file_mods_disabled,
+			$file_mods_cause,
+			$storage_unavailable,
+			WebhookReadiness::STORAGE_SETUP_AVAILABLE === $storage_state && ! $file_mods_disabled,
+			$stored_webhooks >= $webhook_limit,
+			ProviderProfileListPresenter::webhook_capacity_note( $webhook_limit, isset( $scope_labels['owner'] ) ),
+			$scheme
 		);
 		ob_start();
 		require dirname( __DIR__, 2 ) . '/views/provider/manual-setup.php';

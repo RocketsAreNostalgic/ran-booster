@@ -193,10 +193,71 @@
 		}
 	}
 
-	function fallbackToHref(trigger) {
-		if (trigger?.isConnected !== false && trigger?.href) {
-			window.location.assign(trigger.href);
+	function manualSetupErrorHost(trigger) {
+		const section = trigger?.closest?.(
+			'.ran-booster-repository-webhook-section'
+		);
+		const existing =
+			section?.querySelector?.('#repository-webhook-management-error') ||
+			document.getElementById?.('repository-webhook-management-error') ||
+			section?.querySelector?.('[data-ran-booster-manual-setup-error]');
+		if (existing) {
+			return existing;
 		}
+		const container = section || trigger?.parentElement;
+		if (!container || typeof document.createElement !== 'function') {
+			return null;
+		}
+		const slot = document.createElement('div');
+		slot.setAttribute?.('data-ran-booster-manual-setup-error', '');
+		container.prepend?.(slot);
+		return slot;
+	}
+
+	function showModalLoadError(trigger) {
+		const slot = manualSetupErrorHost(trigger);
+		const msg = __(
+			'Could not open Manual setup. Reload the page and try again.',
+			'ran-booster'
+		);
+		if (!slot) {
+			window.ranBoosterAnnounce?.(msg, 'assertive');
+			return;
+		}
+		const created = notice()?.create?.('error', { scope: 'global' });
+		const box = created?.host || document.createElement?.('div');
+		if (!box) {
+			slot.textContent = msg;
+			window.ranBoosterAnnounce?.(msg, 'assertive', slot);
+			return;
+		}
+		if (!created) {
+			box.className = 'notice notice-error inline';
+		}
+		box.setAttribute?.('role', 'alert');
+		box.setAttribute?.('tabindex', '-1');
+		box.setAttribute?.('data-ran-booster-manual-setup-load-error', '');
+		const p = document.createElement?.('p');
+		if (p) {
+			p.textContent = msg;
+			(created?.content || box).replaceChildren?.(p);
+		} else {
+			(created?.content || box).textContent = msg;
+		}
+		slot.replaceChildren?.(box);
+		window.ranBoosterAnnounce?.(msg, 'assertive', box);
+		box.focus?.();
+	}
+
+	function fallbackToHref(trigger) {
+		if (trigger?.isConnected === false) {
+			return;
+		}
+		if (trigger?.href) {
+			window.location.assign(trigger.href);
+			return;
+		}
+		showModalLoadError(trigger);
 	}
 
 	function clearModalHost(host) {
@@ -331,14 +392,15 @@
 			return;
 		}
 		const trigger = e.detail?.elt;
-		if (
-			typeof window.ranBoosterOpenDialog !== 'function' ||
-			!sameOriginModalUrl(trigger)
-		) {
+		const url = sameOriginModalUrl(trigger);
+		if (typeof window.ranBoosterOpenDialog !== 'function' || !url) {
 			e.preventDefault();
 			fallbackToHref(trigger);
 			return;
 		}
+		preloadInFlight.get(url)?.abort?.();
+		preloadInFlight.delete(url);
+		preloadCache.delete(url);
 		if (activeModalTrigger && activeModalTrigger !== trigger) {
 			setBusy(activeModalTrigger, false);
 		}
@@ -1532,8 +1594,12 @@
 				: null;
 		if (!handle) {
 			clearModalHost(host);
+			showModalLoadError(trigger);
 			return false;
 		}
+		manualSetupErrorHost(trigger)
+			?.querySelector?.('[data-ran-booster-manual-setup-load-error]')
+			?.remove?.();
 		activeManualDialog = handle;
 		window.htmx?.process?.(content);
 		return true;
@@ -1587,17 +1653,23 @@
 	}
 
 	function openModalFromHost(trigger, host) {
+		const node = host?.querySelector?.('[data-provider-modal]');
+		const type = node?.getAttribute?.('data-provider-modal') || '';
 		document
 			.querySelectorAll?.(
 				'#ran-booster-credential-editor,#ran-booster-webhook-editor,[data-provider-modal]'
 			)
 			?.forEach((el) => {
-				if (el !== host && !host.contains?.(el) && el.hidden) {
+				if (
+					el !== host &&
+					!host.contains?.(el) &&
+					(el.hidden ||
+						(type &&
+							el.getAttribute?.('data-provider-modal') === type))
+				) {
 					el.remove?.();
 				}
 			});
-		const node = host?.querySelector?.('[data-provider-modal]');
-		const type = node?.getAttribute?.('data-provider-modal') || '';
 		if (!node || !type) {
 			clearModalHost(host);
 			fallbackToHref(trigger);

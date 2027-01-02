@@ -1349,4 +1349,110 @@ final readonly class ProviderProfileListPresenter {
 			default                           => array( __( 'Webhook delivery rejected', 'ran-booster' ), __( 'An incoming webhook delivery was rejected by Booster. Enable temporary capture in %1$sLogging%2$s if you need to trace a fresh delivery.', 'ran-booster' ), 'logging' ),
 		};
 	}
+
+	/** Build the provider webhook-secret capacity message shared across provider surfaces. */
+	public static function webhook_capacity_note( int $limit, bool $has_owner_scope ): string {
+		/* translators: %d: the Git provider's webhook-secret limit. */
+		return sprintf( __( 'Limit of %d webhook secrets reached.', 'ran-booster' ), $limit ) . ' '
+			. ( $has_owner_scope
+				? __( 'One shared owner secret can verify several repositories.', 'ran-booster' )
+				: __( 'Remove a secret before adding another.', 'ran-booster' ) );
+	}
+
+	/**
+	 * Build the view context for `views/provider/manual-setup.php`, shared between the
+	 * inline no-JS repository-detail surface and the declarative HTMX modal fragment.
+	 *
+	 * @param list<array{id: string, label: string, scope: string, scope_label: string, is_repository: bool}> $profiles
+	 * @param ?array{id: string, label: string, target?: string}                                              $repository_profile
+	 * @return array{
+	 *     provider_code: string,
+	 *     provider_label: string,
+	 *     repository: string,
+	 *     webhooks_url: ?string,
+	 *     payload_url: string,
+	 *     event: string,
+	 *     profiles: list<array{id: string, label: string, scope: string, scope_label: string, is_repository: bool}>,
+	 *     selected_profile_id: string,
+	 *     repository_profile: ?array{id: string, label: string, target?: string},
+	 *     can_save_secret: bool,
+	 *     save_disabled_reason: string,
+	 *     save_disabled_reason_html: string,
+	 *     storage_setup_on_save: bool,
+	 *     interaction_values: string,
+	 *     field_prefix: string,
+	 *     secret_error: string,
+	 *     form_error: string,
+	 *     webhook_verification_scheme: string
+	 * }
+	 */
+	public static function manual_setup_context(
+		string $provider_code,
+		string $provider_label,
+		string $repository,
+		?string $webhooks_url,
+		string $payload_url,
+		string $event,
+		array $profiles,
+		?array $repository_profile,
+		bool $credential_authority_held,
+		bool $has_webhook_settings,
+		bool $has_repository_scope,
+		bool $file_mods_disabled,
+		?string $file_mods_cause,
+		bool $storage_unavailable,
+		bool $storage_setup_on_save,
+		bool $webhook_at_capacity,
+		string $webhook_capacity_note,
+		string $webhook_verification_scheme = '',
+		string $secret_error = '',
+		string $form_error = ''
+	): array {
+		$has_repo_profile          = array() !== array_filter( $profiles, static fn ( array $item ): bool => ! empty( $item['is_repository'] ) );
+		$save_disabled_reason      = '';
+		$save_disabled_reason_html = '';
+		if ( ! $credential_authority_held ) {
+			$save_disabled_reason = __( 'You do not have sufficient permissions to manage Booster credentials.', 'ran-booster' );
+		} elseif ( $file_mods_disabled ) {
+			$save_disabled_reason = __( 'This site does not allow file changes, so Booster cannot change saved credentials.', 'ran-booster' );
+			$trimmed_cause        = is_string( $file_mods_cause ) ? trim( $file_mods_cause ) : '';
+			if ( '' !== $trimmed_cause ) {
+				$save_disabled_reason .= ' ' . $trimmed_cause;
+			}
+		} elseif ( $storage_unavailable ) {
+			/* translators: 1: opening link tag to Secure credential storage; 2: closing link tag. */
+			$sentence                  = __( '%1$sSaved credentials%2$s are unavailable.', 'ran-booster' );
+			$save_disabled_reason      = WebhookDisplayModel::link_sentence( $sentence, null, false );
+			$save_disabled_reason_html = WebhookDisplayModel::link_sentence( $sentence, WebhookDisplayModel::storage_settings_url(), true, false );
+		} elseif ( null === $repository_profile && ! $has_repo_profile && $webhook_at_capacity ) {
+			$save_disabled_reason = $webhook_capacity_note;
+		}
+		$interaction_values = wp_json_encode(
+			array(
+				'ran_booster_interaction[operation]' => 'core:save-webhook-profile',
+				'ran_booster_interaction[target]'    => ProviderProfileAdminController::TARGET_KEY,
+			)
+		);
+
+		return array(
+			'provider_code'               => $provider_code,
+			'provider_label'              => $provider_label,
+			'repository'                  => $repository,
+			'webhooks_url'                => $webhooks_url,
+			'payload_url'                 => $payload_url,
+			'event'                       => $event,
+			'profiles'                    => $profiles,
+			'selected_profile_id'         => $profiles[0]['id'] ?? '',
+			'repository_profile'          => $repository_profile,
+			'can_save_secret'             => $credential_authority_held && $has_webhook_settings && $has_repository_scope && '' === $save_disabled_reason && ( null !== $repository_profile || ! $has_repo_profile ),
+			'save_disabled_reason'        => $save_disabled_reason,
+			'save_disabled_reason_html'   => $save_disabled_reason_html,
+			'storage_setup_on_save'       => $storage_setup_on_save,
+			'interaction_values'          => is_string( $interaction_values ) ? $interaction_values : '{}',
+			'field_prefix'                => 'ran-booster-manual-webhook',
+			'secret_error'                => $secret_error,
+			'form_error'                  => $form_error,
+			'webhook_verification_scheme' => $webhook_verification_scheme,
+		);
+	}
 }

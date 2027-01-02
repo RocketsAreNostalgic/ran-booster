@@ -26,7 +26,7 @@ use RAN\Admin\Interaction\{CoreAdminInteractionFacade, SignedAdminInteractionFlo
 use RAN\Admin\WebhookManagement\WebhookReadiness;
 use RAN\Deployment\{DeploymentPolicy, RepositoryBranchCheckEvidenceStore};
 use RAN\RepositoryProvider\{CredentialExpiryReport, CredentialValidationResult, CredentialValidator, InvalidCredentialInput, ProviderCode, ProviderCredentialPolicySupplier, ProviderFailure, ProviderMetadata, ProviderRegistry, ProviderSecretPolicyCatalog, ProviderWebhookPolicy, RepositoryProvider, WebhookNormalizer};
-use RAN\RepositoryProvider\Admin\{CredentialFieldMetadata, CredentialKindMetadata, ProviderAdminMetadata, WebhookScopeMetadata};
+use RAN\RepositoryProvider\Admin\{CredentialFieldMetadata, CredentialKindMetadata, ProviderAdminMetadata, ProviderSetupMetadata, WebhookScopeMetadata};
 use RAN\Secrets\{SecretsFile, SecretsStorageProvisioner, SecretsStorageProvisioningResult, SecretsStorageUnavailable};
 use RAN\Storage\{CredentialUsageReader, Database, PluginRepository, ThemeRepository};
 use RAN\Tests\Activity\ActivityConnection;
@@ -1468,8 +1468,21 @@ final class CredentialProfileInteractionDispatcherTest extends TestCase {
 		$webhook_policy = $this->createStub( ProviderWebhookPolicy::class );
 		$webhook_policy->method( 'get_provider' )->willReturn( $code );
 		$webhook_policy->method( 'repository_target_matches' )->willReturnCallback( static fn ( string $left, string $right ): bool => strtolower( $left ) === strtolower( $right ) );
+		$setup           = new ProviderSetupMetadata(
+			'Create a token.',
+			array(
+				array(
+					'label' => 'Tokens',
+					'url'   => 'https://docs.example.com/tokens',
+				),
+			),
+			'Repository settings -> Webhooks',
+			'Just the push event',
+			'https://docs.example.com/webhooks',
+			'https://docs.example.com/deliveries'
+		);
 		$manual_provider = $this->createStubForIntersectionOfInterfaces( array( RepositoryProvider::class, ProviderCredentialPolicySupplier::class, WebhookNormalizer::class ) );
-		$manual_provider->method( 'get_metadata' )->willReturn( new ProviderMetadata( $code, 'Fixture', 'https://example.test/', 'Owner', new ProviderAdminMetadata( array(), array( new WebhookScopeMetadata( 'owner', 'Owner', true, 'Owner' ), new WebhookScopeMetadata( 'repository', 'Repository', true, 'Repository' ) ) ) ) );
+		$manual_provider->method( 'get_metadata' )->willReturn( new ProviderMetadata( $code, 'Fixture', 'https://example.test/', 'Owner', new ProviderAdminMetadata( array(), array( new WebhookScopeMetadata( 'owner', 'Owner', true, 'Owner' ), new WebhookScopeMetadata( 'repository', 'Repository', true, 'Repository' ) ), $setup ) ) );
 		$manual_provider->method( 'get_credential_policy' )->willReturn( new ExternalFixtureCredentialPolicy( $code ) );
 		$manual_provider->method( 'get_webhook_policy' )->willReturn( $webhook_policy );
 		self::assertInstanceOf( RepositoryProvider::class, $manual_provider );
@@ -1515,6 +1528,7 @@ final class CredentialProfileInteractionDispatcherTest extends TestCase {
 			self::assertStringContainsString( 'hx-history="false"', $rw['html'] );
 			self::assertStringContainsString( 'Repo hook (Repository)', $rw['html'] );
 			self::assertStringContainsString( 'Owner hook (Owner)', $rw['html'] );
+			self::assertStringContainsString( 'Just the push event', $rw['html'] );
 			self::assertStringContainsString( 'value="acme/repo"', $rw['html'] );
 
 			// Without CredentialAuthority: read-only 200 with NO_STORE_HEADERS, zero <form>, and zero saved secret labels.

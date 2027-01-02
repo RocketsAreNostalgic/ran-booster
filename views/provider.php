@@ -104,8 +104,7 @@ $provider_trust_notice_state    = is_string( $provider['trust_notice_state'] ?? 
 $provider_trust_banner_hidden   = true === ( $provider['trust_banner_dismissed'] ?? false );
 $webhook_can_add                = $has_webhook_settings && array() !== $provider['webhook_scopes'];
 $add_webhook_url                = add_query_arg( 'add_webhook_secret', '1', $secrets_url ) . '#ran-booster-webhook-editor';
-$webhook_capacity_note          = sprintf( /* translators: %d: the Git provider's webhook-secret limit. */ __( 'Limit of %d webhook secrets reached.', 'ran-booster' ), $webhook_secret_limit ) . ' '
-	. ( $webhook_owner_scope ? __( 'One shared owner secret can verify several repositories.', 'ran-booster' ) : __( 'Remove a secret before adding another.', 'ran-booster' ) );
+$webhook_capacity_note          = \RAN\Admin\ProviderProfileListPresenter::webhook_capacity_note( $webhook_secret_limit, $webhook_owner_scope );
 $render_credential_package_item = static function ( array $package_usage ): void {
 	$identifier   = is_string( $package_usage['identifier'] ?? null ) ? $package_usage['identifier'] : '';
 	$display_name = is_string( $package_usage['display_name'] ?? null ) && '' !== trim( $package_usage['display_name'] )

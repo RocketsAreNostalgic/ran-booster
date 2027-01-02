@@ -1544,6 +1544,13 @@ test.describe('J05: Provider Credentials & First-Run Secure Storage', () => {
 		const manualDialog = page.getByRole('dialog', { name: 'Manual setup' });
 		await expect(manualDialog).toBeVisible({ timeout: 15_000 });
 		expect(page.url()).not.toContain('admin-ajax.php');
+		await expect(manualDialog).toContainText('Just the push event');
+		await expect(
+			manualDialog.getByRole('link', { name: /GitHub/ })
+		).toHaveAttribute(
+			'href',
+			`https://github.com/e2e-fixtures/${slug}/settings/hooks`
+		);
 		await expect(
 			manualDialog.locator('#ran-booster-manual-webhook-secret-form')
 		).toHaveAttribute('hx-history', 'false');
@@ -1552,8 +1559,47 @@ test.describe('J05: Provider Credentials & First-Run Secure Storage', () => {
 			state: 'manual-setup-dialog',
 			media: 'default',
 		});
-		await manualDialog.getByRole('button', { name: 'Close' }).click();
-		await expect(manualDialog).toHaveCount(0);
+
+		// A failed manual-setup modal fetch must render visible alert feedback (never silent) and clear on subsequent open.
+		let failManual = true;
+		const interceptManual500 = async (route) => {
+			if (
+				failManual &&
+				route.request().url().includes('modal=manual-setup')
+			) {
+				await route.fulfill({
+					status: 500,
+					contentType: 'text/plain; charset=utf-8',
+					body: 'Internal Server Error',
+				});
+				return;
+			}
+			await route.continue().catch(() => {});
+		};
+		await page.route('**/wp-admin/admin-ajax.php**', interceptManual500);
+		try {
+			await manualDialog.getByRole('button', { name: 'Close' }).click();
+			await expect(manualDialog).toHaveCount(0);
+			await manualBtn.click();
+			const loadErr = page.locator(
+				'[data-ran-booster-manual-setup-load-error][role="alert"]'
+			);
+			await expect(loadErr).toBeVisible({ timeout: 15_000 });
+			await expect(loadErr).toContainText('Could not open Manual setup.');
+			await expect(manualDialog).toHaveCount(0);
+			// Next click succeeds and clears the stale load error notice.
+			failManual = false;
+			await manualBtn.click();
+			await expect(manualDialog).toBeVisible({ timeout: 15_000 });
+			await expect(loadErr).toHaveCount(0);
+			await manualDialog.getByRole('button', { name: 'Close' }).click();
+			await expect(manualDialog).toHaveCount(0);
+		} finally {
+			await page.unroute(
+				'**/wp-admin/admin-ajax.php**',
+				interceptManual500
+			);
+		}
 
 		const adminModalBase = await page
 			.locator('#ran-booster-provider-profile-region')

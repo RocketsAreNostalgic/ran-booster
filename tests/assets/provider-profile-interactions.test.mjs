@@ -467,6 +467,87 @@ test('pendingDeleteAlert recovers visibly on 4xx/5xx and htmx:beforeSwap rejects
 	assert.equal(env.assignedUrls.length, 1);
 });
 
+test('button-only manual-setup modal error renders visible alert notice and opening modal removes visible same-type inline editor', () => {
+	let focused = 0;
+	let replacedNotice = null;
+	const errorSlot = makeEl({
+		id: 'repository-webhook-management-error',
+		replaceChildren(node) {
+			replacedNotice = node;
+		},
+	});
+	const section = makeEl({
+		selectors: { '#repository-webhook-management-error': errorSlot },
+	});
+	const manualBtn = makeEl(
+		{
+			closest: (sel) =>
+				sel === '.ran-booster-repository-webhook-section'
+					? section
+					: null,
+		},
+		{
+			'data-modal': 'manual-setup',
+			'hx-get': `${MODAL_ENDPOINT}&modal=manual-setup&repository_id=101`,
+			'hx-target': '#ran-booster-provider-modal-host',
+		}
+	);
+	let removedVisibleInline = 0;
+	const visibleInline = makeEl(
+		{ hidden: false, remove: () => (removedVisibleInline += 1) },
+		{ 'data-provider-modal': 'access' }
+	);
+	const access = makeAccessModal('cred_2');
+	const host = makeEl({
+		id: 'ran-booster-provider-modal-host',
+		selectors: { '[data-provider-modal]': access.modal },
+		contains: (el) => el === access.modal,
+		replaceChildren() {},
+	});
+	const env = boot({
+		byId: {
+			'ran-booster-provider-modal-host': host,
+			'repository-webhook-management-error': errorSlot,
+		},
+		lists: {
+			'#ran-booster-credential-editor,#ran-booster-webhook-editor,[data-provider-modal]':
+				[visibleInline],
+		},
+	});
+	env.doc.createElement = () =>
+		makeEl({
+			ownerDocument: env.doc,
+			focus: () => (focused += 1),
+			append() {},
+			replaceChildren() {},
+			querySelector: () => null,
+		});
+
+	// Failed manual-setup hx-get (no href) renders a visible, focused, announced alert notice.
+	env.doc.fire('htmx:responseError', {
+		detail: { target: host, elt: manualBtn, xhr: { status: 500 } },
+	});
+	assert.ok(replacedNotice);
+	assert.equal(replacedNotice.getAttribute('role'), 'alert');
+	assert.equal(
+		replacedNotice.getAttribute('data-ran-booster-manual-setup-load-error'),
+		''
+	);
+	assert.equal(focused, 1);
+	assert.equal(env.announcements.at(-1)?.politeness, 'assertive');
+
+	// Opening an access modal removes any visible same-type inline editor so IDs never duplicate.
+	const accessTrigger = makeModalTrigger(
+		`${MODAL_ENDPOINT}&modal=access&id=cred_2`,
+		{ 'data-modal': 'access' }
+	);
+	env.doc.fire('htmx:afterSwap', {
+		detail: { target: host, requestConfig: { elt: accessTrigger } },
+	});
+	assert.equal(removedVisibleInline, 1);
+	assert.equal(env.openDialogCalls.length, 1);
+});
+
 test('manual-setup HTMX modal discards unsaved secrets, removes hidden no-JS source, and replace_credential cleans URL', () => {
 	const access = makeAccessModal('cred_1');
 	let removedEditor = 0;

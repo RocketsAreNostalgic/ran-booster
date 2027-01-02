@@ -177,90 +177,79 @@ const PARITY_SELECTORS = Object.freeze({
 	],
 });
 
-function evaluateDomAudit({ mode, selectors: S, rootSelector }) {
+function evaluateHeadingHierarchy(S) {
+	const gcs = window.getComputedStyle;
+	const isVis = (el) => {
+		if (el.closest('[hidden],[inert],[aria-hidden="true"]')) {
+			return false;
+		}
+		const d = el.closest('details:not([open])');
+		if (d && el.closest('summary')?.parentElement !== d) {
+			return false;
+		}
+		const cs = gcs(el);
+		return (
+			cs.display !== 'none' &&
+			cs.visibility !== 'hidden' &&
+			el.getClientRects().length > 0
+		);
+	};
+	const body = document.getElementById('wpbody-content');
+	const dlgs = [...document.querySelectorAll(S.dlg)].filter(
+		(d) => isVis(d) && d.getBoundingClientRect().height > 0
+	);
+	const roots = [
+		...(body ? [[body, '#wpbody-content', true]] : []),
+		...dlgs.map((d) => [d, d.getAttribute('role') || 'dialog', false]),
+	];
+	const skips = [];
+	const outlines = roots.map(([node, name, isBody]) => {
+		const headings = [];
+		for (const el of node.querySelectorAll(S.h)) {
+			if ((isBody && el.closest(S.dlg)) || !isVis(el)) {
+				continue;
+			}
+			const isAria = el.getAttribute('role') === 'heading';
+			const lvl = Number.parseInt(
+				(isAria
+					? el.getAttribute('aria-level')
+					: el.tagName.slice(1)) || '',
+				10
+			);
+			if (!(lvl >= 1 && lvl <= 6)) {
+				continue;
+			}
+			const text = (el.textContent || '').replace(/\s+/g, ' ').trim();
+			const prev = headings.at(-1);
+			if (prev && lvl > prev.level + 1) {
+				skips.push(`${name}: h${prev.level}->h${lvl} "${text}"`);
+			}
+			headings.push({ level: lvl, text });
+		}
+		return { root: name, headings };
+	});
+	return { outlines, violations: skips };
+}
+
+function evaluateShellParity(S) {
 	const gcs = window.getComputedStyle;
 	const q = (r, s) => r.querySelector(s);
 	const qa = (r, s) => [...r.querySelectorAll(s)];
 	const attr = (el, k) => el.getAttribute(k) || '';
 	const rect = (el) => el.getBoundingClientRect();
-	const isHidden = (el, checkAria = false) => {
-		const sel = checkAria
-			? '[hidden],[inert],[aria-hidden="true"]'
-			: '[hidden],[inert]';
-		if (!el || el.closest(sel)) {
-			return true;
-		}
-		const d = el.closest('details:not([open])');
-		if (d && el.closest('summary')?.parentElement !== d) {
-			return true;
-		}
-		for (let cur = el; cur?.nodeType === 1; cur = cur.parentElement) {
-			const cs = gcs(cur);
-			if (cs.display === 'none' || cs.visibility === 'hidden') {
-				return true;
-			}
-		}
-		return false;
-	};
 	const vis = (el) => {
-		const r = !isHidden(el) && rect(el);
-		return Boolean(r && r.width > 0 && r.height > 0);
-	};
-
-	if (mode === 'icons') {
-		const root = q(document, rootSelector);
-		if (!root) {
-			return null;
+		if (!el || el.closest('[hidden],[inert]')) {
+			return false;
 		}
-		const visible = qa(root, '.ran-booster-icon, svg').filter(
-			(el) => !isHidden(el)
+		const cs = gcs(el);
+		const r = rect(el);
+		return (
+			cs.display !== 'none' &&
+			cs.visibility !== 'hidden' &&
+			r.width > 0 &&
+			r.height > 0
 		);
-		const zero = visible
-			.filter((el) => rect(el).width <= 0 || rect(el).height <= 0)
-			.map((el) => el.tagName.toLowerCase());
-		return { checked: visible.length, zero };
-	}
-
-	if (mode === 'headings') {
-		const isHeadingVis = (el) =>
-			!isHidden(el, true) && el.getClientRects().length > 0;
-		const body = document.getElementById('wpbody-content');
-		const dlgs = qa(document, S.dlg).filter(
-			(d) => isHeadingVis(d) && rect(d).height > 0
-		);
-		const roots = [
-			...(body ? [[body, '#wpbody-content', true]] : []),
-			...dlgs.map((d) => [d, attr(d, 'role') || 'dialog', false]),
-		];
-		const violations = [];
-		const outlines = roots.map(([node, name, isBody]) => {
-			const headings = [];
-			for (const el of qa(node, S.h)) {
-				if ((isBody && el.closest(S.dlg)) || !isHeadingVis(el)) {
-					continue;
-				}
-				const isAria = attr(el, 'role') === 'heading';
-				const lvl = Number.parseInt(
-					(isAria ? attr(el, 'aria-level') : el.tagName.slice(1)) ||
-						'',
-					10
-				);
-				if (!(lvl >= 1 && lvl <= 6)) {
-					continue;
-				}
-				const text = (el.textContent || '').replace(/\s+/g, ' ').trim();
-				const prev = headings.at(-1);
-				if (prev && lvl > prev.level + 1) {
-					violations.push(
-						`${name}: h${prev.level}->h${lvl} "${text}"`
-					);
-				}
-				headings.push({ level: lvl, text });
-			}
-			return { root: name, headings };
-		});
-		return { outlines, violations };
-	}
+	};
 
 	const hit = (a, b) =>
 		Math.min(a.right, b.right) - Math.max(a.left, b.left) > 1 &&
@@ -402,10 +391,10 @@ function evaluateDomAudit({ mode, selectors: S, rootSelector }) {
  * @return {Promise<Array<{ root: string, headings: Array<{ level: number, text: string }> }>>} Per-root outlines.
  */
 export async function assertHeadingHierarchy(page, context) {
-	const { outlines, violations } = await page.evaluate(evaluateDomAudit, {
-		mode: 'headings',
-		selectors: PARITY_SELECTORS,
-	});
+	const { outlines, violations } = await page.evaluate(
+		evaluateHeadingHierarchy,
+		PARITY_SELECTORS
+	);
 	expect(violations, `${context}: heading-level skips`).toEqual([]);
 	return outlines;
 }
@@ -421,10 +410,7 @@ export async function assertHeadingHierarchy(page, context) {
  * @return {Promise<Object>} Measured parity report.
  */
 export async function assertShellComputedParity(page, context) {
-	const report = await page.evaluate(evaluateDomAudit, {
-		mode: 'shell',
-		selectors: PARITY_SELECTORS,
-	});
+	const report = await page.evaluate(evaluateShellParity, PARITY_SELECTORS);
 	expect(report.issues, `${context}: shell parity`).toEqual([]);
 	const ds = report.compactDisclosures;
 	const spread = (xs) => Math.max(...xs) - Math.min(...xs);
@@ -629,6 +615,44 @@ export async function assertSwapClsBudget(page, action, opts = {}) {
 	return { totalCls, measuredCls, entries };
 }
 
+function auditVisibleIcons(rootSelector) {
+	const root = document.querySelector(rootSelector);
+	if (!root) {
+		return null;
+	}
+	const isHidden = (node) => {
+		if (window.getComputedStyle(node).visibility === 'hidden') {
+			return true;
+		}
+		for (let el = node; el?.nodeType === 1; el = el.parentElement) {
+			if (
+				el.hasAttribute('hidden') ||
+				el.hasAttribute('inert') ||
+				window.getComputedStyle(el).display === 'none' ||
+				(el.tagName === 'DETAILS' &&
+					!el.open &&
+					node.closest('summary')?.parentElement !== el)
+			) {
+				return true;
+			}
+		}
+		return false;
+	};
+	const visible = [...root.querySelectorAll('.ran-booster-icon, svg')].filter(
+		(el) => !isHidden(el)
+	);
+	const zero = visible
+		.filter((el) => {
+			const r = el.getBoundingClientRect();
+			return r.width <= 0 || r.height <= 0;
+		})
+		.map(
+			(el) =>
+				`${el.tagName.toLowerCase()}${el.id ? `#${el.id}` : ''}${el.classList?.[0] ? `.${el.classList[0]}` : ''}`
+		);
+	return { checked: visible.length, zero };
+}
+
 /**
  * Assert every visible `.ran-booster-icon` and inline `<svg>` inside
  * `rootSelector` renders with a non-zero bounding box (`width > 0 && height > 0`).
@@ -644,10 +668,7 @@ export async function assertVisibleIconsNonZero(
 	opts = {}
 ) {
 	const ctx = opts.context || rootSelector;
-	const report = await page.evaluate(evaluateDomAudit, {
-		mode: 'icons',
-		rootSelector,
-	});
+	const report = await page.evaluate(auditVisibleIcons, rootSelector);
 	expect(report, `${ctx}: missing "${rootSelector}"`).not.toBeNull();
 	expect(report.checked, `${ctx}: no visible icons`).toBeGreaterThanOrEqual(
 		1

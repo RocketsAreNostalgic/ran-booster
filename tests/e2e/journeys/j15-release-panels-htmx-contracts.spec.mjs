@@ -651,7 +651,11 @@ test.describe('J15: Release Panels HTMX Regression Contracts', () => {
 					page.waitForResponse(
 						(r) =>
 							r.request().method() === 'POST' &&
-							r.request().headers()['hx-request'] === 'true',
+							r.request().headers()['hx-request'] === 'true' &&
+							r.url().includes('admin-post.php') &&
+							(r.request().postData() || '').includes(
+								'ran_booster_release_refresh'
+							),
 						{ timeout: 15_000 }
 					),
 					checkNowBtn.click(),

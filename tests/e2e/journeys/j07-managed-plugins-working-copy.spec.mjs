@@ -412,7 +412,12 @@ test.describe('J07: Managed Plugins Index & Working-Copy Guard', () => {
 						page.waitForResponse(
 							(r) =>
 								r.request().method() === 'POST' &&
-								r.request().headers()['hx-request'] === 'true',
+								r.request().headers()['hx-request'] ===
+									'true' &&
+								r.url().includes('page=ran-booster-plugins') &&
+								(r.request().postData() || '').includes(
+									'update-plugin'
+								),
 							{ timeout: 20_000 }
 						),
 						confirmBtn.click(),

@@ -711,60 +711,77 @@ final class PackageAdminControllerDispatcherTest extends TestCase {
 					'id="ran-booster-package-mutation-error"',
 					'data-feedback-key="package_edit_failed"',
 					'permission to choose a repository credential',
-					'<div id="ran-booster-updater-lock-owner" hx-swap-oob="delete"></div>',
 				)
 			);
+			self::assertStringNotContainsString( 'hx-swap-oob="delete"', $captured_403->body );
 			self::assertStringNotContainsString( 'hx-swap-oob="afterend:#ran-booster-package-mutation-error"', $captured_403->body );
 
-			// 2. Contended updater lock on edit perform() emits OOB delete + afterend lock-owner notice.
+			// 2. Contended updater lock on edit perform() emits afterend lock-owner notice without OOB delete.
 			$GLOBALS['ran_booster_test_capabilities'] = array();
 			$lock                                     = new WordPressUpdaterLock();
 			$lock_token                               = $lock->acquire();
 			$attempts                                 = new DeploymentAttemptRepository( new AttemptRepositoryDatabase(), 'wp_ran_booster_attempts', database_lifecycle: $this->createStub( Database::class ) );
-			$plugins_stub                             = $this->createStub( PluginRepository::class );
 			$themes_stub                              = $this->createStub( ThemeRepository::class );
-			$operations                               = new \RAN\PackageOperationService(
-				$plugins_stub,
-				$themes_stub,
-				$this->createStub( DeploymentCoordinator::class ),
-				new PackageRemovalService( $plugins_stub, $themes_stub, $this->createStub( PackageRemovalGateway::class ), $attempts, $lock ),
-				$lock
-			);
-			$lock_dashboard                           = $this->dashboard();
-			$lock_ctrl                                = new PackageAdminController( operations: $operations );
-			$captured_lock                            = HtmxResponseCapture::capture(
-				fn (): bool|string => $lock_ctrl->perform(
-					$lock_dashboard,
+			$make_perform_ctrl                        = function ( ?\Throwable $failure = null, ?WordPressUpdaterLock $use_lock = null ) use ( $attempts, $themes_stub ): PackageAdminController {
+				$plugins = $this->createStub( PluginRepository::class );
+				if ( null !== $failure ) {
+					$plugins->method( 'booster_plugin_from_file' )->willThrowException( $failure );
+				}
+				$active_lock = $use_lock ?? new WordPressUpdaterLock();
+				$ops         = new \RAN\PackageOperationService( $plugins, $themes_stub, $this->createStub( DeploymentCoordinator::class ), new PackageRemovalService( $plugins, $themes_stub, $this->createStub( PackageRemovalGateway::class ), $attempts, $active_lock ), $active_lock );
+				return new PackageAdminController( operations: $ops, deployments: new \RAN\Admin\DeploymentAdminPresenter() );
+			};
+			$perform_with                             = function ( PackageAdminController $ctrl, Dashboard $dash ): bool|string {
+				return $ctrl->perform(
+					$dash,
 					'edit-plugin',
 					$this->unchanged_edit_request(),
 					array(),
-					static function ( WP_Error|array $message ) use ( $lock_dashboard ): void {
-						$lock_dashboard->add_message( $message );
+					static function ( WP_Error|array $message ) use ( $dash ): void {
+						$dash->add_message( $message );
 					}
-				)
-			);
+				);
+			};
+
+			$captured_lock = HtmxResponseCapture::capture( fn (): bool|string => $perform_with( $make_perform_ctrl( null, $lock ), $this->dashboard() ) );
 			self::assertTrue( $captured_lock->terminated );
 			self::assertSame( 400, $captured_lock->status );
 			self::assertSame( '#ran-booster-package-mutation-error', $captured_lock->header( 'HX-Retarget' ) );
-			self::assert_contains_all(
-				$captured_lock->body,
-				array(
-					'<div id="ran-booster-updater-lock-owner" hx-swap-oob="delete"></div>',
-					'<div hx-swap-oob="afterend:#ran-booster-package-mutation-error">',
-					'id="ran-booster-updater-lock-owner"',
-					'value="' . $lock_token . '"',
-				)
-			);
+			self::assertStringNotContainsString( 'hx-swap-oob="delete"', $captured_lock->body );
+			self::assert_contains_all( $captured_lock->body, array( '<div hx-swap-oob="afterend:#ran-booster-package-mutation-error">', 'id="ran-booster-updater-lock-owner"', 'value="' . $lock_token . '"' ) );
+			$lock->release( $lock_token );
 
-			// 3. 409 unavailable stored provider returns false (keeps full #ran-booster-package-edit-region refresh).
-			$providers_409 = new ProviderRegistry( array( new ExternalFixtureProvider( 'gh' ) ) );
-			$ctrl_409      = $this->edit_controller( $providers_409, self::make_package( 'fixture/fixture.php', 'offline-provider' ) );
+			// 3. Stored HTML notices (folder_mismatch &amp; + rate-limit <time>) and paused-source warning intent are preserved cleanly.
+			$captured_folder = HtmxResponseCapture::capture( fn (): bool|string => $perform_with( $make_perform_ctrl( new \RAN\PackageFolderMismatch( 'a&b', 'owner/repo', 'slug' ) ), $this->dashboard() ) );
+			self::assertStringContainsString( 'a&amp;b', $captured_folder->body );
+			self::assertStringNotContainsString( '&amp;amp;', $captured_folder->body );
+
+			$captured_rate = HtmxResponseCapture::capture(
+				fn (): bool|string => $this->edit_controller( $this->failing_provider( 429, new ProviderFailure( 'rate_limited', 429, retry_after: 60 ) ), self::fixture_package() )
+					->manage( $this->dashboard(), 'edit-plugin', $this->unchanged_edit_request( array( 'repository' => 'owner/replacement' ) ), true )
+			);
+			self::assertStringContainsString( '<time datetime="', $captured_rate->body );
+
+			$captured_warn = HtmxResponseCapture::capture( fn (): bool|string => $perform_with( $make_perform_ctrl( new \RAN\Deployment\DeploymentCheckFailure( 'source_paused', 'Paused.' ) ), $this->dashboard() ) );
+			self::assert_contains_all( $captured_warn->body, array( 'notice-warning', 'role="status"', 'ran-booster-general-branch_sources' ) );
+
+			// 4. Active-deployment DeploymentStorageFailure preserves 409 + info notice on #ran-booster-package-edit-region.
+			$active_dash = $this->dashboard();
+			$active_ex   = \RAN\Deployment\DeploymentStorageFailure::contention( array( 'id' => 42, 'correlation_id' => str_repeat( 'a', 32 ), 'state' => 'running', 'package_type' => 'plugin', 'package_slug' => 'fixture' ) ); // phpcs:ignore WordPress.Arrays.ArrayDeclarationSpacing.AssociativeArrayFound -- Compact fixture payload.
+			self::assertFalse( $perform_with( $make_perform_ctrl( $active_ex ), $active_dash ) );
+			self::assertSame( 'info', $active_dash->messages[0]['type'] ?? null );
+			self::assertStringContainsString( 'Review this deployment activity record', (string) ( $active_dash->messages[0]['message'] ?? '' ) );
+
+			// 5. 409 unavailable stored provider, 400 field validation, and branch-switch refusal return false (keep full edit-region swap).
+			$ctrl_409 = $this->edit_controller( new ProviderRegistry( array( new ExternalFixtureProvider( 'gh' ) ) ), self::make_package( 'fixture/fixture.php', 'offline-provider' ) );
 			self::assertFalse( $ctrl_409->manage( $this->dashboard(), 'edit-plugin', $this->unchanged_edit_request(), true ) );
 
-			// 4. 400 field validation failure returns false (keeps #ran-booster-package-edit-region inline ValidityIndicator errors).
 			$ctrl_val = $this->edit_controller( $this->capturing_provider(), self::fixture_package() );
 			self::assertFalse( $ctrl_val->manage( $this->dashboard(), 'edit-plugin', $this->unchanged_edit_request( array( 'branch' => 'bad..branch' ) ), true ) );
 			self::assertArrayHasKey( 'branch', PackageAdminController::take_form_field_errors( 'edit:plugin' ) );
+
+			$ctrl_branch = $this->edit_controller( $this->capturing_provider(), self::fixture_package() );
+			self::assertFalse( $ctrl_branch->manage( $this->dashboard(), 'edit-plugin', $this->unchanged_edit_request( array( 'branch' => 'release-next' ) ), true ) );
 		} finally {
 			WordPressUpdaterLock::take_refusal();
 			PackageAdminController::record_form_field_errors( 'edit:plugin', array() );

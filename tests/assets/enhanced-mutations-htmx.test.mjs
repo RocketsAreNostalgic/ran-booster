@@ -1,4 +1,4 @@
-// Unit & contract tests for the slimmed declarative HTMX 2.0 enhanced-mutations shell (#2888).
+// Behavioral tests for the slimmed declarative HTMX 2.0 enhanced-mutations shell (#2888).
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import {
@@ -11,313 +11,291 @@ import {
 } from './helpers.mjs';
 
 const source = readAsset('ran-booster-enhanced-mutations.js');
-
-function boot({ openDialog = null, showFeedback = true } = {}) {
-	const ids = new Map();
-	const intents = [];
-	const snackbars = [];
-	const matchers = {
-		'[data-ran-booster-enhanced-mutation]': (n) =>
-			n.hasAttribute('data-ran-booster-enhanced-mutation'),
-		'[data-ran-booster-ui-notice-primary]': (n) =>
-			n.hasAttribute('data-ran-booster-ui-notice-primary'),
-		'[data-ran-booster-ui-notice-actions]': (n) =>
-			n.hasAttribute('data-ran-booster-ui-notice-actions'),
-		'[data-ran-booster-ui-notice-detail]': (n) =>
-			n.hasAttribute('data-ran-booster-ui-notice-detail'),
-		'[data-ran-booster-ui-notice-request-field]': (n) =>
-			n.hasAttribute('data-ran-booster-ui-notice-request-field'),
-		'[data-ran-booster-dialog-title]': (n) =>
-			n.hasAttribute('data-ran-booster-dialog-title'),
-		'[data-ran-booster-dialog-body]': (n) =>
-			n.hasAttribute('data-ran-booster-dialog-body'),
-		'[data-ran-booster-dialog-footer]': (n) =>
-			n.hasAttribute('data-ran-booster-dialog-footer'),
+const ERR_ID = 'ran-booster-package-mutation-error';
+const MATCHERS = new Proxy(
+	{
 		'[type="submit"]:not([disabled])': (n) =>
 			n.getAttribute('type') === 'submit' && !n.disabled,
-		'a, button': (n) => n.tagName === 'A' || n.tagName === 'BUTTON',
-	};
-	const el = (tag, props = {}, attrs = {}) => {
-		const node = new FakeElement(
+	},
+	{
+		get: (t, s) =>
+			t[s] ??
+			(typeof s === 'string' && /^\[[a-z0-9-]+\]$/.test(s)
+				? (n) => n.hasAttribute(s.slice(1, -1))
+				: undefined),
+	}
+);
+
+function boot({
+	openDialog = null,
+	showFeedback = true,
+	withErrorNotice = true,
+} = {}) {
+	const ids = new Map();
+	const out = { intents: [], snackbars: [], spoken: [], processed: [] };
+	const body = new FakeElement('body', { _matchers: MATCHERS });
+	const doc = new FakeElement('#document', {
+		body,
+		activeElement: body,
+		documentElement: { clientWidth: 1280 },
+		getElementById: (id) =>
+			ids.get(id)?.parentElement ? ids.get(id) : null,
+		createElement: (tag) => el(tag),
+		_matchers: MATCHERS,
+	});
+	body.ownerDocument = doc;
+	const el = (tag, attrs = {}, props = {}) => {
+		const n = new FakeElement(
 			tag,
-			{ ...props, _matchers: matchers },
+			{ ownerDocument: doc, ...props, _matchers: MATCHERS },
 			attrs
 		);
 		if (attrs.id) {
-			ids.set(attrs.id, node);
+			n.id = attrs.id;
+			ids.set(attrs.id, n);
 		}
-		return node;
+		return n;
 	};
-	const body = el('body');
-	const doc = el('#document', {
-		body,
-		activeElement: body,
-		documentElement: { clientWidth: 1280, style: { overflowAnchor: '' } },
-		getElementById: (id) => ids.get(id) || null,
-		createElement: (tag) => el(tag),
-	});
-	const errorPrimary = el(
-		'p',
-		{ ownerDocument: doc },
-		{ 'data-ran-booster-ui-notice-primary': '' }
-	);
-	const errorNotice = el(
+	const errP = el('p', { 'data-ran-booster-ui-notice-primary': '' });
+	const errBox = el(
 		'div',
 		{
-			ownerDocument: doc,
-			id: 'ran-booster-package-mutation-error',
-			hidden: true,
-		},
-		{
-			id: 'ran-booster-package-mutation-error',
+			id: ERR_ID,
 			'data-ran-booster-ui-notice': '',
 			'data-ran-booster-admin-mutation-error': '',
-		}
+		},
+		{ hidden: true }
 	);
-	errorNotice.append(errorPrimary);
-	const dialogHost = el(
+	errBox.append(errP);
+	const dlgHost = el(
 		'div',
-		{ ownerDocument: doc, id: 'ran-booster-dialog-host', hidden: true },
-		{ id: 'ran-booster-dialog-host', 'data-ran-booster-dialog-host': '' }
+		{ id: 'ran-booster-dialog-host', 'data-ran-booster-dialog-host': '' },
+		{ hidden: true }
 	);
-	const submitBtn = el(
+	const btn = el(
 		'button',
+		{ type: 'submit', 'data-ran-booster-busy-label': 'Saving…' },
 		{
-			ownerDocument: doc,
 			type: 'submit',
-			textContent: 'Save',
-			childNodes: [el('span', { textContent: 'Save' })],
+			childNodes: [el('span', {}, { textContent: 'Save' })],
 			style: { minInlineSize: '' },
 			getBoundingClientRect: () => ({ width: 84 }),
-		},
-		{ type: 'submit', 'data-ran-booster-busy-label': 'Saving…' }
+		}
 	);
 	const form = el(
 		'form',
 		{
-			ownerDocument: doc,
 			id: 'ran-booster-test-form',
-			dataset: {
-				ranBoosterErrorTarget: '#ran-booster-package-mutation-error',
-			},
-		},
-		{
 			'data-ran-booster-enhanced-mutation': '',
 			'data-ran-booster-package-mutation': '',
-			'data-ran-booster-error-target':
-				'#ran-booster-package-mutation-error',
-		}
+			'data-ran-booster-error-target': `#${ERR_ID}`,
+		},
+		{ dataset: { ranBoosterErrorTarget: `#${ERR_ID}` }, elements: [btn] }
 	);
-	form.elements = [submitBtn];
-	form.append(submitBtn);
-	body.append(errorNotice, dialogHost, form);
+	form.append(btn);
+	body.append(...(withErrorNotice ? [errBox] : []), dlgHost, form);
 	doc.append(body);
 
-	const win = {
-		innerHeight: 900,
-		scrollY: 0,
-		scrollTo() {},
-		requestAnimationFrame: (fn) => fn(),
-		addEventListener() {},
-		CustomEvent: TestCustomEvent,
-		wp: createWpStub({ doc }),
-		ranBoosterNotice: {
-			setIntent(node, intent) {
-				intents.push({ id: node.id, intent });
-				node.setAttribute('data-ran-booster-ui-notice-intent', intent);
-			},
-			clearFieldErrors() {},
-			setFieldError() {},
-		},
-		ranBoosterAnnounce() {},
-		ranBoosterFeedback: {
-			show(message, opts) {
-				snackbars.push({ message, opts });
-				return showFeedback;
-			},
-			consume() {},
-			cleanResultUrl() {},
-		},
-		ranBoosterOpenDialog: openDialog,
-	};
+	const setIntent = (n, i) => (
+		out.intents.push(i),
+		n.setAttribute('data-ran-booster-ui-notice-intent', i)
+	);
+	const noop = () => {};
 	runAsset(source, {
 		doc,
-		win,
+		win: {
+			innerHeight: 900,
+			scrollY: 0,
+			scrollTo: noop,
+			addEventListener: noop,
+			CustomEvent: TestCustomEvent,
+			htmx: { process: (n) => out.processed.push(n) },
+			wp: createWpStub({ doc }),
+			ranBoosterNotice: {
+				create(i) {
+					const host = el('div', {
+						'data-ran-booster-ui-notice': '',
+					});
+					const content = el('div');
+					host.append(content);
+					setIntent(host, i);
+					return { host, content };
+				},
+				setIntent,
+				clearFieldErrors: noop,
+				setFieldError: noop,
+			},
+			ranBoosterAnnounce: (msg, pol) => out.spoken.push({ msg, pol }),
+			ranBoosterFeedback: {
+				show: (msg, o) => (
+					out.snackbars.push({ msg, opts: o }),
+					showFeedback
+				),
+				consume: noop,
+				cleanResultUrl: noop,
+			},
+			ranBoosterOpenDialog: openDialog,
+		},
 		globals: { CustomEvent: TestCustomEvent, queueMicrotask, URL },
 	});
+	const fire = (type, detail, target = doc) =>
+		doc.fire(type, makeEvent({ target, detail }));
+	const stage = (withFooter) => {
+		const frag = el('div', { 'data-ran-booster-dialog-title': 'Confirm' });
+		const slots = [
+			el('div', { 'data-ran-booster-dialog-body': '' }),
+			...(withFooter
+				? [el('div', { 'data-ran-booster-dialog-footer': '' })]
+				: []),
+		];
+		frag.append(...slots);
+		dlgHost.append(frag);
+		return slots;
+	};
 	return {
+		...out,
 		doc,
+		body,
 		form,
-		submitBtn,
-		errorNotice,
-		errorPrimary,
-		dialogHost,
-		intents,
-		snackbars,
+		btn,
+		errBox,
+		errP,
+		dlgHost,
 		el,
+		fire,
+		stage,
 	};
 }
 
-test('retires legacy General Settings rollback machine and DOMParser edit-region splicing', () => {
-	assert.doesNotMatch(
-		source,
-		/\bDOMParser\b|\bcaptureRequest\b|\barmedSuccess\b|data-ran-booster-general-unconfirmed/
-	);
-});
-
-test('htmx:beforeSwap opts confirmed 4xx HTML fragments in, bypasses edit-region check on HX-Retarget, and blocks bare 5xx', () => {
-	const ctx = boot();
-	const editRegion = ctx.el(
-		'div',
-		{ id: 'ran-booster-package-edit-region' },
-		{ id: 'ran-booster-package-edit-region' }
-	);
-
-	for (const status of [400, 403, 409, 422, 429]) {
-		const detail = {
-			elt: ctx.form,
-			target: ctx.errorNotice,
-			shouldSwap: false,
-			isError: true,
+test('htmx:beforeSwap opts confirmed 4xx fragments in, clears stale lock notice, vetoes bare 5xx, and tolerates no-xhr swaps', () => {
+	const c = boot();
+	assert.doesNotThrow(() => {
+		c.fire('htmx:afterSwap', { target: c.body }, c.body);
+		c.fire('htmx:afterSettle', { target: c.body }, c.body);
+	});
+	const editRegion = c.el('div', { id: 'ran-booster-package-edit-region' });
+	c.body.append(c.el('div', { id: 'ran-booster-updater-lock-owner' }));
+	const swap = (target, status, responseText, retarget = null) => {
+		const d = {
+			elt: c.form,
+			target,
+			shouldSwap: status < 400,
+			isError: status >= 400,
 			xhr: {
 				status,
-				responseText:
-					'<div id="ran-booster-package-mutation-error" data-ran-booster-admin-mutation-error><p>Rejected.</p></div>',
+				responseText,
 				getResponseHeader: (h) =>
-					h === 'HX-Retarget'
-						? '#ran-booster-package-mutation-error'
-						: null,
+					h === 'HX-Retarget' ? retarget : null,
 			},
 		};
-		ctx.doc.fire('htmx:beforeSwap', makeEvent({ detail }));
-		assert.equal(detail.shouldSwap, true, `status ${status}`);
-		assert.equal(detail.isError, false, `status ${status}`);
+		c.fire('htmx:beforeSwap', d);
+		return [d.shouldSwap, d.isError];
+	};
+	const ok = `<div id="${ERR_ID}" data-ran-booster-admin-mutation-error><p>Rejected.</p></div>`;
+	for (const s of [400, 403, 409, 422, 429]) {
+		assert.deepEqual(swap(c.errBox, s, ok, `#${ERR_ID}`), [true, false]);
 	}
-
-	const dlgSwap = {
-		elt: ctx.form,
-		target: ctx.dialogHost,
-		shouldSwap: true,
-		isError: false,
-		xhr: {
-			status: 200,
-			responseText:
-				'<div data-ran-booster-dialog-title="Confirm"><div data-ran-booster-dialog-body>Body</div></div>',
-			getResponseHeader: (h) =>
-				h === 'HX-Retarget' ? '#ran-booster-dialog-host' : null,
-		},
-	};
-	ctx.doc.fire('htmx:beforeSwap', makeEvent({ detail: dlgSwap }));
-	assert.equal(dlgSwap.shouldSwap, true);
-	assert.equal(dlgSwap.isError, false);
-
-	const badEdit = {
-		elt: ctx.form,
-		target: editRegion,
-		shouldSwap: true,
-		isError: false,
-		xhr: {
-			status: 200,
-			responseText: '<html><body>Missing region</body></html>',
-			getResponseHeader: () => null,
-		},
-	};
-	ctx.doc.fire('htmx:beforeSwap', makeEvent({ detail: badEdit }));
-	assert.equal(badEdit.shouldSwap, false);
-	assert.equal(badEdit.isError, true);
-
-	const bare500 = {
-		elt: ctx.form,
-		target: editRegion,
-		shouldSwap: false,
-		isError: true,
-		xhr: {
-			status: 500,
-			responseText: '<html><body>Critical error</body></html>',
-			getResponseHeader: () => null,
-		},
-	};
-	ctx.doc.fire('htmx:beforeSwap', makeEvent({ detail: bare500 }));
-	assert.equal(bare500.shouldSwap, false);
-	assert.equal(bare500.isError, true);
+	assert.equal(c.doc.getElementById('ran-booster-updater-lock-owner'), null);
+	assert.deepEqual(
+		swap(c.dlgHost, 500, '<html><body>Critical</body></html>'),
+		[false, true]
+	);
+	assert.deepEqual(
+		swap(editRegion, 200, '<html><body>Missing</body></html>'),
+		[false, true]
+	);
 });
 
-test('error handler preserves #954 unconfirmed warning on 5xx/timeout and maps 409 to stale-revision recovery', () => {
-	const ctx = boot();
-	ctx.doc.fire(
-		'htmx:responseError',
-		makeEvent({ detail: { elt: ctx.form, xhr: { status: 409 } } })
-	);
-	assert.equal(ctx.errorNotice.hidden, false);
-	assert.match(ctx.errorPrimary.textContent, /changed before this request/i);
-	assert.equal(ctx.intents.at(-1).intent, 'error');
+test('error handler maps 409 stale-revision and preserves #954 warning on timeout and standalone dialog 500', () => {
+	const c = boot();
+	c.fire('htmx:responseError', { elt: c.form, xhr: { status: 409 } });
+	assert.match(c.errP.textContent, /changed before this request/i);
+	assert.equal(c.intents.at(-1), 'error');
 
-	ctx.doc.fire(
-		'htmx:timeout',
-		makeEvent({ detail: { elt: ctx.form, xhr: { status: 0 } } })
+	c.fire('htmx:timeout', { elt: c.form, xhr: { status: 0 } });
+	assert.match(c.errP.textContent, /may have finished/i);
+	assert.equal(c.intents.at(-1), 'warning');
+
+	const solo = boot({ withErrorNotice: false });
+	const trigger = solo.el('button');
+	solo.body.append(trigger);
+	solo.fire('htmx:responseError', {
+		elt: trigger,
+		target: solo.dlgHost,
+		xhr: { status: 500 },
+	});
+	const fb = solo.body.querySelector('[data-ran-booster-dialog-error]');
+	assert.equal(fb?.hidden, false);
+	assert.match(
+		fb.querySelector('[data-ran-booster-ui-notice-primary]').textContent,
+		/may have finished/i
 	);
-	assert.match(ctx.errorPrimary.textContent, /may have finished/i);
-	assert.equal(ctx.intents.at(-1).intent, 'warning');
+	assert.deepEqual(
+		[
+			fb.getAttribute('data-ran-booster-ui-notice-intent'),
+			solo.spoken.at(-1)?.pol,
+		],
+		['warning', 'polite']
+	);
 });
 
-test('dialog host mounter fails closed when ranBoosterOpenDialog returns null, clearing signed staging DOM immediately', () => {
-	const ctx = boot({ openDialog: () => null });
-	const frag = ctx.el(
-		'div',
-		{ ownerDocument: ctx.doc },
-		{ 'data-ran-booster-dialog-title': 'Switch branch?' }
-	);
-	const bodySlot = ctx.el(
-		'div',
-		{ ownerDocument: ctx.doc },
-		{ 'data-ran-booster-dialog-body': '' }
-	);
-	bodySlot.append(
-		ctx.el(
-			'input',
-			{ ownerDocument: ctx.doc },
-			{ type: 'hidden', name: '_wpnonce', value: 'signed-nonce' }
-		)
-	);
-	frag.append(bodySlot);
-	ctx.dialogHost.append(frag);
+test('dialog host reprocesses moved portal nodes on mount and fails closed on null handle or 5xx', () => {
+	const m = boot({
+		openDialog: (_t, b, o) => (
+			b.remove(),
+			o.footer?.remove(),
+			{ close() {} }
+		),
+	});
+	const slots = m.stage(true);
+	m.fire('htmx:afterSwap', {
+		elt: m.form,
+		target: m.dlgHost,
+		xhr: { status: 200 },
+	});
+	assert.deepEqual(m.processed, slots);
 
-	ctx.doc.fire(
-		'htmx:afterSwap',
-		makeEvent({
-			detail: {
-				elt: ctx.form,
-				target: ctx.dialogHost,
-				xhr: { status: 200 },
-			},
-		})
+	const f = boot({ openDialog: () => null });
+	f.stage(false);
+	f.fire('htmx:afterSwap', {
+		elt: f.form,
+		target: f.dlgHost,
+		xhr: { status: 500 },
+	});
+	assert.deepEqual(
+		[f.dlgHost.children.length, f.errBox.hidden, f.intents.at(-1)],
+		[0, false, 'warning']
 	);
-	assert.equal(ctx.dialogHost.children.length, 0);
-	assert.equal(ctx.errorNotice.hidden, false);
-	assert.match(ctx.errorPrimary.textContent, /could not complete/i);
+	assert.match(f.errP.textContent, /may have finished/i);
 });
 
-test('hx-disabled-elt delegates control disabling to HTMX while admin-mutation-success triggers Snackbar', () => {
-	const ctx = boot();
-	ctx.form.setAttribute('hx-disabled-elt', 'find button');
+test('hx-disabled-elt delegates disabling; body success skips unrelated submitter; static fallback renders without Snackbar', () => {
+	const c = boot();
+	c.form.setAttribute('hx-disabled-elt', 'find button');
 	const xhr = { status: 200 };
-	ctx.doc.fire(
-		'htmx:beforeRequest',
-		makeEvent({ detail: { elt: ctx.form, xhr } })
+	c.fire('htmx:beforeRequest', { elt: c.form, xhr });
+	assert.deepEqual(
+		[c.form.getAttribute('aria-busy'), c.btn.disabled],
+		['true', false]
 	);
-	assert.equal(ctx.form.getAttribute('aria-busy'), 'true');
-	assert.equal(ctx.submitBtn.disabled, false);
+	c.fire('htmx:afterRequest', { elt: c.form, xhr });
+	assert.equal(c.form.hasAttribute('aria-busy'), false);
 
-	ctx.doc.fire(
-		'htmx:afterRequest',
-		makeEvent({ detail: { elt: ctx.form, xhr } })
-	);
-	assert.equal(ctx.form.hasAttribute('aria-busy'), false);
+	c.fire('ran-booster:admin-mutation-success', { message: 'Saved.' }, c.body);
+	assert.equal(c.snackbars.at(-1).opts.returnControl, null);
 
-	ctx.doc.fire(
+	const noSnack = boot({ showFeedback: false });
+	const anchor = noSnack.el('div', {
+		'data-ran-booster-success-feedback': '',
+	});
+	noSnack.form.append(anchor);
+	noSnack.fire(
 		'ran-booster:admin-mutation-success',
-		makeEvent({ target: ctx.form, detail: { message: 'Row applied.' } })
+		{ message: 'Capture started.' },
+		noSnack.form
 	);
-	assert.equal(ctx.snackbars.length, 1);
-	assert.equal(ctx.snackbars[0].message, 'Row applied.');
+	assert.deepEqual(
+		[anchor.children[0]?.textContent, noSnack.spoken.at(-1)?.msg],
+		['Capture started.', 'Capture started.']
+	);
 });

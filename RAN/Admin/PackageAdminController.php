@@ -106,69 +106,67 @@ final class PackageAdminController {
 			&& 'ran-booster-package-edit-region' === ( $_SERVER['HTTP_HX_TARGET'] ?? null );
 	}
 
-	/** Emit a retargeted HTMX error + lock-owner OOB fragment for non-409/non-field-validation edit failures; otherwise return false. */
-	private function fail_scoped_edit_htmx(
-		Dashboard $dashboard,
-		string $action,
-		int $status,
-		?string $lock_holder = null,
-		?string $fallback_message = null
-	): bool {
+	/** Emit a retargeted HTMX error/warning + conditional lock-owner OOB fragment for non-409/non-field-validation edit failures; otherwise return false. */
+	private function fail_scoped_edit_htmx( Dashboard $dashboard, string $action, int $status, ?string $lock_holder = null, ?string $fallback_message = null ): bool {
 		if ( ! self::is_scoped_edit_htmx_request( $action ) ) {
 			return false;
 		}
-		$notice       = self::latest_dashboard_failure_notice( $dashboard );
-		$raw          = $notice['message'] ?? $fallback_message ?? __( 'We could not complete that request. Please try again.', 'ran-booster' );
-		$message_html = str_contains( $raw, '<a ' ) ? $raw : null;
-		$plain        = null !== $message_html || str_contains( $raw, '<time ' ) ? trim( wp_strip_all_tags( $raw ) ) : $raw;
-		$lock_oob     = self::lock_owner_oob_markup( $lock_holder );
+		$notice = null;
+		foreach ( array_reverse( is_array( $dashboard->messages ) ? $dashboard->messages : array() ) as $entry ) {
+			if ( is_array( $entry ) && in_array( $entry['type'] ?? null, array( 'error', 'warning' ), true ) && is_string( $entry['message'] ?? null ) && '' !== trim( $entry['message'] ) ) {
+				$notice = $entry;
+				break;
+			}
+		}
+		$key      = is_string( $notice['feedback'] ?? null ) && 1 === preg_match( '/\A[a-z0-9_]{1,64}\z/', $notice['feedback'] ) ? $notice['feedback'] : 'package_edit_failed';
+		$raw      = null !== $notice ? (string) $notice['message'] : ( $fallback_message ?? __( 'We could not complete that request. Please try again.', 'ran-booster' ) );
+		$plain    = null !== $notice ? html_entity_decode( trim( wp_strip_all_tags( $raw ) ), ENT_QUOTES | ENT_HTML5, 'UTF-8' ) : $raw;
+		$allowed  = array(
+			'a'    => array( 'href' => true ),
+			'time' => array( 'datetime' => true ),
+		);
+		$override = null !== $notice && ( 'warning' === $notice['type'] || str_contains( $raw, '<time' ) )
+			? \RAN\Admin\Component\AdminNotice::markup(
+				(string) $notice['type'],
+				'<p data-ran-booster-ui-notice-primary>' . wp_kses( $raw, $allowed ) . '</p>',
+				array( 'id' => 'ran-booster-package-mutation-error', 'global' => true, 'attributes' => array( 'data-ran-booster-admin-mutation-error' => true, 'data-feedback-key' => $key, 'role' => 'warning' === $notice['type'] ? 'status' : 'alert', 'tabindex' => '-1' ) ) // phpcs:ignore WordPress.Arrays.ArrayDeclarationSpacing.AssociativeArrayFound -- Compact notice option map.
+			)
+			: null;
+		$lock_oob = self::lock_owner_oob_markup( $lock_holder );
 
 		ob_start();
 		\RAN\Admin\Component\NonceField::respond_htmx_error(
 			$status,
 			$plain,
 			'ran-booster-package-mutation-error',
-			terminate: static function () use ( $lock_oob ): never {
-				echo (string) ob_get_clean() . $lock_oob; // phpcs:ignore WordPress.Security.EscapeOutput.OutputNotEscaped -- NonceField and views/updater-lock-owner.php escape every dynamic value.
+			terminate: static function () use ( $override, $lock_oob ): never {
+				$body = (string) ob_get_clean();
+				echo ( $override ?? $body ) . $lock_oob; // phpcs:ignore WordPress.Security.EscapeOutput.OutputNotEscaped -- NonceField, AdminNotice, and views/updater-lock-owner.php escape every dynamic value.
 				exit;
 			},
-			feedback_key: $notice['feedback'] ?? 'package_edit_failed',
-			message_html: $message_html
+			feedback_key: $key,
+			message_html: null !== $notice ? $raw : null
 		);
 	}
 
-	/** @return array{message: string, feedback: ?string}|null */
-	private static function latest_dashboard_failure_notice( Dashboard $dashboard ): ?array {
-		foreach ( array_reverse( is_array( $dashboard->messages ) ? $dashboard->messages : array() ) as $entry ) {
-			if ( is_array( $entry ) && in_array( $entry['type'] ?? null, array( 'error', 'warning' ), true ) && is_string( $entry['message'] ?? null ) && '' !== trim( $entry['message'] ) ) {
-				return array(
-					'message'  => $entry['message'],
-					'feedback' => is_string( $entry['feedback'] ?? null ) && '' !== $entry['feedback'] ? $entry['feedback'] : null,
-				);
-			}
-		}
-		return null;
-	}
-
-	/** Build HTMX OOB markup clearing any stale lock-owner notice and appending the current refusing owner if still held. */
+	/** Build HTMX OOB markup appending the current refusing lock owner when still held; empty otherwise. */
 	private static function lock_owner_oob_markup( ?string $lock_holder ): string {
-		$oob = '<div id="ran-booster-updater-lock-owner" hx-swap-oob="delete"></div>';
 		if ( null === $lock_holder || 1 !== preg_match( WordPressUpdaterLock::OWNER_TOKEN, $lock_holder ) ) {
-			return $oob;
+			return '';
 		}
 		try {
 			$updater_lock_owner = ( new WordPressUpdaterLock() )->recorded_owner();
 		} catch ( Throwable ) {
-			return $oob;
+			return '';
 		}
 		if ( null === $updater_lock_owner || ! hash_equals( $lock_holder, $updater_lock_owner['token'] ) ) {
-			return $oob;
+			return '';
 		}
 		ob_start();
 		require dirname( __DIR__, 2 ) . '/views/updater-lock-owner.php';
 		$markup = (string) ob_get_clean();
 
-		return '' === $markup ? $oob : $oob . '<div hx-swap-oob="afterend:#ran-booster-package-mutation-error">' . $markup . '</div>';
+		return '' === $markup ? '' : '<div hx-swap-oob="afterend:#ran-booster-package-mutation-error">' . $markup . '</div>';
 	}
 
 	/**
@@ -535,28 +533,22 @@ final class PackageAdminController {
 				$result = null === $connect
 					? $this->operations->execute( $operation )
 					: $this->operations->connect( $operation, $connect, $this->connect_ready( $operation, $connect ) );
-				if ( $reinstall && 'edited' === ( $result['status'] ?? null ) && ( $result['package'] ?? null ) instanceof Package ) {
-					$dashboard->mark_package_edit_saved();
-					$dashboard->add_message(
-						array(
-							'type'     => 'info',
-							'feedback' => 'package_saved_before_reinstall',
-							'message'  => __( 'Package settings were saved before the reinstall.', 'ran-booster' ),
-						)
-					);
-					// The reinstall owns any failure from here, including a saved package it cannot reinstall.
-					$action           = 'update-' . $operation->package_type;
-					$scoped_edit_htmx = false;
-					$operation        = PackageOperation::update_from_saved_package( $operation, $result['package'] );
-					$result           = $this->operations->execute( $operation );
-				}
 			} finally {
-				if ( $scoped_edit_htmx ) {
-					$captured_lock = WordPressUpdaterLock::take_refusal();
-					if ( null !== $captured_lock ) {
-						$dashboard->name_refusing_lock_owner( $captured_lock );
-					}
-				}
+				$captured_lock = $scoped_edit_htmx ? WordPressUpdaterLock::take_refusal() : null;
+			}
+			if ( $reinstall && 'edited' === ( $result['status'] ?? null ) && ( $result['package'] ?? null ) instanceof Package ) {
+				$dashboard->mark_package_edit_saved();
+				$dashboard->add_message(
+					array(
+						'type'     => 'info',
+						'feedback' => 'package_saved_before_reinstall',
+						'message'  => __( 'Package settings were saved before the reinstall.', 'ran-booster' ),
+					)
+				);
+				// The reinstall owns any failure from here, including a saved package it cannot reinstall.
+				$action    = 'update-' . $operation->package_type;
+				$operation = PackageOperation::update_from_saved_package( $operation, $result['package'] );
+				$result    = $this->operations->execute( $operation );
 			}
 		} catch ( PackageStorageFailure $failure ) {
 			status_header( 400 );
@@ -570,9 +562,10 @@ final class PackageAdminController {
 			);
 			return $this->fail_scoped_edit_htmx( $dashboard, $action, 400, $captured_lock );
 		} catch ( DeploymentStorageFailure $failure ) {
-			null !== $failure->get_active_correlation_id()
-				? $this->active_deployment( $dashboard, $failure, $action )
-				: $this->manual_failure( $dashboard, $add_context_message, $failure, $action );
+			if ( null !== $failure->get_active_correlation_id() ) {
+				return $this->active_deployment( $dashboard, $failure, $action );
+			}
+			$this->manual_failure( $dashboard, $add_context_message, $failure, $action );
 			return $this->fail_scoped_edit_htmx( $dashboard, $action, 400, $captured_lock );
 		} catch ( PackageRepositoryChangeRejected ) {
 			status_header( 409 );

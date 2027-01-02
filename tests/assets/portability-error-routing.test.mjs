@@ -9,7 +9,6 @@ const exportFieldErrorSelector = loadFunction(
 );
 const importFieldErrorTarget = loadFunction(source, 'importFieldErrorTarget');
 const orderRowsForApply = loadFunction(source, 'orderRowsForApply');
-const reviewStartForRequest = loadFunction(source, 'reviewStartForRequest');
 
 test('export password errors route strictly by stable code regardless of translated message text', () => {
 	for (const [detail, expected] of [
@@ -125,46 +124,20 @@ test('orderRowsForApply places parent themes before child themes and preserves i
 	);
 });
 
-test('reviewStartForRequest advances preview requests and repeats current window on credential refresh', () => {
-	const container = (values) => ({
-		querySelector: (selector) =>
-			selector in values ? { value: values[selector] } : null,
-	});
-	const review = container({
-		'[data-portability-review-start]': '4',
-		'[data-portability-review-current-start]': '2',
-	});
-	assert.equal(reviewStartForRequest(review, false), '4');
-	assert.equal(reviewStartForRequest(review, true), '2');
-	assert.equal(
-		reviewStartForRequest(
-			container({ '[data-portability-review-start]': '0' }),
-			false
-		),
-		null
-	);
-	assert.equal(
-		reviewStartForRequest(
-			container({ '[data-portability-review-current-start]': 'bad' }),
-			true
-		),
-		null
-	);
-	assert.equal(reviewStartForRequest(null, false), null);
-});
-
-test('portability JS wires reviewStartForRequest into htmx:configRequest and orderRowsForApply into Apply', () => {
-	const configStart = source.indexOf("'htmx:configRequest'");
-	assert.notEqual(configStart, -1);
-	const configSlice = source.slice(configStart, configStart + 600);
-	assert.match(configSlice, /reviewStartForRequest\(review,\s*isRefresh\)/);
-	assert.match(configSlice, /params\.review_start\s*=\s*reviewStart;/);
-
+test('portability JS wires orderRowsForApply into Apply and synchronously locks Apply on credential change', () => {
 	const applyStart = source.indexOf("apply?.addEventListener('click'");
 	assert.notEqual(applyStart, -1);
 	assert.match(
 		source.slice(applyStart, applyStart + 200),
 		/const rows = orderRowsForApply\(selectedRows\(\)\);/
+	);
+	assert.doesNotMatch(
+		source,
+		/const (?:selections|decisions|lookups) = new Map\(/
+	);
+	assert.match(
+		source,
+		/el\.matches\(\s*'\[data-portability-credential-target\], \[data-portability-target-credential\]'\s*\)\s*\)\s*\{\s*reviewConfirmed = false;\s*updateSelectionControls\(\);/
 	);
 });
 

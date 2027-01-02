@@ -859,12 +859,13 @@ final readonly class PortabilityController {
 		}
 
 		try {
-			$blueprint = $this->archive->read_from( $upload['tmp_name'], $this->password_from_request( 'password' ), $refusal_code );
+			$blueprint      = $this->archive->read_from( $upload['tmp_name'], $this->password_from_request( 'password' ), $refusal_code );
+			$preserve_state = $native_form || AdminHttpTransport::is_htmx_request();
 			try {
 				$decisions        = $this->credential_decisions( $blueprint, $native_form );
 				$targets          = $this->target_credential_ids();
-				$lookup_decisions = $native_form ? $this->lookup_decisions( $blueprint ) : array();
-				$selected_rows    = $native_form ? $this->native_submitted_selected_rows() : null;
+				$lookup_decisions = $preserve_state ? $this->lookup_decisions( $blueprint ) : array();
+				$selected_rows    = $preserve_state ? $this->submitted_selected_rows() : null;
 			} catch ( InvalidArgumentException ) {
 				return $this->error_outcome( __( 'The repository credential decisions are invalid. Review the Blueprint again.', 'ran-booster' ), 400 );
 			}
@@ -878,14 +879,18 @@ final readonly class PortabilityController {
 			// phpcs:ignore WordPress.Security.NonceVerification.Missing -- Called only after PREVIEW_NONCE_ACTION validation.
 			$previous_digest = is_string( $_POST['review_credentials_digest'] ?? null ) ? wp_unslash( $_POST['review_credentials_digest'] ) : null;
 			$current_digest  = $this->credential_selection_digest( $decisions, $targets );
-			$review_start    = $native_form && null !== $current_start && is_string( $previous_digest ) && ! hash_equals( $current_digest, $previous_digest )
+			$review_start    = $preserve_state && null !== $current_start && is_string( $previous_digest ) && ! hash_equals( $current_digest, $previous_digest )
 				? $current_start
 				: $next_start;
+			if ( null !== $current_start && $review_start !== $current_start ) {
+				$selected_rows = null;
+			}
+			$built = $this->build_review_data( $blueprint, $decisions, $targets, $lookup_decisions, $selected_rows, $review_start );
 			return array(
 				'built' => $native_form
-					? $this->build_review_data( $blueprint, $decisions, $targets, $lookup_decisions, $selected_rows, $review_start )
+					? $built
 					: array(
-						'html'    => $this->review_blueprint( $blueprint, $decisions, $targets, $review_start ),
+						'html'    => $built['html'],
 						'rows'    => array(),
 						'lookups' => array(),
 					),
@@ -1165,20 +1170,12 @@ final readonly class PortabilityController {
 	}
 
 	/**
-	 * @param array<int, array{action:BlueprintCredentialAction,target_id:?string}> $credential_decisions
-	 * @param array<int, string> $target_credential_ids
-	 */
-	private function review_blueprint( PackageBlueprint $blueprint, array $credential_decisions, array $target_credential_ids, int $review_start = 0 ): string {
-		return $this->build_review_data( $blueprint, $credential_decisions, $target_credential_ids, array(), null, $review_start )['html'];
-	}
-
-	/**
 	 * Build the display-safe review HTML and row metadata from one parsed Blueprint.
 	 *
-	 * @param array<int, array{action:BlueprintCredentialAction,target_id:?string}>                                        $credential_decisions
-	 * @param array<int, string>                                                                                           $target_credential_ids
-	 * @param array<int, array{action:BlueprintCredentialAction,target_id:?string,expected:string,review_nonce?:?string}> $lookup_decisions
-	 * @param list<int>|null                                                                                               $selected_rows
+	 * @param array<int, array{action:BlueprintCredentialAction,target_id:?string}>                                                         $credential_decisions
+	 * @param array<int, string>                                                                                                            $target_credential_ids
+	 * @param array<int, array{action:BlueprintCredentialAction,target_id:?string,expected:string,has_expected?:bool,review_nonce?:?string}> $lookup_decisions
+	 * @param list<int>|null                                                                                                                $selected_rows
 	 * @return array{html: string, rows: list<array<string, mixed>>, lookups: array<int, string>}
 	 */
 	private function build_review_data( PackageBlueprint $blueprint, array $credential_decisions, array $target_credential_ids, array $lookup_decisions = array(), ?array $selected_rows = null, int $review_start = 0 ): array {
@@ -1262,7 +1259,7 @@ final readonly class PortabilityController {
 	}
 
 	/** @return list<int>|null */
-	private function native_submitted_selected_rows(): ?array {
+	private function submitted_selected_rows(): ?array {
 		// phpcs:ignore WordPress.Security.NonceVerification.Missing -- Called only from evaluate_preview after PREVIEW_NONCE_ACTION validation.
 		$submitted = '1' === ( $_POST['selected_rows_submitted'] ?? null );
 		$selected  = $this->selected_rows();
@@ -1445,9 +1442,9 @@ final readonly class PortabilityController {
 	/**
 	 * Using any credential, saved or carried, needs CredentialAuthority; importing also needs file changes allowed.
 	 *
-	 * @param array<int, array{action:BlueprintCredentialAction,target_id:?string}>                                         $decisions
-	 * @param array<int, string>                                                                                            $targets
-	 * @param array<int, array{action:BlueprintCredentialAction,target_id:?string,expected:string,review_nonce?:?string}>  $lookup_decisions
+	 * @param array<int, array{action:BlueprintCredentialAction,target_id:?string}>                                                         $decisions
+	 * @param array<int, string>                                                                                                            $targets
+	 * @param array<int, array{action:BlueprintCredentialAction,target_id:?string,expected:string,has_expected?:bool,review_nonce?:?string}> $lookup_decisions
 	 */
 	private function credential_refusal( array $decisions, array $targets, bool $imports, array $lookup_decisions = array() ): ?string {
 		$uses = array() !== $targets
@@ -1744,12 +1741,13 @@ final readonly class PortabilityController {
 		return $decisions;
 	}
 
-	/** @return array<int, array{action:BlueprintCredentialAction,target_id:?string,expected:string,review_nonce:?string}> */
+	/** @return array<int, array{action:BlueprintCredentialAction,target_id:?string,expected:string,has_expected:bool,review_nonce:?string}> */
 	private function lookup_decisions( PackageBlueprint $blueprint ): array {
 		$decisions = array();
 		foreach ( $this->credential_decision_entries( $blueprint, 'lookup_decisions', array( 'action', 'target_id', 'expected', 'review_nonce' ) ) as $ordinal => $value ) {
 			$action       = is_string( $value['action'] ?? null ) ? BlueprintCredentialAction::tryFrom( wp_unslash( $value['action'] ) ) : null;
 			$target       = $value['target_id'] ?? null;
+			$has_expected = array_key_exists( 'expected', $value );
 			$expected     = $value['expected'] ?? '';
 			$review_nonce = $value['review_nonce'] ?? null;
 			if ( ! $blueprint->credentials[ $ordinal ]->public_lookup || null === $action || ! is_string( $expected )
@@ -1764,6 +1762,7 @@ final readonly class PortabilityController {
 				'action'       => $action,
 				'target_id'    => BlueprintCredentialAction::TARGET === $action && is_string( $target ) ? wp_unslash( $target ) : null,
 				'expected'     => wp_unslash( $expected ),
+				'has_expected' => $has_expected,
 				'review_nonce' => is_string( $review_nonce ) ? wp_unslash( $review_nonce ) : null,
 			);
 		}
@@ -2116,10 +2115,10 @@ final readonly class PortabilityController {
 	}
 
 	/**
-	 * @param array<int, array{action:BlueprintCredentialAction,target_id:?string}>                                        $decisions
-	 * @param list<BlueprintPlanItem>                                                                                      $items
-	 * @param list<PackageProviderChoice>|null                                                                             $provider_list
-	 * @param array<int, array{action:BlueprintCredentialAction,target_id:?string,expected:string,review_nonce?:?string}> $lookup_decisions
+	 * @param array<int, array{action:BlueprintCredentialAction,target_id:?string}>                                                         $decisions
+	 * @param list<BlueprintPlanItem>                                                                                                       $items
+	 * @param list<PackageProviderChoice>|null                                                                                              $provider_list
+	 * @param array<int, array{action:BlueprintCredentialAction,target_id:?string,expected:string,has_expected?:bool,review_nonce?:?string}> $lookup_decisions
 	 * @return list<array<string, mixed>>
 	 */
 	private function credential_rows( PackageBlueprint $blueprint, array $decisions, array $items, ?array $provider_list = null, array $lookup_decisions = array() ): array {
@@ -2157,9 +2156,12 @@ final readonly class PortabilityController {
 			);
 			if ( $credential->public_lookup ) {
 				// A dual-use credential also gets this card; its decision is separate from the package decision.
-				$lookup            = is_array( $provider['public_lookup'] ?? null ) ? $provider['public_lookup'] : array();
-				$current           = (string) ( $lookup['configured_id'] ?? '' );
-				$lookup_decision   = $lookup_decisions[ $ordinal ] ?? null;
+				$lookup          = is_array( $provider['public_lookup'] ?? null ) ? $provider['public_lookup'] : array();
+				$current         = (string) ( $lookup['configured_id'] ?? '' );
+				$lookup_decision = $lookup_decisions[ $ordinal ] ?? null;
+				if ( is_array( $lookup_decision ) && true === ( $lookup_decision['has_expected'] ?? false ) && $lookup_decision['expected'] !== $current ) {
+					$lookup_decision = null;
+				}
 				$decision_required = ! empty( $provider['provider_default_public_lookup_profile'] );
 				if ( $decision_required ) {
 					$storage_ready ??= $this->application->credential_storage_ready();

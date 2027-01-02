@@ -1,10 +1,12 @@
 /**
- * Transporter (Portability) Blueprint export, mode chooser, HTMX credential refresh, and import apply UI.
- * Owns `.ran-booster-portability` flows, `[data-portability-export-form]`, and `[data-portability-preview]` state.
+ * Transporter (Portability) Blueprint export, mode chooser, HTMX review coordination, and sequential apply UI.
+ * Owns `.ran-booster-portability` flows, `[data-portability-export-form]`, and `[data-portability-preview]`.
  */
 (function () {
 	'use strict';
 	const { __, _nx, sprintf } = wp.i18n;
+	const q = (el, sel) => el?.querySelector?.(sel) ?? null;
+	const qa = (el, sel) => Array.from(el?.querySelectorAll?.(sel) ?? []);
 
 	window.wp.domReady(function () {
 		initPortabilityModeChooser();
@@ -14,47 +16,34 @@
 	});
 
 	function initPortabilityExportSelection() {
-		const master = document.querySelector(
-			'[data-portability-export-select-all]'
-		);
-		const choices = Array.from(
-			document.querySelectorAll('[data-portability-export-select]')
-		);
+		const master = q(document, '[data-portability-export-select-all]');
+		const choices = qa(document, '[data-portability-export-select]');
 		if (!master || !choices.length) {
 			return;
 		}
-
-		const credentialRows = Array.from(
-			document.querySelectorAll(
-				'[data-portability-export-credential-row]'
-			)
+		const credRows = qa(
+			document,
+			'[data-portability-export-credential-row]'
 		);
-		const credentialChoices = Array.from(
-			document.querySelectorAll('[data-portability-export-credential]')
+		const credChoices = qa(
+			document,
+			'[data-portability-export-credential]'
 		);
-		const form = document.querySelector('[data-portability-export-form]');
-		const summary = document.querySelector(
-			'[data-portability-export-summary]'
-		);
-		const submit = document.querySelector(
-			'[data-portability-export-submit]'
-		);
-		const selectedCount = document.querySelector(
-			'[data-portability-export-selected-count]'
-		);
+		const form = q(document, '[data-portability-export-form]');
+		const summary = q(document, '[data-portability-export-summary]');
+		const submit = q(document, '[data-portability-export-submit]');
+		const countEl = q(document, '[data-portability-export-selected-count]');
 
 		function updateMaster() {
-			const selected = choices.filter((choice) => choice.checked);
+			const selected = choices.filter((c) => c.checked);
 			const indexes = new Set(
-				selected.map((choice) =>
-					choice.getAttribute('data-portability-export-package-index')
+				selected.map((c) =>
+					c.getAttribute('data-portability-export-package-index')
 				)
 			);
 			let credentialsChanged = false;
-			credentialRows.forEach(function (row) {
-				const choice = row.querySelector(
-					'[data-portability-export-credential]'
-				);
+			credRows.forEach((row) => {
+				const choice = q(row, '[data-portability-export-credential]');
 				if (!choice) {
 					row.hidden = false;
 					return;
@@ -76,20 +65,18 @@
 			if (submit) {
 				submit.disabled = selected.length === 0;
 			}
-			if (selectedCount) {
-				selectedCount.textContent = sprintf(
-					/* translators: %d: number of selected items. */ __(
-						'%d selected',
-						'ran-booster'
-					),
+			if (countEl) {
+				countEl.textContent = sprintf(
+					/* translators: %d: number of selected items. */
+					__('%d selected', 'ran-booster'),
 					selected.length
 				);
 			}
-			const credentialCount = credentialChoices.filter(
-				(choice) => choice.checked && !choice.disabled
+			const credCount = credChoices.filter(
+				(c) => c.checked && !c.disabled
 			).length;
 			if (summary) {
-				const packages = sprintf(
+				const pkgs = sprintf(
 					/* translators: %d: number of selected managed packages. */
 					_nx(
 						'%d package',
@@ -100,39 +87,38 @@
 					),
 					selected.length
 				);
-				const credentials = sprintf(
+				const creds = sprintf(
 					/* translators: %d: number of selected repository credential profiles. */
 					_nx(
 						'%d credential',
 						'%d credentials',
-						credentialCount,
+						credCount,
 						'Selected repository credentials',
 						'ran-booster'
 					),
-					credentialCount
+					credCount
 				);
-				summary.textContent = credentialCount
+				summary.textContent = credCount
 					? sprintf(
 							/* translators: 1: selected package count and noun. 2: selected credential-profile count and noun. */
 							__(
 								'%1$s, %2$s. Credential permissions have not been assessed.',
 								'ran-booster'
 							),
-							packages,
-							credentials
+							pkgs,
+							creds
 						)
 					: sprintf(
 							/* translators: %s: selected package count and noun. */
 							__('%s, no repository credentials.', 'ran-booster'),
-							packages
+							pkgs
 						);
 			}
 			if (
 				credentialsChanged &&
-				form &&
 				typeof window.CustomEvent === 'function'
 			) {
-				form.dispatchEvent(
+				form?.dispatchEvent(
 					new window.CustomEvent(
 						'ran-booster:portability-credentials-changed'
 					)
@@ -140,37 +126,29 @@
 			}
 		}
 
-		master.addEventListener('change', function () {
-			choices.forEach(function (choice) {
-				choice.checked = master.checked;
+		master.addEventListener('change', () => {
+			choices.forEach((c) => {
+				c.checked = master.checked;
 			});
 			updateMaster();
 		});
-		choices.forEach(function (choice) {
-			choice.addEventListener('change', updateMaster);
-		});
-		credentialChoices.forEach(function (choice) {
-			choice.addEventListener('change', updateMaster);
-		});
+		[...choices, ...credChoices].forEach((c) =>
+			c.addEventListener('change', updateMaster)
+		);
 		updateMaster();
 	}
 
 	function initPortabilityExportDownload() {
 		const root = document.querySelector('.ran-booster-portability');
 		const settings = window.ranBoosterPortability;
-		const form = root
-			? root.querySelector('[data-portability-export-form]')
-			: null;
-		const submit = form
-			? form.querySelector('[data-portability-export-submit]')
-			: null;
-		const message = root
-			? root.querySelector('[data-portability-export-message]')
-			: null;
-		const messageText = message
-			? message.querySelector('[data-portability-export-message-text]')
-			: null;
-
+		const form = root?.querySelector('[data-portability-export-form]');
+		const submit = form?.querySelector('[data-portability-export-submit]');
+		const message = root?.querySelector(
+			'[data-portability-export-message]'
+		);
+		const messageText = message?.querySelector(
+			'[data-portability-export-message-text]'
+		);
 		if (
 			!form ||
 			!submit ||
@@ -180,15 +158,8 @@
 		) {
 			return;
 		}
-
 		const HTTP_PROTOCOLS = new Set(['http:', 'https:']);
 
-		/**
-		 * Validate a structured export warning link URL, allowing only same-origin http(s) or relative admin paths.
-		 *
-		 * @param {unknown} rawUrl Candidate destination URL from the export response.
-		 * @return {string | null} Safe href string, or null when invalid or cross-origin.
-		 */
 		function safeExportLinkUrl(rawUrl) {
 			const trimmed = typeof rawUrl === 'string' ? rawUrl.trim() : '';
 			if (
@@ -199,13 +170,11 @@
 				return null;
 			}
 			try {
-				const baseUrl = new URL(
-					window.location?.href || settings.ajaxUrl
-				);
-				const parsed = new URL(trimmed, baseUrl.href);
-				return HTTP_PROTOCOLS.has(baseUrl.protocol) &&
+				const base = new URL(window.location?.href || settings.ajaxUrl);
+				const parsed = new URL(trimmed, base.href);
+				return HTTP_PROTOCOLS.has(base.protocol) &&
 					HTTP_PROTOCOLS.has(parsed.protocol) &&
-					parsed.origin === baseUrl.origin
+					parsed.origin === base.origin
 					? parsed.href
 					: null;
 			} catch {
@@ -213,12 +182,6 @@
 			}
 		}
 
-		/**
-		 * Render export notice text into `messageText`, optionally turning one matching phrase into a safe DOM anchor.
-		 *
-		 * @param {string}                                                text Plain-text notice message.
-		 * @param {{ url?: unknown, label?: unknown } | null | undefined} link Optional structured link metadata.
-		 */
 		function renderMessageText(text, link) {
 			messageText.textContent = '';
 			const href = safeExportLinkUrl(link?.url);
@@ -233,17 +196,19 @@
 				messageText.textContent = text;
 				return;
 			}
-			const before = text.slice(0, index);
-			const after = text.slice(index + label.length);
-			if (before) {
-				messageText.appendChild(document.createTextNode(before));
+			if (index > 0) {
+				messageText.appendChild(
+					document.createTextNode(text.slice(0, index))
+				);
 			}
 			const anchor = document.createElement('a');
 			anchor.href = href;
 			anchor.textContent = label;
 			messageText.appendChild(anchor);
-			if (after) {
-				messageText.appendChild(document.createTextNode(after));
+			if (index + label.length < text.length) {
+				messageText.appendChild(
+					document.createTextNode(text.slice(index + label.length))
+				);
 			}
 		}
 
@@ -256,12 +221,6 @@
 			}
 		}
 
-		/**
-		 * Map a structured Export error code to the password control selector, or null for page-level fallback.
-		 *
-		 * @param {{ code?: unknown } | null | undefined} errorDetail Structured error metadata from the export response.
-		 * @return {string | null} Control selector for a field-scoped error, or null for page-level fallback.
-		 */
 		function exportFieldErrorSelector(errorDetail) {
 			const code =
 				typeof errorDetail?.code === 'string' ? errorDetail.code : '';
@@ -289,7 +248,7 @@
 			return true;
 		}
 
-		form.addEventListener('submit', async function (event) {
+		form.addEventListener('submit', async (event) => {
 			if (event.defaultPrevented) {
 				return;
 			}
@@ -297,7 +256,10 @@
 			showMessage('');
 			submit.disabled = true;
 			submit.setAttribute('aria-busy', 'true');
-
+			const fallbackError = __(
+				'Booster could not export this Blueprint. Please try again.',
+				'ran-booster'
+			);
 			try {
 				const data = new FormData(form);
 				data.append('response_format', 'json');
@@ -310,11 +272,7 @@
 				if (!response.ok || !contentType.includes('application/zip')) {
 					const payload = await response.json().catch(() => null);
 					const error = new Error(
-						payload?.data?.message ||
-							__(
-								'Booster could not export this Blueprint. Please try again.',
-								'ran-booster'
-							)
+						payload?.data?.message || fallbackError
 					);
 					error.portabilityError = {
 						code:
@@ -329,16 +287,13 @@
 					};
 					throw error;
 				}
-
 				const url = window.URL.createObjectURL(await response.blob());
 				const link = document.createElement('a');
-				link.href = url;
-				const disposition =
-					response.headers.get('content-disposition') || '';
 				const filename =
 					/^attachment; filename="(\d{8}-\d{6}_[a-z0-9][a-z0-9-]{0,212}_ran_booster_blueprint\.zip)"$/.exec(
-						disposition
+						response.headers.get('content-disposition') || ''
 					);
+				link.href = url;
 				link.download = filename
 					? filename[1]
 					: 'ran-booster-blueprint.zip';
@@ -346,12 +301,12 @@
 				link.click();
 				link.remove();
 				window.URL.revokeObjectURL(url);
-				const warningCount = response.headers.get(
+				const warnings = response.headers.get(
 					'X-RAN-Blueprint-Requirement-Warnings'
 				);
 				const warning =
-					/^[1-9][0-9]{0,2}$/.test(warningCount || '') &&
-					Number(warningCount) <= 128
+					/^[1-9][0-9]{0,2}$/.test(warnings || '') &&
+					Number(warnings) <= 128
 						? __(
 								'Some installed requirement declarations could not be read or normalized and were omitted. Review requirements on the destination; this export does not prove exact reproduction.',
 								'ran-booster'
@@ -375,17 +330,12 @@
 					window.ranBoosterAnnounce(completion);
 				}
 			} catch (error) {
-				const errorText =
-					error instanceof Error
-						? error.message
-						: __(
-								'Booster could not export this Blueprint. Please try again.',
-								'ran-booster'
-							);
-				const errorDetail =
+				const text =
+					error instanceof Error ? error.message : fallbackError;
+				const detail =
 					error instanceof Error ? error.portabilityError : null;
-				if (!showPasswordFieldError(errorText, errorDetail)) {
-					showMessage(errorText, 'error', errorDetail?.link ?? null);
+				if (!showPasswordFieldError(text, detail)) {
+					showMessage(text, 'error', detail?.link ?? null);
 				}
 			} finally {
 				submit.disabled = false;
@@ -396,11 +346,9 @@
 
 	function initPortabilityModeChooser() {
 		const root = document.querySelector('.ran-booster-portability');
-
 		if (!root) {
 			return;
 		}
-
 		const modeButtons = Array.from(
 			root.querySelectorAll('[data-portability-mode]')
 		);
@@ -413,57 +361,50 @@
 		const hasMode = (mode) =>
 			Boolean(mode) &&
 			modeButtons.some(
-				(button) =>
-					button.getAttribute('data-portability-mode') === mode
+				(b) => b.getAttribute('data-portability-mode') === mode
 			);
-
 		const focusFlowHeading = (mode) =>
 			flows
-				.find((flow) => flow.id === 'ran-booster-portability-' + mode)
+				.find((f) => f.id === 'ran-booster-portability-' + mode)
 				?.querySelector('h3')
 				?.focus();
 
 		function selectMode(mode, moveFocus = true) {
 			activeMode = hasMode(mode) ? mode : null;
-
-			modeButtons.forEach(function (button) {
-				const selected =
-					activeMode !== null &&
-					button.getAttribute('data-portability-mode') === activeMode;
-				button.setAttribute(
+			modeButtons.forEach((b) =>
+				b.setAttribute(
 					'aria-expanded',
-					selected ? 'true' : 'false'
-				);
-			});
-
-			flows.forEach(function (flow) {
-				const selected =
 					activeMode !== null &&
-					flow.id === 'ran-booster-portability-' + activeMode;
-				flow.hidden = !selected;
+						b.getAttribute('data-portability-mode') === activeMode
+						? 'true'
+						: 'false'
+				)
+			);
+			flows.forEach((f) => {
+				f.hidden =
+					activeMode === null ||
+					f.id !== 'ran-booster-portability-' + activeMode;
 			});
-
 			if (landing) {
 				landing.hidden = activeMode !== null;
 			}
-
 			if (activeMode !== null && moveFocus) {
 				focusFlowHeading(activeMode);
 			}
 		}
 
-		modeButtons.forEach(function (button) {
-			button.addEventListener('click', function () {
-				const mode = button.getAttribute('data-portability-mode');
+		modeButtons.forEach((b) =>
+			b.addEventListener('click', () => {
+				const mode = b.getAttribute('data-portability-mode');
 				selectMode(activeMode === mode ? null : mode);
-			});
-		});
+			})
+		);
 
 		const requestedMode = window.location.hash.match(
 			/^#ran-booster-portability-([a-z0-9][a-z0-9-]{0,63})$/
 		)?.[1];
 		const initialMode = flows
-			.find((flow) => !flow.hidden)
+			.find((f) => !f.hidden)
 			?.id?.match(
 				/^ran-booster-portability-([a-z0-9][a-z0-9-]{0,63})$/
 			)?.[1];
@@ -474,7 +415,7 @@
 				// Browser fragment scrolling can blur the newly unhidden heading after DOMContentLoaded; restore focus on load unless the user moved it.
 				window.addEventListener?.(
 					'load',
-					function () {
+					() => {
 						const active = doc.activeElement;
 						if (
 							root.isConnected !== false &&
@@ -493,214 +434,76 @@
 	}
 
 	function initPortabilityPreview() {
-		const root = document.querySelector('.ran-booster-portability');
+		const root = q(document, '.ran-booster-portability');
 		const settings = window.ranBoosterPortability;
-		const form = root
-			? root.querySelector('[data-portability-preview]')
-			: null;
-		const review = root
-			? root.querySelector('[data-portability-review]')
-			: null;
-		const previewSubmit = form
-			? form.querySelector('[data-portability-preview-submit]')
-			: null;
-		const previewLabel = previewSubmit
-			? previewSubmit.querySelector('[data-portability-preview-label]')
-			: null;
-		const apply = root
-			? root.querySelector('[data-portability-apply]')
-			: null;
-		const applyLabel = apply
-			? apply.querySelector('[data-portability-apply-label]')
-			: null;
-		const results = root
-			? root.querySelector('[data-portability-apply-results]')
-			: null;
-		const applySummary = root
-			? root.querySelector('[data-portability-apply-summary]')
-			: null;
-		const reviewError = root
-			? root.querySelector('[data-portability-review-error]')
-			: null;
-
+		const form = q(root, '[data-portability-preview]');
+		const review = q(root, '[data-portability-review]');
 		if (
 			!root ||
 			!form ||
 			!review ||
-			!root.querySelector('[data-portability-preview-message]') ||
+			!q(root, '[data-portability-preview-message]') ||
 			!settings?.ajaxUrl
 		) {
 			return;
 		}
-
-		const file = form.querySelector('input[type="file"]');
+		const previewSubmit = q(form, '[data-portability-preview-submit]');
+		const previewLabel = q(
+			previewSubmit,
+			'[data-portability-preview-label]'
+		);
+		const apply = q(root, '[data-portability-apply]');
+		const applyLabel = q(apply, '[data-portability-apply-label]');
+		const results = q(root, '[data-portability-apply-results]');
+		const applySummary = q(root, '[data-portability-apply-summary]');
+		const reviewError = q(root, '[data-portability-review-error]');
+		const file = q(form, 'input[type="file"]');
 		const emptyReview = review.innerHTML;
-		const selections = new Map();
-		const decisions = new Map();
-		const lookups = new Map();
+		const previewIdleLabel = previewLabel?.textContent || '';
+		const applyIdleLabel = applyLabel?.textContent || '';
+		const PREVIEW_MSG_ID = 'ran-booster-portability-import-preview-message';
 		let activeReviewXhr = null;
 		let activeReviewKind = 'preview';
 		let pendingPostApplyResolve = null;
 		let reviewConfirmed = false;
-		const previewIdleLabel = previewLabel?.textContent || '';
-		const applyIdleLabel = applyLabel?.textContent || '';
 		form.noValidate = true;
 
-		function previewMessageEl() {
-			return root.querySelector('[data-portability-preview-message]');
-		}
+		const eltOf = (e) => e.detail?.requestConfig?.elt || e.detail?.elt;
+		const isPreviewReq = (e) => eltOf(e) === form;
+		const isRefreshReq = (e) =>
+			Boolean(
+				eltOf(e)?.matches?.('[data-portability-credential-refresh]')
+			);
+		const isReviewReq = (e) => isPreviewReq(e) || isRefreshReq(e);
+		const isRetargeted = (e) =>
+			e.detail?.xhr?.getResponseHeader?.('HX-Retarget') ===
+			'#' + PREVIEW_MSG_ID;
+		const fileErrOpts = () => ({
+			scope: form,
+			fallbackIndicator: q(form, '[data-portability-file-error]'),
+		});
 
-		/**
-		 * Map a structured Import error code to the target field identifier, or null for page-level fallback.
-		 *
-		 * @param {{ code?: unknown } | null | undefined} errorDetail Structured error metadata from the preview notice.
-		 * @return {'blueprint' | null} Target field identifier, or null for page-level fallback.
-		 */
 		function importFieldErrorTarget(errorDetail) {
 			return errorDetail?.code === 'blueprint_missing'
 				? 'blueprint'
 				: null;
 		}
 
-		const fieldErrorOptions = (control) => ({
-			scope: form,
-			fallbackIndicator:
-				control === file
-					? form.querySelector?.('[data-portability-file-error]')
-					: null,
-		});
-
-		function setFieldError(control, text) {
+		function setFileError(text) {
 			if (
 				!window.ranBoosterNotice?.setFieldError?.(
-					control,
+					file,
 					text,
-					fieldErrorOptions(control)
+					fileErrOpts()
 				)
 			) {
 				return false;
 			}
-			control.focus?.();
+			file?.focus?.();
 			return true;
 		}
 
-		function clearFieldError(control) {
-			window.ranBoosterNotice?.clearFieldError?.(
-				control,
-				fieldErrorOptions(control)
-			);
-		}
-
-		function revealSelectAll(scope = review) {
-			const control = scope
-				?.querySelector?.('[data-portability-select-all]')
-				?.closest?.('.ran-booster-portability__toolbar-select');
-			if (control) {
-				control.hidden = false;
-			}
-		}
-
-		function syncTargetSelectStates(scope = review) {
-			[
-				['credential-group', 'credential-target', 'credential-action'],
-				['lookup', 'lookup-target', 'lookup-action'],
-			].forEach(([groupAttr, targetAttr, actionAttr]) => {
-				scope
-					?.querySelectorAll?.(`[data-portability-${groupAttr}]`)
-					?.forEach?.((group) => {
-						const target = group.querySelector?.(
-							`[data-portability-${targetAttr}]`
-						);
-						if (target) {
-							const selected = group.querySelector?.(
-								`[data-portability-${actionAttr}]:checked`
-							)?.value;
-							target.disabled = selected !== 'target';
-						}
-					});
-			});
-		}
-
-		function prepareCredentialRefresh(scope = review) {
-			revealSelectAll(scope);
-			syncTargetSelectStates(scope);
-			if (!window.htmx?.process) {
-				return;
-			}
-			scope
-				.querySelectorAll('[data-portability-credential-refresh]')
-				.forEach(function (control) {
-					control.setAttribute('hx-post', settings.ajaxUrl);
-				});
-			window.htmx.process(scope);
-		}
-
-		function showReviewError(visible) {
-			if (!reviewError) {
-				return;
-			}
-			reviewError.hidden = !visible;
-			if (visible) {
-				const text = (reviewError.textContent || '').trim();
-				if (text) {
-					window.ranBoosterAnnounce?.(text, 'assertive', reviewError);
-				}
-			}
-		}
-
-		const reviewDisabledControls = new Map();
-
-		function setReviewBusy(busy) {
-			review.classList.toggle('is-updating', busy);
-			if (busy) {
-				review.setAttribute('aria-busy', 'true');
-				reviewConfirmed = false;
-				review
-					.querySelectorAll(
-						'[data-portability-select], [data-portability-select-all]'
-					)
-					.forEach(function (control) {
-						if (!reviewDisabledControls.has(control)) {
-							reviewDisabledControls.set(
-								control,
-								Boolean(control.disabled)
-							);
-						}
-						control.disabled = true;
-					});
-			} else {
-				review.removeAttribute('aria-busy');
-				reviewDisabledControls.forEach(function (wasDisabled, control) {
-					control.disabled = wasDisabled;
-				});
-				reviewDisabledControls.clear();
-			}
-			updateSelectionControls();
-		}
-
-		function requestElementOf(event) {
-			return event.detail?.requestConfig?.elt || event.detail?.elt;
-		}
-
-		function isPreviewFormRequest(event) {
-			return requestElementOf(event) === form;
-		}
-
-		function handlesCredentialRefresh(event) {
-			return Boolean(
-				requestElementOf(event)?.matches?.(
-					'[data-portability-credential-refresh]'
-				)
-			);
-		}
-
-		function isPortabilityReviewRequest(event) {
-			return (
-				isPreviewFormRequest(event) || handlesCredentialRefresh(event)
-			);
-		}
-
-		function setProgressButtonBusy(button, label, idleLabel, busy) {
+		function setButtonBusy(button, label, idle, busy) {
 			if (!button) {
 				return;
 			}
@@ -715,29 +518,16 @@
 			}
 			if (label) {
 				label.textContent = busy
-					? button.dataset.busyLabel || idleLabel
-					: idleLabel;
+					? button.dataset.busyLabel || idle
+					: idle;
 			}
 		}
 
-		function setPreviewBusy(busy) {
-			setProgressButtonBusy(
-				previewSubmit,
-				previewLabel,
-				previewIdleLabel,
-				busy
-			);
-		}
-
-		function setApplyBusy(busy) {
-			setProgressButtonBusy(apply, applyLabel, applyIdleLabel, busy);
-			if (!busy) {
-				updateSelectionControls();
-			}
-		}
+		const setPreviewBusy = (busy) =>
+			setButtonBusy(previewSubmit, previewLabel, previewIdleLabel, busy);
 
 		function showMessage(text, type) {
-			const message = previewMessageEl();
+			const message = q(root, '[data-portability-preview-message]');
 			if (!message) {
 				return;
 			}
@@ -757,7 +547,7 @@
 			}
 		}
 
-		function swapRegionHtml(target, markup) {
+		function swapHtml(target, markup) {
 			if (window.htmx?.swap) {
 				window.htmx.swap(target, markup, {
 					swapStyle: 'innerHTML',
@@ -773,266 +563,55 @@
 			}
 		}
 
-		function clearApplyResults() {
-			swapRegionHtml(results, '');
-		}
-
-		function settlePostApplyRefresh() {
-			if (pendingPostApplyResolve) {
-				const resolve = pendingPostApplyResolve;
-				pendingPostApplyResolve = null;
-				resolve();
-			}
-		}
-
-		function resetReview(clearResults = true) {
-			const superseded = activeReviewXhr;
-			activeReviewXhr = null;
-			superseded?.abort();
-			settlePostApplyRefresh();
-			setPreviewBusy(false);
-			reviewConfirmed = false;
-			reviewDisabledControls.clear();
-			swapRegionHtml(review, emptyReview);
-			revealSelectAll();
-			review.removeAttribute('aria-busy');
-			review.classList.remove('is-updating');
-			if (apply) {
-				apply.disabled = true;
-			}
-			showReviewError(false);
-			if (
-				clearResults &&
-				results &&
-				apply?.getAttribute('aria-busy') !== 'true'
-			) {
-				clearApplyResults();
-			}
-		}
-
-		function appendCredentialDecisions(target) {
-			const appendValue =
-				typeof target.append === 'function'
-					? (key, value) => target.append(key, value)
-					: (key, value) => {
-							target[key] = value;
-						};
-			decisions.forEach(function (decision, ordinal) {
-				appendValue(
-					'credential_decisions[' + ordinal + '][action]',
-					decision.action
-				);
-				if (decision.action === 'target' && decision.targetId) {
-					appendValue(
-						'credential_decisions[' + ordinal + '][target_id]',
-						decision.targetId
-					);
-				}
-			});
-			root.querySelectorAll(
-				'[data-portability-target-credential]'
-			).forEach(function (select) {
-				const row = select.getAttribute('data-portability-row');
-				if (row !== null && select.value) {
-					appendValue(
-						'target_credentials[' + row + ']',
-						select.value
-					);
-				}
-			});
-		}
-
-		function actionableRows() {
-			return Array.from(
-				review.querySelectorAll(
-					'[data-portability-row][data-portability-action]'
-				)
-			).filter(function (row) {
-				return (
-					['install', 'adopt'].includes(
-						row.getAttribute('data-portability-action')
-					) ||
-					row.getAttribute('data-portability-credential-recovery') ===
-						'true'
-				);
-			});
-		}
-
-		function rememberSelections() {
-			actionableRows().forEach(function (row) {
-				const choice = row.querySelector('[data-portability-select]');
-				const index = row.getAttribute('data-portability-row');
-				if (choice && index !== null) {
-					selections.set(index, choice.checked);
-				}
-			});
-		}
-
-		function updateSelectionControls() {
-			const choices = actionableRows()
-				.map((row) => row.querySelector('[data-portability-select]'))
-				.filter(Boolean);
-			const selected = choices.filter((choice) => choice.checked).length;
-			const master = review.querySelector(
-				'[data-portability-select-all]'
+		function syncReviewControls() {
+			const wrap = q(review, '[data-portability-select-all]')?.closest?.(
+				'.ran-booster-portability__toolbar-select'
 			);
-			const selectedCount = review.querySelector(
-				'[data-portability-selected-count]'
-			);
-
-			if (selectedCount) {
-				selectedCount.textContent = sprintf(
-					/* translators: %d: number of selected items. */ __(
-						'%d selected',
-						'ran-booster'
-					),
-					selected
-				);
+			if (wrap) {
+				wrap.hidden = false;
 			}
-			if (master) {
-				revealSelectAll();
-				master.checked =
-					choices.length > 0 && selected === choices.length;
-				master.indeterminate =
-					selected > 0 && selected < choices.length;
-			}
-			const lookupDecisions = pendingLookups();
-			const lookupChanges = lookupDecisions.length;
-			if (apply) {
-				apply.disabled =
-					(selected === 0 && lookupChanges === 0) || !reviewConfirmed;
-			}
-			if (applySummary) {
-				const selectedRowElements = choices
-					.filter((choice) => choice.checked)
-					.map((choice) => choice.closest('[data-portability-row]'));
-				const imports = new Set();
-				const targets = new Set();
-				const savedKey = (element, id) =>
-					(element?.getAttribute(
-						'data-portability-credential-provider'
-					) || '') +
-					':' +
-					id;
-				selectedRowElements.forEach(function (row) {
-					const ordinal = row?.getAttribute(
-						'data-portability-credential-ordinal'
-					);
-					const decision =
-						ordinal === null ? null : decisions.get(ordinal);
-					if (decision?.action === 'import') {
-						imports.add(ordinal);
-					} else if (decision?.action === 'target') {
-						targets.add(
-							decision.targetId
-								? savedKey(row, decision.targetId)
-								: 'record:' + ordinal
-						);
+			[
+				['credential-group', 'credential-target', 'credential-action'],
+				['lookup', 'lookup-target', 'lookup-action'],
+			].forEach(([groupAttr, targetAttr, actionAttr]) =>
+				qa(review, `[data-portability-${groupAttr}]`).forEach((g) => {
+					const t = q(g, `[data-portability-${targetAttr}]`);
+					if (t) {
+						t.disabled =
+							q(g, `[data-portability-${actionAttr}]:checked`)
+								?.value !== 'target';
 					}
-					const savedCredential = row?.querySelector(
-						'[data-portability-target-credential]'
-					)?.value;
-					if (savedCredential) {
-						targets.add(savedKey(row, savedCredential));
-					}
-				});
-				lookupDecisions.forEach(function ([ordinal, decision]) {
-					if (decision.action === 'import') {
-						imports.add(ordinal);
-					} else {
-						targets.add(
-							decision.provider + ':' + decision.targetId
-						);
-					}
-				});
-				const packageChanges = selectedRowElements.filter(
-					(row) =>
-						row?.getAttribute(
-							'data-portability-credential-recovery'
-						) !== 'true'
-				).length;
-				if (!selected && !lookupChanges) {
-					applySummary.classList.add('screen-reader-text');
-					applySummary.textContent = __(
-						'No changes selected.',
-						'ran-booster'
-					);
-					return;
-				}
-				setApplySummary([
-					sprintf(
-						/* translators: %d: selected package-change count. */ __(
-							'Package changes: %d',
-							'ran-booster'
-						),
-						packageChanges
-					),
-					sprintf(
-						/* translators: %d: selected repository-credential import count. */ __(
-							'Credentials to import: %d',
-							'ran-booster'
-						),
-						imports.size
-					),
-					sprintf(
-						/* translators: %d: selected saved-credential count. */ __(
-							'Saved credentials to use: %d',
-							'ran-booster'
-						),
-						targets.size
-					),
-					lookupChanges
-						? sprintf(
-								/* translators: %d: selected public repository lookup change count. */ __(
-									'Public repository lookup changes: %d',
-									'ran-booster'
-								),
-								lookupChanges
-							)
-						: '',
-					packageChanges
-						? __('Deployment will remain Disabled.', 'ran-booster')
-						: __(
-								'Managed package settings will remain unchanged.',
-								'ran-booster'
-							),
-					__(
-						'Credential permissions have not been assessed.',
-						'ran-booster'
-					),
-				]);
-			}
-		}
-
-		function setApplySummary(lines) {
-			applySummary.classList.remove('screen-reader-text');
-			applySummary.replaceChildren(
-				...lines.filter(Boolean).map(function (line) {
-					const fact = document.createElement('span');
-					fact.className = 'ran-booster-portability__apply-fact';
-					fact.textContent = line + ' ';
-					return fact;
 				})
 			);
 		}
 
-		function restoreSelections() {
-			restoreLookups();
-			actionableRows().forEach(function (row) {
-				const choice = row.querySelector('[data-portability-select]');
-				const index = row.getAttribute('data-portability-row');
-				if (choice && index !== null && selections.has(index)) {
-					choice.checked = selections.get(index);
-				}
-			});
-			updateSelectionControls();
+		function showReviewError(visible) {
+			if (!reviewError) {
+				return;
+			}
+			reviewError.hidden = !visible;
+			const text = visible ? (reviewError.textContent || '').trim() : '';
+			if (text) {
+				window.ranBoosterAnnounce?.(text, 'assertive', reviewError);
+			}
 		}
 
-		function selectedRows() {
-			return actionableRows().filter(
-				(row) => row.querySelector('[data-portability-select]')?.checked
+		const actionableRows = () =>
+			qa(
+				review,
+				'[data-portability-row][data-portability-action]'
+			).filter(
+				(r) =>
+					['install', 'adopt'].includes(
+						r.getAttribute('data-portability-action')
+					) ||
+					r.getAttribute('data-portability-credential-recovery') ===
+						'true'
 			);
-		}
+		const selectedRows = () =>
+			actionableRows().filter(
+				(r) => q(r, '[data-portability-select]')?.checked
+			);
 
 		/**
 		 * Sort selected review rows by server-computed apply order so parent themes apply before children.
@@ -1056,75 +635,222 @@
 				.map((entry) => entry.row);
 		}
 
+		function readCardDecision(card, kind) {
+			const action = q(
+				card,
+				`[data-portability-${kind}-action]:checked`
+			)?.value;
+			if (!action) {
+				return null;
+			}
+			const targetId =
+				action === 'target'
+					? q(card, `[data-portability-${kind}-target]`)?.value || ''
+					: '';
+			return action === 'target' && !targetId
+				? null
+				: { action, targetId };
+		}
+
 		function pendingLookups() {
-			return Array.from(lookups).filter(
-				([, decision]) =>
-					decision.action !== 'leave' &&
-					(decision.action !== 'target' || decision.targetId)
+			return qa(review, '[data-portability-lookup]')
+				.map((card) => {
+					const d = readCardDecision(card, 'lookup');
+					return !d || d.action === 'leave'
+						? null
+						: {
+								card,
+								ordinal: card.getAttribute(
+									'data-portability-lookup-ordinal'
+								),
+								action: d.action,
+								targetId: d.targetId,
+								expected:
+									card.getAttribute(
+										'data-portability-lookup-current'
+									) || '',
+								provider:
+									card.getAttribute(
+										'data-portability-credential-provider'
+									) || '',
+							};
+				})
+				.filter(Boolean);
+		}
+
+		function updateSelectionControls() {
+			const choices = actionableRows()
+				.map((r) => q(r, '[data-portability-select]'))
+				.filter(Boolean);
+			const selected = choices.filter((c) => c.checked);
+			const master = q(review, '[data-portability-select-all]');
+			const countEl = q(review, '[data-portability-selected-count]');
+			if (countEl) {
+				countEl.textContent = sprintf(
+					/* translators: %d: number of selected items. */
+					__('%d selected', 'ran-booster'),
+					selected.length
+				);
+			}
+			if (master) {
+				master.checked =
+					choices.length > 0 && selected.length === choices.length;
+				master.indeterminate =
+					selected.length > 0 && selected.length < choices.length;
+			}
+			const lookups = pendingLookups();
+			if (apply) {
+				apply.disabled =
+					(selected.length === 0 && lookups.length === 0) ||
+					!reviewConfirmed;
+			}
+			if (!applySummary) {
+				return;
+			}
+			if (!selected.length && !lookups.length) {
+				applySummary.classList.add('screen-reader-text');
+				applySummary.textContent = __(
+					'No changes selected.',
+					'ran-booster'
+				);
+				return;
+			}
+			const imports = new Set();
+			const targets = new Set();
+			const rows = selected.map((c) =>
+				c.closest('[data-portability-row]')
+			);
+			rows.forEach((row) => {
+				const ord = row?.getAttribute(
+					'data-portability-credential-ordinal'
+				);
+				const provider =
+					row?.getAttribute('data-portability-credential-provider') ||
+					'';
+				const dec =
+					ord === null
+						? null
+						: readCardDecision(
+								q(
+									review,
+									`[data-portability-credential-group][data-portability-credential-ordinal="${window.CSS.escape(ord)}"]`
+								),
+								'credential'
+							);
+				if (dec?.action === 'import') {
+					imports.add(ord);
+				} else if (dec?.action === 'target') {
+					targets.add(`${provider}:${dec.targetId}`);
+				}
+				const saved = q(
+					row,
+					'[data-portability-target-credential]'
+				)?.value;
+				if (saved) {
+					targets.add(`${provider}:${saved}`);
+				}
+			});
+			lookups.forEach((entry) =>
+				entry.action === 'import'
+					? imports.add(entry.ordinal)
+					: targets.add(`${entry.provider}:${entry.targetId}`)
+			);
+			const pkgCount = rows.filter(
+				(r) =>
+					r?.getAttribute('data-portability-credential-recovery') !==
+					'true'
+			).length;
+			applySummary.classList.remove('screen-reader-text');
+			applySummary.replaceChildren(
+				...[
+					sprintf(
+						/* translators: %d: selected package-change count. */
+						__('Package changes: %d', 'ran-booster'),
+						pkgCount
+					),
+					sprintf(
+						/* translators: %d: selected repository-credential import count. */
+						__('Credentials to import: %d', 'ran-booster'),
+						imports.size
+					),
+					sprintf(
+						/* translators: %d: selected saved-credential count. */
+						__('Saved credentials to use: %d', 'ran-booster'),
+						targets.size
+					),
+					lookups.length
+						? sprintf(
+								/* translators: %d: selected public repository lookup change count. */
+								__(
+									'Public repository lookup changes: %d',
+									'ran-booster'
+								),
+								lookups.length
+							)
+						: '',
+					pkgCount
+						? __('Deployment will remain Disabled.', 'ran-booster')
+						: __(
+								'Managed package settings will remain unchanged.',
+								'ran-booster'
+							),
+					__(
+						'Credential permissions have not been assessed.',
+						'ran-booster'
+					),
+				]
+					.filter(Boolean)
+					.map((line) => {
+						const fact = document.createElement('span');
+						fact.className = 'ran-booster-portability__apply-fact';
+						fact.textContent = line + ' ';
+						return fact;
+					})
 			);
 		}
 
-		function restoreLookups() {
-			review
-				.querySelectorAll('[data-portability-lookup]')
-				.forEach(function (card) {
-					const ordinal = card.getAttribute(
-						'data-portability-lookup-ordinal'
-					);
-					const decision = lookups.get(ordinal);
-					const choice = decision?.action
-						? card.querySelector(
-								'[data-portability-lookup-action][value="' +
-									window.CSS.escape(decision.action) +
-									'"]'
-							)
-						: null;
-					const target = card.querySelector(
-						'[data-portability-lookup-target]'
-					);
-					const savedGone =
-						decision?.action === 'target' &&
-						!Array.from(target?.options || []).some(
-							(option) =>
-								option.value === decision.targetId &&
-								!option.disabled
-						);
-					if (
-						!decision ||
-						!choice ||
-						choice.disabled ||
-						savedGone ||
-						decision.expected !==
-							card.getAttribute('data-portability-lookup-current')
-					) {
-						lookups.delete(ordinal);
-						return;
-					}
-					choice.checked = true;
-					if (target) {
-						target.disabled = decision.action !== 'target';
-						target.value = decision.targetId;
-					}
-				});
-		}
-
-		function updateApplyButton() {
-			rememberSelections();
+		function setReviewBusy(busy) {
+			review.classList.toggle('is-updating', busy);
+			if (busy) {
+				review.setAttribute('aria-busy', 'true');
+				reviewConfirmed = false;
+			} else {
+				review.removeAttribute('aria-busy');
+			}
+			qa(review, '[data-portability-select]').forEach((c) => {
+				c.disabled = busy;
+			});
+			const master = q(review, '[data-portability-select-all]');
+			if (master) {
+				master.disabled = busy || actionableRows().length === 0;
+			}
 			updateSelectionControls();
 		}
 
-		function triggerPostApplyReviewRefresh() {
-			if (!window.htmx?.trigger) {
-				return Promise.resolve();
-			}
-			activeReviewKind = 'post-apply';
-			return new Promise(function (resolve) {
-				pendingPostApplyResolve = resolve;
-				window.htmx.trigger(form, 'submit');
-			});
+		function finishReview(confirmed) {
+			reviewConfirmed = confirmed;
+			setPreviewBusy(false);
+			setReviewBusy(false);
+			activeReviewKind = 'preview';
+			const resolve = pendingPostApplyResolve;
+			pendingPostApplyResolve = null;
+			resolve?.();
 		}
 
-		function buildApplyResultNotice(intent, text, status = '') {
+		function resetReview() {
+			const superseded = activeReviewXhr;
+			activeReviewXhr = null;
+			superseded?.abort();
+			swapHtml(review, emptyReview);
+			syncReviewControls();
+			finishReview(false);
+			showReviewError(false);
+			if (results && apply?.getAttribute('aria-busy') !== 'true') {
+				swapHtml(results, '');
+			}
+		}
+
+		function buildApplyNotice(intent, text, status = '') {
 			const created = window.ranBoosterNotice.create(intent, {
 				className: 'ran-booster-portability__apply-result',
 			});
@@ -1140,34 +866,28 @@
 			return created.host;
 		}
 
-		function appendPendingApplySlot(row) {
-			if (!results) {
-				return null;
+		async function postApplyItem(rowOrCard, data, lostMessage) {
+			let slot = null;
+			if (results) {
+				slot = document.createElement('div');
+				slot.setAttribute('data-portability-apply-slot', '');
+				const label = sprintf(
+					/* translators: 1: package type, 2: package name. */
+					__('%1$s “%2$s”', 'ran-booster'),
+					rowOrCard?.getAttribute('data-portability-package-type') ||
+						__('Package', 'ran-booster'),
+					rowOrCard?.getAttribute('data-portability-package-name') ||
+						rowOrCard?.getAttribute(
+							'data-portability-package-identifier'
+						) ||
+						__('Unknown', 'ran-booster')
+				);
+				const pending = label + ' — ' + __('Applying…', 'ran-booster');
+				slot.dataset.portabilityApplyLabel = label;
+				slot.appendChild(buildApplyNotice('info', pending));
+				results.appendChild(slot);
+				window.ranBoosterAnnounce(pending, 'polite');
 			}
-			const slot = document.createElement('div');
-			slot.setAttribute('data-portability-apply-slot', '');
-			const type =
-				row?.getAttribute('data-portability-package-type') ||
-				__('Package', 'ran-booster');
-			const name =
-				row?.getAttribute('data-portability-package-name') ||
-				row?.getAttribute('data-portability-package-identifier') ||
-				__('Unknown', 'ran-booster');
-			const label = sprintf(
-				/* translators: 1: package type, 2: package name. */
-				__('%1$s “%2$s”', 'ran-booster'),
-				type,
-				name
-			);
-			const text = label + ' — ' + __('Applying…', 'ran-booster');
-			slot.dataset.portabilityApplyLabel = label;
-			slot.appendChild(buildApplyResultNotice('info', text));
-			results.appendChild(slot);
-			window.ranBoosterAnnounce(text, 'polite');
-			return slot;
-		}
-
-		async function postApplyFragment(data, slot, lostStatus, lostMessage) {
 			try {
 				const response = await window.fetch(settings.ajaxUrl, {
 					method: 'POST',
@@ -1177,14 +897,13 @@
 				});
 				const html = await response.text();
 				if (slot && html.includes('data-portability-apply-status')) {
-					swapRegionHtml(slot, html);
-					const statusNode = slot.querySelector?.(
-						'[data-portability-apply-status]'
-					);
+					swapHtml(slot, html);
 					const status =
-						statusNode?.getAttribute?.(
-							'data-portability-apply-status'
-						) || 'failed';
+						q(
+							slot,
+							'[data-portability-apply-status]'
+						)?.getAttribute('data-portability-apply-status') ||
+						'failed';
 					const spoken = (slot.textContent || '').trim();
 					if (spoken) {
 						window.ranBoosterAnnounce(
@@ -1198,100 +917,93 @@
 				// Fall through to lost-response inline notice.
 			}
 			if (slot) {
-				const intent =
-					lostStatus === 'unconfirmed' ? 'warning' : 'error';
 				const label = slot.dataset?.portabilityApplyLabel || '';
 				const summary = label
 					? label + ' — ' + lostMessage
 					: lostMessage;
 				slot.replaceChildren(
-					buildApplyResultNotice(intent, summary, lostStatus)
+					buildApplyNotice('warning', summary, 'unconfirmed')
 				);
-				window.ranBoosterAnnounce(
-					summary,
-					intent === 'error' ? 'assertive' : 'polite'
-				);
+				window.ranBoosterAnnounce(summary, 'polite');
 			}
-			return lostStatus;
+			return 'unconfirmed';
 		}
 
-		prepareCredentialRefresh();
+		syncReviewControls();
 		if (window.htmx?.process) {
 			form.setAttribute('hx-post', settings.ajaxUrl);
 			window.htmx.process(form);
 		}
 
-		/**
-		 * Resolve the review_start cursor to send with a preview or credential-refresh request.
-		 *
-		 * @param {{ querySelector?: (selector: string) => { value?: string } | null } | null} container           Review container element.
-		 * @param {boolean}                                                                    isCredentialRefresh Whether the request comes from a credential control.
-		 * @return {string | null} Positive row index string, or null to start from row 0.
-		 */
-		function reviewStartForRequest(container, isCredentialRefresh) {
-			const selector = isCredentialRefresh
-				? '[data-portability-review-current-start]'
-				: '[data-portability-review-start]';
-			const value = container?.querySelector?.(selector)?.value;
-			return typeof value === 'string' && /^[1-9]\d*$/.test(value)
-				? value
-				: null;
-		}
-
-		root.addEventListener('htmx:configRequest', function (event) {
+		root.addEventListener('htmx:configRequest', (event) => {
 			const params = event.detail?.parameters;
-			if (!params) {
+			if (!params || !isReviewReq(event)) {
 				return;
 			}
-			const isPreview = isPreviewFormRequest(event);
-			const isRefresh = !isPreview && handlesCredentialRefresh(event);
-			if (!isPreview && !isRefresh) {
-				return;
-			}
-			if (isPreview) {
-				appendCredentialDecisions(params);
-			}
-			const reviewStart = reviewStartForRequest(review, isRefresh);
-			if (reviewStart) {
-				params.review_start = reviewStart;
-			}
+			// Omit incomplete target decisions (empty target_id) and attach lookup expected current_id for server state reset parity.
+			['credential_decisions', 'lookup_decisions'].forEach((prefix) => {
+				Object.keys(params).forEach((key) => {
+					const match = key.match(
+						new RegExp('^' + prefix + '\\[(\\d+)\\]\\[action\\]$')
+					);
+					if (!match) {
+						return;
+					}
+					const ord = match[1];
+					if (
+						params[key] === 'target' &&
+						!params[`${prefix}[${ord}][target_id]`]
+					) {
+						delete params[key];
+						delete params[`${prefix}[${ord}][target_id]`];
+						return;
+					}
+					if (prefix === 'lookup_decisions') {
+						const card = q(
+							review,
+							`[data-portability-lookup-ordinal="${window.CSS.escape(ord)}"]`
+						);
+						if (card) {
+							params[`lookup_decisions[${ord}][expected]`] =
+								card.getAttribute(
+									'data-portability-lookup-current'
+								) || '';
+						}
+					}
+				});
+			});
 		});
-		root.addEventListener('htmx:beforeRequest', function (event) {
-			if (!isPortabilityReviewRequest(event) || !event.detail?.xhr) {
+
+		root.addEventListener('htmx:beforeRequest', (event) => {
+			if (!isReviewReq(event) || !event.detail?.xhr) {
 				return;
 			}
-			const isForm = isPreviewFormRequest(event);
-			if (isForm) {
-				clearFieldError(file);
+			if (isPreviewReq(event)) {
+				window.ranBoosterNotice?.clearFieldError?.(file, fileErrOpts());
 				if (!file?.files?.length) {
 					event.preventDefault();
-					const missingFileMessage = __(
+					const missing = __(
 						'Choose a valid Blueprint ZIP.',
 						'ran-booster'
 					);
 					showMessage('', 'info');
-					if (!setFieldError(file, missingFileMessage)) {
-						showMessage(missingFileMessage, 'error');
+					if (setFileError(missing)) {
+						window.ranBoosterAnnounce(missing, 'assertive');
 					} else {
-						window.ranBoosterAnnounce(
-							missingFileMessage,
-							'assertive'
-						);
+						showMessage(missing, 'error');
 					}
-					settlePostApplyRefresh();
+					finishReview(false);
 					return;
 				}
-				const isPostApply = activeReviewKind === 'post-apply';
-				rememberSelections();
 				activeReviewXhr = event.detail.xhr;
 				reviewConfirmed = false;
 				showReviewError(false);
-				if (!isPostApply) {
+				if (activeReviewKind !== 'post-apply') {
 					if (
 						results &&
 						apply?.getAttribute('aria-busy') !== 'true'
 					) {
-						clearApplyResults();
+						swapHtml(results, '');
 					}
 					setPreviewBusy(true);
 					showMessage(
@@ -1301,114 +1013,90 @@
 				}
 				return;
 			}
+			const elt = eltOf(event);
+			if (
+				(elt?.matches?.('[data-portability-credential-action]') &&
+					!elt.checked) ||
+				(elt?.matches?.('[data-portability-credential-target]') &&
+					(elt.disabled || !elt.value))
+			) {
+				event.preventDefault();
+				return;
+			}
 			activeReviewKind = 'credential-refresh';
 			activeReviewXhr = event.detail.xhr;
 			setPreviewBusy(false);
-			rememberSelections();
 			showReviewError(false);
 			setReviewBusy(true);
 		});
-		root.addEventListener('htmx:beforeSwap', function (event) {
-			if (!isPortabilityReviewRequest(event)) {
+
+		root.addEventListener('htmx:beforeSwap', (event) => {
+			if (!isReviewReq(event)) {
 				return;
 			}
 			if (event.detail?.xhr !== activeReviewXhr) {
 				event.detail.shouldSwap = false;
-				return;
-			}
-			if (
+			} else if (
 				event.detail?.xhr?.status >= 400 &&
-				event.detail?.xhr?.getResponseHeader?.('HX-Retarget') ===
-					'#ran-booster-portability-import-preview-message'
+				isRetargeted(event)
 			) {
 				event.detail.shouldSwap = true;
 			}
 		});
-		root.addEventListener('htmx:afterSwap', function (event) {
-			if (
-				!isPortabilityReviewRequest(event) ||
-				event.detail?.xhr !== activeReviewXhr
-			) {
+
+		root.addEventListener('htmx:afterSwap', (event) => {
+			if (!isReviewReq(event) || event.detail?.xhr !== activeReviewXhr) {
 				return;
 			}
-			const isErrorNoticeSwap =
-				event.target?.id ===
-					'ran-booster-portability-import-preview-message' ||
-				Boolean(
-					event.detail?.xhr?.getResponseHeader?.('HX-Retarget') ===
-					'#ran-booster-portability-import-preview-message'
-				);
-			if (isErrorNoticeSwap) {
-				reviewConfirmed = false;
-				setPreviewBusy(false);
-				setReviewBusy(false);
-				const noticeWrap = document.getElementById(
-					'ran-booster-portability-import-preview-message'
-				);
+			if (event.target?.id === PREVIEW_MSG_ID || isRetargeted(event)) {
+				const noticeWrap = document.getElementById(PREVIEW_MSG_ID);
 				const errorText = (
-					previewMessageEl()?.textContent ||
+					q(root, '[data-portability-preview-message]')
+						?.textContent ||
 					__('Unable to review this blueprint.', 'ran-booster')
 				).trim();
-				const errorTarget = importFieldErrorTarget({
-					code: noticeWrap?.getAttribute(
-						'data-portability-error-code'
-					),
-				});
+				finishReview(false);
 				if (
-					errorTarget === 'blueprint' &&
-					setFieldError(file, errorText)
+					importFieldErrorTarget({
+						code: noticeWrap?.getAttribute(
+							'data-portability-error-code'
+						),
+					}) === 'blueprint' &&
+					setFileError(errorText)
 				) {
 					showMessage('', 'info');
-					window.ranBoosterAnnounce(errorText, 'assertive');
-				} else {
-					window.ranBoosterAnnounce(errorText, 'assertive');
 				}
-				activeReviewKind = 'preview';
-				settlePostApplyRefresh();
+				window.ranBoosterAnnounce(errorText, 'assertive');
 				return;
 			}
-			prepareCredentialRefresh();
-			reviewConfirmed = true;
+			syncReviewControls();
 			if (
-				handlesCredentialRefresh(event) &&
+				isRefreshReq(event) &&
 				results &&
 				apply?.getAttribute('aria-busy') !== 'true'
 			) {
-				clearApplyResults();
+				swapHtml(results, '');
 			}
 			showReviewError(false);
-			restoreSelections();
-			setPreviewBusy(false);
-			setReviewBusy(false);
-			if (activeReviewKind === 'preview') {
-				showMessage(
-					__('Blueprint reviewed.', 'ran-booster'),
-					'success'
-				);
-			} else {
-				showMessage('', 'info');
-			}
-			activeReviewKind = 'preview';
-			settlePostApplyRefresh();
+			const wasPreview = activeReviewKind === 'preview';
+			finishReview(true);
+			showMessage(
+				wasPreview ? __('Blueprint reviewed.', 'ran-booster') : '',
+				wasPreview ? 'success' : 'info'
+			);
 		});
-		root.addEventListener('htmx:afterRequest', function (event) {
+
+		root.addEventListener('htmx:afterRequest', (event) => {
 			if (
-				!isPortabilityReviewRequest(event) ||
+				!isReviewReq(event) ||
 				event.detail?.xhr !== activeReviewXhr ||
-				event.detail?.successful
+				event.detail?.successful ||
+				isRetargeted(event)
 			) {
 				return;
 			}
-			const retargeted =
-				event.detail?.xhr?.getResponseHeader?.('HX-Retarget') ===
-				'#ran-booster-portability-import-preview-message';
-			if (retargeted) {
-				return;
-			}
-			reviewConfirmed = false;
-			setPreviewBusy(false);
-			setReviewBusy(false);
-			if (handlesCredentialRefresh(event)) {
+			finishReview(false);
+			if (isRefreshReq(event)) {
 				showReviewError(true);
 			} else {
 				showMessage(
@@ -1416,147 +1104,75 @@
 					'error'
 				);
 			}
-			activeReviewKind = 'preview';
-			settlePostApplyRefresh();
 		});
 
-		const resetImportReviewState = () => {
-			selections.clear();
-			decisions.clear();
-			lookups.clear();
-			resetReview();
-			showMessage('', 'info');
-		};
 		form.addEventListener('change', (event) => {
 			if (event.target === file) {
-				clearFieldError(file);
-				resetImportReviewState();
+				window.ranBoosterNotice?.clearFieldError?.(file, fileErrOpts());
+				resetReview();
+				showMessage('', 'info');
 			}
 		});
 		form.addEventListener('input', (event) => {
 			if (event.target.matches('input[name="password"]')) {
-				resetImportReviewState();
+				resetReview();
+				showMessage('', 'info');
 			}
 		});
-		root.addEventListener('change', function (event) {
+		root.addEventListener('change', (event) => {
+			const el = event.target;
 			if (
-				event.target.matches('[data-portability-lookup-action]') ||
-				event.target.matches('[data-portability-lookup-target]')
+				el.matches(
+					'[data-portability-lookup-action], [data-portability-lookup-target]'
+				)
 			) {
-				const lookupCard = event.target.closest(
-					'[data-portability-lookup]'
-				);
-				const target = lookupCard.querySelector(
-					'[data-portability-lookup-target]'
-				);
-				const action = lookupCard.querySelector(
-					'[data-portability-lookup-action]:checked'
-				)?.value;
-				if (target) {
-					target.disabled = action !== 'target';
-				}
-				lookups.set(
-					lookupCard.getAttribute('data-portability-lookup-ordinal'),
-					{
-						action: action || 'leave',
-						targetId:
-							action === 'target' ? target?.value || '' : '',
-						expected:
-							lookupCard.getAttribute(
-								'data-portability-lookup-current'
-							) || '',
-						provider:
-							lookupCard.getAttribute(
-								'data-portability-credential-provider'
-							) || '',
-					}
-				);
+				syncReviewControls();
 				updateSelectionControls();
-				return;
-			}
-			if (event.target.matches('[data-portability-credential-action]')) {
+			} else if (el.matches('[data-portability-credential-action]')) {
 				reviewConfirmed = false;
-				const group = event.target.closest(
-					'[data-portability-credential-group]'
-				);
-				const ordinal = group?.getAttribute(
-					'data-portability-credential-ordinal'
-				);
-				const target = group?.querySelector(
-					'[data-portability-credential-target]'
-				);
-				if (ordinal === null || !group) {
-					return;
-				}
-				if (target) {
-					target.disabled = event.target.value !== 'target';
-				}
-				if (event.target.value === 'target' && !target?.value) {
-					decisions.delete(ordinal);
-					updateSelectionControls();
-					try {
-						target?.focus({ preventScroll: true });
-					} catch {
-						target?.focus();
-					}
-					return;
-				}
-				if (
-					event.target.value === 'target' &&
-					window.htmx &&
-					target?.matches('[data-portability-credential-refresh]')
-				) {
-					target.dispatchEvent(
-						new Event('change', { bubbles: true })
+				syncReviewControls();
+				updateSelectionControls();
+				if (el.value === 'target') {
+					const target = q(
+						el.closest('[data-portability-credential-group]'),
+						'[data-portability-credential-target]'
 					);
-					return;
+					if (!target?.value) {
+						try {
+							target?.focus({ preventScroll: true });
+						} catch {
+							target?.focus();
+						}
+					} else if (
+						window.htmx &&
+						target.matches('[data-portability-credential-refresh]')
+					) {
+						target.dispatchEvent(
+							new Event('change', { bubbles: true })
+						);
+					}
 				}
-				decisions.set(ordinal, {
-					action: event.target.value,
-					targetId:
-						event.target.value === 'target' ? target.value : '',
+			} else if (
+				el.matches(
+					'[data-portability-credential-target], [data-portability-target-credential]'
+				)
+			) {
+				reviewConfirmed = false;
+				updateSelectionControls();
+			} else if (el.matches('[data-portability-select-all]')) {
+				actionableRows().forEach((row) => {
+					const c = q(row, '[data-portability-select]');
+					if (c) {
+						c.checked = el.checked;
+					}
 				});
 				updateSelectionControls();
-				return;
-			}
-			if (event.target.matches('[data-portability-credential-target]')) {
-				reviewConfirmed = false;
-				const group = event.target.closest(
-					'[data-portability-credential-group]'
-				);
-				const ordinal = group?.getAttribute(
-					'data-portability-credential-ordinal'
-				);
-				if (ordinal !== null && event.target.value) {
-					decisions.set(ordinal, {
-						action: 'target',
-						targetId: event.target.value,
-					});
-					updateSelectionControls();
-				}
-				return;
-			}
-			if (event.target.matches('[data-portability-target-credential]')) {
-				reviewConfirmed = false;
+			} else if (el.matches('[data-portability-select]')) {
 				updateSelectionControls();
-				return;
-			}
-			if (event.target.matches('[data-portability-select-all]')) {
-				actionableRows().forEach(function (row) {
-					const choice = row.querySelector(
-						'[data-portability-select]'
-					);
-					if (choice) {
-						choice.checked = event.target.checked;
-					}
-				});
-				updateApplyButton();
-			} else if (event.target.matches('[data-portability-select]')) {
-				updateApplyButton();
 			}
 		});
 
-		apply?.addEventListener('click', async function () {
+		apply?.addEventListener('click', async () => {
 			const rows = orderRowsForApply(selectedRows());
 			const lookupChanges = pendingLookups();
 			if (
@@ -1566,27 +1182,43 @@
 			) {
 				return;
 			}
-			const selectedIndexes = rows.map((row) =>
-				row.getAttribute('data-portability-row')
+			const selectedIndexes = rows.map((r) =>
+				r.getAttribute('data-portability-row')
 			);
-			const releaseReviews = new Map(
-				rows.map((row) => [
-					row,
-					[
-						row.getAttribute('data-portability-release-review'),
-						row.getAttribute(
-							'data-portability-release-review-nonce'
-						),
-						row.getAttribute('data-portability-review-nonce'),
-					],
-				])
-			);
+			const credentialFields = [];
+			qa(review, '[data-portability-credential-group]').forEach((g) => {
+				const ord = g.getAttribute(
+					'data-portability-credential-ordinal'
+				);
+				const dec = readCardDecision(g, 'credential');
+				if (ord !== null && dec) {
+					credentialFields.push([
+						`credential_decisions[${ord}][action]`,
+						dec.action,
+					]);
+					if (dec.action === 'target') {
+						credentialFields.push([
+							`credential_decisions[${ord}][target_id]`,
+							dec.targetId,
+						]);
+					}
+				}
+			});
+			qa(review, '[data-portability-target-credential]').forEach((s) => {
+				const rowIdx = s.getAttribute('data-portability-row');
+				if (rowIdx !== null && s.value) {
+					credentialFields.push([
+						`target_credentials[${rowIdx}]`,
+						s.value,
+					]);
+				}
+			});
 			const startingXhr = activeReviewXhr;
-			setApplyBusy(true);
+			setButtonBusy(apply, applyLabel, applyIdleLabel, true);
 			try {
 				let appliedEverySelection = true;
 				if (results) {
-					clearApplyResults();
+					swapHtml(results, '');
 				}
 				const newApplyFormData = () => {
 					const data = new FormData(form);
@@ -1599,19 +1231,25 @@
 					if (activeReviewXhr !== startingXhr) {
 						break;
 					}
-					const slot = appendPendingApplySlot(row);
 					const data = newApplyFormData();
-					selectedIndexes.forEach((index) =>
-						data.append('selected_rows[]', index)
+					selectedIndexes.forEach((i) =>
+						data.append('selected_rows[]', i)
 					);
-					const [releaseReview, releaseReviewNonce, reviewNonce] =
-						releaseReviews.get(row) || [];
-					if (releaseReview !== null && releaseReviewNonce !== null) {
-						data.set('release_review', releaseReview);
-						data.set('release_review_nonce', releaseReviewNonce);
+					const rel = row.getAttribute(
+						'data-portability-release-review'
+					);
+					const relNonce = row.getAttribute(
+						'data-portability-release-review-nonce'
+					);
+					const rowNonce = row.getAttribute(
+						'data-portability-review-nonce'
+					);
+					if (rel !== null && relNonce !== null) {
+						data.set('release_review', rel);
+						data.set('release_review_nonce', relNonce);
 					}
-					if (reviewNonce) {
-						data.set('review_nonce', reviewNonce);
+					if (rowNonce) {
+						data.set('review_nonce', rowNonce);
 					}
 					const action =
 						row.getAttribute('data-portability-action') || '';
@@ -1621,11 +1259,10 @@
 					);
 					data.set('review_action', action);
 					data.set('adopt', action === 'adopt' ? '1' : '0');
-					appendCredentialDecisions(data);
-					const status = await postApplyFragment(
+					credentialFields.forEach(([k, v]) => data.append(k, v));
+					const status = await postApplyItem(
+						row,
 						data,
-						slot,
-						'unconfirmed',
 						__(
 							'Booster could not confirm whether this package was applied. Review the Blueprint again to see the current state.',
 							'ran-booster'
@@ -1642,33 +1279,26 @@
 					}
 				}
 
-				for (const [ordinal, decision] of lookupChanges) {
+				for (const d of lookupChanges) {
 					if (activeReviewXhr !== startingXhr) {
 						break;
 					}
-					const card = review.querySelector(
-						'[data-portability-lookup-ordinal="' +
-							window.CSS.escape(ordinal) +
-							'"]'
-					);
-					const slot = appendPendingApplySlot(card);
 					const data = newApplyFormData();
-					data.set('lookup', ordinal);
-					data.set('lookup_action', decision.action);
-					data.set('lookup_expected', decision.expected);
-					const lookupReviewNonce = card?.getAttribute(
+					data.set('lookup', d.ordinal || '');
+					data.set('lookup_action', d.action);
+					data.set('lookup_expected', d.expected);
+					const nonce = d.card?.getAttribute(
 						'data-portability-lookup-review-nonce'
 					);
-					if (lookupReviewNonce) {
-						data.set('lookup_review_nonce', lookupReviewNonce);
+					if (nonce) {
+						data.set('lookup_review_nonce', nonce);
 					}
-					if (decision.action === 'target') {
-						data.set('lookup_target_id', decision.targetId);
+					if (d.action === 'target') {
+						data.set('lookup_target_id', d.targetId);
 					}
-					const status = await postApplyFragment(
+					const status = await postApplyItem(
+						d.card,
 						data,
-						slot,
-						'unconfirmed',
 						__(
 							'Booster could not confirm whether public repository lookup changed. Review the Blueprint again to see the current setting.',
 							'ran-booster'
@@ -1688,7 +1318,13 @@
 				if (activeReviewXhr !== startingXhr) {
 					return;
 				}
-				await triggerPostApplyReviewRefresh();
+				if (window.htmx?.trigger) {
+					activeReviewKind = 'post-apply';
+					await new Promise((resolve) => {
+						pendingPostApplyResolve = resolve;
+						window.htmx.trigger(form, 'submit');
+					});
+				}
 				if (appliedEverySelection) {
 					const completion = __(
 						'All selected changes were applied.',
@@ -1702,7 +1338,8 @@
 					window.ranBoosterAnnounce(completion);
 				}
 			} finally {
-				setApplyBusy(false);
+				setButtonBusy(apply, applyLabel, applyIdleLabel, false);
+				updateSelectionControls();
 			}
 		});
 	}

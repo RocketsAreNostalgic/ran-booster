@@ -73,108 +73,71 @@ final class TroubleshootingActivityTableAndDiagnosticsViewTest extends Troublesh
 	}
 
 	public function test_activity_older_fragment_emits_oob_rows_exhausted_state_and_fails_closed(): void {
-		$render_fragment = static fn ( array $deployment_activity ): string => trim( self::render_attempts( 'index', $deployment_activity, true ) );
-
-		$next_cursor = 'v1|fingerprint|2026-10-12 16:00:00|activity|50';
-		$page_html   = $render_fragment(
-			array(
-				'has_cursor'  => true,
-				'next_cursor' => $next_cursor,
-				'unavailable' => false,
-				'items'       => array(
-					self::json_row( '{"record_source":"activity","activity_record_id":"26","created_at":"2026-11-10 22:00:00","state":"queued","package_type":"site","subject_identity":"site","operation":"diagnostics.<xss>"}' ),
+		$frag = static fn ( ?string $next, array $items ): string => trim(
+			self::render_attempts(
+				'index',
+				array(
+					'has_cursor'  => true,
+					'next_cursor' => $next,
+					'unavailable' => false,
+					'items'       => $items,
 				),
+				true
 			)
 		);
-		self::assert_contains_all(
-			$page_html,
-			array(
-				'<table hx-swap-oob="beforeend:#ran-booster-activity-list">',
-				'data-ran-booster-activity-row="26"',
-				'Diagnostics &lt;xss&gt;',
-				'<div id="ran-booster-activity-runner-slot" hx-swap-oob="true">',
-				'data-ran-booster-activity-runner',
-				'id="ran-booster-activity-load-older-wrap"',
-				'hx-get="admin.php?page=ran-booster&amp;tab=troubleshooting&amp;panel=activity&amp;before=v1%7Cfingerprint%7C2026-10-12%2016%3A00%3A00%7Cactivity%7C50"',
-			)
-		);
+		$row  = static fn ( string $id, string $state, string $op ): array => self::json_row( '{"record_source":"activity","activity_record_id":"' . $id . '","created_at":"2026-11-10 22:00:00","state":"' . $state . '","package_type":"site","subject_identity":"site","operation":"' . $op . '"}' );
+
+		$page_html = $frag( 'v1|fingerprint|2026-10-12 16:00:00|activity|50', array( $row( '26', 'queued', 'diagnostics.<xss>' ) ) );
+		self::assert_contains_all( $page_html, array( '<table hx-swap-oob="beforeend:#ran-booster-activity-list">', 'data-ran-booster-activity-row="26"', 'Diagnostics &lt;xss&gt;', '<div id="ran-booster-activity-runner-slot" hx-swap-oob="true">', 'data-ran-booster-activity-runner', 'id="ran-booster-activity-load-older-wrap"', 'hx-get="admin.php?page=ran-booster&amp;tab=troubleshooting&amp;panel=activity&amp;before=v1%7Cfingerprint%7C2026-10-12%2016%3A00%3A00%7Cactivity%7C50"' ) );
 		self::assertStringNotContainsString( '<xss>', $page_html );
 
-		$final_html = $render_fragment(
-			array(
-				'has_cursor'  => true,
-				'next_cursor' => null,
-				'unavailable' => false,
-				'items'       => array(
-					self::json_row( '{"record_source":"activity","activity_record_id":"51","created_at":"2026-11-10 21:00:00","state":"succeeded","package_type":"site","subject_identity":"site","operation":"diagnostics.run"}' ),
-				),
-			)
-		);
+		$final_html = $frag( null, array( $row( '51', 'succeeded', 'diagnostics.run' ) ) );
 		self::assert_contains_all( $final_html, array( '<table hx-swap-oob="beforeend:#ran-booster-activity-list">', 'data-ran-booster-activity-row="51"', 'id="ran-booster-activity-load-older-wrap"' ) );
 		self::assert_omits_all( $final_html, array( 'data-ran-booster-activity-load-older=', 'data-ran-booster-activity-exhausted' ) );
 
-		$exhausted_html = $render_fragment(
-			array(
-				'has_cursor'  => true,
-				'next_cursor' => null,
-				'unavailable' => false,
-				'items'       => array(),
-			)
-		);
-		self::assert_contains_all( $exhausted_html, array( 'id="ran-booster-activity-load-older-wrap"', 'data-ran-booster-activity-exhausted', 'tabindex="-1"', 'No older activity is available.' ) );
-		self::assertStringNotContainsString( 'hx-swap-oob', $exhausted_html );
+		$exhausted = $frag( null, array() );
+		self::assert_contains_all( $exhausted, array( 'id="ran-booster-activity-load-older-wrap"', 'data-ran-booster-activity-exhausted', 'tabindex="-1"', 'No older activity is available.' ) );
+		self::assertStringNotContainsString( 'hx-swap-oob', $exhausted );
 
-		// Dashboard::render_activity_older_fragment() fails closed on unavailable storage (503) and invalid/missing cursor (422).
 		require_once dirname( __DIR__ ) . '/Activity/ActivityConnection.php';
 		require_once dirname( __DIR__ ) . '/Activity/ActivityWordPressFunctions.php';
 		// phpcs:ignore WordPress.Security.NonceVerification.Recommended -- Preserve isolated request fixture.
-		$prev_get       = $_GET;
-		$prev_opts      = $GLOBALS['ran_booster_activity_options'] ?? null;
-		$make_dashboard = function ( ?\RAN\Admin\DeploymentAdminPresenter $presenter ): \RAN\Dashboard {
+		$prev_get  = $_GET;
+		$prev_opts = $GLOBALS['ran_booster_activity_options'] ?? null;
+		$make_dash = function ( ?\RAN\Admin\DeploymentAdminPresenter $presenter ): \RAN\Dashboard {
 			$secrets = $this->createStub( \RAN\Secrets\SecretsFile::class );
-			return new \RAN\Dashboard(
-				$this->createStub( \RAN\Storage\Database::class ),
-				$this->createStub( \RAN\Storage\PluginRepository::class ),
-				$this->createStub( \RAN\Booster::class ),
-				$this->createStub( \RAN\Storage\ThemeRepository::class ),
-				new \RAN\Admin\ProviderSettingsPresenter( new \RAN\RepositoryProvider\ProviderRegistry(), $secrets, new \RAN\Storage\CredentialUsageReader() ),
-				new \RAN\Troubleshooting\TroubleshootingService( new \RAN\Troubleshooting\LocalTroubleshootingService( $secrets ), new \RAN\RepositoryProvider\ProviderRegistry() ),
-				deployment_admin: $presenter
-			);
+			return new \RAN\Dashboard( $this->createStub( \RAN\Storage\Database::class ), $this->createStub( \RAN\Storage\PluginRepository::class ), $this->createStub( \RAN\Booster::class ), $this->createStub( \RAN\Storage\ThemeRepository::class ), new \RAN\Admin\ProviderSettingsPresenter( new \RAN\RepositoryProvider\ProviderRegistry(), $secrets, new \RAN\Storage\CredentialUsageReader() ), new \RAN\Troubleshooting\TroubleshootingService( new \RAN\Troubleshooting\LocalTroubleshootingService( $secrets ), new \RAN\RepositoryProvider\ProviderRegistry() ), deployment_admin: $presenter );
 		};
 
 		try {
-			// Unavailable storage (no attempts repository) fails closed with 503.
 			$_GET = array();
 			self::assertSame(
 				array(
 					'status' => 503,
 					'html'   => '',
 				),
-				$make_dashboard( new \RAN\Admin\DeploymentAdminPresenter() )->render_activity_older_fragment()
+				$make_dash( new \RAN\Admin\DeploymentAdminPresenter() )->render_activity_older_fragment()
 			);
 
 			$GLOBALS['ran_booster_activity_options'] = array( \RAN\Activity\ActivityStore::VERSION_OPTION => \RAN\Activity\ActivityStore::SCHEMA_VERSION );
 			$attempts                                = new \RAN\Deployment\DeploymentAttemptRepository( new \RAN\Tests\Deployment\AttemptRepositoryDatabase(), 'wp_ran_booster_deployment_attempts' );
+			$empty_db                                = static function (): \RAN\Tests\Activity\ActivityConnection {
+				$db               = new \RAN\Tests\Activity\ActivityConnection();
+				$db->read_results = array( array(), array(), array() );
+				return $db;
+			};
 
-			// Missing cursor fails closed with 422.
-			$db_missing               = new \RAN\Tests\Activity\ActivityConnection();
-			$db_missing->read_results = array( array(), array(), array() );
-			$_GET                     = array();
+			$_GET = array();
 			self::assertSame(
 				array(
 					'status' => 422,
 					'html'   => '',
 				),
-				$make_dashboard( new \RAN\Admin\DeploymentAdminPresenter( attempts: $attempts, activity_store: new \RAN\Activity\ActivityStore( $db_missing ) ) )->render_activity_older_fragment()
+				$make_dash( new \RAN\Admin\DeploymentAdminPresenter( attempts: $attempts, activity_store: new \RAN\Activity\ActivityStore( $empty_db() ) ) )->render_activity_older_fragment()
 			);
 
-			// Valid cursor with empty older page returns 200 and exhausted marker.
-			$empty_filter_key       = hash( 'sha256', '' );
-			$db_empty               = new \RAN\Tests\Activity\ActivityConnection();
-			$db_empty->read_results = array( array(), array(), array() );
-			$_GET                   = array( 'before' => 'v1|' . $empty_filter_key . '|2026-10-12 17:00:00|activity|25' );
-			$ok                     = $make_dashboard( new \RAN\Admin\DeploymentAdminPresenter( attempts: $attempts, activity_store: new \RAN\Activity\ActivityStore( $db_empty ) ) )->render_activity_older_fragment();
+			$_GET = array( 'before' => 'v1|' . hash( 'sha256', '' ) . '|2026-10-12 17:00:00|activity|25' );
+			$ok   = $make_dash( new \RAN\Admin\DeploymentAdminPresenter( attempts: $attempts, activity_store: new \RAN\Activity\ActivityStore( $empty_db() ) ) )->render_activity_older_fragment();
 			self::assertSame( 200, $ok['status'] );
 			self::assertStringContainsString( 'data-ran-booster-activity-exhausted', $ok['html'] );
 		} finally {
@@ -188,25 +151,7 @@ final class TroubleshootingActivityTableAndDiagnosticsViewTest extends Troublesh
 
 	public function test_troubleshooting_sub_tabs_swap_panel_region_without_replacing_page_header(): void {
 		$html = self::render_troubleshooting( 'installation', array( 'providers' => array() ) );
-		self::assert_contains_all(
-			$html,
-			array(
-				'id="ran-booster-troubleshooting-diagnostics-region"',
-				'id="ran-booster-troubleshooting-panel-region"',
-				'aria-label="Troubleshooting views"',
-				'aria-current="page"',
-				'hx-boost="true"',
-				'hx-target="#ran-booster-troubleshooting-panel-region"',
-				'hx-select="#ran-booster-troubleshooting-panel-region"',
-				'hx-swap="outerHTML transition:false show:none"',
-				'hx-push-url="true"',
-				'hx-history="false"',
-				'hx-sync="#ran-booster-troubleshooting-panel-region:replace"',
-				'hx-get="admin.php?page=ran-booster&amp;tab=troubleshooting&amp;panel=diagnostics"',
-				'data-ran-booster-provider-task-progress',
-				'data-ran-booster-provider-task-error',
-			)
-		);
+		self::assert_contains_all( $html, array( 'id="ran-booster-troubleshooting-diagnostics-region"', 'id="ran-booster-troubleshooting-panel-region"', 'aria-label="Troubleshooting views"', 'aria-current="page"', 'hx-boost="true"', 'hx-target="#ran-booster-troubleshooting-panel-region"', 'hx-select="#ran-booster-troubleshooting-panel-region"', 'hx-swap="outerHTML transition:false show:none"', 'hx-push-url="true"', 'hx-history="false"', 'hx-sync="#ran-booster-troubleshooting-diagnostics-region:replace"', 'hx-get="admin.php?page=ran-booster&amp;tab=troubleshooting&amp;panel=diagnostics"', 'data-ran-booster-provider-task-progress', 'data-ran-booster-provider-task-error' ) );
 		$header_pos = strpos( $html, 'class="ran-booster-identity-header"' );
 		$panel_pos  = strpos( $html, 'id="ran-booster-troubleshooting-panel-region"' );
 		self::assertIsInt( $header_pos );

@@ -26,6 +26,7 @@ function bootTabs({
 	regionId = PROVIDER_REGION_ID,
 	url = `${BASE_URL}&panel=push-to-deploy`,
 	extraWin = {},
+	extraGlobals = {},
 	htmx = { config: {} },
 } = {}) {
 	const assigned = [];
@@ -108,7 +109,7 @@ function bootTabs({
 		},
 		...extraWin,
 	};
-	runAsset(source, { doc, win, globals: { htmx, URL } });
+	runAsset(source, { doc, win, globals: { htmx, URL, ...extraGlobals } });
 	return {
 		activeTroubleshootingTab,
 		announcements,
@@ -126,6 +127,7 @@ function bootTabs({
 		repoTab,
 		getReloads: () => reloads,
 		firePopstate: (state) => winListeners.get('popstate')?.({ state }),
+		fire: (type, ev) => doc.fire(type, makeEvent(ev)),
 	};
 }
 
@@ -219,63 +221,41 @@ test('section tab swaps enable refreshOnHistoryMiss, reload unmarked popstate, a
 
 test('provider sub-tab swap manages busy state, login/missing-target/superseded guards, aria-current, and ready event', () => {
 	const fx = bootTabs();
-	const xhr1 = { status: 200, responseURL: `${BASE_URL}&panel=repositories` };
-	const xhr2 = { status: 200, responseURL: `${BASE_URL}&panel=repositories` };
-	const link = makeEl({}, { href: `${BASE_URL}&panel=repositories` });
-
-	// Start xhr1 then supersede with xhr2.
-	fx.doc.fire(
-		'htmx:beforeRequest',
-		makeEvent({
-			detail: {
-				target: fx.panel,
-				elt: link,
-				requestConfig: { elt: link },
-				xhr: xhr1,
-			},
-		})
-	);
-	assert.equal(fx.region.getAttribute('aria-busy'), 'true');
-	assert.equal(fx.progress.hidden, false);
-
-	fx.doc.fire(
-		'htmx:beforeRequest',
-		makeEvent({
-			detail: {
-				target: fx.panel,
-				elt: link,
-				requestConfig: { elt: link },
-				xhr: xhr2,
-			},
-		})
-	);
-	const staleDetail = {
+	const repoUrl = `${BASE_URL}&panel=repositories`;
+	const link = makeEl({}, { href: repoUrl });
+	const detail = (xhr, extra = {}) => ({
 		target: fx.panel,
 		elt: link,
 		requestConfig: { elt: link },
-		xhr: xhr1,
+		xhr,
 		shouldSwap: true,
+		...extra,
+	});
+	const xhr1 = { status: 200, responseURL: repoUrl };
+	const xhr2 = { status: 200, responseURL: repoUrl };
+
+	// Start xhr1 then supersede with xhr2.
+	fx.fire('htmx:beforeRequest', { detail: detail(xhr1) });
+	assert.equal(fx.region.getAttribute('aria-busy'), 'true');
+	assert.equal(fx.progress.hidden, false);
+
+	fx.fire('htmx:beforeRequest', { detail: detail(xhr2) });
+	const staleDetail = detail(xhr1, {
 		serverResponse: `<section id="${PROVIDER_PANEL_ID}"></section>`,
-	};
+	});
 	const staleEv = makeEvent({ detail: staleDetail });
 	fx.doc.fire('htmx:beforeSwap', staleEv);
 	assert.equal(staleDetail.shouldSwap, false);
 	assert.equal(staleEv.defaultPrevented, true);
 
 	// Full admin page carrying the hx-select target ID is allowed.
-	const validDetail = {
-		target: fx.panel,
-		elt: link,
-		requestConfig: { elt: link },
-		xhr: xhr2,
-		shouldSwap: true,
+	const validDetail = detail(xhr2, {
 		serverResponse: `<!DOCTYPE html><html><body><section id="${PROVIDER_PANEL_ID}"></section></body></html>`,
-	};
-	const validEv = makeEvent({ detail: validDetail });
-	fx.doc.fire('htmx:beforeSwap', validEv);
+	});
+	fx.fire('htmx:beforeSwap', { detail: validDetail });
 	assert.equal(validDetail.shouldSwap, true);
 
-	fx.doc.fire('htmx:afterSwap', makeEvent({ detail: validDetail }));
+	fx.fire('htmx:afterSwap', { detail: validDetail });
 	assert.equal(fx.region.hasAttribute('aria-busy'), false);
 	assert.equal(fx.progress.hidden, true);
 	assert.equal(fx.repoTab.getAttribute('aria-current'), 'page');
@@ -284,46 +264,32 @@ test('provider sub-tab swap manages busy state, login/missing-target/superseded 
 	assert.equal(fx.region.events[0].type, 'ran-booster:provider-tasks-ready');
 
 	// Login redirect vetoes swap and assigns link href (never attacker URL).
-	const loginXhr = {
-		status: 200,
-		responseURL: 'https://attacker.example/wp-login.php',
-	};
-	const loginDetail = {
-		target: fx.panel,
-		elt: link,
-		requestConfig: { elt: link },
-		xhr: loginXhr,
-		shouldSwap: true,
-		serverResponse: '<form id="loginform"></form>',
-	};
-	fx.doc.fire('htmx:beforeRequest', makeEvent({ detail: loginDetail }));
-	fx.doc.fire('htmx:beforeSwap', makeEvent({ detail: loginDetail }));
+	const loginDetail = detail(
+		{ status: 200, responseURL: 'https://attacker.example/wp-login.php' },
+		{ serverResponse: '<form id="loginform"></form>' }
+	);
+	fx.fire('htmx:beforeRequest', { detail: loginDetail });
+	fx.fire('htmx:beforeSwap', { detail: loginDetail });
 	assert.equal(loginDetail.shouldSwap, false);
-	assert.deepEqual(fx.assigned, [`${BASE_URL}&panel=repositories`]);
+	assert.deepEqual(fx.assigned, [repoUrl]);
 	assert.equal(fx.error.hidden, true);
 
 	// Missing target ID vetoes swap and reveals error alert; sendAbort clears busy without error.
-	const missingXhr = { status: 200, responseURL: BASE_URL };
-	const missingDetail = {
-		target: fx.panel,
-		elt: link,
-		requestConfig: { elt: link },
-		xhr: missingXhr,
-		shouldSwap: true,
-		serverResponse: '<html><body><p>Proxy blocked</p></body></html>',
-	};
-	fx.doc.fire('htmx:beforeRequest', makeEvent({ detail: missingDetail }));
-	fx.doc.fire('htmx:beforeSwap', makeEvent({ detail: missingDetail }));
+	const missingDetail = detail(
+		{ status: 200, responseURL: BASE_URL },
+		{ serverResponse: '<html><body><p>Proxy blocked</p></body></html>' }
+	);
+	fx.fire('htmx:beforeRequest', { detail: missingDetail });
+	fx.fire('htmx:beforeSwap', { detail: missingDetail });
 	assert.equal(missingDetail.shouldSwap, false);
 	assert.equal(fx.error.hidden, false);
 	assert.equal(fx.error.focusCount, 1);
 
-	const abortXhr = {};
-	const abortDetail = { target: fx.panel, elt: link, xhr: abortXhr };
-	fx.doc.fire('htmx:beforeRequest', makeEvent({ detail: abortDetail }));
+	const abortDetail = detail({});
+	fx.fire('htmx:beforeRequest', { detail: abortDetail });
 	assert.equal(fx.error.hidden, true);
 	assert.equal(fx.progress.hidden, false);
-	fx.doc.fire('htmx:sendAbort', makeEvent({ detail: abortDetail }));
+	fx.fire('htmx:sendAbort', { detail: abortDetail });
 	assert.equal(fx.progress.hidden, true);
 	assert.equal(fx.error.hidden, true);
 });
@@ -451,4 +417,150 @@ test('diagnostics form beforeSwap vetoes login, full-HTML, and non-fragment 200 
 	);
 	assert.equal(valid.detail.shouldSwap, true);
 	assert.equal(valid.event.defaultPrevented, false);
+});
+
+test('provider task progress spinner delays reveal by 200ms with reduced-motion parity', () => {
+	const css = readAsset('ran-booster/30-provider-cards.css');
+	assert.match(
+		css,
+		/@keyframes\s+ran-booster-task-progress-reveal\s*\{\s*from\s*\{\s*opacity:\s*0;\s*\}\s*\}/
+	);
+	assert.match(
+		css,
+		/\.ran-booster-admin\s+\.ran-booster-provider-task-progress:not\(\[hidden\]\)\s*\{\s*animation:\s*ran-booster-task-progress-reveal\s+120ms\s+ease-out\s+200ms\s+both;\s*\}/
+	);
+	assert.match(
+		css,
+		/@media\s*\(prefers-reduced-motion:\s*reduce\)\s*\{[\s\S]*?\.ran-booster-provider-task-progress:not\(\[hidden\]\)\s*\{\s*animation-duration:\s*0\.01ms;\s*\}/
+	);
+});
+
+test('sub-tab prefetch debounces hover/focus, caches with TTL/LRU/invalidation, handles in-flight hits and invalid fallback', async () => {
+	const fetches = [];
+	const swaps = [];
+	const pushed = [];
+	const timers = new Map();
+	let nextTimer = 1;
+	let aborts = 0;
+	let now = 1_000_000;
+	const htmx = {
+		config: {},
+		swap(target, html, spec, opts) {
+			swaps.push({ target, html, spec, opts });
+			fx.fire('htmx:afterSwap', { detail: opts.eventInfo });
+		},
+	};
+	const fx = bootTabs({
+		htmx,
+		extraGlobals: { Date: { now: () => now } },
+		extraWin: {
+			AbortController: class {
+				signal = {};
+				abort = () => (aborts += 1);
+			},
+			history: { pushState: (s, t, u) => pushed.push({ s, u }) },
+			setTimeout: (fn, ms) => {
+				const id = nextTimer++;
+				timers.set(id, { fn, ms });
+				return id;
+			},
+			clearTimeout: (id) => timers.delete(id),
+			fetch: (url, opts) => {
+				const entry = { url, opts };
+				fetches.push(entry);
+				return new Promise((resolve) => (entry.resolve = resolve));
+			},
+		},
+	});
+	const mkTab = (slug, origin = 'https://example.test') => {
+		const href = `${origin}/wp-admin/admin.php?page=ran-booster&tab=gh&panel=${slug}`;
+		const el = makeEl(
+			{},
+			{ href, 'hx-get': href, 'aria-controls': PROVIDER_PANEL_ID }
+		);
+		el.closest = (sel) => (sel.includes('a[href][hx-get]') ? el : null);
+		return el;
+	};
+	const resolveHtml = (
+		entry,
+		html = `<section id="${PROVIDER_PANEL_ID}"></section>`
+	) => entry.resolve({ ok: true, url: entry.url, text: async () => html });
+	const tab = mkTab('repositories');
+	const cross = mkTab('evil', 'https://evil.example');
+	fx.doc.getElementById = (id) =>
+		({ [PROVIDER_REGION_ID]: fx.region, [PROVIDER_PANEL_ID]: fx.panel })[
+			id
+		] ?? null;
+
+	// Touch pointerenter and cross-origin links are ignored; hover-out < 65ms cancels.
+	fx.fire('pointerenter', { target: tab, pointerType: 'touch' });
+	fx.fire('pointerenter', { target: cross, pointerType: 'mouse' });
+	assert.equal(timers.size, 0);
+	fx.fire('pointerenter', { target: tab, pointerType: 'mouse' });
+	assert.equal(timers.size, 1);
+	assert.equal([...timers.values()][0].ms, 65);
+	fx.fire('pointerleave', { target: tab });
+	assert.equal(timers.size, 0);
+
+	// Focusin schedules 65ms fetch; resolved cache swaps synchronously without spinner.
+	fx.fire('focusin', { target: tab });
+	[...timers.values()][0].fn();
+	timers.clear();
+	assert.equal(fetches.length, 1);
+	assert.equal(fetches[0].opts.credentials, 'same-origin');
+	assert.equal(fetches[0].opts.headers['HX-Request'], 'true');
+	resolveHtml(fetches[0]);
+	await new Promise((r) => setImmediate(r));
+
+	// Modified click bypasses prefetch; unmodified click hits cache with zero duplicate fetch.
+	let stopped = false;
+	const modEv = makeEvent({
+		target: tab,
+		metaKey: true,
+		button: 0,
+		stopPropagation: () => (stopped = true),
+	});
+	fx.doc.fire('click', modEv);
+	assert.equal(stopped, true);
+	assert.equal(modEv.defaultPrevented, false);
+	assert.equal(swaps.length, 0);
+
+	const hitEv = makeEvent({ target: tab, button: 0 });
+	fx.doc.fire('click', hitEv);
+	assert.equal(hitEv.defaultPrevented, true);
+	assert.equal(fx.progress.hidden, true);
+	assert.equal(swaps.length, 1);
+	assert.equal(pushed[0].s.ranBoosterPrefetch, true);
+	assert.equal(pushed[0].u, tab.getAttribute('href'));
+	assert.equal(fetches.length, 1);
+
+	// In-flight pointerdown + click awaits promise and swaps once resolved; login response falls back to assign().
+	now += 16_000; // TTL (>15s) expires earlier entry.
+	fx.fire('pointerdown', { target: tab, button: 0 });
+	assert.equal(fetches.length, 2);
+	const inflightEv = makeEvent({ target: tab, button: 0 });
+	fx.doc.fire('click', inflightEv);
+	assert.equal(inflightEv.defaultPrevented, true);
+	assert.equal(fx.progress.hidden, false);
+	resolveHtml(fetches[1], '<form id="loginform"></form>');
+	await new Promise((r) => setImmediate(r));
+	assert.deepEqual(fx.assigned, [tab.getAttribute('href')]);
+
+	// >8 distinct prefetches evict oldest entry; non-GET htmx:afterRequest aborts & prevents stale caching.
+	for (let i = 1; i <= 9; i++) {
+		fx.fire('pointerdown', { target: mkTab(`p${i}`), button: 0 });
+	}
+	assert.equal(fetches.length, 11);
+	fx.fire('pointerdown', { target: mkTab('p1'), button: 0 });
+	assert.equal(fetches.length, 12);
+	const beforeAbort = aborts;
+	fx.fire('htmx:afterRequest', {
+		detail: { requestConfig: { verb: 'post' } },
+	});
+	assert.ok(aborts > beforeAbort);
+	resolveHtml(fetches[11]);
+	await new Promise((r) => setImmediate(r));
+	const missEv = makeEvent({ target: mkTab('p1'), button: 0 });
+	fx.doc.fire('click', missEv);
+	assert.equal(missEv.defaultPrevented, false);
 });

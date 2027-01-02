@@ -159,32 +159,26 @@ if ( ! $repository_integration_available ) {
 			hx-sync="this:replace"
 		>
 			<?php
+			$provider_tab_items = array();
+			foreach ( array(
+				'repositories'   => __( 'Repositories', 'ran-booster' ),
+				'push-to-deploy' => __( 'Push-to-Deploy', 'ran-booster' ),
+			) as $tab_key => $tab_label ) {
+				$provider_tab_items[] = array(
+					'id'         => 'ran-booster-provider-task-tab-' . $tab_key,
+					'label'      => $tab_label,
+					'url'        => $task_urls[ $tab_key ],
+					'current'    => $tab_key === $provider_task,
+					'attributes' => array(
+						'hx-get'                         => $task_request_urls[ $tab_key ],
+						'data-ran-booster-provider-task' => $tab_key,
+						'aria-controls'                  => 'ran-booster-provider-task-panel',
+					),
+				);
+			}
 			\RAN\Admin\Component\SectionTabs::print(
 				__( 'Repository integration views', 'ran-booster' ),
-				array(
-					array(
-						'id'         => 'ran-booster-provider-task-tab-repositories',
-						'label'      => __( 'Repositories', 'ran-booster' ),
-						'url'        => $task_urls['repositories'],
-						'current'    => 'repositories' === $provider_task,
-						'attributes' => array(
-							'hx-get'        => $task_request_urls['repositories'],
-							'data-ran-booster-provider-task' => 'repositories',
-							'aria-controls' => 'ran-booster-provider-task-panel',
-						),
-					),
-					array(
-						'id'         => 'ran-booster-provider-task-tab-push-to-deploy',
-						'label'      => __( 'Push-to-Deploy', 'ran-booster' ),
-						'url'        => $task_urls['push-to-deploy'],
-						'current'    => 'push-to-deploy' === $provider_task,
-						'attributes' => array(
-							'hx-get'        => $task_request_urls['push-to-deploy'],
-							'data-ran-booster-provider-task' => 'push-to-deploy',
-							'aria-controls' => 'ran-booster-provider-task-panel',
-						),
-					),
-				),
+				$provider_tab_items,
 				attributes: array(
 					'hx-boost'                       => 'true',
 					'data-ran-booster-ui-navigation' => 'thin',

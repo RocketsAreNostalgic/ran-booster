@@ -211,6 +211,23 @@
 	visibility: hidden;
 }
 
+/* Delay visual spinner reveal by 200ms so fast/prefetched tab switches do not flicker. */
+@keyframes ran-booster-task-progress-reveal {
+	from {
+		opacity: 0;
+	}
+}
+
+.ran-booster-admin .ran-booster-provider-task-progress:not([hidden]) {
+	animation: ran-booster-task-progress-reveal 120ms ease-out 200ms both;
+}
+
+@media (prefers-reduced-motion: reduce) {
+	.ran-booster-admin .ran-booster-provider-task-progress:not([hidden]) {
+		animation-duration: 0.01ms;
+	}
+}
+
 .ran-booster-admin .ran-booster-provider-task-progress[hidden] .spinner {
 	visibility: hidden;
 }

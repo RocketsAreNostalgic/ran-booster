@@ -27,28 +27,21 @@ $activity_filter_key     = is_string( $deployment_activity['activity_filter_key'
 $selected_provider       = is_string( $filter_state['provider'] ?? null ) ? $filter_state['provider'] : '';
 $selected_package        = is_string( $filter_state['package'] ?? null ) ? $filter_state['package'] : '';
 $selected_activity_id    = is_string( $filter_state['activity_id'] ?? null ) ? $filter_state['activity_id'] : '';
-$query_suffix            = '';
-if ( '' !== $selected_provider ) {
-	$query_suffix .= '&activity_provider=' . rawurlencode( $selected_provider );
-}
-if ( '' !== $selected_package ) {
-	$query_suffix .= '&activity_package=' . rawurlencode( $selected_package );
-}
-if ( '' !== $selected_activity_id ) {
-	$query_suffix .= '&activity_id=' . rawurlencode( $selected_activity_id );
-}
-$base_url           = $troubleshooting_base . '&panel=activity' . $query_suffix;
-$request_base_url   = 'admin.php?page=ran-booster&tab=troubleshooting&panel=activity' . $query_suffix;
-$has_active_filters = '' !== $selected_provider || '' !== $selected_package || '' !== $selected_activity_id;
-$auto_open_details  = '' !== $selected_activity_id && 1 === count( $items );
-$settings_urls      = is_array( $deployment_activity['package_settings_urls'] ?? null )
+$query_suffix            = ( '' !== $selected_provider ? '&activity_provider=' . rawurlencode( $selected_provider ) : '' )
+	. ( '' !== $selected_package ? '&activity_package=' . rawurlencode( $selected_package ) : '' )
+	. ( '' !== $selected_activity_id ? '&activity_id=' . rawurlencode( $selected_activity_id ) : '' );
+$base_url                = $troubleshooting_base . '&panel=activity' . $query_suffix;
+$request_base_url        = 'admin.php?page=ran-booster&tab=troubleshooting&panel=activity' . $query_suffix;
+$has_active_filters      = '' !== $selected_provider || '' !== $selected_package || '' !== $selected_activity_id;
+$auto_open_details       = '' !== $selected_activity_id && 1 === count( $items );
+$settings_urls           = is_array( $deployment_activity['package_settings_urls'] ?? null )
 	? $deployment_activity['package_settings_urls']
 	: array();
-$display_names      = is_array( $deployment_activity['package_display_names'] ?? null )
+$display_names           = is_array( $deployment_activity['package_display_names'] ?? null )
 	? $deployment_activity['package_display_names']
 	: array();
-$next               = is_string( $deployment_activity['next_cursor'] ?? null ) ? $deployment_activity['next_cursor'] : null;
-$has_queued         = count( array_filter( $items, static fn ( array $item ): bool => 'queued' === ( $item['state'] ?? null ) ) ) > 0;
+$next                    = is_string( $deployment_activity['next_cursor'] ?? null ) ? $deployment_activity['next_cursor'] : null;
+$has_queued              = count( array_filter( $items, static fn ( array $item ): bool => 'queued' === ( $item['state'] ?? null ) ) ) > 0;
 
 $render_runner = static function () use ( $deployment_activity, $deployment_action_error ): void {
 		// Read WP-Cron state passively only when queued rows render the runner control (never triggers loopback HTTP).
@@ -163,15 +156,13 @@ $render_runner = static function () use ( $deployment_activity, $deployment_acti
 };
 
 $render_load_older_wrap = static function ( ?string $cursor, bool $exhausted = false ) use ( $base_url, $request_base_url ): void {
-	?>
-	<div id="ran-booster-activity-load-older-wrap" data-ran-booster-activity-load-older-wrap>
-		<?php if ( null !== $cursor ) { ?>
-			<p><a class="<?php echo esc_attr( \RAN\Admin\Component\ButtonClasses::secondary( false, true ) ); ?>" data-ran-booster-activity-load-older hx-get="<?php echo esc_url( $request_base_url . '&before=' . rawurlencode( $cursor ) ); ?>" hx-target="#ran-booster-activity-load-older-wrap" hx-swap="outerHTML show:none" hx-sync="this:drop" href="<?php echo esc_url( $base_url . '&before=' . rawurlencode( $cursor ) ); ?>"><?php esc_html_e( 'View older activity', 'ran-booster' ); ?></a></p>
-		<?php } elseif ( $exhausted ) { ?>
-			<p class="description ran-booster-activity__exhausted" data-ran-booster-activity-exhausted tabindex="-1"><?php esc_html_e( 'No older activity is available.', 'ran-booster' ); ?></p>
-		<?php } ?>
-	</div>
-	<?php
+	echo '<div id="ran-booster-activity-load-older-wrap" data-ran-booster-activity-load-older-wrap>';
+	if ( null !== $cursor ) {
+		echo '<p><a class="' . esc_attr( \RAN\Admin\Component\ButtonClasses::secondary( false, true ) ) . '" data-ran-booster-activity-load-older hx-get="' . esc_url( $request_base_url . '&before=' . rawurlencode( $cursor ) ) . '" hx-target="#ran-booster-activity-load-older-wrap" hx-swap="outerHTML show:none" hx-sync="this:drop" href="' . esc_url( $base_url . '&before=' . rawurlencode( $cursor ) ) . '">' . esc_html__( 'View older activity', 'ran-booster' ) . '</a></p>';
+	} elseif ( $exhausted ) {
+		echo '<p class="description ran-booster-activity__exhausted" data-ran-booster-activity-exhausted tabindex="-1">' . esc_html__( 'No older activity is available.', 'ran-booster' ) . '</p>';
+	}
+	echo '</div>';
 };
 
 $render_rows = static function () use ( $items, $display_names, $settings_urls, $auto_open_details, $deployment_activity, $deployment_action_error ): void {
@@ -441,10 +432,8 @@ if ( $activity_fragment ) {
 			$render_runner();
 			echo '</div>';
 		}
-		$render_load_older_wrap( $next, false );
-	} else {
-		$render_load_older_wrap( null, true );
 	}
+	$render_load_older_wrap( array() !== $items ? $next : null, array() === $items );
 	return;
 }
 ?>

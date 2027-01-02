@@ -230,11 +230,7 @@ class Dashboard {
 		}
 
 		// Register the declarative HTMX Activity "Load older" fragment before WordPress outputs admin chrome.
-		if ( ! self::$registered_activity_fragment_hook
-			&& function_exists( 'doing_action' )
-			&& function_exists( 'get_plugin_page_hookname' )
-			&& ( doing_action( 'admin_init' ) || doing_action( 'admin_menu' ) || doing_action( 'network_admin_menu' ) )
-		) {
+		if ( ! self::$registered_activity_fragment_hook && function_exists( 'doing_action' ) && function_exists( 'get_plugin_page_hookname' ) && ( doing_action( 'admin_init' ) || doing_action( 'admin_menu' ) || doing_action( 'network_admin_menu' ) ) ) {
 			$activity_hook = get_plugin_page_hookname( 'ran-booster', 'ran-booster' );
 			if ( '' !== $activity_hook ) {
 				self::$registered_activity_fragment_hook = true;
@@ -678,14 +674,7 @@ class Dashboard {
 	public function maybe_send_activity_older_fragment(): void {
 		// phpcs:ignore WordPress.Security.NonceVerification.Recommended -- Read-only Activity pagination; capability and cursor fingerprint checks gate access below.
 		$query = $_GET;
-		if ( 'GET' !== ( $_SERVER['REQUEST_METHOD'] ?? '' )
-			|| ! AdminHttpTransport::is_htmx_request()
-			|| 'ran-booster-activity-load-older-wrap' !== ( $_SERVER['HTTP_HX_TARGET'] ?? '' )
-			|| 'ran-booster' !== ( $query['page'] ?? null )
-			|| 'troubleshooting' !== ( $query['tab'] ?? null )
-			|| 'activity' !== ( $query['panel'] ?? null )
-			|| ! isset( $query['before'] )
-		) {
+		if ( 'GET' !== ( $_SERVER['REQUEST_METHOD'] ?? '' ) || ! AdminHttpTransport::is_htmx_request() || 'ran-booster-activity-load-older-wrap' !== ( $_SERVER['HTTP_HX_TARGET'] ?? '' ) || 'ran-booster' !== ( $query['page'] ?? null ) || 'troubleshooting' !== ( $query['tab'] ?? null ) || 'activity' !== ( $query['panel'] ?? null ) || ! isset( $query['before'] ) ) {
 			return;
 		}
 		if ( ! current_user_can( 'manage_options' ) || ( is_multisite() && ! is_network_admin() ) ) {
@@ -702,28 +691,19 @@ class Dashboard {
 	 */
 	public function render_activity_older_fragment(): array {
 		$deployment_activity = $this->deployment_admin->activity( $this->provider_labels() );
-		if ( true === ( $deployment_activity['unavailable'] ?? false ) ) {
-			return array(
-				'status' => 503,
-				'html'   => '',
-			);
+		$status              = true === ( $deployment_activity['unavailable'] ?? false )
+			? 503
+			: ( 'list' !== ( $deployment_activity['mode'] ?? 'list' ) || true !== ( $deployment_activity['has_cursor'] ?? false ) ? 422 : 200 );
+		$html                = '';
+		if ( 200 === $status ) {
+			$troubleshooting_base = ( is_multisite() ? network_admin_url( 'admin.php' ) : admin_url( 'admin.php' ) ) . '?page=ran-booster&tab=troubleshooting';
+			$activity_fragment    = true;
+			ob_start();
+			require __DIR__ . '/../views/attempts/index.php';
+			$html = trim( (string) ob_get_clean() );
 		}
-		if ( 'list' !== ( $deployment_activity['mode'] ?? 'list' ) || true !== ( $deployment_activity['has_cursor'] ?? false ) ) {
-			return array(
-				'status' => 422,
-				'html'   => '',
-			);
-		}
-		$admin_base           = is_multisite() ? network_admin_url( 'admin.php' ) : admin_url( 'admin.php' );
-		$troubleshooting_base = $admin_base . '?page=ran-booster&tab=troubleshooting';
-		$activity_fragment    = true;
-		ob_start();
-		require __DIR__ . '/../views/attempts/index.php';
 
-		return array(
-			'status' => 200,
-			'html'   => trim( (string) ob_get_clean() ),
-		);
+		return compact( 'status', 'html' );
 	}
 
 	/** @return array<string, string> */

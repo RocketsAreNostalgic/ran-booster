@@ -156,7 +156,7 @@ $repository_placeholder = array() === $locator_examples
 				'hx-swap'     => 'outerHTML transition:false show:none',
 				'hx-push-url' => 'true',
 				'hx-history'  => 'false',
-				'hx-sync'     => '#ran-booster-troubleshooting-panel-region:replace',
+				'hx-sync'     => '#ran-booster-troubleshooting-diagnostics-region:replace',
 			),
 			progress_label: __( 'Loading Troubleshooting view…', 'ran-booster' )
 		);

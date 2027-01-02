@@ -6,6 +6,9 @@
 (function () {
 	'use strict';
 
+	const HTMX_TERM =
+		'htmx:sendAbort htmx:responseError htmx:sendError htmx:swapError htmx:targetError htmx:timeout';
+
 	if (typeof htmx !== 'undefined' && htmx?.config) {
 		htmx.config.allowEval = false;
 		htmx.config.allowScriptTags = false;
@@ -335,149 +338,123 @@
 		});
 	}
 
-	function bindDocEvents(events, handler, capture = false) {
-		events.forEach((ev) =>
-			document.addEventListener?.(ev, handler, capture)
-		);
+	function onDocEvents(names, fn, cap = false) {
+		names
+			.split(' ')
+			.forEach((e) =>
+				document.addEventListener?.(e, (ev) => fn(ev, e), cap)
+			);
 	}
 
-	function onHtmxErrors(handler) {
-		bindDocEvents(
-			[
-				'htmx:responseError',
-				'htmx:sendError',
-				'htmx:swapError',
-				'htmx:targetError',
-				'htmx:timeout',
-			],
-			handler
-		);
-	}
-
-	function isLoginResponse(markup, responseUrl) {
+	function isLoginResponse(html, url) {
 		if (
-			markup.includes('id="loginform"') ||
-			markup.includes("id='loginform'")
+			html.includes('id="loginform"') ||
+			html.includes("id='loginform'")
 		) {
 			return true;
 		}
 		try {
-			return Boolean(
-				responseUrl &&
-				new URL(responseUrl).pathname.endsWith('/wp-login.php')
+			return (
+				Boolean(url) && new URL(url).pathname.endsWith('/wp-login.php')
 			);
 		} catch {
 			return false;
 		}
 	}
 
-	function hasExpectedFragment(markup, id, rejectFullDoc) {
+	function hasExpectedFragment(html, id, rejectFull) {
 		if (
-			rejectFullDoc &&
-			(/^\s*<(?:!doctype|html)\b/i.test(markup) ||
-				/<body\b/i.test(markup))
+			rejectFull &&
+			(/^\s*<(?:!doctype|html)\b/i.test(html) || /<body\b/i.test(html))
 		) {
 			return false;
 		}
-		return markup.includes(`id="${id}"`) || markup.includes(`id='${id}'`);
+		return html.includes(`id="${id}"`) || html.includes(`id='${id}'`);
 	}
 
-	function redirectToLogin(detail, useHref) {
-		const elt = detail.requestConfig?.elt || detail.elt;
+	function redirectToLogin(d, useHref) {
+		const elt = d.requestConfig?.elt || d.elt;
 		const href = useHref === false ? '' : elt?.getAttribute?.('href');
-		const page = new URL(window.location.href);
-		page.hash = '';
-		window.location.assign(href || page.href);
+		window.location.assign(href || window.location.href.split('#')[0]);
 	}
 
-	function vetoSwap(event) {
-		event.detail.shouldSwap = false;
-		event.preventDefault?.();
+	function failSwap(ev, cb) {
+		ev.detail.shouldSwap = false;
+		ev.preventDefault?.();
+		cb?.();
+		return false;
 	}
 
-	function validateHtmxSwap(event, opts) {
-		const { detail } = event;
-		const status = detail?.xhr?.status ?? 200;
-		if (!detail?.shouldSwap || status < 200 || status >= 300) {
+	function validateHtmxSwap(ev, opts) {
+		const d = ev.detail;
+		const code = d?.xhr?.status ?? 200;
+		if (!d?.shouldSwap || code < 200 || code >= 300) {
 			return false;
 		}
-		const markup = String(detail.serverResponse ?? '');
-		if (isLoginResponse(markup, detail.xhr?.responseURL)) {
-			vetoSwap(event);
-			opts.onLogin?.();
-			redirectToLogin(detail, opts.useHref);
-			return false;
+		const html = String(d.serverResponse ?? '');
+		if (isLoginResponse(html, d.xhr?.responseURL)) {
+			return failSwap(ev, () => {
+				opts.onLogin?.();
+				redirectToLogin(d, opts.useHref);
+			});
 		}
-		const id = detail.target ? detail.target.id : '';
-		if (!hasExpectedFragment(markup, id, opts.rejectFullDoc)) {
-			vetoSwap(event);
-			opts.onInvalid?.();
-			return false;
-		}
-		return true;
+		const id = d.target ? d.target.id : '';
+		return hasExpectedFragment(html, id, opts.rejectFullDoc)
+			? true
+			: failSwap(ev, opts.onInvalid);
 	}
 
-	function activeDoc(node) {
-		return node?.ownerDocument || document;
-	}
-
-	function isFocusInside(container, detail) {
-		const active = activeDoc(container).activeElement;
+	function isFocusInside(box, detail) {
+		const el = (box?.ownerDocument || document).activeElement;
 		const elt = detail.requestConfig?.elt || detail.elt;
-		return Boolean(
-			active &&
-			(active === elt ||
-				active === container ||
-				container?.contains?.(active))
-		);
+		return Boolean(el && (el === elt || el === box || box?.contains?.(el)));
 	}
 
-	function hasMovedFocusAway(container) {
-		const doc = activeDoc(container);
+	function hasMovedFocusAway(box) {
+		const doc = box?.ownerDocument || document;
 		const el = doc.activeElement;
 		return Boolean(
-			el &&
-			el !== doc.body &&
-			el !== container &&
-			!container?.contains?.(el)
+			el && el !== doc.body && el !== box && !box?.contains?.(el)
 		);
 	}
 
-	function setRegionBusy(root, busy, { progressSel, errorSel, falseBusy }) {
+	function setRegionBusy(root, busy, sel) {
 		if (!root) {
 			return;
 		}
-		if (busy || falseBusy) {
-			root.setAttribute?.('aria-busy', busy ? 'true' : 'false');
+		if (busy || sel.falseBusy) {
+			root.setAttribute?.('aria-busy', String(busy));
 		} else {
 			root.removeAttribute?.('aria-busy');
 		}
-		const progress = root.querySelector?.(progressSel);
-		if (progress) {
-			const wasHidden = progress.hidden;
-			progress.hidden = !busy;
-			if (busy && wasHidden) {
-				window.ranBoosterAnnounce?.(
-					progress.textContent,
-					'polite',
-					progress
-				);
+		const prog = root.querySelector?.(sel.progressSel);
+		if (prog) {
+			const show = busy && prog.hidden;
+			prog.hidden = !busy;
+			if (show) {
+				window.ranBoosterAnnounce?.(prog.textContent, 'polite', prog);
 			}
 		}
-		const error = busy ? root.querySelector?.(errorSel) : null;
-		if (error) {
-			error.hidden = true;
+		const err = busy && root.querySelector?.(sel.errorSel);
+		if (err) {
+			err.hidden = true;
 		}
 	}
 
-	function revealAlert(error) {
-		if (!error) {
+	function revealAlert(err) {
+		if (!err) {
 			return;
 		}
-		error.hidden = false;
-		window.ranBoosterAnnounce?.(error.textContent, 'assertive', error);
-		error.focus?.({ preventScroll: true });
-		error.scrollIntoView?.({ block: 'nearest' });
+		err.hidden = false;
+		window.ranBoosterAnnounce?.(err.textContent, 'assertive', err);
+		err.focus?.({ preventScroll: true });
+		err.scrollIntoView?.({ block: 'nearest' });
+	}
+
+	function isModifiedClick(ev) {
+		return Boolean(
+			ev.metaKey || ev.ctrlKey || ev.shiftKey || ev.altKey || ev.button
+		);
 	}
 
 	function bindModifiedClickBypass() {
@@ -486,16 +463,13 @@
 		}
 		document.ranBoosterModifiedClickBypassBound = true;
 		// Vendored HTMX only exempts modified clicks on hx-boost, not explicit hx-get links.
-		document.addEventListener?.(
+		onDocEvents(
 			'click',
 			(ev) => {
-				const mod =
-					ev.metaKey ||
-					ev.ctrlKey ||
-					ev.shiftKey ||
-					ev.altKey ||
-					(ev.button ?? 0) !== 0;
-				if (mod && ev.target?.closest?.('a[href][hx-get]')) {
+				if (
+					isModifiedClick(ev) &&
+					ev.target?.closest?.('a[href][hx-get]')
+				) {
 					ev.stopPropagation?.();
 				}
 			},
@@ -503,19 +477,112 @@
 		);
 	}
 
-	// Minimal declarative HTMX glue for Provider and Troubleshooting sub-tabs.
+	function tabPrefetchInfo(node, targets) {
+		const link = node?.closest?.(
+			'.ran-booster-provider-task-tabs a[href][hx-get]:not([aria-current="page"])'
+		);
+		const targetId = link?.getAttribute?.('aria-controls');
+		const raw = link?.getAttribute?.('hx-get');
+		if (!raw || !targets.includes(targetId)) {
+			return null;
+		}
+		try {
+			const base = new URL(window.location.href);
+			const u = new URL(raw, base);
+			return u.origin === base.origin
+				? { link, targetId, key: u.href, raw }
+				: null;
+		} catch {
+			return null;
+		}
+	}
+
+	async function loadPrefetchEntry(info, entry, cache) {
+		try {
+			const res = await window.fetch(info.key, {
+				credentials: 'same-origin',
+				headers: { 'HX-Request': 'true' },
+				signal: entry.ctrl?.signal,
+			});
+			const html = res?.ok ? await res.text() : '';
+			if (!html || cache.get(info.key) !== entry) {
+				throw 0;
+			}
+			Object.assign(entry, {
+				html,
+				responseUrl: res.url || info.key,
+				exp: Date.now() + 15000,
+				promise: null,
+			});
+			return entry;
+		} catch {
+			if (cache.get(info.key) === entry) {
+				cache.delete(info.key);
+			}
+			return null;
+		}
+	}
+
+	function syncProviderCurrent(region, task) {
+		const managed = window.ranBoosterUI?.setNavigationCurrent?.(
+			region,
+			task
+		);
+		if (managed !== undefined) {
+			return managed;
+		}
+		let current = null;
+		region
+			.querySelectorAll?.('.ran-booster-provider-task-tab')
+			?.forEach((tab) => {
+				const key = tab.dataset?.ranBoosterProviderTask;
+				if (!key) {
+					return;
+				}
+				const match = key === task;
+				tab.classList?.toggle?.('current', match);
+				if (match) {
+					tab.setAttribute?.('aria-current', 'page');
+					current = tab;
+				} else {
+					tab.removeAttribute?.('aria-current');
+				}
+			});
+		return current;
+	}
+
+	function finishProviderSwap(reg, panelId, shouldFocus) {
+		initProviderRepositoryFilter(reg);
+		const panel = reg.querySelector?.(`#${panelId}`);
+		const tab = syncProviderCurrent(
+			reg,
+			panel?.dataset?.ranBoosterProviderTask || ''
+		);
+		if (shouldFocus) {
+			tab?.focus?.({ preventScroll: true });
+		}
+		reg.dispatchEvent?.(
+			new window.CustomEvent('ran-booster:provider-tasks-ready', {
+				bubbles: true,
+				detail: { panel, root: reg },
+			})
+		);
+	}
+
+	// Minimal declarative HTMX glue + hover/focus prefetch for Provider and Troubleshooting sub-tabs.
 	function initSectionTabSwaps() {
 		const PROV_PANEL = 'ran-booster-provider-task-panel';
 		const PROV_REGION = 'ran-booster-provider-tasks';
 		const TRBL_PANEL = 'ran-booster-troubleshooting-panel-region';
+		const TARGETS = [PROV_PANEL, TRBL_PANEL];
 		const SEL = {
 			progressSel: '[data-ran-booster-provider-task-progress]',
 			errorSel: '[data-ran-booster-provider-task-error]',
 		};
+		const idEl = (id) => document.getElementById?.(id);
 		if (
 			document.ranBoosterSectionTabsBound ||
-			(!document.getElementById?.(PROV_REGION) &&
-				!document.getElementById?.(TRBL_PANEL))
+			(!idEl(PROV_REGION) && !idEl(TRBL_PANEL))
 		) {
 			return;
 		}
@@ -527,111 +594,241 @@
 			htmx.config.refreshOnHistoryMiss = true;
 			// WordPress clears HTMX's history marker on a full admin page load.
 			window.addEventListener?.('popstate', (ev) => {
-				const dest = new URL(window.location.href);
-				if (
-					!ev.state?.htmx &&
-					dest.pathname === renderedUrl.pathname &&
-					dest.search !== renderedUrl.search &&
-					dest.searchParams.get('page') === 'ran-booster' &&
-					dest.searchParams.get('tab') ===
-						renderedUrl.searchParams.get('tab')
-				) {
+				const d = new URL(window.location.href);
+				const same =
+					d.pathname === renderedUrl.pathname &&
+					d.search !== renderedUrl.search &&
+					d.searchParams.get('page') === 'ran-booster' &&
+					d.searchParams.get('tab') ===
+						renderedUrl.searchParams.get('tab');
+				if (!ev.state?.htmx && same) {
 					window.location.reload();
 				}
 			});
 		}
 
-		const isTab = (ev) =>
-			ev.detail?.target?.id === PROV_PANEL ||
-			ev.detail?.target?.id === TRBL_PANEL;
+		const isTab = (ev) => TARGETS.includes(ev.detail?.target?.id);
 		const regionOf = (id) =>
-			document.getElementById?.(
-				id === PROV_PANEL ? PROV_REGION : TRBL_PANEL
-			);
+			idEl(id === PROV_PANEL ? PROV_REGION : TRBL_PANEL);
+		const navOf = (reg) =>
+			reg?.querySelector?.('.ran-booster-provider-task-tabs') || reg;
+		const cache = new Map();
 		let activeXhr = null;
 		let navSnapshot;
 		let restoreFocus = false;
+		let swapSeq = 0;
+		let timer = null;
+		let pending = '';
+
+		const cancelIntent = () => {
+			window.clearTimeout?.(timer);
+			timer = null;
+			pending = '';
+		};
+		const clearCache = () => {
+			cancelIntent();
+			cache.forEach((e) => e.ctrl?.abort?.());
+			cache.clear();
+		};
+		const cached = (key) => {
+			const e = cache.get(key);
+			if (e && e.html !== undefined && e.exp <= Date.now()) {
+				cache.delete(key);
+				return null;
+			}
+			return e || null;
+		};
+		const startPrefetch = (info) => {
+			if (
+				!info ||
+				typeof window.fetch !== 'function' ||
+				cached(info.key)
+			) {
+				return;
+			}
+			cancelIntent();
+			if (cache.size >= 8) {
+				cache.delete(cache.keys().next().value);
+			}
+			const AC = window.AbortController;
+			const entry = {
+				ctrl: typeof AC === 'function' ? new AC() : null,
+				exp: 0,
+			};
+			entry.promise = loadPrefetchEntry(info, entry, cache);
+			cache.set(info.key, entry);
+		};
 
 		function clearTab(targetId, showErr = false) {
-			const region = regionOf(targetId);
+			const reg = regionOf(targetId);
 			activeXhr = null;
 			navSnapshot = undefined;
 			restoreFocus = false;
-			setRegionBusy(region, false, SEL);
+			setRegionBusy(reg, false, SEL);
 			if (showErr) {
-				revealAlert(region?.querySelector?.(SEL.errorSel));
+				revealAlert(reg?.querySelector?.(SEL.errorSel));
 			}
-			return region;
+			return reg;
 		}
 
-		function syncProviderCurrent(region, task) {
-			const managed = window.ranBoosterUI?.setNavigationCurrent?.(
-				region,
-				task
-			);
-			if (managed !== undefined) {
-				return managed;
+		function applyPrefetch(info, data, seq) {
+			if (seq !== swapSeq) {
+				return;
 			}
-			let current = null;
-			region
-				.querySelectorAll?.('.ran-booster-provider-task-tab')
-				?.forEach((tab) => {
-					const key = tab.dataset?.ranBoosterProviderTask;
-					if (!key) {
-						return;
+			const href = info.link.getAttribute?.('href') || info.key;
+			const html = data?.html;
+			const target = html && idEl(info.targetId);
+			const bad =
+				!target ||
+				isLoginResponse(html, data.responseUrl) ||
+				!hasExpectedFragment(html, info.targetId, false);
+			if (bad) {
+				cache.delete(info.key);
+				clearTab(info.targetId);
+				window.location.assign(href);
+				return;
+			}
+			if (info.targetId === TRBL_PANEL) {
+				navSnapshot =
+					window.ranBoosterUI?.repositoryNavigation?.snapshot?.(
+						target
+					);
+			}
+			window.history?.pushState?.({ ranBoosterPrefetch: true }, '', href);
+			activeXhr = { status: 200, responseURL: data.responseUrl };
+			const spec = {
+				swapStyle: 'outerHTML',
+				transition: false,
+				ignoreTitle: true,
+			};
+			htmx.swap(target, html, spec, {
+				select: `#${info.targetId}`,
+				contextElement: info.link,
+				eventInfo: { target, elt: info.link, xhr: activeXhr },
+			});
+		}
+
+		onDocEvents(
+			'pointerenter focusin pointerdown',
+			(ev, type) => {
+				if (type === 'pointerenter' && ev.pointerType === 'touch') {
+					return;
+				}
+				const info = tabPrefetchInfo(ev.target, TARGETS);
+				if (!info || cached(info.key)) {
+					return;
+				}
+				if (type === 'pointerdown') {
+					if (!isModifiedClick(ev)) {
+						startPrefetch(info);
 					}
-					const match = key === task;
-					tab.classList?.toggle?.('current', match);
-					if (match) {
-						tab.setAttribute?.('aria-current', 'page');
-						current = tab;
-					} else {
-						tab.removeAttribute?.('aria-current');
+					return;
+				}
+				if (pending !== info.key) {
+					cancelIntent();
+					pending = info.key;
+					timer = window.setTimeout?.(() => startPrefetch(info), 65);
+				}
+			},
+			true
+		);
+
+		onDocEvents(
+			'pointerleave focusout',
+			(ev, type) => {
+				const info = tabPrefetchInfo(ev.target, TARGETS);
+				if (
+					info?.key === pending &&
+					(type === 'focusout' || info.link === ev.target)
+				) {
+					cancelIntent();
+				}
+			},
+			true
+		);
+
+		onDocEvents(
+			'ran-booster:admin-mutation-success htmx:afterRequest',
+			(ev, type) => {
+				const verb = (
+					ev.detail?.requestConfig?.verb || 'get'
+				).toLowerCase();
+				if (type !== 'htmx:afterRequest' || verb !== 'get') {
+					clearCache();
+				}
+			}
+		);
+		window.addEventListener?.('pagehide', clearCache);
+
+		onDocEvents(
+			'click',
+			(ev) => {
+				const info =
+					isModifiedClick(ev) || typeof htmx?.swap !== 'function'
+						? null
+						: tabPrefetchInfo(ev.target, TARGETS);
+				const entry = info ? cached(info.key) : null;
+				if (!entry) {
+					return;
+				}
+				cancelIntent();
+				ev.preventDefault?.();
+				ev.stopPropagation?.();
+				ev.stopImmediatePropagation?.();
+				const seq = ++swapSeq;
+				activeXhr?.abort?.();
+				const reg = regionOf(info.targetId);
+				const nav = navOf(reg);
+				restoreFocus = isFocusInside(nav, { elt: info.link });
+				if (entry.html !== undefined) {
+					applyPrefetch(info, entry, seq);
+					return;
+				}
+				setRegionBusy(reg, true, SEL);
+				entry.promise?.then((res) => {
+					if (seq === swapSeq) {
+						restoreFocus = restoreFocus && !hasMovedFocusAway(nav);
+						applyPrefetch(info, res, seq);
 					}
 				});
-			return current;
-		}
+			},
+			true
+		);
 
-		bindDocEvents(['htmx:beforeRequest'], (ev) => {
+		onDocEvents('htmx:beforeRequest', (ev) => {
 			if (!isTab(ev)) {
 				return;
 			}
-			const region = regionOf(ev.detail.target.id);
+			swapSeq += 1;
+			const reg = regionOf(ev.detail.target.id);
 			activeXhr = ev.detail.xhr;
 			navSnapshot = undefined;
-			const nav = region?.querySelector?.(
-				'.ran-booster-provider-task-tabs'
-			);
-			restoreFocus = isFocusInside(nav || region, ev.detail);
-			setRegionBusy(region, true, SEL);
+			restoreFocus = isFocusInside(navOf(reg), ev.detail);
+			setRegionBusy(reg, true, SEL);
 		});
 
-		bindDocEvents(
-			['htmx:beforeSwap'],
+		onDocEvents(
+			'htmx:beforeSwap',
 			(ev) => {
 				if (!isTab(ev)) {
 					return;
 				}
-				const targetId = ev.detail.target.id;
+				const id = ev.detail.target.id;
 				if (ev.detail.xhr !== activeXhr) {
-					ev.detail.shouldSwap = false;
-					ev.preventDefault?.();
+					failSwap(ev);
 					return;
 				}
-				const ok = validateHtmxSwap(ev, {
-					onLogin: () => clearTab(targetId),
-					onInvalid: () => clearTab(targetId, true),
-				});
-				if (!ok) {
+				if (
+					!validateHtmxSwap(ev, {
+						onLogin: () => clearTab(id),
+						onInvalid: () => clearTab(id, true),
+					})
+				) {
 					return;
 				}
-				const region = regionOf(targetId);
-				const nav = region?.querySelector?.(
-					'.ran-booster-provider-task-tabs'
-				);
 				restoreFocus =
-					restoreFocus && !hasMovedFocusAway(nav || region);
-				if (targetId === TRBL_PANEL) {
+					restoreFocus && !hasMovedFocusAway(navOf(regionOf(id)));
+				if (id === TRBL_PANEL) {
 					navSnapshot =
 						window.ranBoosterUI?.repositoryNavigation?.snapshot?.(
 							ev.detail.target
@@ -641,63 +838,34 @@
 			true
 		);
 
-		function finalizeProviderSwap(region, shouldFocus) {
-			initProviderRepositoryFilter(region);
-			const panel = region.querySelector?.(`#${PROV_PANEL}`);
-			const tab = syncProviderCurrent(
-				region,
-				panel?.dataset?.ranBoosterProviderTask || ''
-			);
-			if (shouldFocus) {
-				tab?.focus?.({ preventScroll: true });
-			}
-			region.dispatchEvent?.(
-				new window.CustomEvent('ran-booster:provider-tasks-ready', {
-					bubbles: true,
-					detail: { panel, root: region },
-				})
-			);
-		}
-
-		bindDocEvents(['htmx:afterSwap'], (ev) => {
+		onDocEvents('htmx:afterSwap', (ev) => {
 			if (!isTab(ev) || ev.detail?.xhr !== activeXhr) {
 				return;
 			}
-			const targetId = ev.detail.target.id;
+			const id = ev.detail.target.id;
 			const shouldFocus = restoreFocus;
-			const snapshot = navSnapshot;
-			const region = clearTab(targetId);
+			const snap = navSnapshot;
+			const reg = clearTab(id);
 			renderedUrl = new URL(window.location.href);
-			if (!region) {
+			if (!reg) {
 				return;
 			}
-			if (targetId === PROV_PANEL) {
-				finalizeProviderSwap(region, shouldFocus);
+			if (id === PROV_PANEL) {
+				finishProviderSwap(reg, PROV_PANEL, shouldFocus);
 				return;
 			}
-			window.ranBoosterUI?.repositoryNavigation?.transfer?.(
-				region,
-				snapshot
-			);
-			initTroubleshootingCredentialChoices(region);
+			window.ranBoosterUI?.repositoryNavigation?.transfer?.(reg, snap);
+			initTroubleshootingCredentialChoices(reg);
 			if (shouldFocus) {
-				region
-					.querySelector?.(
-						'.ran-booster-troubleshooting__tabs [aria-current="page"]'
-					)
-					?.focus?.({ preventScroll: true });
+				reg.querySelector?.(
+					'.ran-booster-troubleshooting__tabs [aria-current="page"]'
+				)?.focus?.({ preventScroll: true });
 			}
 		});
 
-		bindDocEvents(['htmx:sendAbort'], (ev) => {
+		onDocEvents(HTMX_TERM, (ev, type) => {
 			if (isTab(ev) && ev.detail?.xhr === activeXhr) {
-				clearTab(ev.detail.target.id);
-			}
-		});
-
-		onHtmxErrors((ev) => {
-			if (isTab(ev) && ev.detail?.xhr === activeXhr) {
-				clearTab(ev.detail.target.id, true);
+				clearTab(ev.detail.target.id, type !== 'htmx:sendAbort');
 			}
 		});
 	}
@@ -727,54 +895,37 @@
 		const part = (root, name) =>
 			root?.querySelector?.(`[data-ran-booster-activity-${name}]`);
 
-		let previousLastRow = null;
-		let pendingFocusRow = null;
+		let prevLast = null;
+		let pendingRow = null;
 		let restoreFocus = false;
 
-		function setBusy(busy) {
+		const setBusy = (busy) => {
 			const root = getRoot();
 			setRegionBusy(root, busy, SEL);
 			const note = busy ? part(root, 'announcement') : null;
 			if (note) {
 				note.textContent = '';
 			}
-		}
-
-		function resetActivity(showErr = false) {
+		};
+		const resetActivity = (showErr = false) => {
 			setBusy(false);
-			previousLastRow = null;
-			pendingFocusRow = null;
+			prevLast = pendingRow = null;
 			restoreFocus = false;
 			if (showErr) {
 				revealAlert(part(getRoot(), 'error'));
 			}
-		}
-
-		function focusLoaded(root, row) {
-			const target =
+		};
+		const focusLoaded = (root, row) => {
+			const el =
 				part(root, 'exhausted') ||
 				row?.querySelector?.(
 					'a[href], button, [role="button"], summary'
 				) ||
 				part(root, 'load-older');
-			target?.focus?.({ preventScroll: true });
-		}
+			el?.focus?.({ preventScroll: true });
+		};
 
-		function findFirstNewRow() {
-			let cur =
-				previousLastRow?.isConnected === false
-					? null
-					: previousLastRow?.nextElementSibling;
-			while (cur) {
-				if (cur.hasAttribute?.('data-ran-booster-activity-row')) {
-					return cur;
-				}
-				cur = cur.nextElementSibling;
-			}
-			return null;
-		}
-
-		bindDocEvents(['htmx:beforeRequest'], (ev) => {
+		onDocEvents('htmx:beforeRequest', (ev) => {
 			if (!isTarget(ev)) {
 				return;
 			}
@@ -783,14 +934,14 @@
 					'[data-ran-booster-activity-row]'
 				) || []
 			);
-			previousLastRow = rows.length ? rows[rows.length - 1] : null;
-			pendingFocusRow = null;
+			prevLast = rows.length ? rows[rows.length - 1] : null;
+			pendingRow = null;
 			restoreFocus = isFocusInside(ev.detail.target, ev.detail);
 			setBusy(true);
 		});
 
-		bindDocEvents(
-			['htmx:beforeSwap'],
+		onDocEvents(
+			'htmx:beforeSwap',
 			(ev) => {
 				if (!isTarget(ev)) {
 					return;
@@ -808,70 +959,71 @@
 			true
 		);
 
-		function announceLoaded(root, firstNewRow) {
-			const note = part(root, 'announcement');
-			if (!note) {
-				return;
+		const nextNewRow = (from) => {
+			let cur =
+				from?.isConnected === false ? null : from?.nextElementSibling;
+			while (
+				cur &&
+				!cur.hasAttribute?.('data-ran-booster-activity-row')
+			) {
+				cur = cur.nextElementSibling;
 			}
-			const t = window.wp?.i18n?.__ || ((s) => s);
-			let msg = '';
-			if (part(root, 'exhausted')) {
-				msg = t('No older activity is available.', 'ran-booster');
-			} else if (firstNewRow) {
-				msg = t('Older activity loaded.', 'ran-booster');
-			}
-			note.textContent = msg;
-		}
+			return cur || null;
+		};
 
-		bindDocEvents(['htmx:afterSwap'], (ev) => {
+		onDocEvents('htmx:afterSwap', (ev) => {
 			if (!isPrimary(ev)) {
 				return;
 			}
 			setBusy(false);
 			const root = getRoot();
-			const firstNewRow = findFirstNewRow();
-			previousLastRow = null;
-			pendingFocusRow = firstNewRow;
+			pendingRow = nextNewRow(prevLast);
+			prevLast = null;
 			const list = part(root, 'list');
 			if (list) {
 				window.ranBoosterRateLimit?.upgrade?.(list);
 			}
-			announceLoaded(root, firstNewRow);
+			const note = part(root, 'announcement');
+			if (note) {
+				const t = window.wp?.i18n?.__ || ((s) => s);
+				let msg = '';
+				if (part(root, 'exhausted')) {
+					msg = t('No older activity is available.', 'ran-booster');
+				} else if (pendingRow) {
+					msg = t('Older activity loaded.', 'ran-booster');
+				}
+				note.textContent = msg;
+			}
 			if (restoreFocus) {
-				focusLoaded(root, firstNewRow);
+				focusLoaded(root, pendingRow);
 			}
 		});
 
-		bindDocEvents(['htmx:afterSettle'], (ev) => {
+		onDocEvents('htmx:afterSettle', (ev) => {
 			if (!isPrimary(ev)) {
 				return;
 			}
 			if (restoreFocus) {
 				const root = getRoot();
-				const active = activeDoc(root).activeElement;
+				const doc = root?.ownerDocument || document;
+				const active = doc.activeElement;
 				if (
 					!active ||
-					active === activeDoc(root).body ||
+					active === doc.body ||
 					active.isConnected === false
 				) {
-					focusLoaded(root, pendingFocusRow);
+					focusLoaded(root, pendingRow);
 				}
 			}
 			restoreFocus = false;
-			pendingFocusRow = null;
+			pendingRow = null;
 		});
 
-		bindDocEvents(['htmx:sendAbort'], (ev) => {
-			if (isTarget(ev)) {
-				resetActivity();
-			}
-		});
-
-		onHtmxErrors((ev) => {
-			if (isTarget(ev)) {
-				resetActivity(true);
-			}
-		});
+		onDocEvents(
+			HTMX_TERM,
+			(ev, type) =>
+				isTarget(ev) && resetActivity(type !== 'htmx:sendAbort')
+		);
 	}
 
 	function initDocumentationDeepLinks() {
@@ -1088,53 +1240,46 @@
 		);
 	}
 
-	document.addEventListener?.(
+	onDocEvents(
 		'htmx:beforeSwap',
-		(event) => {
+		(ev) => {
 			if (
-				event.detail?.target?.id !==
+				ev.detail?.target?.id !==
 				'ran-booster-troubleshooting-diagnostics-region'
 			) {
 				return;
 			}
-			const { detail } = event;
-			const form = (detail.requestConfig?.elt || detail.elt)?.closest?.(
+			const d = ev.detail;
+			const form = (d.requestConfig?.elt || d.elt)?.closest?.(
 				'form[data-ran-booster-enhanced-mutation]'
 			);
-			if (!form) {
-				return;
+			if (form) {
+				validateHtmxSwap(ev, {
+					rejectFullDoc: true,
+					useHref: false,
+					onInvalid: () =>
+						typeof htmx !== 'undefined' &&
+						htmx.trigger?.(form, 'htmx:swapError', d),
+				});
 			}
-			validateHtmxSwap(event, {
-				rejectFullDoc: true,
-				useHref: false,
-				onInvalid: () =>
-					typeof htmx !== 'undefined' &&
-					htmx.trigger?.(form, 'htmx:swapError', detail),
-			});
 		},
 		true
 	);
 
-	['htmx:afterSwap', 'htmx:afterSettle'].forEach((ev) => {
-		document.addEventListener?.(ev, (event) => {
-			if (
-				event.detail?.target?.id !==
-				'ran-booster-troubleshooting-diagnostics-region'
-			) {
-				return;
-			}
-			const region = document.querySelector(
-				'#ran-booster-troubleshooting-diagnostics-region'
-			);
-			if (!region) {
-				return;
-			}
-			const swapped = ev === 'htmx:afterSwap';
-			if (swapped) {
-				initTroubleshootingCredentialChoices(region);
-			}
-			focusTroubleshootingValidationError(region, swapped);
-		});
+	onDocEvents('htmx:afterSwap htmx:afterSettle', (ev, type) => {
+		const id = 'ran-booster-troubleshooting-diagnostics-region';
+		if (ev.detail?.target?.id !== id) {
+			return;
+		}
+		const reg = document.querySelector(`#${id}`);
+		if (!reg) {
+			return;
+		}
+		const swapped = type === 'htmx:afterSwap';
+		if (swapped) {
+			initTroubleshootingCredentialChoices(reg);
+		}
+		focusTroubleshootingValidationError(reg, swapped);
 	});
 
 	function revealTroubleshootingDisclosure(control) {

@@ -117,7 +117,7 @@ if ( '' !== $credential_permission_hint ) {
 $credential_described_by = implode( ' ', $credential_described_by_parts );
 
 ?>
-	<div class="ran-booster-settings-field">
+	<div id="ran-booster-credential-field" class="ran-booster-settings-field"<?php echo ! empty( $credential_field_oob ) ? ' hx-swap-oob="outerHTML"' : ''; ?>>
 		<label for="ran-booster-credential-id"><?php esc_html_e( 'Repository access', 'ran-booster' ); ?></label>
 		<select id="ran-booster-credential-id" name="ran_booster[credential_id]" class="ran-booster-credential-input" aria-describedby="<?php echo esc_attr( $credential_described_by ); ?>"<?php echo $has_credential_error ? ' aria-invalid="true" autofocus' : ( $focus_credential_for_locked_not_found ? ' autofocus' : '' ); ?>>
 			<option value="" <?php selected( $selected_credential_id, '' ); ?>><?php esc_html_e( 'Default / public repository', 'ran-booster' ); ?></option>

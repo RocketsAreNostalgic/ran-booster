@@ -10,6 +10,7 @@ declare(strict_types=1);
 namespace RAN\Admin;
 
 use RAN\Admin\Component\AdminNotice;
+use RAN\Admin\Component\NoticeIcon;
 use RAN\Admin\Interaction\AdminHttpTransport;
 use RAN\Settings\PublicRepositoryLookupProfileStore;
 use RAN\Secrets\CredentialAuthority;
@@ -20,6 +21,7 @@ use RAN\RepositoryProvider\InvalidProviderCode;
 use RAN\RepositoryProvider\ProviderCode;
 use RAN\RepositoryProvider\ProviderFailure;
 use RAN\RepositoryProvider\ProviderRegistry;
+use RAN\RepositoryProvider\RepositoryBranchLister;
 use RAN\RepositoryProvider\RepositoryBrowseRequest;
 use RAN\RepositoryProvider\RepositoryBrowser;
 use RAN\RepositoryProvider\RepositoryBrowseResult;
@@ -28,8 +30,11 @@ use RAN\RepositoryProvider\RepositoryLocator;
 use RAN\RepositoryProvider\RepositoryLookupRequest;
 use RAN\RepositoryProvider\UnknownProvider;
 use RAN\RepositoryProvider\UnsupportedProviderCapability;
+use RAN\RepositoryProvider\WebhookNormalizer;
 use RAN\Secrets\SecretsFile;
 use RAN\Secrets\SecretsStorageUnavailable;
+use RAN\Storage\PluginRepository;
+use RAN\Storage\ThemeRepository;
 use RuntimeException;
 use Throwable;
 
@@ -49,7 +54,10 @@ final class RepositoryPickerController {
 		private SecretsFile $secrets,
 		private PublicRepositoryLookupProfileStore $public_lookup_profiles,
 		private ?CredentialExpiryObservationStore $expiry_observations = null,
-		?callable $clock = null
+		?callable $clock = null,
+		private ?ProviderSettingsPresenter $provider_settings = null,
+		private ?PluginRepository $plugins = null,
+		private ?ThemeRepository $themes = null
 	) {
 		$this->clock = null === $clock ? null : \Closure::fromCallable( $clock );
 	}
@@ -81,6 +89,10 @@ final class RepositoryPickerController {
 			);
 		}
 
+		$post_str = static function ( string $field ): string {
+			// phpcs:ignore WordPress.Security.NonceVerification.Missing -- check_ajax_referer() verified self::NONCE_ACTION above.
+			return isset( $_POST[ $field ] ) && is_string( $_POST[ $field ] ) ? wp_unslash( $_POST[ $field ] ) : '';
+		};
 		// phpcs:ignore WordPress.Security.NonceVerification.Missing -- check_ajax_referer() verified self::NONCE_ACTION above.
 		$provider_input = isset( $_POST['provider'] ) ? wp_unslash( $_POST['provider'] ) : '';
 		// phpcs:ignore WordPress.Security.NonceVerification.Missing -- check_ajax_referer() verified self::NONCE_ACTION above.
@@ -91,33 +103,36 @@ final class RepositoryPickerController {
 		$repository_input = isset( $_POST['repository'] ) ? wp_unslash( $_POST['repository'] ) : '';
 		// phpcs:ignore WordPress.Security.NonceVerification.Missing -- check_ajax_referer() verified self::NONCE_ACTION above.
 		$credential_input = isset( $_POST['credential_id'] ) ? wp_unslash( $_POST['credential_id'] ) : '';
-		// phpcs:ignore WordPress.Security.NonceVerification.Missing -- check_ajax_referer() verified self::NONCE_ACTION above.
-		$return_page = isset( $_POST['return_page'] ) && is_string( $_POST['return_page'] ) ? sanitize_key( wp_unslash( $_POST['return_page'] ) ) : '';
-		// phpcs:ignore WordPress.Security.NonceVerification.Missing -- check_ajax_referer() verified self::NONCE_ACTION above.
-		$return_connect = isset( $_POST['return_connect'] ) && is_string( $_POST['return_connect'] ) ? sanitize_text_field( wp_unslash( $_POST['return_connect'] ) ) : '';
-		// phpcs:ignore WordPress.Security.NonceVerification.Missing -- check_ajax_referer() verified self::NONCE_ACTION above.
-		$return_relink = isset( $_POST['return_relink'] ) && is_string( $_POST['return_relink'] ) ? sanitize_text_field( wp_unslash( $_POST['return_relink'] ) ) : '';
-		// phpcs:ignore WordPress.Security.NonceVerification.Missing -- check_ajax_referer() verified self::NONCE_ACTION above.
-		$update_uri_locked = '1' === (string) ( $_POST['update_uri_locked'] ?? '' );
+		$mode_key         = is_string( $mode_input ) ? sanitize_key( $mode_input ) : 'lookup';
 
-		$result = $this->dispatch(
-			$provider_input,
-			$mode_input,
-			$owner_input,
-			$repository_input,
-			$credential_input
-		);
+		if ( 'provider_switch' === $mode_key ) {
+			$provider_str = is_string( $provider_input ) ? $provider_input : '';
+			$switch       = $this->render_provider_switch_response( $provider_str, sanitize_text_field( $post_str( 'selected_credential_id' ) ) );
+			if ( AdminHttpTransport::is_htmx_request() ) {
+				AdminHttpTransport::send_htmx_ajax_html( $switch['status'], $switch['html'] );
+			}
+
+			return $switch['status'] >= 200 && $switch['status'] < 300
+				? wp_send_json_success( array( 'provider' => $provider_str ), $switch['status'] )
+				: wp_send_json_error( array( 'message' => __( 'The selected Git provider is not available.', 'ran-booster' ) ), $switch['status'] );
+		}
+
+		$result       = $this->dispatch( $provider_input, $mode_input, $owner_input, $repository_input, $credential_input );
+		$package_type = sanitize_key( $post_str( 'package_type' ) );
 
 		return $this->send_picker_response(
 			$result,
-			is_string( $mode_input ) ? sanitize_key( $mode_input ) : 'lookup',
+			$mode_key,
 			array(
 				'provider'          => is_string( $provider_input ) ? $provider_input : '',
 				'repository'        => is_string( $repository_input ) ? trim( $repository_input ) : '',
-				'return_page'       => $return_page,
-				'return_connect'    => $return_connect,
-				'return_relink'     => $return_relink,
-				'update_uri_locked' => $update_uri_locked,
+				'return_page'       => sanitize_key( $post_str( 'return_page' ) ),
+				'return_connect'    => sanitize_text_field( $post_str( 'return_connect' ) ),
+				'return_relink'     => sanitize_text_field( $post_str( 'return_relink' ) ),
+				'update_uri_locked' => '1' === $post_str( 'update_uri_locked' ),
+				'package_type'      => in_array( $package_type, array( 'plugin', 'theme' ), true ) ? $package_type : '',
+				'subdirectory'      => trim( $post_str( 'subdirectory' ), " \t/" ),
+				'connect'           => $post_str( 'connect' ),
 			)
 		);
 	}
@@ -247,36 +262,160 @@ final class RepositoryPickerController {
 	}
 
 	/**
-	 * Render a single HTMX HTML fragment for repository lookup or browse outcomes.
+	 * Render the "Already managed by Booster" lookup match notice shared by no-JS and HTMX flows.
+	 */
+	public static function render_managed_match_notice_html( string $name, string $url ): string {
+		$body = '<p>' . esc_html__( 'Already managed by Booster.', 'ran-booster' )
+			. ' <a href="' . esc_url( $url ) . '">'
+			. esc_html( sprintf( /* translators: %s: plugin or theme name. */ _x( 'Manage %s', 'package name', 'ran-booster' ), $name ) )
+			. '</a></p>'
+			. '<p>'
+			. esc_html__( 'Installing from a subdirectory?', 'ran-booster' ) . ' '
+			. '<a href="#ran-booster-repository-subdirectory" data-ran-booster-managed-match-subfolder>'
+			. esc_html__( 'Open Advanced: branch and subdirectory', 'ran-booster' )
+			. '</a>, '
+			. esc_html__( 'enter a repository subdirectory, then select Look up again before installing.', 'ran-booster' )
+			. '</p>';
+
+		return AdminNotice::markup( 'info', $body, array( 'classes' => array( 'ran-booster-repository-lookup__match' ) ) );
+	}
+
+	/**
+	 * Render a declarative HTMX OOB fragment set for switching the Git provider on the Create form.
+	 *
+	 * @internal
+	 * @return array{status: int, html: string}
+	 */
+	public function render_provider_switch_response( string $provider_input, string $selected_id = '' ): array {
+		try {
+			$provider_code    = ProviderCode::parse( $provider_input );
+			$provider_options = $this->resolve_provider_switch_options( $provider_code );
+		} catch ( InvalidProviderCode | UnknownProvider ) {
+			$provider_code    = null;
+			$provider_options = array();
+		}
+
+		$selected_option = null;
+		foreach ( $provider_options as $option ) {
+			if ( null !== $provider_code && ( $option['code'] ?? '' ) === $provider_code->value ) {
+				$selected_option = $option;
+				break;
+			}
+		}
+		if ( null === $provider_code || null === $selected_option ) {
+			return array(
+				'status' => 400,
+				'html'   => $this->render_htmx_response(
+					array(
+						'success' => false,
+						'status'  => 400,
+						'data'    => array(
+							'reason'  => 'provider_unavailable',
+							'message' => __( 'The selected Git provider is not available.', 'ran-booster' ),
+						),
+					),
+					'provider_switch',
+					array( 'provider' => $provider_input )
+				),
+			);
+		}
+
+		$resolved_id = '';
+		foreach ( is_array( $selected_option['credential_profiles'] ?? null ) ? $selected_option['credential_profiles'] : array() as $profile ) {
+			if ( '' !== $selected_id && ( $profile['id'] ?? '' ) === $selected_id ) {
+				$resolved_id = $selected_id;
+				break;
+			}
+		}
+
+		$attrs        = array(
+			'data-ran-booster-picker-response'        => '1',
+			'data-ran-booster-picker-ok'              => '1',
+			'data-ran-booster-picker-mode'            => 'provider_switch',
+			'data-ran-booster-picker-field'           => 'provider_switch',
+			'data-ran-booster-provider-code'          => $provider_code->value,
+			'data-ran-booster-provider-available'     => ! empty( $selected_option['available'] ) ? '1' : '0',
+			'data-ran-booster-provider-browse'        => ! empty( $selected_option['browse'] ) ? '1' : '0',
+			'data-ran-booster-provider-webhooks'      => ! empty( $selected_option['webhooks'] ) ? '1' : '0',
+			'data-ran-booster-provider-list-branches' => ! empty( $selected_option['list_branches'] ) ? '1' : '0',
+		);
+		$trust_notice = is_string( $selected_option['trust_notice'] ?? null ) ? $selected_option['trust_notice'] : '';
+		$oob          = $this->render_credential_field_oob( $provider_code->value, $provider_options, $selected_option, $resolved_id )
+			. AdminNotice::markup(
+				'info',
+				'<p data-ran-booster-provider-trust-notice-text>' . esc_html( $trust_notice ) . '</p>',
+				array(
+					'id'         => 'ran-booster-provider-trust-notice',
+					'classes'    => array( 'ran-booster-settings-fields__notice' ),
+					'attributes' => array(
+						'data-ran-booster-provider-trust-notice' => true,
+						'hidden'      => '' === $trust_notice,
+						'hx-swap-oob' => 'outerHTML',
+					),
+				)
+			)
+			. self::oob_field_error( 'ran-booster-repository-name-error', 'repository', false )
+			. '<div id="ran-booster-repository-picker-list" class="ran-booster-repository-picker__list" aria-busy="false" hx-swap-oob="innerHTML"></div>';
+
+		return array(
+			'status' => 200,
+			'html'   => '<div' . self::format_html_attributes( $attrs ) . '></div>' . $oob,
+		);
+	}
+
+	/**
+	 * Render a declarative HTMX HTML fragment (with OOB updates) for repository lookup or browse outcomes.
 	 *
 	 * @internal
 	 * @param array{success: bool, status: int, data: array<string, mixed>} $result
 	 * @param array<string, mixed>                                          $context
 	 */
 	public function render_htmx_response( array $result, string $mode, array $context = array() ): string {
-		$data    = $result['data'];
-		$success = $result['success'];
-		$reason  = is_string( $data['reason'] ?? null ) ? $data['reason'] : '';
-		$message = is_string( $data['message'] ?? null ) ? $data['message'] : '';
-		$attrs   = array(
+		$data     = $result['data'];
+		$success  = $result['success'];
+		$reason   = is_string( $data['reason'] ?? null ) ? $data['reason'] : '';
+		$message  = is_string( $data['message'] ?? null ) ? $data['message'] : '';
+		$attrs    = array(
 			'data-ran-booster-picker-response' => '1',
 			'data-ran-booster-picker-ok'       => $success ? '1' : '0',
 			'data-ran-booster-picker-mode'     => $mode,
 			'data-ran-booster-picker-reason'   => $reason,
 		);
+		$body     = '';
+		$repo_oob = self::oob_field_error( 'ran-booster-repository-name-error', 'repository', false );
+		$cred_oob = self::oob_field_error( 'ran-booster-credential-id-error', 'credential', false );
+		$list_oob = '<div id="ran-booster-repository-picker-list" class="ran-booster-repository-picker__list" aria-busy="false" hx-swap-oob="innerHTML"></div>';
 
 		if ( $success && 'lookup' === $mode ) {
 			$repo                                   = is_array( $data['repository'] ?? null ) ? $data['repository'] : array();
+			$repo_provider                          = is_string( $repo['provider'] ?? null ) && '' !== $repo['provider']
+				? $repo['provider']
+				: ( is_string( $context['provider'] ?? null ) ? $context['provider'] : '' );
+			$repo_id                                = is_string( $repo['provider_repository_id'] ?? null ) ? $repo['provider_repository_id'] : '';
 			$attrs['data-ran-booster-picker-field'] = 'status';
 			$attrs['data-ran-booster-picker-announcement']   = __( 'Repository found.', 'ran-booster' );
 			$attrs['data-ran-booster-repo-locator']          = is_string( $repo['locator'] ?? null ) ? $repo['locator'] : '';
-			$attrs['data-ran-booster-repo-id']               = is_string( $repo['provider_repository_id'] ?? null ) ? $repo['provider_repository_id'] : '';
+			$attrs['data-ran-booster-repo-id']               = $repo_id;
 			$attrs['data-ran-booster-repo-identity-source']  = is_string( $repo['identity_source'] ?? null ) ? $repo['identity_source'] : '';
 			$attrs['data-ran-booster-repo-default-branch']   = is_string( $repo['default_branch'] ?? null ) ? $repo['default_branch'] : '';
 			$attrs['data-ran-booster-repo-credential-id']    = is_string( $repo['credential_id'] ?? null ) ? $repo['credential_id'] : '';
 			$attrs['data-ran-booster-repo-credential-label'] = is_string( $repo['credential_label'] ?? null ) ? $repo['credential_label'] : '';
 			$attrs['data-ran-booster-repo-private']          = ! empty( $repo['private'] ) ? '1' : '0';
 			$body = '<p class="ran-booster-repository-lookup__found">' . esc_html__( 'Repository found.', 'ran-booster' ) . '</p>';
+
+			$managed_match = $this->resolve_managed_match(
+				is_string( $context['package_type'] ?? null ) ? $context['package_type'] : '',
+				$repo_provider,
+				$repo_id,
+				is_string( $context['subdirectory'] ?? null ) ? $context['subdirectory'] : '',
+				is_string( $context['connect'] ?? null ) ? $context['connect'] : ''
+			);
+			if ( null !== $managed_match ) {
+				$attrs['data-ran-booster-match-kind'] = 'managed';
+				$attrs['data-ran-booster-match-name'] = $managed_match['name'];
+				$attrs['data-ran-booster-match-url']  = $managed_match['url'];
+				$body                                .= self::render_managed_match_notice_html( $managed_match['name'], $managed_match['url'] );
+			}
 		} elseif ( $success ) {
 			$repositories = is_array( $data['repositories'] ?? null ) ? $data['repositories'] : array();
 			$count        = count( $repositories );
@@ -292,48 +431,201 @@ final class RepositoryPickerController {
 			$attrs['data-ran-booster-picker-status-text']     = $status_text;
 			$attrs['data-ran-booster-picker-partial-message'] = $partial;
 			$attrs['data-ran-booster-picker-announcement']    = $status_text;
-			$body = 0 === $count
+			$list_html                                        = 0 === $count
 				? '<p class="ran-booster-repository-picker__empty">' . esc_html__( 'No repositories were found for that filter.', 'ran-booster' ) . '</p>'
 				: self::render_repository_list_items_html( $repositories, true );
+			$list_oob = '<p id="ran-booster-repository-picker-status" class="ran-booster-repository-picker__status" hx-swap-oob="innerHTML">' . esc_html( $status_text ) . '</p>'
+				. '<div id="ran-booster-repository-picker-list" class="ran-booster-repository-picker__list" aria-busy="false" hx-swap-oob="innerHTML">' . $list_html . '</div>';
 		} else {
 			$field                                  = is_string( $data['field'] ?? null ) ? $data['field'] : '';
 			$attrs['data-ran-booster-picker-field'] = '' !== $field ? $field : 'status';
 			$provider_str                           = is_string( $context['provider'] ?? null ) ? $context['provider'] : '';
-			$update_uri_locked                      = ! empty( $context['update_uri_locked'] );
 			if ( 'repository' === $field && 'repository_not_found_or_no_access' === $reason ) {
-				$add_url = $this->build_credential_return_url( $provider_str, 'add', '', $context );
-				$body    = self::render_not_found_error_html( $add_url, $update_uri_locked );
-				$attrs['data-ran-booster-picker-announcement'] = wp_strip_all_tags( $body );
+				$error_html                                    = self::render_not_found_error_html(
+					$this->build_credential_return_url( $provider_str, 'add', '', $context ),
+					! empty( $context['update_uri_locked'] )
+				);
+				$attrs['data-ran-booster-picker-announcement'] = wp_strip_all_tags( $error_html );
+				$repo_oob                                      = self::oob_field_error( 'ran-booster-repository-name-error', 'repository', true, '', $error_html );
 			} elseif ( 'repository' === $field ) {
 				$text = '' !== $message ? $message : __( 'Enter a repository in owner/repo format.', 'ran-booster' );
-				$body = esc_html( $text );
 				$attrs['data-ran-booster-picker-announcement'] = $text;
+				$repo_oob                                      = self::oob_field_error( 'ran-booster-repository-name-error', 'repository', true, $text );
 			} elseif ( 'credential' === $field ) {
-				$cred_id     = is_string( $data['credential_id'] ?? null ) ? $data['credential_id'] : '';
-				$cred_label  = is_string( $data['credential_label'] ?? null ) ? $data['credential_label'] : '';
-				$expired_on  = is_string( $data['expired_on'] ?? null ) ? $data['expired_on'] : '';
-				$replace_url = ! empty( $data['credential_editable'] ) && '' !== $cred_id
+				$cred_id                                       = is_string( $data['credential_id'] ?? null ) ? $data['credential_id'] : '';
+				$replace_url                                   = ! empty( $data['credential_editable'] ) && '' !== $cred_id
 					? $this->build_credential_return_url( $provider_str, 'replace', $cred_id, $context )
 					: '';
-				$body        = self::render_credential_error_html( $reason, $message, $replace_url, $cred_id, $cred_label, $expired_on );
-				$attrs['data-ran-booster-picker-announcement'] = wp_strip_all_tags( $body );
+				$error_html                                    = self::render_credential_error_html(
+					$reason,
+					$message,
+					$replace_url,
+					$cred_id,
+					is_string( $data['credential_label'] ?? null ) ? $data['credential_label'] : '',
+					is_string( $data['expired_on'] ?? null ) ? $data['expired_on'] : ''
+				);
+				$attrs['data-ran-booster-picker-announcement'] = wp_strip_all_tags( $error_html );
+				$cred_oob                                      = self::oob_field_error( 'ran-booster-credential-id-error', 'credential', true, '', $error_html );
 			} else {
 				$text = '' !== $message
 					? $message
 					: ( 'lookup' === $mode
 						? __( 'Repository lookup failed. Please try again.', 'ran-booster' )
 						: __( 'Repository browsing failed. Please try again.', 'ran-booster' ) );
-				$body = AdminNotice::markup( 'error', '<p>' . esc_html( $text ) . '</p>' );
+				$body = AdminNotice::markup( 'error', '<p>' . esc_html( $text ) . '</p>', array( 'classes' => array( 'ran-booster-repository-lookup__error-notice' ) ) );
 				$attrs['data-ran-booster-picker-announcement'] = $text;
 			}
 		}
 
-		$attr_html = '';
+		return '<div' . self::format_html_attributes( $attrs ) . '>' . $body . '</div>' . $repo_oob . $cred_oob . $list_oob;
+	}
+
+	/** @param array<string, string> $attrs */
+	private static function format_html_attributes( array $attrs ): string {
+		$html = '';
 		foreach ( $attrs as $name => $value ) {
-			$attr_html .= ' ' . $name . '="' . esc_attr( $value ) . '"';
+			$html .= ' ' . $name . '="' . esc_attr( $value ) . '"';
 		}
 
-		return '<div' . $attr_html . '>' . $body . '</div>';
+		return $html;
+	}
+
+	private static function oob_field_error( string $id, string $field, bool $visible, string $message = '', ?string $message_html = null ): string {
+		return NoticeIcon::validity_indicator_markup(
+			$id,
+			$visible ? $message : '',
+			field: $field,
+			hidden: ! $visible,
+			message_html: $visible ? $message_html : null,
+			attributes: array( 'hx-swap-oob' => 'outerHTML' )
+		);
+	}
+
+	/**
+	 * Resolve a unique already-managed package match for the looked-up repository and subdirectory.
+	 *
+	 * @return array{name: string, url: string}|null
+	 */
+	private function resolve_managed_match(
+		string $package_type,
+		string $provider_code,
+		string $repository_id,
+		string $subdirectory,
+		string $connect
+	): ?array {
+		if ( '' !== $connect || '' === $repository_id || '' === $provider_code ) {
+			return null;
+		}
+		$folder = trim( $subdirectory, " \t/" );
+		try {
+			$packages = match ( $package_type ) {
+				'plugin' => $this->plugins?->all_booster_plugins(),
+				'theme'  => $this->themes?->all_booster_themes(),
+				default  => null,
+			};
+		} catch ( Throwable ) {
+			return null;
+		}
+		if ( null === $packages ) {
+			return null;
+		}
+		$matches = array_values(
+			array_filter(
+				$packages,
+				static fn ( \RAN\Package $package ): bool => (string) $package->get_provider_code() === $provider_code
+					&& (string) $package->get_provider_repository_id() === $repository_id
+					&& trim( (string) $package->get_subdirectory(), " \t/" ) === $folder
+			)
+		);
+		if ( 1 !== count( $matches ) || '' === (string) $matches[0]->get_identifier() ) {
+			return null;
+		}
+		$package_view = 'theme' === $package_type ? PackagePagePresenter::theme() : PackagePagePresenter::plugin();
+
+		return array(
+			'name' => $matches[0]->get_display_name(),
+			'url'  => add_query_arg(
+				array(
+					'page'    => $package_view->get_page_slug(),
+					'package' => rawurlencode( (string) $matches[0]->get_identifier() ),
+				),
+				$package_view->get_admin_url()
+			),
+		);
+	}
+
+	/**
+	 * Build display-safe provider options for provider switch OOB fragments.
+	 *
+	 * @return list<array<string, mixed>>
+	 */
+	private function resolve_provider_switch_options( ProviderCode $provider_code ): array {
+		if ( null !== $this->provider_settings ) {
+			return ProviderSettingsPresenter::package_choices(
+				$this->provider_settings->build_package_form( $provider_code->value )
+			)['providers'];
+		}
+
+		$provider = $this->providers->get( $provider_code );
+		$metadata = $this->providers->metadata()[ $provider_code->value ] ?? null;
+		$admin    = $metadata?->admin;
+		$profiles = array();
+		if ( null !== $admin && CredentialAuthority::held() ) {
+			try {
+				$raw_profiles = $this->secrets->credential_profiles( $provider_code );
+			} catch ( SecretsStorageUnavailable ) {
+				$raw_profiles = array();
+			}
+			foreach ( $raw_profiles as $profile ) {
+				$kind       = $admin->get_credential_kind( $profile['kind'] );
+				$profiles[] = array(
+					'id'         => $profile['id'],
+					'label'      => $profile['label'],
+					'kind'       => $profile['kind'],
+					'kind_label' => null !== $kind ? $kind->short_label : $profile['kind'],
+					'detail'     => '',
+					'source'     => $profile['source'],
+					'configured' => $profile['configured'],
+				);
+			}
+		}
+		$example = $admin?->setup?->credential_example;
+
+		return array(
+			array(
+				'code'                       => $provider_code->value,
+				'available'                  => true,
+				'browse'                     => $provider instanceof RepositoryBrowser,
+				'webhooks'                   => $provider instanceof WebhookNormalizer,
+				'list_branches'              => $provider instanceof RepositoryBranchLister,
+				'credential_example'         => is_string( $example ) && '' !== $example ? $example : __( 'an access token', 'ran-booster' ),
+				'credential_permission_hint' => is_string( $admin?->setup?->credential_permission_hint ) ? $admin->setup->credential_permission_hint : '',
+				'trust_notice'               => null,
+				'credential_profiles'        => $profiles,
+			),
+		);
+	}
+
+	/**
+	 * Render `#ran-booster-credential-field` as an OOB fragment by reusing the canonical credential field view.
+	 *
+	 * @param list<array<string, mixed>> $provider_options
+	 * @param array<string, mixed>       $selected_provider_option
+	 */
+	// phpcs:ignore Generic.CodeAnalysis.UnusedFunctionParameter.FoundBeforeLastUsed -- Caller-bound variables read by views/packages/fields/credential.php.
+	private function render_credential_field_oob(
+		string $provider_code,
+		array $provider_options,
+		array $selected_provider_option,
+		string $selected_id
+	): string {
+		$selected_credential_id = $selected_id;
+		$repository_read_only   = false;
+		$credential_field_oob   = true;
+		ob_start();
+		require dirname( __DIR__, 2 ) . '/views/packages/fields/credential.php';
+
+		return (string) ob_get_clean();
 	}
 
 	/**

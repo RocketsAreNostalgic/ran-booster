@@ -858,6 +858,134 @@ final class RepositoryPickerControllerTest extends TestCase {
 		self::assert_omits_all( $list_html, array( 'data-ran-booster-repo-filter-text="acme/widget-plugin main', 'work token' ) );
 	}
 
+	public function test_render_htmx_response_emits_oob_fragments_for_lookup_browse_and_managed_match(): void {
+		$managed_plugin = new class() extends \RAN\Plugin {
+			public function __construct() {
+				$this->file         = 'managed-plugin/managed-plugin.php';
+				$this->name         = 'Managed Plugin';
+				$this->repository   = new \RAN\ManagedRepository( 'gh', 'acme/managed', 'repo-42', 'main' );
+				$this->subdirectory = 'packages/sub';
+			}
+		};
+		$plugins        = $this->createStub( \RAN\Storage\PluginRepository::class );
+		$plugins->method( 'all_booster_plugins' )->willReturn( array( $managed_plugin ) );
+		$controller = new RepositoryPickerController(
+			new ProviderRegistry( array( $this->browser_provider( 'gh' ) ) ),
+			$this->createStub( SecretsFile::class ),
+			$this->public_lookup_profiles,
+			plugins: $plugins
+		);
+
+		$lookup_result = array(
+			'success' => true,
+			'status'  => 200,
+			'data'    => array(
+				'repository' => array(
+					'provider'               => 'gh',
+					'locator'                => 'acme/managed',
+					'provider_repository_id' => 'repo-42',
+					'identity_source'        => 'picker',
+					'default_branch'         => 'main',
+				),
+			),
+		);
+
+		// Matching subdirectory emits server-rendered managed match notice + OOB cleared errors/list.
+		$matched_html = $controller->render_htmx_response(
+			$lookup_result,
+			'lookup',
+			array(
+				'provider'     => 'gh',
+				'package_type' => 'plugin',
+				'subdirectory' => '/packages/sub/',
+				'connect'      => '',
+			)
+		);
+		self::assert_contains_all(
+			$matched_html,
+			array(
+				'data-ran-booster-match-kind="managed"',
+				'data-ran-booster-match-name="Managed Plugin"',
+				'Already managed by Booster.',
+				'data-ran-booster-managed-match-subfolder',
+				'id="ran-booster-repository-name-error"',
+				'id="ran-booster-credential-id-error"',
+				'id="ran-booster-repository-picker-list"',
+				'hx-swap-oob="outerHTML"',
+				'hx-swap-oob="innerHTML"',
+			)
+		);
+
+		// Different subdirectory or active connect selection omits managed match notice.
+		$other_sub = $controller->render_htmx_response(
+			$lookup_result,
+			'lookup',
+			array(
+				'provider'     => 'gh',
+				'package_type' => 'plugin',
+				'subdirectory' => 'packages/other',
+				'connect'      => '',
+			)
+		);
+		self::assertStringNotContainsString( 'data-ran-booster-match-kind="managed"', $other_sub );
+		self::assertStringNotContainsString( 'Already managed by Booster.', $other_sub );
+
+		// Browse success emits OOB picker status + OOB repository list.
+		$browse_html = $controller->render_htmx_response(
+			array(
+				'success' => true,
+				'status'  => 200,
+				'data'    => array(
+					'repositories' => array(
+						array(
+							'locator'        => 'acme/widget',
+							'default_branch' => 'main',
+							'private'        => false,
+						),
+					),
+					'partial'      => false,
+					'message'      => null,
+				),
+			),
+			'public',
+			array( 'provider' => 'gh' )
+		);
+		self::assert_contains_all(
+			$browse_html,
+			array(
+				'id="ran-booster-repository-picker-status"',
+				'id="ran-booster-repository-picker-list"',
+				'hx-swap-oob="innerHTML"',
+				'1 repository',
+				'data-ran-booster-repo-locator="acme/widget"',
+			)
+		);
+	}
+
+	public function test_render_provider_switch_response_emits_oob_credential_field_and_fails_closed_for_unknown_provider(): void {
+		$controller = $this->controller( new ExternalFixtureProvider( 'fixture' ), array( 'cred_a' ) );
+		$ok         = $controller->render_provider_switch_response( 'fixture', 'cred_a' );
+		self::assertSame( 200, $ok['status'] );
+		self::assert_contains_all(
+			$ok['html'],
+			array(
+				'data-ran-booster-picker-response="1"',
+				'data-ran-booster-picker-mode="provider_switch"',
+				'data-ran-booster-provider-code="fixture"',
+				'id="ran-booster-credential-field"',
+				'hx-swap-oob="outerHTML"',
+				'id="ran-booster-provider-trust-notice"',
+				'id="ran-booster-repository-name-error"',
+				'id="ran-booster-repository-picker-list"',
+			)
+		);
+
+		$missing = $controller->render_provider_switch_response( 'unknown-provider' );
+		self::assertSame( 400, $missing['status'] );
+		self::assertStringContainsString( 'data-ran-booster-picker-ok="0"', $missing['html'] );
+		self::assertStringContainsString( 'The selected Git provider is not available.', $missing['html'] );
+	}
+
 	/** @return iterable<string, array{string}> */
 	public static function nested_group_locator_provider(): iterable {
 		yield 'three segments' => array( 'group/subgroup/project' );

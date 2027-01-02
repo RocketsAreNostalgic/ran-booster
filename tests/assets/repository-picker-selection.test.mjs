@@ -1,217 +1,119 @@
-// Non-E2E form-associated control, inline browse-list selection, hidden-credential,
-// and context-event tests for assets/ran-booster-repository-picker.js
-// (standard branch='inside' create-form lookup is covered by J03, J12, and J16).
+// Unit contracts for 0ms local repository filtering, form-associated controls,
+// context events, and credential-return session/URL handling in ran-booster-repository-picker.js.
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import {
-	extractFunctionSource,
+	FakeElement,
 	loadFunction,
 	readAsset,
+	sprintf,
 	TestCustomEvent,
 } from './helpers.mjs';
 
 const source = readAsset('ran-booster-repository-picker.js');
+const $ = (root, sel) => root?.querySelector?.(sel) || null;
+const attr = (el, name) => el?.getAttribute?.(name) || '';
 const findFormControl = loadFunction(source, 'findFormControl');
-const repositorySelectionControls = loadFunction(
+const repositoryResultStatus = loadFunction(source, 'repositoryResultStatus', {
+	_n: (s, p, n) => (n === 1 ? s : p),
+	sprintf,
+});
+const normalizeInstallReturnState = loadFunction(
 	source,
-	'repositorySelectionControls',
-	{ findFormControl }
+	'normalizeInstallReturnState',
+	{
+		CREATE_PAGES: [
+			'ran-booster-plugins-create',
+			'ran-booster-themes-create',
+		],
+	}
 );
-const applyRepositorySelection = loadFunction(
+const cleanCredentialReturnUrl = loadFunction(
 	source,
-	'applyRepositorySelection',
-	{ repositorySelectionControls }
+	'cleanCredentialReturnUrl',
+	{ URL }
 );
 
-const control = (className, value = '', extra = {}) => ({
-	className,
-	value,
-	...extra,
-	matches(selector) {
-		return selector === `.${this.className}`;
-	},
+test('findFormControl resolves form-associated controls outside the form subtree', () => {
+	const outside = {
+		matches: (sel) => sel === '.ran-booster-branch-input',
+	};
+	const inside = {
+		matches: (sel) => sel === '.ran-booster-repository-input',
+	};
+	const form = {
+		elements: [inside, outside],
+		querySelector: (sel) => (inside.matches(sel) ? inside : null),
+	};
+	assert.equal(
+		findFormControl(form, '.ran-booster-repository-input'),
+		inside
+	);
+	assert.equal(findFormControl(form, '.ran-booster-branch-input'), outside);
+	assert.equal(findFormControl(form, '.missing'), null);
+	assert.equal(findFormControl(null, '.ran-booster-branch-input'), null);
 });
 
-function formFixture({ branch = 'outside', withCredential = true } = {}) {
-	const controls = {
-		repository: control('ran-booster-repository-input', 'old/repo'),
-		branch: control('ran-booster-branch-input', 'old-branch'),
-		credential: control('ran-booster-credential-input', 'old-credential'),
-		provider: control('ran-booster-provider-input', 'gh'),
-		providerRepositoryId: control(
-			'ran-booster-provider-repository-id-input',
-			'111'
-		),
-		identitySource: control(
-			'ran-booster-provider-repository-identity-source-input',
-			'stored'
-		),
-	};
-	const descendants = Object.entries(controls)
-		.filter(
-			([key]) =>
-				(key !== 'branch' || branch === 'inside') &&
-				(key !== 'credential' || withCredential)
-		)
-		.map(([, element]) => element);
-	const elements =
-		branch === 'outside'
-			? descendants.concat(controls.branch)
-			: [...descendants];
-	const appended = [];
-
-	return {
-		controls,
-		appended,
-		form: {
-			elements,
-			ownerDocument: { createElement: () => control('') },
-			querySelector: (selector) =>
-				descendants.find((element) => element.matches(selector)) ||
-				null,
-			appendChild(element) {
-				appended.push(element);
-				descendants.push(element);
+test('filterRenderedRepositories filters rows locally in 0ms, preserves partial warnings, and announces politely', () => {
+	const spoken = [];
+	const filter = loadFunction(source, 'filterRenderedRepositories', {
+		$,
+		__: (t) => t,
+		repositoryResultStatus,
+		window: {
+			ranBoosterAnnounce: (msg, pol) => spoken.push({ msg, pol }),
+		},
+	});
+	const row = (filterText, label) =>
+		Object.assign(new FakeElement('button'), {
+			className: 'ran-booster-repository-picker__repository',
+			dataset: { ranBoosterRepoFilterText: filterText },
+			textContent: label,
+		});
+	const rows = [
+		row('acme/alpha-plugin alpha', 'acme/alpha-plugin'),
+		row('acme/beta-theme beta', 'acme/beta-theme'),
+	];
+	let emptyEl = null;
+	const list = {
+		ownerDocument: {
+			createElement: (tag) => {
+				const el = new FakeElement(tag);
+				return el;
 			},
 		},
-	};
-}
-
-const snapshot = (controls) =>
-	Object.fromEntries(
-		Object.entries(controls).map(([key, element]) => [key, element.value])
-	);
-
-const repository = {
-	locator: 'RocketsAreNostalgic/booster-fixture-plugin',
-	provider: 'gh',
-	provider_repository_id: '1315521150',
-	default_branch: 'main',
-};
-
-const selection = (calls) => ({
-	credentialId: 'classic-pat',
-	updateProviderForm: (form) => calls.push(['updateProviderForm', form]),
-	selectCredential(select, provider, credentialId) {
-		calls.push(['selectCredential', provider, credentialId]);
-		select.value = credentialId;
-	},
-});
-
-test('selection updates form-associated controls when branch is outside the form, ignores missing branch, and resolves readonly controls', () => {
-	const outside = formFixture({ branch: 'outside' });
-	const calls = [];
-	assert.equal(
-		applyRepositorySelection(outside.form, repository, selection(calls)),
-		outside.controls.repository
-	);
-	assert.deepEqual(snapshot(outside.controls), {
-		repository: 'RocketsAreNostalgic/booster-fixture-plugin',
-		branch: 'main',
-		credential: 'classic-pat',
-		provider: 'gh',
-		providerRepositoryId: '1315521150',
-		identitySource: 'picker',
-	});
-	assert.deepEqual(calls, [
-		['updateProviderForm', outside.form],
-		['selectCredential', 'gh', 'classic-pat'],
-	]);
-	assert.deepEqual(outside.appended, []);
-	assert.equal(
-		findFormControl(outside.form, '.ran-booster-branch-input'),
-		outside.controls.branch
-	);
-	assert.equal(findFormControl(outside.form, '.missing'), null);
-	assert.equal(findFormControl(null, '.ran-booster-branch-input'), null);
-
-	const missing = formFixture({ branch: 'missing' });
-	const before = snapshot(missing.controls);
-	const missingCalls = [];
-	assert.equal(
-		applyRepositorySelection(
-			missing.form,
-			repository,
-			selection(missingCalls)
-		),
-		null
-	);
-	assert.deepEqual(snapshot(missing.controls), before);
-	assert.deepEqual(missingCalls, []);
-	assert.equal(repositorySelectionControls(missing.form), null);
-
-	const readonly = control('ran-booster-repository-input', 'acme/fixed', {
-		readOnly: true,
-	});
-	const hiddenProvider = control('ran-booster-provider-input', 'gh');
-	const branch = control('ran-booster-branch-input', 'main');
-	const lockedControls = repositorySelectionControls({
-		elements: [],
-		querySelector: (selector) =>
-			[readonly, hiddenProvider, branch].find((item) =>
-				item.matches(selector)
-			) ?? null,
-	});
-	assert.equal(lockedControls?.provider, hiddenProvider);
-	assert.equal(lockedControls?.repository, readonly);
-});
-
-test('selecting a repository collapses the inline list, shows Repository found., and dispatches context change', () => {
-	const body = extractFunctionSource(source, 'selectRepository', {
-		indent: '\t\t',
-	});
-	for (const pattern of [
-		/applyRepositorySelection\(/,
-		/hideInlinePanel\(form, els\);/,
-		/showLookupFound\(form, els\);/,
-		/dispatchRepositoryContextChanged\(form, 'picker', \{\s*found: true,\s*repository,\s*\}\);/,
-		/repositoryInput\.focus\?\.\(\);/,
-	]) {
-		assert.match(body, pattern);
-	}
-});
-
-test('hidden credential input created when no select exists works in updateProviderForm and selectCredential', () => {
-	const noop = () => {};
-	const selectCredential = loadFunction(
-		source,
-		'selectCredential',
-		{},
-		{ indent: '\t\t' }
-	);
-	const updateProviderForm = loadFunction(
-		source,
-		'updateProviderForm',
-		{
-			findFormControl,
-			getFormProvider: () => ({
-				code: 'gh',
-				repository_url_base: 'https://github.com/',
-			}),
-			updateRepositoryPickerAvailability: noop,
-			updateDeploymentPolicyAvailability: noop,
-			updateProviderTrustNotice: noop,
-			updateCredentialHint: noop,
-			formLookupElements: () => ({}),
-			resetRepositoryLookupContext: noop,
-			dispatchRepositoryContextChanged: noop,
+		querySelectorAll: () => rows,
+		querySelector: () => emptyEl,
+		appendChild(el) {
+			emptyEl = el;
 		},
-		{ indent: '\t\t' }
-	);
+	};
+	const status = { textContent: '' };
 
-	const fixture = formFixture({ branch: 'inside', withCredential: false });
-	const result = applyRepositorySelection(fixture.form, repository, {
-		credentialId: 'classic-pat',
-		updateProviderForm,
-		selectCredential,
+	filter(list, status, 'Partial warning.', 'alpha');
+	assert.equal(rows[0].hidden, false);
+	assert.equal(rows[1].hidden, true);
+	assert.equal(status.textContent, '1 repository. Partial warning.');
+	assert.deepEqual(spoken.at(-1), {
+		msg: '1 repository. Partial warning.',
+		pol: 'polite',
 	});
-	assert.equal(result, fixture.controls.repository);
-	assert.equal(fixture.appended.length, 1);
-	assert.equal(fixture.appended[0].type, 'hidden');
-	assert.equal(fixture.appended[0].value, 'classic-pat');
 
-	updateProviderForm(fixture.form, true);
-	assert.equal(fixture.appended[0].value, '');
+	filter(list, status, '', 'main');
+	assert.equal(rows[0].hidden, true);
+	assert.equal(rows[1].hidden, true);
+	assert.equal(emptyEl.hidden, false);
+	assert.equal(status.textContent, '0 repositories');
+	assert.deepEqual(spoken.at(-1), {
+		msg: 'No repositories were found for that filter.',
+		pol: 'polite',
+	});
+
+	filter(list, status, '', '');
+	assert.equal(rows[0].hidden, false);
+	assert.equal(rows[1].hidden, false);
+	assert.equal(emptyEl.hidden, true);
+	assert.equal(status.textContent, '2 repositories');
 });
 
 test('dispatchRepositoryContextChanged includes reason, found state, and optional repository payload', () => {
@@ -222,6 +124,7 @@ test('dispatchRepositoryContextChanged includes reason, found state, and optiona
 		dispatchEvent: (event) => dispatched.push(event),
 	};
 	const dispatch = loadFunction(source, 'dispatchRepositoryContextChanged', {
+		attr,
 		window: { CustomEvent: TestCustomEvent },
 	});
 
@@ -245,48 +148,57 @@ test('dispatchRepositoryContextChanged includes reason, found state, and optiona
 	});
 });
 
-test('restoreReturnFromCredentialScreen preserves return_repository on failed release install redirects while cleaning credential returns', () => {
-	const replaced = [];
-	const run = (href) => {
-		replaced.length = 0;
-		const restore = loadFunction(
-			source,
-			'restoreReturnFromCredentialScreen',
-			{
-				window: {
-					location: { href },
-					history: {
-						state: null,
-						replaceState: (_s, _t, next) => replaced.push(next),
-					},
-				},
-				URL,
-				pickerStorage: null,
-				getCurrentCreatePageSlug: () => 'ran-booster-plugins-create',
-				readInstallReturnState: () => null,
-				clearInstallReturnState: () => {},
-				findFormControl: () => null,
-				getFormProvider: () => null,
-				selectCredential: () => {},
-				triggerLookupAction: () => {},
-			},
-			{ indent: '\t\t' }
-		);
-		restore({
-			getAttribute: (name) =>
-				name === 'data-ran-booster-package-create' ? '1' : null,
-		});
-		return [...replaced];
-	};
-
+test('credential-return normalization and URL cleanup preserve release-failure redirects', () => {
+	assert.equal(
+		normalizeInstallReturnState({ version: 1, page: 'other' }),
+		null
+	);
 	assert.deepEqual(
-		run(
-			'https://example.test/wp-admin/admin.php?page=ran-booster-plugins-create&provider=gh&return_repository=owner%2Fexample&return_credential_id=cred_1&ran_booster_release_result=release_unavailable&ran_booster_release_success=0&ran_booster_release_result_nonce=tok'
+		normalizeInstallReturnState({
+			version: 1,
+			page: 'ran-booster-plugins-create',
+			provider: 'gh',
+			repository: 'acme/plugin',
+			credentialId: 'cred_1',
+			branch: 'main',
+			subdirectory: 'packages/app',
+			deploymentPolicy: 'automatic',
+			focusField: 'credential',
+			retryLookup: true,
+		}),
+		{
+			version: 1,
+			page: 'ran-booster-plugins-create',
+			provider: 'gh',
+			repository: 'acme/plugin',
+			credentialId: 'cred_1',
+			branch: 'main',
+			subdirectory: 'packages/app',
+			deploymentPolicy: 'automatic',
+			focusField: 'credential',
+			retryLookup: true,
+		}
+	);
+
+	const runClean = (href) => {
+		const replaced = [];
+		cleanCredentialReturnUrl({
+			location: { href },
+			history: {
+				state: null,
+				replaceState: (_s, _t, next) => replaced.push(next),
+			},
+		});
+		return replaced;
+	};
+	assert.deepEqual(
+		runClean(
+			'https://example.test/wp-admin/admin.php?page=ran-booster-plugins-create&provider=gh&return_repository=owner%2Fexample&ran_booster_release_result=release_unavailable&ran_booster_release_success=0'
 		),
 		[]
 	);
 	assert.deepEqual(
-		run(
+		runClean(
 			'https://example.test/wp-admin/admin.php?page=ran-booster-plugins-create&credential_saved=cred_1&return_repository=owner%2Fexample'
 		),
 		[

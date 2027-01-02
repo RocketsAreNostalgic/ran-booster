@@ -141,6 +141,7 @@ if ( ! $repository_read_only && ! $has_non_bundled_provider ) {
 						'info',
 						'<p data-ran-booster-provider-trust-notice-text>' . esc_html( $provider_trust_notice ) . '</p>',
 						array(
+							'id'         => 'ran-booster-provider-trust-notice',
 							'classes'    => array( 'ran-booster-settings-fields__notice' ),
 							'attributes' => array(
 								'data-ran-booster-provider-trust-notice' => true,

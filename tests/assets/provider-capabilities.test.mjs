@@ -1,11 +1,17 @@
 import assert from 'node:assert/strict';
+import fs from 'node:fs';
 import test from 'node:test';
 import { loadFunction, readAsset, sprintf } from './helpers.mjs';
 
 const source = readAsset('ran-booster-repository-picker.js');
 const legacySource = readAsset('ran-booster.js');
+const readView = (rel) =>
+	fs.readFileSync(new URL(`../../views/${rel}`, import.meta.url), 'utf8');
+const $ = (root, sel) => root?.querySelector?.(sel) || null;
+const POLICY_SEL =
+	'.ran-booster-deployment-policy-input, select[name="ran_booster[deployment_policy]"]';
 
-test('repository picker initializes only from its dedicated asset and avoids legacy lookup controls', () => {
+test('repository picker uses declarative HTMX and retires imperative lookup/browse/provider plumbing', () => {
 	assert.match(source, /window\.wp\.domReady\(initRepositoryPicker\)/);
 	assert.doesNotMatch(legacySource, /initRepositoryPicker/);
 	for (const forbidden of [
@@ -16,16 +22,37 @@ test('repository picker initializes only from its dedicated asset and avoids leg
 		/ran-booster-repository-picker__public-profile/,
 		/All configured credentials/,
 		/activeProvider\.code\s*===\s*['"](?:gh|bb)['"]/,
+		/\bfunction runRepositoryLookup\b/,
+		/\bfunction loadRepositories\b/,
+		/\bfunction updateCredentialHint\b/,
+		/\bfunction updateProviderTrustNotice\b/,
+		/\bfunction updateProviderForm\b/,
 	]) {
 		assert.doesNotMatch(source, forbidden);
 	}
 	assert.match(source, /ranBoosterPickerPartialMessage/);
+
+	// Views declare HTMX requests with enclosing-form isolation and zero hover/pointerdown prefetch.
+	const providerView = readView('packages/fields/provider.php');
+	const repoView = readView('packages/fields/repository.php');
+	for (const [label, html] of [
+		['provider.php', providerView],
+		['repository.php', repoView],
+	]) {
+		assert.match(html, /hx-post=/, label);
+		assert.match(html, /hx-params="none"/, label);
+		assert.match(html, /hx-sync="this:replace"/, label);
+		assert.match(html, /hx-push-url="false"/, label);
+		assert.match(html, /hx-history="false"/, label);
+		assert.doesNotMatch(html, /mouseenter|mouseover|pointerdown/, label);
+	}
 });
 
-test('provider switching toggles Automatic policy and Look up browse capability from provider metadata', () => {
+test('provider capability helpers toggle Automatic policy and Look up browse state from server metadata', () => {
 	const updatePolicy = loadFunction(
 		source,
-		'updateDeploymentPolicyAvailability'
+		'updateDeploymentPolicyAvailability',
+		{ $, POLICY_SEL }
 	);
 	const automatic = { disabled: false, value: 'automatic' };
 	const select = {
@@ -33,10 +60,8 @@ test('provider switching toggles Automatic policy and Look up browse capability 
 		value: 'automatic',
 	};
 	const policyForm = {
-		querySelector: (selector) =>
-			selector.includes('ran-booster-deployment-policy-input')
-				? select
-				: null,
+		querySelector: (sel) =>
+			sel.includes('ran-booster-deployment-policy-input') ? select : null,
 	};
 
 	updatePolicy(policyForm, { code: 'fixture-provider', webhooks: false });
@@ -50,19 +75,18 @@ test('provider switching toggles Automatic policy and Look up browse capability 
 	const updatePicker = loadFunction(
 		source,
 		'updateRepositoryPickerAvailability',
-		{ __: (message) => message }
+		{ $, __: (message) => message }
 	);
 	const attrs = new Map();
 	const button = {
 		disabled: false,
 		hidden: false,
 		title: '',
-		hasAttribute: () => false,
 		setAttribute: (name, value) => attrs.set(name, value),
 	};
 	const pickerForm = {
-		querySelector: (selector) =>
-			selector === '.ran-booster-open-repository-picker' ? button : null,
+		querySelector: (sel) =>
+			sel === '.ran-booster-open-repository-picker' ? button : null,
 	};
 
 	updatePicker(pickerForm, {
@@ -88,94 +112,6 @@ test('provider switching toggles Automatic policy and Look up browse capability 
 	assert.equal(button.hidden, true);
 });
 
-test('provider switching updates credential example, permission hint, aria-describedby, and trust notice', () => {
-	const findFormControl = loadFunction(source, 'findFormControl');
-	const updateHint = loadFunction(source, 'updateCredentialHint', {
-		findFormControl,
-		__: (message) => message,
-		sprintf,
-	});
-	const help = { textContent: '' };
-	const permission = {
-		id: 'ran-booster-credential-permission-hint',
-		textContent: '',
-		hidden: true,
-	};
-	const describedBy = new Map([
-		['aria-describedby', 'ran-booster-credential-id-help'],
-	]);
-	const credentialSelect = {
-		getAttribute: (name) => describedBy.get(name) ?? null,
-		setAttribute: (name, value) => describedBy.set(name, value),
-	};
-	const trustText = { textContent: '' };
-	const trustNotice = {
-		hidden: true,
-		querySelector: (selector) =>
-			selector === '[data-ran-booster-provider-trust-notice-text]'
-				? trustText
-				: null,
-	};
-	const form = {
-		querySelector: (selector) =>
-			({
-				'[data-ran-booster-credential-help]': help,
-				'[data-ran-booster-credential-permission-hint]': permission,
-				'.ran-booster-credential-input': credentialSelect,
-				'[data-ran-booster-provider-trust-notice]': trustNotice,
-			})[selector] ?? null,
-	};
-
-	updateHint(form, {
-		code: 'bb',
-		credential_example: 'an access token',
-		credential_permission_hint:
-			'Reads the repository. Needs Repositories: Read.',
-	});
-	assert.equal(help.textContent, 'Credential (for example, an access token)');
-	assert.equal(
-		permission.textContent,
-		'Reads the repository. Needs Repositories: Read.'
-	);
-
-	updateHint(form, {
-		code: 'gh',
-		credential_example: 'a personal access token',
-		credential_permission_hint:
-			'Reads the repository. Needs Contents: read.',
-	});
-	assert.equal(
-		help.textContent,
-		'Credential (for example, a personal access token)'
-	);
-	assert.equal(permission.hidden, false);
-	assert.equal(
-		describedBy.get('aria-describedby'),
-		'ran-booster-credential-id-help ran-booster-credential-permission-hint'
-	);
-
-	updateHint(form, null);
-	assert.equal(help.textContent, 'Credential (for example, an access token)');
-	assert.equal(permission.hidden, true);
-	assert.equal(
-		describedBy.get('aria-describedby'),
-		'ran-booster-credential-id-help'
-	);
-
-	const updateTrust = loadFunction(source, 'updateProviderTrustNotice');
-	const bbNotice =
-		'The Bitbucket Cloud plugin provides Bitbucket Cloud and can read its saved credentials. Only use Git provider plugins you trust.';
-	updateTrust(form, { code: 'bb', trust_notice: bbNotice });
-	assert.equal(trustNotice.hidden, false);
-	assert.equal(trustText.textContent, bbNotice);
-
-	for (const provider of [{ code: 'gh', trust_notice: null }, null]) {
-		updateTrust(form, provider);
-		assert.equal(trustNotice.hidden, true);
-		assert.equal(trustText.textContent, '');
-	}
-});
-
 test('repository filtering preserves bounded partial-results warnings and Core JS translations', () => {
 	const status = loadFunction(source, 'repositoryResultStatus', {
 		_n: (single, plural, count) => (count === 1 ? single : plural),
@@ -195,7 +131,7 @@ test('repository filtering preserves bounded partial-results warnings and Core J
 	assert.equal(translated(1, ''), '1 dépôt');
 	assert.equal(translated(3, ''), '3 dépôts');
 
-	assert.match(source, /repositoryResultStatus\(\s*visible,/);
+	assert.match(source, /repositoryResultStatus\(visible,/);
 	assert.match(source, /__\(\s*'Checking repository…',\s*'ran-booster'\s*\)/);
 	assert.match(source, /__\(\s*'Repository found\.',\s*'ran-booster'\s*\)/);
 });

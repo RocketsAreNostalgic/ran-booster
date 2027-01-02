@@ -16,8 +16,9 @@ const MATCHERS = new Proxy(
 	{
 		'[type="submit"]:not([disabled])': (n) =>
 			n.getAttribute('type') === 'submit' && !n.disabled,
-		'.notice-error, .error, .notice-warning[data-feedback-key], .notice-info':
-			(n) => n.classList.contains('notice-info'),
+		'.notice-error, .error, .notice-warning[data-feedback-key]': (n) =>
+			n.classList.contains('notice-error'),
+		'.notice-error, .error': (n) => n.classList.contains('notice-error'),
 	},
 	{
 		get: (t, s) =>
@@ -123,6 +124,8 @@ function boot(opts = {}) {
 	});
 	const fire = (type, detail, target = doc) =>
 		doc.fire(type, makeEvent({ target, detail }));
+	const afterSwap = (target, status, elt = form) =>
+		fire('htmx:afterSwap', { elt, target, xhr: { status } });
 	const stage = (withFooter) => {
 		const frag = el('div', { 'data-ran-booster-dialog-title': 'Confirm' });
 		const slots = [el('div', { 'data-ran-booster-dialog-body': '' })];
@@ -144,6 +147,7 @@ function boot(opts = {}) {
 		dlgHost,
 		el,
 		fire,
+		afterSwap,
 		stage,
 	};
 }
@@ -197,30 +201,37 @@ test('error handler maps 409 stale-revision, keeps active 409 info notice, and p
 	assert.equal(c.intents.at(-1), 'warning');
 
 	c.errBox.hidden = true;
-	const editBox = c.el('div', {
-		id: 'ran-booster-package-edit-region',
-		class: 'ran-booster-admin',
+	const wpBody = c.el('div', { id: 'wpbody-content' });
+	const wrap = c.el('div', { class: 'wrap ran-booster-admin' });
+	const editBox = c.el('div', { id: 'ran-booster-package-edit-region' });
+	const notice = (cls, text, attrs = {}) =>
+		c.el(
+			'div',
+			{ class: `notice ${cls}`, ...attrs },
+			{ textContent: text }
+		);
+	const savedInfo = notice('notice-info', 'Saved before reinstall.', {
+		'data-feedback-key': 'package_saved_before_reinstall',
 	});
-	const info = c.el(
-		'div',
+	const failErr = notice('notice-error', 'Reinstall failed.');
+	editBox.append(savedInfo, failErr);
+	wrap.append(editBox);
+	wpBody.append(wrap);
+	c.body.append(wpBody);
+	c.afterSwap(wpBody, 400);
+	assert.deepEqual([failErr.focusCount, savedInfo.focusCount], [1, 0]);
+
+	const activeInfo = notice(
+		'notice-info inline ran-wp-ui-notice is-info',
+		'Active deployment running.',
 		{
-			class: 'notice notice-info inline ran-wp-ui-notice is-info',
 			'data-ran-booster-ui-notice': '',
 			'data-ran-booster-ui-notice-intent': 'info',
-		},
-		{
-			textContent:
-				'Booster is already tracking the plugin fixture in state running.',
 		}
 	);
-	editBox.append(info);
-	c.body.append(editBox);
-	c.fire('htmx:afterSwap', {
-		elt: c.form,
-		target: editBox,
-		xhr: { status: 409 },
-	});
-	assert.equal(info.focusCount, 1);
+	editBox.replaceChildren(activeInfo);
+	c.afterSwap(wpBody, 409);
+	assert.equal(activeInfo.focusCount, 1);
 	assert.equal(c.errBox.hidden, true);
 	assert.equal(c.spoken.at(-1)?.pol, 'polite');
 
@@ -255,24 +266,15 @@ test('dialog host reprocesses moved portal nodes, clears stale error on retry, a
 	});
 	m.errBox.hidden = false;
 	const slots = m.stage(true);
-	m.fire('htmx:afterSwap', {
-		elt: m.el('button'),
-		target: m.dlgHost,
-		xhr: { status: 200 },
-	});
+	m.afterSwap(m.dlgHost, 200, m.el('button'));
 	assert.deepEqual([m.processed, m.errBox.hidden], [slots, true]);
 
 	const f = boot({ openDialog: () => null });
 	f.stage(false);
-	f.fire('htmx:afterSwap', {
-		elt: f.form,
-		target: f.dlgHost,
-		xhr: { status: 500 },
-	});
-	assert.deepEqual(
-		[f.dlgHost.children.length, f.errBox.hidden, f.intents.at(-1)],
-		[0, false, 'warning']
-	);
+	f.afterSwap(f.dlgHost, 500);
+	assert.equal(f.dlgHost.children.length, 0);
+	assert.equal(f.errBox.hidden, false);
+	assert.equal(f.intents.at(-1), 'warning');
 	assert.match(f.errP.textContent, /may have finished/i);
 });
 

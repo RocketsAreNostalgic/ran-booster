@@ -466,6 +466,8 @@
 		let activeReviewKind = 'preview';
 		let pendingPostApplyResolve = null;
 		let reviewConfirmed = false;
+		let reviewEpoch = 0;
+		let busyFocusedId = '';
 		form.noValidate = true;
 
 		const eltOf = (e) => e.detail?.requestConfig?.elt || e.detail?.elt;
@@ -602,11 +604,13 @@
 				'[data-portability-row][data-portability-action]'
 			).filter(
 				(r) =>
-					['install', 'adopt'].includes(
+					Boolean(q(r, '[data-portability-select]')) &&
+					(['install', 'adopt'].includes(
 						r.getAttribute('data-portability-action')
 					) ||
-					r.getAttribute('data-portability-credential-recovery') ===
-						'true'
+						r.getAttribute(
+							'data-portability-credential-recovery'
+						) === 'true')
 			);
 		const selectedRows = () =>
 			actionableRows().filter(
@@ -809,25 +813,68 @@
 			);
 		}
 
+		function focusElement(el) {
+			if (!el || typeof el.focus !== 'function') {
+				return;
+			}
+			try {
+				el.focus({ preventScroll: true });
+			} catch {
+				el.focus();
+			}
+		}
+
+		function cancelActiveReview() {
+			reviewEpoch += 1;
+			const superseded = activeReviewXhr;
+			activeReviewXhr = null;
+			superseded?.abort();
+		}
+
 		function setReviewBusy(busy) {
+			const doc = review.ownerDocument || document;
 			review.classList.toggle('is-updating', busy);
 			if (busy) {
+				const active = doc.activeElement;
+				if (active && review.contains?.(active) && active.id) {
+					busyFocusedId = active.id;
+				}
 				review.setAttribute('aria-busy', 'true');
 				reviewConfirmed = false;
+				qa(
+					review,
+					'[data-portability-select], [data-portability-lookup-action], [data-portability-lookup-target]'
+				).forEach((c) => {
+					if (!c.disabled) {
+						c.disabled = true;
+						c.setAttribute('data-portability-busy-disabled', '');
+					}
+				});
 			} else {
 				review.removeAttribute('aria-busy');
+				qa(review, '[data-portability-busy-disabled]').forEach((c) => {
+					c.removeAttribute('data-portability-busy-disabled');
+					c.disabled = false;
+				});
+				syncReviewControls();
 			}
-			qa(review, '[data-portability-select]').forEach((c) => {
-				c.disabled = busy;
-			});
 			const master = q(review, '[data-portability-select-all]');
 			if (master) {
 				master.disabled = busy || actionableRows().length === 0;
 			}
 			updateSelectionControls();
+			if (!busy && busyFocusedId) {
+				const restoreId = busyFocusedId;
+				busyFocusedId = '';
+				const active = doc.activeElement;
+				if (!active || active === doc.body) {
+					focusElement(doc.getElementById?.(restoreId));
+				}
+			}
 		}
 
 		function finishReview(confirmed) {
+			activeReviewXhr = null;
 			reviewConfirmed = confirmed;
 			setPreviewBusy(false);
 			setReviewBusy(false);
@@ -838,9 +885,8 @@
 		}
 
 		function resetReview() {
-			const superseded = activeReviewXhr;
-			activeReviewXhr = null;
-			superseded?.abort();
+			cancelActiveReview();
+			busyFocusedId = '';
 			swapHtml(review, emptyReview);
 			syncReviewControls();
 			finishReview(false);
@@ -934,6 +980,10 @@
 			form.setAttribute('hx-post', settings.ajaxUrl);
 			window.htmx.process(form);
 		}
+		form.addEventListener('htmx:abort', () => {
+			activeReviewXhr = null;
+			setReviewBusy(false);
+		});
 
 		root.addEventListener('htmx:configRequest', (event) => {
 			const params = event.detail?.parameters;
@@ -995,9 +1045,11 @@
 					finishReview(false);
 					return;
 				}
+				reviewEpoch += 1;
 				activeReviewXhr = event.detail.xhr;
 				reviewConfirmed = false;
 				showReviewError(false);
+				setReviewBusy(true);
 				if (activeReviewKind !== 'post-apply') {
 					if (
 						results &&
@@ -1023,6 +1075,7 @@
 				event.preventDefault();
 				return;
 			}
+			reviewEpoch += 1;
 			activeReviewKind = 'credential-refresh';
 			activeReviewXhr = event.detail.xhr;
 			setPreviewBusy(false);
@@ -1129,20 +1182,17 @@
 				syncReviewControls();
 				updateSelectionControls();
 			} else if (el.matches('[data-portability-credential-action]')) {
+				cancelActiveReview();
 				reviewConfirmed = false;
-				syncReviewControls();
-				updateSelectionControls();
+				setPreviewBusy(false);
+				setReviewBusy(false);
 				if (el.value === 'target') {
 					const target = q(
 						el.closest('[data-portability-credential-group]'),
 						'[data-portability-credential-target]'
 					);
 					if (!target?.value) {
-						try {
-							target?.focus({ preventScroll: true });
-						} catch {
-							target?.focus();
-						}
+						focusElement(target);
 					} else if (
 						window.htmx &&
 						target.matches('[data-portability-credential-refresh]')
@@ -1157,8 +1207,10 @@
 					'[data-portability-credential-target], [data-portability-target-credential]'
 				)
 			) {
+				cancelActiveReview();
 				reviewConfirmed = false;
-				updateSelectionControls();
+				setPreviewBusy(false);
+				setReviewBusy(false);
 			} else if (el.matches('[data-portability-select-all]')) {
 				actionableRows().forEach((row) => {
 					const c = q(row, '[data-portability-select]');
@@ -1213,7 +1265,7 @@
 					]);
 				}
 			});
-			const startingXhr = activeReviewXhr;
+			const startingEpoch = reviewEpoch;
 			setButtonBusy(apply, applyLabel, applyIdleLabel, true);
 			try {
 				let appliedEverySelection = true;
@@ -1228,7 +1280,7 @@
 				};
 
 				for (const row of rows) {
-					if (activeReviewXhr !== startingXhr) {
+					if (reviewEpoch !== startingEpoch) {
 						break;
 					}
 					const data = newApplyFormData();
@@ -1280,7 +1332,7 @@
 				}
 
 				for (const d of lookupChanges) {
-					if (activeReviewXhr !== startingXhr) {
+					if (reviewEpoch !== startingEpoch) {
 						break;
 					}
 					const data = newApplyFormData();
@@ -1315,7 +1367,7 @@
 					}
 				}
 
-				if (activeReviewXhr !== startingXhr) {
+				if (reviewEpoch !== startingEpoch) {
 					return;
 				}
 				if (window.htmx?.trigger) {

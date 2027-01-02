@@ -6,6 +6,7 @@
  * @var list<array<string, mixed>> $portability_review_rows
  * @var list<array<string, mixed>> $portability_credential_rows
  * @var list<int>|null             $portability_selected_rows
+ * @var list<int>|null             $portability_offered_rows
  * @var int|null                   $portability_next_review_start
  * @var int|null                   $portability_current_review_start
  * @var string|null                $portability_review_credentials_digest
@@ -116,8 +117,12 @@ $portability_review_count         = count( $portability_review_rows );
 $portability_selected_rows        = is_array( $portability_selected_rows ?? null )
 	? array_values( array_filter( $portability_selected_rows, 'is_int' ) )
 	: null;
+$portability_offered_rows         = is_array( $portability_offered_rows ?? null )
+	? array_values( array_filter( $portability_offered_rows, 'is_int' ) )
+	: null;
 $portability_row_is_selected      = static fn( int $row_index, array $row ): bool => $portability_row_selectable( $row )
 	&& ( null === $portability_selected_rows
+		|| ( null !== $portability_offered_rows && ! in_array( $row_index, $portability_offered_rows, true ) )
 		? 'adopt' !== $row['action']
 		: in_array( $row_index, $portability_selected_rows, true ) );
 $portability_review_selected      = count(
@@ -413,7 +418,7 @@ $portability_print_refresh_attrs   = static function () use ( $portability_ajax_
 						?>
 					<div class="ran-booster-portability__credential-action<?php echo 'target' === $lookup_action ? ' ran-booster-portability__credential-action--target' : ''; ?>">
 						<label>
-							<input type="radio" name="lookup_decisions[<?php echo esc_attr( (string) $ordinal ); ?>][action]" value="<?php echo esc_attr( $lookup_action ); ?>" data-portability-lookup-action<?php checked( $selected_lookup_action, $lookup_action ); ?><?php disabled( $action_disabled ); ?>
+							<input id="ran-booster-portability-credential-lookup-<?php echo esc_attr( (string) $ordinal ); ?>-action-<?php echo esc_attr( $lookup_action ); ?>" type="radio" name="lookup_decisions[<?php echo esc_attr( (string) $ordinal ); ?>][action]" value="<?php echo esc_attr( $lookup_action ); ?>" data-portability-lookup-action<?php checked( $selected_lookup_action, $lookup_action ); ?><?php disabled( $action_disabled ); ?>
 							<?php
 							if ( $import_action_unavailable ) :
 								?>
@@ -466,8 +471,17 @@ $portability_print_refresh_attrs   = static function () use ( $portability_ajax_
 	<p class="description" data-ran-booster-provider-trust-notice><?php echo esc_html( $portability_trust_clause ); ?></p>
 <?php endif; ?>
 <div id="ran-booster-portability-package-review" class="ran-booster-collection">
-	<?php if ( $has_actionable_rows ) : ?>
+	<?php
+	$portability_preserve_empty_selection = ! $has_actionable_rows && array() === $portability_selected_rows;
+	$portability_emitted_offered_rows     = array() === $portability_selected_rows && is_array( $portability_offered_rows )
+		? array_values( array_unique( array_merge( $portability_offered_rows, array_keys( $portability_actionable_rows ) ) ) )
+		: array_keys( $portability_actionable_rows );
+	?>
+	<?php if ( $has_actionable_rows || $portability_preserve_empty_selection ) : ?>
 		<input type="hidden" name="selected_rows_submitted" value="1" data-portability-review-state>
+		<?php if ( array() !== $portability_emitted_offered_rows ) : ?>
+			<input type="hidden" name="selected_rows_offered" value="<?php echo esc_attr( implode( ',', $portability_emitted_offered_rows ) ); ?>" data-portability-review-state>
+		<?php endif; ?>
 	<?php endif; ?>
 	<?php
 	$portability_has_next_review_start    = isset( $portability_next_review_start ) && is_int( $portability_next_review_start ) && $portability_next_review_start > 0;

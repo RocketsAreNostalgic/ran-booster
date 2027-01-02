@@ -32,7 +32,7 @@ use RAN\Storage\{CredentialUsageReader, Database, PackageMutationResult, Package
 use RAN\Tests\Activity\ActivityConnection;
 use RAN\Tests\Portability\TemporaryCredentialProvider;
 use RAN\Tests\RepositoryProvider\Support\ExternalFixtureProvider;
-use RAN\Tests\Support\{AssertsExceptions, AssertsMarkupStrings, AssertsNoPhpWarnings, CapturesBoosterLog, CredentialUsageDatabase, DomXPathTrait, FakeProtocol13ReleaseBridge, InMemoryCredentialExpiryObservationStore, InMemoryPublicRepositoryLookupProfileStore, InMemoryWpdb, RepositorySourceGuardDatabase, StubRepositoryProvider, TempDirectoryTrait};
+use RAN\Tests\Support\{AssertsExceptions, AssertsMarkupStrings, AssertsNoPhpWarnings, CapturesBoosterLog, CredentialUsageDatabase, DomXPathTrait, FakeProtocol13ReleaseBridge, HtmxResponseCapture, InMemoryCredentialExpiryObservationStore, InMemoryPublicRepositoryLookupProfileStore, InMemoryWpdb, RepositorySourceGuardDatabase, StubRepositoryProvider, TempDirectoryTrait};
 use RAN\WordPress\{ManagedReleaseConfiguration, WordPressUpdaterLock};
 use RAN\WPBranchUpdater\V1\WordPress\WordPressCorePackageExecutor;
 use ReflectionClass;
@@ -41,6 +41,7 @@ use RuntimeException;
 use Throwable;
 use ZipArchive;
 
+require_once __DIR__ . '/Interaction/AdminInteractionWordPressFunctions.php';
 require_once __DIR__ . '/../Support/RepositoryAdminWordPressFunctions.php';
 require_once dirname( __DIR__ ) . '/Deployment/PackageMutationGuardWordPressFunctions.php';
 require_once __DIR__ . '/../Support/RepositorySourceGuardDatabase.php';
@@ -1749,65 +1750,90 @@ PHP;
 		$packages   = array_map( static fn ( string $n ): BlueprintPackage => new BlueprintPackage( 'plugin', $n . '/' . $n . '.php', ucfirst( $n ), 'gh', 'repository-id', 'owner/' . $n, 'main', null ), array( 'alpha', 'bravo', 'charlie' ) );
 		$blueprint  = new PackageBlueprint( $packages, array( $this->blueprint_credential( 'gh', 'Dual-Use PAT', 'ghp_' . str_repeat( 'k', 36 ), array( $packages[2] ), 'classic', array( 'owner' => '' ), true ) ) );
 
-		$htmx_preview = function ( array $post ) use ( $controller ): string {
+		$htmx_preview = function ( array $post ) use ( $controller ): array {
 			$_SERVER['HTTP_HX_REQUEST'] = 'true';
 			$_POST                      = $post + array( 'password' => self::PASSWORD );
-			ob_start();
-			try {
-				$controller->handle_preview();
-				self::fail( 'Expected wp_die() for HTMX preview response.' );
-			} catch ( RuntimeException $e ) {
-				self::assertSame( 'ran_booster_test_wp_die', $e->getMessage() );
-			} finally {
-				$html = (string) ob_get_clean();
-				unset( $_SERVER['HTTP_HX_REQUEST'] );
-			}
-			return $html;
+			$html                       = '';
+			$capture                    = HtmxResponseCapture::observe(
+				static function () use ( $controller, &$html ): void {
+					ob_start();
+					try {
+						self::assert_throws( RuntimeException::class, static fn () => $controller->handle_preview(), 'Expected wp_die().', 'ran_booster_test_wp_die' );
+					} finally {
+						$html = (string) ob_get_clean();
+						unset( $_SERVER['HTTP_HX_REQUEST'] );
+					}
+				}
+			);
+			return array( $html, $capture );
 		};
 
 		$this->with_uploaded_blueprint(
 			$blueprint,
-			function () use ( $htmx_preview, $lookups ): void {
-				// Batch 2 (review_start=1): bravo is install, checked by default; hidden selected_rows_submitted and hx-vals emitted.
-				$batch_two  = $htmx_preview( array( 'review_start' => '1' ) );
-				$digest_two = self::extract_attr( $batch_two, '/name="review_credentials_digest" value="([^"]+)"/' );
-				self::assertStringContainsString( 'name="selected_rows_submitted" value="1"', $batch_two );
-				self::assertStringContainsString( 'name="review_current_start" value="1"', $batch_two );
-				self::assertStringContainsString( 'hx-vals="{&quot;review_start&quot;:&quot;1&quot;}"', $batch_two );
+			function () use ( $htmx_preview, $lookups, &$now ): void {
+				// Batch 2 (review_start=1): bravo checked by default; hidden state, offered rows, lookup IDs, and hx-vals emitted.
+				list( $batch_two ) = $htmx_preview( array( 'review_start' => '1' ) );
+				$digest_two        = self::extract_attr( $batch_two, '/name="review_credentials_digest" value="([^"]+)"/' );
+				self::assert_contains_all( $batch_two, array( 'name="selected_rows_submitted" value="1"', 'name="selected_rows_offered" value="1"', 'name="review_current_start" value="1"', 'hx-vals="{&quot;review_start&quot;:&quot;1&quot;}"', 'id="ran-booster-portability-credential-lookup-0-action-import"' ) );
 				self::assertMatchesRegularExpression( '/name="selected_rows\[\]"[^>]*value="1"[^>]*checked/', $batch_two );
 
-				// Credential change on batch 2 with 0 rows checked + lookup=import: keeps cursor=1, 0 checked, lookup=import.
-				$refreshed = $htmx_preview(
+				// Credential refresh on batch 2 with 0 rows checked + lookup=import keeps cursor=1, 0 checked, lookup=import.
+				$common            = array(
+					'review_current_start'    => '1',
+					'selected_rows_submitted' => '1',
+					'selected_rows_offered'   => '1',
+					'credential_decisions'    => array( 0 => self::decision( 'target', 'saved-profile' ) ),
+					'lookup_decisions'        => array( 0 => self::lookup_decision( 'import', '', '' ) ),
+				);
+				list( $refreshed ) = $htmx_preview(
 					array(
 						'review_start'              => '1',
-						'review_current_start'      => '1',
 						'review_credentials_digest' => $digest_two,
-						'selected_rows_submitted'   => '1',
-						'credential_decisions'      => array( 0 => self::decision( 'target', 'saved-profile' ) ),
-						'lookup_decisions'          => array( 0 => self::lookup_decision( 'import', '', '' ) ),
-					)
+					) + $common
 				);
-				self::assertStringContainsString( 'name="review_current_start" value="1"', $refreshed );
-				self::assertStringContainsString( '0 selected', $refreshed );
+				self::assert_contains_all( $refreshed, array( 'name="review_current_start" value="1"', '0 selected' ) );
 				self::assertDoesNotMatchRegularExpression( '/name="selected_rows\[\]"[^>]*checked/', $refreshed );
 				self::assertMatchesRegularExpression( '/name="lookup_decisions\[0\]\[action\]" value="import"[^>]*checked/', $refreshed );
 
-				// Advancing to batch 3 resets stale batch-2 selections so newly verified install rows default to checked, and resets lookup on live change.
-				$digest_refreshed  = self::extract_attr( $refreshed, '/name="review_credentials_digest" value="([^"]+)"/' );
-				$lookups->profiles = array( 'gh' => 'saved-profile' );
-				$post_apply        = $htmx_preview(
+				// S4 wrap-around: advancing batch 2 -> 3 keeps offered row 1 unchecked while newly offered row 2 defaults to checked, and resets lookup on live change.
+				$lookups->profiles  = array( 'gh' => 'saved-profile' );
+				$now                = -10.0;
+				list( $post_apply ) = $htmx_preview(
 					array(
 						'review_start'              => '2',
-						'review_current_start'      => '1',
-						'review_credentials_digest' => $digest_refreshed,
-						'selected_rows_submitted'   => '1',
-						'credential_decisions'      => array( 0 => self::decision( 'target', 'saved-profile' ) ),
-						'lookup_decisions'          => array( 0 => self::lookup_decision( 'import', '', '' ) ),
-					)
+						'review_credentials_digest' => self::extract_attr( $refreshed, '/name="review_credentials_digest" value="([^"]+)"/' ),
+					) + $common
 				);
 				self::assertStringContainsString( 'name="review_current_start" value="2"', $post_apply );
 				self::assertMatchesRegularExpression( '/name="selected_rows\[\]"[^>]*value="2"[^>]*checked/', $post_apply );
+				self::assertDoesNotMatchRegularExpression( '/name="selected_rows\[\]"[^>]*value="1"[^>]*checked/', $post_apply );
 				self::assertMatchesRegularExpression( '/name="lookup_decisions\[0\]\[action\]" value="leave"[^>]*checked/', $post_apply );
+
+				// S3: rejected HTMX refresh emits HX-Reselect: unset alongside HX-Retarget/HX-Reswap.
+				list( , $rejected ) = $htmx_preview( array( 'selected_rows_offered' => 'bad' ) );
+				self::assertSame( array( 400, '#ran-booster-portability-import-preview-message', 'outerHTML', 'unset' ), array( $rejected->status, $rejected->header( 'HX-Retarget' ), $rejected->header( 'HX-Reswap' ), $rejected->header( 'HX-Reselect' ) ) );
+
+				// Explicit empty selection survives a credential state that blocks previously offered row 2 (leave -> target).
+				$now             = 0.0;
+				list( $leaving ) = $htmx_preview(
+					array(
+						'review_start'            => '2',
+						'selected_rows_submitted' => '1',
+						'selected_rows_offered'   => '2',
+						'credential_decisions'    => array( 0 => self::decision( 'leave' ) ),
+					)
+				);
+				$offered_leaving = self::extract_attr( $leaving, '/name="selected_rows_offered" value="([^"]+)"/' );
+				self::assertContains( '2', explode( ',', $offered_leaving ) );
+				list( $restored ) = $htmx_preview(
+					array(
+						'review_start'            => '2',
+						'selected_rows_submitted' => '1',
+						'selected_rows_offered'   => $offered_leaving,
+						'credential_decisions'    => array( 0 => self::decision( 'target', 'saved-profile' ) ),
+					)
+				);
+				self::assertDoesNotMatchRegularExpression( '/name="selected_rows\[\]"[^>]*value="2"[^>]*checked/', $restored );
 			},
 			self::PASSWORD
 		);

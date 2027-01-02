@@ -838,6 +838,7 @@ final readonly class PortabilityController {
 			array(
 				'HX-Retarget' => '#ran-booster-portability-import-preview-message',
 				'HX-Reswap'   => 'outerHTML',
+				'HX-Reselect' => 'unset',
 			)
 		);
 	}
@@ -866,6 +867,7 @@ final readonly class PortabilityController {
 				$targets          = $this->target_credential_ids();
 				$lookup_decisions = $preserve_state ? $this->lookup_decisions( $blueprint ) : array();
 				$selected_rows    = $preserve_state ? $this->submitted_selected_rows() : null;
+				$offered_rows     = $preserve_state ? $this->submitted_offered_rows() : null;
 			} catch ( InvalidArgumentException ) {
 				return $this->error_outcome( __( 'The repository credential decisions are invalid. Review the Blueprint again.', 'ran-booster' ), 400 );
 			}
@@ -882,10 +884,7 @@ final readonly class PortabilityController {
 			$review_start    = $preserve_state && null !== $current_start && is_string( $previous_digest ) && ! hash_equals( $current_digest, $previous_digest )
 				? $current_start
 				: $next_start;
-			if ( null !== $current_start && $review_start !== $current_start ) {
-				$selected_rows = null;
-			}
-			$built = $this->build_review_data( $blueprint, $decisions, $targets, $lookup_decisions, $selected_rows, $review_start );
+			$built           = $this->build_review_data( $blueprint, $decisions, $targets, $lookup_decisions, $selected_rows, $review_start, $offered_rows );
 			return array(
 				'built' => $native_form
 					? $built
@@ -1176,9 +1175,10 @@ final readonly class PortabilityController {
 	 * @param array<int, string>                                                                                                            $target_credential_ids
 	 * @param array<int, array{action:BlueprintCredentialAction,target_id:?string,expected:string,has_expected?:bool,review_nonce?:?string}> $lookup_decisions
 	 * @param list<int>|null                                                                                                                $selected_rows
+	 * @param list<int>|null                                                                                                                $offered_rows
 	 * @return array{html: string, rows: list<array<string, mixed>>, lookups: array<int, string>}
 	 */
-	private function build_review_data( PackageBlueprint $blueprint, array $credential_decisions, array $target_credential_ids, array $lookup_decisions = array(), ?array $selected_rows = null, int $review_start = 0 ): array {
+	private function build_review_data( PackageBlueprint $blueprint, array $credential_decisions, array $target_credential_ids, array $lookup_decisions = array(), ?array $selected_rows = null, int $review_start = 0, ?array $offered_rows = null ): array {
 		$package_count      = count( $blueprint->packages );
 		$current_start      = $package_count > 0 && $review_start > 0 && $review_start < $package_count ? $review_start : 0;
 		$next_review_start  = null;
@@ -1234,7 +1234,8 @@ final readonly class PortabilityController {
 				$selected_rows,
 				$next_review_start,
 				$current_start,
-				$credentials_digest
+				$credentials_digest,
+				$offered_rows
 			),
 			'rows'    => $rows,
 			'lookups' => $lookups,
@@ -1268,6 +1269,31 @@ final readonly class PortabilityController {
 		}
 
 		return $submitted ? array() : null;
+	}
+
+	/** @return list<int>|null */
+	private function submitted_offered_rows(): ?array {
+		// phpcs:ignore WordPress.Security.NonceVerification.Missing -- Called only from evaluate_preview after PREVIEW_NONCE_ACTION validation.
+		$raw = $_POST['selected_rows_offered'] ?? null;
+		if ( null === $raw || '' === $raw ) {
+			return null;
+		}
+		if ( ! is_string( $raw ) ) {
+			throw new InvalidArgumentException();
+		}
+		$parts = explode( ',', wp_unslash( $raw ) );
+		if ( count( $parts ) > PackageBlueprint::MAX_PACKAGES ) {
+			throw new InvalidArgumentException();
+		}
+		$offered = array();
+		foreach ( $parts as $part ) {
+			if ( 1 !== preg_match( '/\A(?:0|[1-9][0-9]{0,2})\z/D', $part ) || (int) $part >= PackageBlueprint::MAX_PACKAGES ) {
+				throw new InvalidArgumentException();
+			}
+			$offered[] = (int) $part;
+		}
+
+		return array_values( array_unique( $offered ) );
 	}
 
 	/** @return list<int>|null */
@@ -2067,14 +2093,16 @@ final readonly class PortabilityController {
 	 * @param array<string,array{minimum:?string,declared:int,not_declared:int,missing:int}> $requirements_summary
 	 * @param list<string> $provider_trust_notices
 	 * @param list<int>|null $selected_rows
+	 * @param list<int>|null $offered_rows
 	 */
-	private function render_review( array $rows, array $credentials = array(), array $requirements_summary = array(), array $provider_trust_notices = array(), ?array $selected_rows = null, ?int $next_review_start = null, int $current_review_start = 0, string $credentials_digest = '' ): string {
+	private function render_review( array $rows, array $credentials = array(), array $requirements_summary = array(), array $provider_trust_notices = array(), ?array $selected_rows = null, ?int $next_review_start = null, int $current_review_start = 0, string $credentials_digest = '', ?array $offered_rows = null ): string {
 
 		$portability_review_rows               = $rows;
 		$portability_requirements_summary      = $requirements_summary;
 		$portability_credential_rows           = $credentials;
 		$non_bundled_provider_trust_notices    = $provider_trust_notices;
 		$portability_selected_rows             = $selected_rows;
+		$portability_offered_rows              = $offered_rows;
 		$portability_next_review_start         = $next_review_start;
 		$portability_current_review_start      = $current_review_start;
 		$portability_review_credentials_digest = $credentials_digest;

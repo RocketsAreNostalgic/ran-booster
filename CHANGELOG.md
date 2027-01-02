@@ -1,5 +1,81 @@
 # Changelog
 
+## [1.0.0-beta.62](https://github.com/RocketsAreNostalgic/ran-booster/compare/v1.0.0-beta.61...v1.0.0-beta.62) (2027-01-02)
+
+
+### Features
+
+* **activity:** filter activity by ID and deep-link failures ([#2783](https://github.com/RocketsAreNostalgic/ran-booster/issues/2783)) ([2e780c1](https://github.com/RocketsAreNostalgic/ran-booster/commit/2e780c17ad5b565df8c757690bd87c08aa544cb6))
+* **activity:** link detached warnings and update contract ([#2825](https://github.com/RocketsAreNostalgic/ran-booster/issues/2825)) ([92bebc2](https://github.com/RocketsAreNostalgic/ran-booster/commit/92bebc2cb9939abae36cf16da27a7fd8de9bf16e))
+* **admin-ui:** add active Git providers to sidebar menu ([#2776](https://github.com/RocketsAreNostalgic/ran-booster/issues/2776)) ([368e948](https://github.com/RocketsAreNostalgic/ran-booster/commit/368e9482349cea524a167084334e47edb8cc9e42))
+* **admin-ui:** add card header icons and switch callout ([#2831](https://github.com/RocketsAreNostalgic/ran-booster/issues/2831)) ([ce29e3c](https://github.com/RocketsAreNostalgic/ran-booster/commit/ce29e3c2dbf450567765bf31c29a640518d7ab9b))
+* **admin-ui:** add icons to extension details sidebar links ([#2799](https://github.com/RocketsAreNostalgic/ran-booster/issues/2799)) ([be45b87](https://github.com/RocketsAreNostalgic/ran-booster/commit/be45b87de27ff4609b301af9c2890b3a3014298a))
+* **admin-ui:** adopt Popover for guidance on dense screens ([#2812](https://github.com/RocketsAreNostalgic/ran-booster/issues/2812)) ([d215427](https://github.com/RocketsAreNostalgic/ran-booster/commit/d2154278339f3e4547a804a3cf83a083f3c32e0b))
+* **admin-ui:** align readiness check labels and toast feedback ([#2791](https://github.com/RocketsAreNostalgic/ran-booster/issues/2791)) ([9ec9701](https://github.com/RocketsAreNostalgic/ran-booster/commit/9ec9701596b27bd4a7660a77518f11aaa0682c8d))
+* **admin-ui:** link diagnostics and extensions warnings ([#2823](https://github.com/RocketsAreNostalgic/ran-booster/issues/2823)) ([45e7316](https://github.com/RocketsAreNostalgic/ran-booster/commit/45e7316cf2d6f2b2bf9b3581b20df6517a96af6d))
+* **admin-ui:** raise UI typography floor and docs prose scale ([#2809](https://github.com/RocketsAreNostalgic/ran-booster/issues/2809)) ([73516b1](https://github.com/RocketsAreNostalgic/ran-booster/commit/73516b16200519a2657d4387339f47a0193f5488))
+* **diagnostics:** render branch_detail on attempt detail view ([#2775](https://github.com/RocketsAreNostalgic/ran-booster/issues/2775)) ([d07228d](https://github.com/RocketsAreNostalgic/ran-booster/commit/d07228d8c96627e7abc53a3423085dd21d1da42a))
+* **extensions:** add Changelog tab to extension details dialog ([#2790](https://github.com/RocketsAreNostalgic/ran-booster/issues/2790)) ([41578c4](https://github.com/RocketsAreNostalgic/ran-booster/commit/41578c48d1afe65d8bb7216ee51566beb27ff051))
+* **extensions:** ship Series 0100 extension cover banners ([#2834](https://github.com/RocketsAreNostalgic/ran-booster/issues/2834)) ([d84d2af](https://github.com/RocketsAreNostalgic/ran-booster/commit/d84d2af9db74adb15d8f2b30bdb5cc01d2871adc))
+* **overview:** show failed release updates in Needs attention ([#2777](https://github.com/RocketsAreNostalgic/ran-booster/issues/2777)) ([efbb243](https://github.com/RocketsAreNostalgic/ran-booster/commit/efbb2433cf3c5639212c7c123dffdc4d4ce1a62f))
+* **packages:** link detached warnings on package screens ([#2822](https://github.com/RocketsAreNostalgic/ran-booster/issues/2822)) ([38139a3](https://github.com/RocketsAreNostalgic/ran-booster/commit/38139a330a89c3c052819c8bc469be5d69b04977))
+* **packages:** show failed and refused release updates ([#2800](https://github.com/RocketsAreNostalgic/ran-booster/issues/2800)) ([ec859a2](https://github.com/RocketsAreNostalgic/ran-booster/commit/ec859a22e2126b845beadc0d59974b0e80941287))
+* **portability:** expose display-safe credential picker ([#2789](https://github.com/RocketsAreNostalgic/ran-booster/issues/2789)) ([8d3f383](https://github.com/RocketsAreNostalgic/ran-booster/commit/8d3f383e7f4f7cd618f5d26d4d080efe897a014d))
+* **portability:** render migrator ExtensionMetadata icon ([#2874](https://github.com/RocketsAreNostalgic/ran-booster/issues/2874)) ([300e47d](https://github.com/RocketsAreNostalgic/ran-booster/commit/300e47df899a1f9dd633711a9a5597481d1bb921))
+* **provider:** make external provider trust banner dismissible ([#2806](https://github.com/RocketsAreNostalgic/ran-booster/issues/2806)) ([07dca64](https://github.com/RocketsAreNostalgic/ran-booster/commit/07dca64aa8b77a854f9f96fe6f5c3f5b81bd5d23))
+* **releases:** link detached warnings on release panels ([#2826](https://github.com/RocketsAreNostalgic/ran-booster/issues/2826)) ([d4dd477](https://github.com/RocketsAreNostalgic/ran-booster/commit/d4dd477ee9f15921330b76f7981dffb51e93c3c0))
+* **releases:** tighten switch confirmation copy and tone ([#2824](https://github.com/RocketsAreNostalgic/ran-booster/issues/2824)) ([c8dac18](https://github.com/RocketsAreNostalgic/ran-booster/commit/c8dac1873452bf565a907a27a1280f19864bd392))
+* **transporter:** adopt shared choice cards and minimal landing ([#2828](https://github.com/RocketsAreNostalgic/ran-booster/issues/2828)) ([2d52c9b](https://github.com/RocketsAreNostalgic/ran-booster/commit/2d52c9b664c242ba8a79a37bc71725aaca079866))
+
+
+### Bug Fixes
+
+* **admin-ui:** add sliders icon to release track disclosure ([#2895](https://github.com/RocketsAreNostalgic/ran-booster/issues/2895)) ([41a56e4](https://github.com/RocketsAreNostalgic/ran-booster/commit/41a56e4fceb091c2151431f4af19d868b8dea493))
+* **admin-ui:** add top spacing above earlier releases disclosure ([#2796](https://github.com/RocketsAreNostalgic/ran-booster/issues/2796)) ([a95eaab](https://github.com/RocketsAreNostalgic/ran-booster/commit/a95eaabb9c91e358b79448c3723e29450c0fe3c4))
+* **admin-ui:** align package recovery card with 1050px shell ([#2839](https://github.com/RocketsAreNostalgic/ran-booster/issues/2839)) ([f3cd500](https://github.com/RocketsAreNostalgic/ran-booster/commit/f3cd50036749a1e46f7232666e64f747097c2d64))
+* **admin-ui:** align Skip and Return to onboarding buttons ([#2880](https://github.com/RocketsAreNostalgic/ran-booster/issues/2880)) ([5a6162d](https://github.com/RocketsAreNostalgic/ran-booster/commit/5a6162df031bf04e610412124f5d860879348202))
+* **admin-ui:** align toggle colors and flat status pills ([#2781](https://github.com/RocketsAreNostalgic/ran-booster/issues/2781)) ([4e634db](https://github.com/RocketsAreNostalgic/ran-booster/commit/4e634db1c4644b56d25668ae5758f0931f914925))
+* **admin-ui:** deep-link extension Settings into Transporter ([#2881](https://github.com/RocketsAreNostalgic/ran-booster/issues/2881)) ([d73915e](https://github.com/RocketsAreNostalgic/ran-booster/commit/d73915ee269dcad519191a2ccd81cb11540028c1))
+* **admin-ui:** improve Popover trigger weight and alignment ([#2788](https://github.com/RocketsAreNostalgic/ran-booster/issues/2788)) ([88f6da4](https://github.com/RocketsAreNostalgic/ran-booster/commit/88f6da4df37f3f344ab4c622eca30b1bc0014179))
+* **admin-ui:** make popover triggers round with bare info glyph ([#2793](https://github.com/RocketsAreNostalgic/ran-booster/issues/2793)) ([fde2717](https://github.com/RocketsAreNostalgic/ran-booster/commit/fde2717af7df7cdfbee91b5b129bad0f3a07ba25))
+* **admin-ui:** match Activity ID input height to filter controls ([#2811](https://github.com/RocketsAreNostalgic/ran-booster/issues/2811)) ([5a72144](https://github.com/RocketsAreNostalgic/ran-booster/commit/5a72144cfbb815ea34197977d93a6da460dafc19))
+* **admin-ui:** match copyable code height to copy button ([#2785](https://github.com/RocketsAreNostalgic/ran-booster/issues/2785)) ([821ad36](https://github.com/RocketsAreNostalgic/ran-booster/commit/821ad364e434a5dc15d9a20ec795a76aaae03715))
+* **admin-ui:** match Dashboard widget footer bottom corners ([#2816](https://github.com/RocketsAreNostalgic/ran-booster/issues/2816)) ([b067c94](https://github.com/RocketsAreNostalgic/ran-booster/commit/b067c94a2497baedcc294ddfe480909baf77df63))
+* **admin-ui:** normalize optical icon sizing and inline scale ([#2807](https://github.com/RocketsAreNostalgic/ran-booster/issues/2807)) ([1e5a339](https://github.com/RocketsAreNostalgic/ran-booster/commit/1e5a339db5c1796bd0e8ad82a7c6ad8f2b93cea2))
+* **admin-ui:** prevent extension icon overlapping card footer ([#2784](https://github.com/RocketsAreNostalgic/ran-booster/issues/2784)) ([a3f8581](https://github.com/RocketsAreNostalgic/ran-booster/commit/a3f85819bb3e8749556918ff504b889a5102bed4))
+* **admin-ui:** prevent FeedbackFlash static bar flash on load ([#2797](https://github.com/RocketsAreNostalgic/ran-booster/issues/2797)) ([c5eb891](https://github.com/RocketsAreNostalgic/ran-booster/commit/c5eb891366aa9f9c7d726bd7dea8f76b37c33f58))
+* **admin-ui:** refine circular popover trigger size and info dot ([#2804](https://github.com/RocketsAreNostalgic/ran-booster/issues/2804)) ([68383c6](https://github.com/RocketsAreNostalgic/ran-booster/commit/68383c602e5969361583087c408ff1d7d203e25c))
+* **admin-ui:** remove Dashboard logo and split alert banners ([#2836](https://github.com/RocketsAreNostalgic/ran-booster/issues/2836)) ([0261c17](https://github.com/RocketsAreNostalgic/ran-booster/commit/0261c172b19f137d12f1c275f6c42fac0b6c09da))
+* **admin-ui:** restore choice-card badge and Releases popover ([#2875](https://github.com/RocketsAreNostalgic/ran-booster/issues/2875)) ([c683590](https://github.com/RocketsAreNostalgic/ran-booster/commit/c683590e110eaf90c414b0a24ea507f01e6db3a2))
+* **admin-ui:** show Incompatible badge on extension cards ([#2795](https://github.com/RocketsAreNostalgic/ran-booster/issues/2795)) ([469809e](https://github.com/RocketsAreNostalgic/ran-booster/commit/469809efaeb5cc023739634fee7874017b5177fa))
+* **admin-ui:** span Documentation search hint full width ([#2818](https://github.com/RocketsAreNostalgic/ran-booster/issues/2818)) ([620d8d2](https://github.com/RocketsAreNostalgic/ran-booster/commit/620d8d2a5605b407d34a85cc59cb255eea8f7cdd))
+* **admin-ui:** streamline unavailable managed packages banner ([#2838](https://github.com/RocketsAreNostalgic/ran-booster/issues/2838)) ([e032cdc](https://github.com/RocketsAreNostalgic/ran-booster/commit/e032cdc865c7436ba6a478e8813c70ae3346194d))
+* **admin-ui:** unify warning and danger disclosure borders ([#2897](https://github.com/RocketsAreNostalgic/ran-booster/issues/2897)) ([ec564b8](https://github.com/RocketsAreNostalgic/ran-booster/commit/ec564b8fa4e6e5dd8e31c04963ee303c5724ecdc))
+* **admin-ui:** use info flash for release_channel_current ([#2821](https://github.com/RocketsAreNostalgic/ran-booster/issues/2821)) ([27c9212](https://github.com/RocketsAreNostalgic/ran-booster/commit/27c921203396f7cac72cc4a84606304660e59aa3))
+* **credentials:** include profile ID in Credentials table search ([#2773](https://github.com/RocketsAreNostalgic/ran-booster/issues/2773)) ([ded7ac9](https://github.com/RocketsAreNostalgic/ran-booster/commit/ded7ac928560d24cefa55cdff1d0dde87b313d9e))
+* **credentials:** simplify delete credential modal hierarchy ([#2872](https://github.com/RocketsAreNostalgic/ran-booster/issues/2872)) ([d68ce1c](https://github.com/RocketsAreNostalgic/ran-booster/commit/d68ce1cd7b708558ea1cec542575f89155e69ec8))
+* **credentials:** stabilize Validate width and action stacking ([#2898](https://github.com/RocketsAreNostalgic/ran-booster/issues/2898)) ([b4eb536](https://github.com/RocketsAreNostalgic/ran-booster/commit/b4eb536230dcc55aabba538fe581ba75460709dd))
+* **extensions:** block extension adoption and add Settings link ([#2792](https://github.com/RocketsAreNostalgic/ran-booster/issues/2792)) ([a54d690](https://github.com/RocketsAreNostalgic/ran-booster/commit/a54d690a3b00fbcfd4648d4d951073191f03963f))
+* **overview:** surface missing packages in Overview and Health ([#2802](https://github.com/RocketsAreNostalgic/ran-booster/issues/2802)) ([6586add](https://github.com/RocketsAreNostalgic/ran-booster/commit/6586add6d30fb24ba504db807e8e12a327a733c9))
+* **packages:** clarify destination_exists folder guidance ([#2768](https://github.com/RocketsAreNostalgic/ran-booster/issues/2768)) ([caf4520](https://github.com/RocketsAreNostalgic/ran-booster/commit/caf4520ea9c6cafa646563584ebef9f3294d3b4a))
+* **provider:** move View activity into integrations header ([#2782](https://github.com/RocketsAreNostalgic/ran-booster/issues/2782)) ([3c0e353](https://github.com/RocketsAreNostalgic/ran-booster/commit/3c0e353a9856bb341fffa169d22933b4978b38e8))
+* **releases:** classify release refusals and store outcome facts ([#2798](https://github.com/RocketsAreNostalgic/ran-booster/issues/2798)) ([279e255](https://github.com/RocketsAreNostalgic/ran-booster/commit/279e2554b0e88f7774e5ad67af97baa6dc2b5aff))
+* **releases:** fall back to Branch when Releases unavailable ([#2817](https://github.com/RocketsAreNostalgic/ran-booster/issues/2817)) ([cd1f564](https://github.com/RocketsAreNostalgic/ran-booster/commit/cd1f56492346fdcd119f92c6d93fe9b31d76d8ab))
+* **releases:** retain Install form inputs on failed install ([#2778](https://github.com/RocketsAreNostalgic/ran-booster/issues/2778)) ([d8c8fbe](https://github.com/RocketsAreNostalgic/ran-booster/commit/d8c8fbe99fd6ae61a537363b190f0a5cfa880dd4))
+* **releases:** simplify package readiness checklist ([#2863](https://github.com/RocketsAreNostalgic/ran-booster/issues/2863)) ([4113c05](https://github.com/RocketsAreNostalgic/ran-booster/commit/4113c0563e6528b95e77ab026fc08af51490a8a2))
+* **releases:** suppress beforeunload on Release install ([#2870](https://github.com/RocketsAreNostalgic/ran-booster/issues/2870)) ([ed8dc30](https://github.com/RocketsAreNostalgic/ran-booster/commit/ed8dc300dbdc8e029992d27b5493aa4db783708a))
+* **releases:** sync Switch checked state on preview toggles ([#2871](https://github.com/RocketsAreNostalgic/ran-booster/issues/2871)) ([8910764](https://github.com/RocketsAreNostalgic/ran-booster/commit/8910764d5d5ecfdb8da7d34a3d5342b4548dd59c))
+* **settings:** clarify activity log and Git ZIP download limits ([#2794](https://github.com/RocketsAreNostalgic/ran-booster/issues/2794)) ([373c817](https://github.com/RocketsAreNostalgic/ran-booster/commit/373c8178cf07798ec43d217b34ac2742ba24d4bb))
+* **settings:** disable core updates toggle on source checkouts ([#2786](https://github.com/RocketsAreNostalgic/ran-booster/issues/2786)) ([4e08a3f](https://github.com/RocketsAreNostalgic/ran-booster/commit/4e08a3f29647034529fc17fcbd5c0be1cefdc263))
+* **troubleshooting:** link extensions and clarify inactive rows ([#2779](https://github.com/RocketsAreNostalgic/ran-booster/issues/2779)) ([7d38bcd](https://github.com/RocketsAreNostalgic/ran-booster/commit/7d38bcd222ba143b433b3592538591ec40cad361))
+* **webhooks:** fix Push-to-Deploy secret hierarchy and buttons ([#2819](https://github.com/RocketsAreNostalgic/ran-booster/issues/2819)) ([1f73e43](https://github.com/RocketsAreNostalgic/ran-booster/commit/1f73e43642f97fb787ad87d975859a413317d653))
+* **webhooks:** tighten secret modal copy, popover and inset ([#2820](https://github.com/RocketsAreNostalgic/ran-booster/issues/2820)) ([ec9b90f](https://github.com/RocketsAreNostalgic/ran-booster/commit/ec9b90f517c380630c4ce4ca9f04ac5552b22efc))
+
+
+### Reverts
+
+* **admin-ui:** roll back UI typography floor and docs scale ([#2813](https://github.com/RocketsAreNostalgic/ran-booster/issues/2813)) ([cb43a3c](https://github.com/RocketsAreNostalgic/ran-booster/commit/cb43a3cb23a63973ef230bb0f37d95be4e6e4284))
+
 ## [1.0.0-beta.61](https://github.com/RocketsAreNostalgic/ran-booster/compare/v1.0.0-beta.60...v1.0.0-beta.61) (2026-12-30)
 
 

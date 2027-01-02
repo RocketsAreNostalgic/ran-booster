@@ -1189,3 +1189,37 @@ test('toned warning and danger disclosures unify 2px/1.5px borders, global seman
 		'Bespoke .ran-booster-package-danger-zone border/icon overrides must stay retired.'
 	);
 });
+
+test('Credentials Validate button reserves busy-label width via ::after without colliding with ::before stripes and balances wrapped actions (#2896)', () => {
+	assert.match(
+		buttons,
+		/\.ran-booster-update-is-active::before\s*\{/,
+		'Animated progress stripes must remain on ::before so ::after stays free for the busy-label sizer.'
+	);
+	assert.doesNotMatch(
+		provider,
+		/\[data-ran-booster-credential-validation\]\s+button\[type="submit"\]\[data-ran-booster-busy-label\][^:]*::before/,
+		'Credentials Validate sizer must not use ::before (reserved for .ran-booster-update-is-active).'
+	);
+
+	const actionsSlice = provider.slice(
+		provider.indexOf('[data-ran-booster-credential-validation]'),
+		provider.indexOf('.ran-booster-usage-list__locator')
+	);
+	assert.ok(
+		actionsSlice.length > 0,
+		'Expected Credentials action rules in 30-provider-cards.css.'
+	);
+	matchAll(actionsSlice, [
+		/\[data-ran-booster-credential-validation\]\s+button\[type="submit"\]\[data-ran-booster-busy-label\]:not\(\[hidden\]\)\s*\{[^}]*display:\s*inline-grid;[^}]*place-content:\s*center;[^}]*justify-items:\s*center;[^}]*row-gap:\s*0;/,
+		/\[data-ran-booster-credential-validation\]\s+button\[type="submit"\]\[data-ran-booster-busy-label\]::after\s*\{[^}]*content:\s*attr\(data-ran-booster-busy-label\);[^}]*block-size:\s*0;[^}]*overflow:\s*hidden;[^}]*visibility:\s*hidden;[^}]*white-space:\s*nowrap;[^}]*pointer-events:\s*none;[^}]*user-select:\s*none;/,
+		/:where\(\.ran-booster-provider-management-table--access\)\s+\.ran-booster-provider-management-table__actions\s+>\s+\.ran-booster-actions\s*\{[\s\S]*?inline-size:\s*fit-content;[\s\S]*?max-inline-size:\s*100%;[\s\S]*?&\s*>\s*:is\(\.ran-booster-inline-form,\s*\.button,\s*\.ran-wp-ui-button\)\s*\{\s*flex:\s*1 1 auto;\s*\}[\s\S]*?&\s*>\s*\.ran-booster-inline-form\s*\{\s*display:\s*flex;[\s\S]*?&\s*>\s*:is\(\.button,\s*\.ran-wp-ui-button\)\s*\{\s*inline-size:\s*100%;\s*\}[\s\S]*?&\s*>\s*\.ran-booster-inline-form:has\(\+\s*\.description\)\s*\{\s*flex-grow:\s*0;\s*\}[\s\S]*?&\s*>\s*\.description\s*\{\s*flex:\s*1 0 100%;\s*\}/,
+		/@media\s+screen\s+and\s+\(min-width:\s*783px\)\s*\{[\s\S]*:where\(\.ran-booster-provider-management-table--access\)\s+\.ran-booster-provider-management-table__actions\s+>\s+\.ran-booster-actions\s*\{\s*margin-inline-start:\s*auto;\s*&\s*>\s*\.description\s*\{\s*text-align:\s*end;\s*\}\s*\}/,
+		/@media\s+screen\s+and\s+\(min-width:\s*1101px\)\s*\{[\s\S]*\.ran-booster-provider-management-table--access\s+\.ran-booster-provider-management-table__actions\s*\{[^}]*inline-size:\s*19rem;[^}]*min-inline-size:\s*19rem;/,
+	]);
+	assert.doesNotMatch(
+		actionsSlice,
+		/\b(?:margin|padding|border)-(?:left|right|top|bottom)\b/,
+		'Credentials action layout rules must use logical properties for RTL parity.'
+	);
+});

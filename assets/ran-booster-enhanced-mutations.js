@@ -39,11 +39,16 @@
 			nodes: Array.from(submitter.childNodes),
 			minInlineSize: submitter.style.minInlineSize,
 		};
-		// Pin the exact width first so a shorter label does not shrink the
-		// button. Rounding up would push a grown flex button onto a new line.
-		const width = submitter.getBoundingClientRect().width;
-		if (width > 0) {
-			submitter.style.minInlineSize = `${width}px`;
+		// Credential Validate buttons reserve their busy-label width in CSS via
+		// ::after; pinning a flex-grown width here would inflate flex-basis on
+		// wrapped action rows.
+		if (!form?.hasAttribute?.('data-ran-booster-credential-validation')) {
+			// Pin the exact width first so a shorter label does not shrink the
+			// button. Rounding up would push a grown flex button onto a new line.
+			const width = submitter.getBoundingClientRect().width;
+			if (width > 0) {
+				submitter.style.minInlineSize = `${width}px`;
+			}
 		}
 		const label = document.createElement('span');
 		label.setAttribute('data-ran-booster-submit-busy-label', '');

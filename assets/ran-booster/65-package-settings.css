@@ -190,8 +190,9 @@
 	min-inline-size: 0;
 }
 
-/* Stretched card trigger keeps the button accessible name on the short heading only (WCAG 2.5.3). */
+/* Stretched card label keeps the radio accessible name on the short heading only (WCAG 2.5.3). */
 .ran-booster-source-choice__trigger {
+	display: inline-block;
 	padding: 0;
 	border: 0;
 	background: transparent;
@@ -208,29 +209,17 @@
 	content: "";
 }
 
-.ran-booster-source-choice__trigger:focus-visible {
+.ran-booster-source-choice__trigger:focus-visible,
+.ran-booster-source-choice__input:focus-visible {
 	outline: 2px solid transparent;
 }
 
 .ran-booster-source-choice:has(
-	.ran-booster-source-choice__trigger:focus-visible
-),
-.ran-booster-source-choice:has(input:focus-visible) {
+	.ran-booster-source-choice__trigger:focus-visible,
+	.ran-booster-source-choice__input:focus-visible
+) {
 	outline: 2px solid var(--ran-booster-focus-color);
 	outline-offset: 2px;
-}
-
-.ran-booster-admin
-	.ran-booster-source-choice:has(
-		.ran-booster-source-choice__trigger[aria-pressed="true"],
-		input:checked
-	) {
-	--_cc-check: block;
-	--_cc-fc-bw: 2px;
-	--_cc-fc-bc: Highlight;
-	--_cc-border: var(--_cc-tone);
-	--_cc-bg: var(--ran-booster-surface-info);
-	--_cc-ring: inset 0 0 0 1px var(--_cc-tone);
 }
 
 .ran-booster-source-choice__badge[hidden],
@@ -262,8 +251,8 @@
 	small,
 .ran-booster-source-choice:is(
 		.is-disabled,
-		:has(input:disabled),
-		:has([aria-disabled="true"])
+		:has(.ran-booster-source-choice__input:disabled),
+		:has(.ran-booster-source-choice__input[aria-disabled="true"])
 	)
 	small {
 	color: var(--ran-booster-text-subtle);
@@ -1529,7 +1518,9 @@
 		outline-color: Highlight;
 	}
 
-	.ran-booster-source-choice:has(input:focus-visible) {
+	.ran-booster-source-choice:has(
+		.ran-booster-source-choice__input:focus-visible
+	) {
 		outline-color: Highlight;
 	}
 

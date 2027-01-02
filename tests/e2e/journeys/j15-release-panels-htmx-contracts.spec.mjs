@@ -518,7 +518,9 @@ test.describe('J15: Release Panels HTMX Regression Contracts', () => {
 			'[data-ran-booster-source-choice="release_asset"]'
 		);
 		await expect(releaseChoice).toBeEnabled({ timeout: 15_000 });
-		await releaseChoice.click();
+		await page
+			.locator('label[for="ran-booster-source-tab-release_asset"]')
+			.click();
 		const primaryInstallBtn = page.locator(
 			'[data-ran-booster-install-submit="primary"]'
 		);
@@ -1261,7 +1263,9 @@ test.describe('J15: Release Panels HTMX Regression Contracts', () => {
 			'[data-ran-booster-source-choice="release_asset"]'
 		);
 		await expect(releaseChoice).toBeEnabled({ timeout: 15_000 });
-		await releaseChoice.click();
+		await page
+			.locator('label[for="ran-booster-source-tab-release_asset"]')
+			.click();
 
 		const primaryInstallBtn = page.locator(
 			'[data-ran-booster-install-submit="primary"]'
@@ -1433,7 +1437,7 @@ test.describe('J15: Release Panels HTMX Regression Contracts', () => {
 			'[data-ran-booster-source-choice="release_asset"]'
 		);
 		await expect(releaseChoice).toBeEnabled({ timeout: 15_000 });
-		await expect(releaseChoice).toHaveAttribute('aria-pressed', 'true', {
+		await expect(releaseChoice).toBeChecked({
 			timeout: 15_000,
 		});
 
@@ -1489,7 +1493,13 @@ test.describe('J15: Release Panels HTMX Regression Contracts', () => {
 			'#ran-booster-source-tab-release_asset'
 		);
 		const branchTab = page.locator('#ran-booster-source-tab-branch');
-		await expect(releaseTab).toHaveAttribute('aria-pressed', 'true', {
+		const releaseLabel = page.locator(
+			'label[for="ran-booster-source-tab-release_asset"]'
+		);
+		const branchLabel = page.locator(
+			'label[for="ran-booster-source-tab-branch"]'
+		);
+		await expect(releaseTab).toBeChecked({
 			timeout: 15_000,
 		});
 		await expect(
@@ -1504,9 +1514,9 @@ test.describe('J15: Release Panels HTMX Regression Contracts', () => {
 		);
 
 		// Select Branch, then activate Releases [i] Popover via pointer and keyboard: Branch must stay selected.
-		await branchTab.click();
-		await expect(branchTab).toHaveAttribute('aria-pressed', 'true');
-		await expect(releaseTab).toHaveAttribute('aria-pressed', 'false');
+		await branchLabel.click();
+		await expect(branchTab).toBeChecked();
+		await expect(releaseTab).not.toBeChecked();
 
 		const releasePopoverBtn = releaseCard.getByRole('button', {
 			name: 'About release installs',
@@ -1518,8 +1528,8 @@ test.describe('J15: Release Panels HTMX Regression Contracts', () => {
 		await expect(popoverPopup).toContainText(
 			'Booster downloads and verifies a built ZIP attached to a published release rather than raw repository files.'
 		);
-		await expect(branchTab).toHaveAttribute('aria-pressed', 'true');
-		await expect(releaseTab).toHaveAttribute('aria-pressed', 'false');
+		await expect(branchTab).toBeChecked();
+		await expect(releaseTab).not.toBeChecked();
 		await scanBoosterAccessibility(page, {
 			journey: 'J15',
 			state: 'install-releases-popover-open',
@@ -1531,14 +1541,14 @@ test.describe('J15: Release Panels HTMX Regression Contracts', () => {
 
 		await page.keyboard.press('Enter');
 		await expect(popoverPopup).toBeVisible();
-		await expect(branchTab).toHaveAttribute('aria-pressed', 'true');
-		await expect(releaseTab).toHaveAttribute('aria-pressed', 'false');
+		await expect(branchTab).toBeChecked();
+		await expect(releaseTab).not.toBeChecked();
 		await page.keyboard.press('Escape');
 		await expect(popoverPopup).toBeHidden();
 
 		// Switch back to Releases so the Available pill and circular green checkmark badge are both visible.
-		await releaseTab.click();
-		await expect(releaseTab).toHaveAttribute('aria-pressed', 'true');
+		await releaseLabel.click();
+		await expect(releaseTab).toBeChecked();
 		await expect(
 			releaseCard.locator('[data-ran-booster-source-badge]')
 		).toContainText('Available');

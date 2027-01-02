@@ -149,8 +149,7 @@
 			Boolean(
 				sourceForm?.hasAttribute?.(
 					'data-ran-booster-suppresses-leave-guard'
-				) ||
-				elt?.hasAttribute?.('data-ran-booster-suppresses-leave-guard')
+				)
 			);
 		if (
 			event.defaultPrevented ||
@@ -730,7 +729,6 @@
 					const selected = tabs.find(function (tab) {
 						return (
 							tab.checked === true ||
-							tab.getAttribute?.('aria-pressed') === 'true' ||
 							tab.classList?.contains?.('is-selected')
 						);
 					});
@@ -1061,14 +1059,7 @@
 										false
 									);
 								}
-								if (card.type === 'radio') {
-									card.checked = false;
-								} else {
-									card.setAttribute?.(
-										'aria-pressed',
-										'false'
-									);
-								}
+								card.checked = false;
 								const cardBadge = cardHost.querySelector?.(
 									'[data-ran-booster-source-badge]'
 								);
@@ -1095,10 +1086,13 @@
 					const pausedRefusal =
 						activeSource === 'branch' && branchPaused;
 					const releaseBlocked =
-						activeSource === 'release_asset' &&
 						form.getAttribute(
-							'data-ran-booster-release-install-blocked'
-						) === '1';
+							'data-ran-booster-release-install-in-flight'
+						) === '1' ||
+						(activeSource === 'release_asset' &&
+							form.getAttribute(
+								'data-ran-booster-release-install-blocked'
+							) === '1');
 					const managedMatch =
 						form.getAttribute('data-ran-booster-managed-match') ===
 						'1';
@@ -1120,10 +1114,7 @@
 					sourceControls
 						.querySelectorAll?.('[data-ran-booster-source-choice]')
 						?.forEach(function (choice) {
-							if (
-								choice.tagName === 'BUTTON' ||
-								choice.tagName === 'INPUT'
-							) {
+							if (choice.tagName === 'INPUT') {
 								choice.disabled = controlsDisabled;
 							}
 						});
@@ -1252,14 +1243,7 @@
 						if (cardHost && cardHost !== candidate) {
 							cardHost.classList.toggle('is-selected', selected);
 						}
-						if (candidate.type === 'radio') {
-							candidate.checked = selected;
-						} else {
-							candidate.setAttribute(
-								'aria-pressed',
-								selected ? 'true' : 'false'
-							);
-						}
+						candidate.checked = selected;
 					});
 					panes.forEach(function (pane) {
 						pane.hidden =
@@ -1304,17 +1288,36 @@
 				};
 
 				tabs.forEach(function (tab) {
-					if (tab.tagName === 'BUTTON') {
-						tab.addEventListener('click', function () {
-							selectTab(tab);
-						});
-					} else if (tab.tagName === 'INPUT') {
-						tab.addEventListener('change', function () {
-							if (tab.checked) {
-								selectTab(tab);
+					tab.addEventListener('click', function (event) {
+						if (
+							tab.disabled ||
+							tab.getAttribute('aria-disabled') === 'true'
+						) {
+							event.preventDefault();
+						}
+					});
+					tab.addEventListener('change', function () {
+						if (!tab.checked) {
+							return;
+						}
+						if (
+							tab.disabled ||
+							tab.getAttribute('aria-disabled') === 'true'
+						) {
+							tab.checked = false;
+							const active = tabs.find(function (candidate) {
+								return (
+									candidate !== tab &&
+									candidate.classList.contains('is-selected')
+								);
+							});
+							if (active) {
+								active.checked = true;
 							}
-						});
-					}
+							return;
+						}
+						selectTab(tab);
+					});
 				});
 			});
 	}

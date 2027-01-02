@@ -2343,6 +2343,7 @@ final class ReleaseManagementDisplay {
 	 * @param array<string, mixed>|null $return_branch_list
 	 * @param array{available:bool,state:'needs_review'|'failed'|'refused'|null,record:?array<string,int|string|null>}|null $last_update_outcome
 	 */
+	// phpcs:ignore Generic.CodeAnalysis.UnusedFunctionParameter.FoundBeforeLastUsed -- $prospective is retained in the signature for positional caller compatibility; prospective nonces live in localized config.
 	public function render_advanced_source_section(
 		string $mode,
 		string $type,
@@ -2381,7 +2382,7 @@ final class ReleaseManagementDisplay {
 			return;
 		}
 		if ( 'create' === $mode ) {
-			$this->render_prospective_setup( $type, $prospective );
+			$this->render_prospective_setup( $type );
 			return;
 		}
 		if ( null === $package ) {
@@ -3245,7 +3246,33 @@ final class ReleaseManagementDisplay {
 
 
 	/**
-	 * Render the prospective status banner shared by initial setup and HTMX list OOB updates.
+	 * Render the inner prospective status banner markup shared by initial setup, OOB updates, and failure fallback.
+	 */
+	private function render_prospective_status_inner(
+		string $heading,
+		string $message_html,
+		bool $hidden = true,
+		bool $screen_reader_only = false,
+		bool $show_retry = false,
+		bool $show_switch_branch = false
+	): void {
+		$classes = 'ran-booster-release-status' . ( $screen_reader_only ? ' screen-reader-text' : '' );
+		?>
+		<div class="<?php echo esc_attr( $classes ); ?>" data-ran-booster-release-status-inner<?php echo $hidden ? ' hidden' : ''; ?>>
+			<div>
+				<h4 data-ran-booster-release-status-heading><?php echo esc_html( $heading ); ?></h4>
+				<p>
+					<span data-ran-booster-release-status-message><?php echo $message_html; // phpcs:ignore WordPress.Security.EscapeOutput.OutputNotEscaped -- Callers escape every text, time tag, and URL fragment before passing message HTML. ?></span>
+					<button id="ran-booster-prospective-switch-branch" type="button" class="<?php echo esc_attr( \RAN\Admin\Component\ButtonClasses::for( 'brand', 'minimal', true ) ); ?>" data-ran-booster-release-switch-branch<?php echo $show_switch_branch ? '' : ' hidden'; ?>><?php esc_html_e( 'Use branch', 'ran-booster' ); ?></button>
+				</p>
+			</div>
+			<button id="ran-booster-prospective-retry" type="button" class="<?php echo esc_attr( \RAN\Admin\Component\ButtonClasses::secondary() ); ?>" data-ran-booster-release-retry<?php echo $show_retry ? '' : ' hidden'; ?>><?php esc_html_e( 'Retry release check', 'ran-booster' ); ?></button>
+		</div>
+		<?php
+	}
+
+	/**
+	 * Render the persistent polite live region or an innerHTML OOB update for prospective status messages (WCAG 4.1.3).
 	 */
 	private function render_prospective_status_block(
 		string $heading,
@@ -3256,17 +3283,17 @@ final class ReleaseManagementDisplay {
 		bool $show_switch_branch = false,
 		bool $oob = false
 	): void {
-		$classes = 'ran-booster-release-status' . ( $screen_reader_only ? ' screen-reader-text' : '' );
-		?>
-		<div id="ran-booster-prospective-status" class="<?php echo esc_attr( $classes ); ?>" role="status" aria-live="polite" aria-atomic="true" data-ran-booster-release-status<?php echo $hidden ? ' hidden' : ''; ?><?php echo $oob ? ' hx-swap-oob="outerHTML"' : ''; ?>>
-			<div>
-				<h4 data-ran-booster-release-status-heading><?php echo esc_html( $heading ); ?></h4>
-				<p>
-					<span data-ran-booster-release-status-message><?php echo $message_html; // phpcs:ignore WordPress.Security.EscapeOutput.OutputNotEscaped -- Callers escape every text, time tag, and URL fragment before passing message HTML. ?></span>
-					<button type="button" class="<?php echo esc_attr( \RAN\Admin\Component\ButtonClasses::for( 'brand', 'minimal', true ) ); ?>" data-ran-booster-release-switch-branch<?php echo $show_switch_branch ? '' : ' hidden'; ?>><?php esc_html_e( 'Use branch', 'ran-booster' ); ?></button>
-				</p>
+		if ( $oob ) {
+			?>
+			<div id="ran-booster-prospective-status" hx-swap-oob="innerHTML">
+				<?php $this->render_prospective_status_inner( $heading, $message_html, $hidden, $screen_reader_only, $show_retry, $show_switch_branch ); ?>
 			</div>
-			<button type="button" class="<?php echo esc_attr( \RAN\Admin\Component\ButtonClasses::secondary() ); ?>" data-ran-booster-release-retry<?php echo $show_retry ? '' : ' hidden'; ?>><?php esc_html_e( 'Retry release check', 'ran-booster' ); ?></button>
+			<?php
+			return;
+		}
+		?>
+		<div id="ran-booster-prospective-status" role="status" aria-live="polite" aria-atomic="true" data-ran-booster-release-status>
+			<?php $this->render_prospective_status_inner( $heading, $message_html, $hidden, $screen_reader_only, $show_retry, $show_switch_branch ); ?>
 		</div>
 		<?php
 	}
@@ -3282,12 +3309,14 @@ final class ReleaseManagementDisplay {
 		int $selected_index = 0,
 		?int $latest_stable = null,
 		?int $latest_prerelease = null,
-		?string $fragment_state = null
+		?string $fragment_state = null,
+		string $channel = 'stable'
 	): void {
 		$select_id       = 'ran-booster-release-select-' . $type;
 		$select_error_id = 'ran-booster-release-select-error-' . $type;
 		$select_help_id  = 'ran-booster-release-select-help-' . $type;
 		$is_hidden       = array() === $releases;
+		$track_label     = 'prerelease' === $channel ? __( 'Preview track', 'ran-booster' ) : __( 'Stable track', 'ran-booster' );
 		?>
 		<div
 			id="ran-booster-prospective-candidates"
@@ -3307,6 +3336,7 @@ final class ReleaseManagementDisplay {
 						$release_id  = (string) ( $candidate['release_id'] ?? '' );
 						$tag         = (string) ( $candidate['tag'] ?? '' );
 						$version     = (string) ( $candidate['version'] ?? '' );
+						$clean_ver   = ltrim( trim( $version ), 'vV' );
 						$is_pre      = ! empty( $candidate['prerelease'] );
 						$choice_name = match ( true ) {
 							$index === $latest_stable     => __( 'Latest stable', 'ran-booster' ),
@@ -3318,11 +3348,16 @@ final class ReleaseManagementDisplay {
 						$label       = implode( ' · ', array_filter( array( $version, $display_tag, $choice_name ), static fn ( string $p ): bool => '' !== $p ) );
 						$immutable   = is_bool( $candidate['publication_immutable'] ?? null ) ? ( $candidate['publication_immutable'] ? '1' : '0' ) : '';
 						$attested    = is_bool( $candidate['provenance_verified'] ?? null ) ? ( $candidate['provenance_verified'] ? '1' : '0' ) : '';
+						$card_desc   = '' !== $clean_ver
+							/* translators: 1: release version without leading v; 2: track label (Stable track or Preview track). */
+							? sprintf( __( 'v%1$s · %2$s', 'ran-booster' ), $clean_ver, $track_label )
+							: __( 'Install published release ZIPs.', 'ran-booster' );
 	?>
 						<option
 							value="<?php echo esc_attr( $release_id ); ?>"
 							data-release-tag="<?php echo esc_attr( $tag ); ?>"
 							data-release-version="<?php echo esc_attr( $version ); ?>"
+							data-card-description="<?php echo esc_attr( $card_desc ); ?>"
 							data-artifact-identity="<?php echo esc_attr( is_string( $candidate['artifact_identity'] ?? null ) ? $candidate['artifact_identity'] : '' ); ?>"
 							data-artifact-sha256="<?php echo esc_attr( is_string( $candidate['artifact_sha256'] ?? null ) ? $candidate['artifact_sha256'] : '' ); ?>"
 							data-listing-proof="<?php echo esc_attr( is_string( $candidate['listing_proof'] ?? null ) ? $candidate['listing_proof'] : '' ); ?>"
@@ -3355,43 +3390,46 @@ final class ReleaseManagementDisplay {
 	}
 
 	/**
-	 * @param array{providers?:list<string>,list_candidates?:string,inspect?:string,install?:string} $prospective
+	 * Render the Create/Connect prospective Releases pane with declarative HTMX discovery attributes (#2887).
 	 */
-	private function render_prospective_setup( string $type, array $prospective ): void {
-		$candidates_nonce    = is_string( $prospective['list_candidates'] ?? null ) ? $prospective['list_candidates'] : null;
-		$inspect_nonce       = is_string( $prospective['inspect'] ?? null ) ? $prospective['inspect'] : null;
-		$install_nonce       = is_string( $prospective['install'] ?? null ) ? $prospective['install'] : null;
-		$supported_providers = is_array( $prospective['providers'] ?? null ) ? $prospective['providers'] : array();
+	private function render_prospective_setup( string $type ): void {
 		?>
 		<div
 			id="ran-booster-source-pane-release_asset"
 			class="ran-booster-package-source-pane ran-booster-release-pane ran-booster-release-pane--create"
-			aria-labelledby="ran-booster-source-tab-release_asset"
+			aria-labelledby="ran-booster-source-tab-release_asset-heading"
 			data-ran-booster-source-pane="release_asset"
 			data-ran-booster-release-setup
-			data-ran-booster-release-ajax-url="<?php echo esc_url( admin_url( 'admin-post.php' ) ); ?>"
-			data-ran-booster-release-admin-post-url="<?php echo esc_url( admin_url( 'admin-post.php' ) ); ?>"
-			data-ran-booster-release-type="<?php echo esc_attr( $type ); ?>"
-			data-ran-booster-release-supported-providers="<?php echo esc_attr( implode( ',', $supported_providers ) ); ?>"
-			data-ran-booster-release-candidates-nonce="<?php echo esc_attr( $candidates_nonce ?? '' ); ?>"
-			data-ran-booster-release-inspect-nonce="<?php echo esc_attr( $inspect_nonce ?? '' ); ?>"
-			data-ran-booster-release-install-nonce="<?php echo esc_attr( $install_nonce ?? '' ); ?>"
+			hx-post="<?php echo esc_url( admin_url( 'admin-post.php' ) ); ?>"
+			hx-target="#ran-booster-prospective-candidates"
+			hx-swap="outerHTML"
+			hx-sync="this:replace"
+			hx-params="none"
+			hx-trigger="ran-booster:prospective-discover"
 			hidden
 		>
-			<input type="hidden" name="expected_type" value="<?php echo esc_attr( $type ); ?>">
-			<input type="hidden" name="ran_booster_release_install_nonce" value="<?php echo esc_attr( $install_nonce ?? '' ); ?>">
-			<input type="hidden" name="release_id" value="">
-			<input type="hidden" name="release_tag" value="">
-			<input type="hidden" name="release_fingerprint" value="">
-			<input type="hidden" name="release_artifact_identity" value="">
-			<input type="hidden" name="release_artifact_sha256" value="">
-			<input type="hidden" name="release_listing_proof" value="">
-			<input type="hidden" name="ran_booster_release_install_another" value="">
 			<?php
 			$this->render_prospective_status_block(
 				__( 'Published releases', 'ran-booster' ),
 				esc_html__( 'Choose a repository, then select Releases.', 'ran-booster' )
 			);
+			?>
+			<template
+				id="ran-booster-prospective-unavailable-template"
+				data-card-description="<?php echo esc_attr( __( 'Published releases could not be checked right now.', 'ran-booster' ) ); ?>"
+			>
+				<?php
+				$this->render_prospective_status_inner(
+					__( 'Published releases could not be checked', 'ran-booster' ),
+					esc_html__( 'Repository access or the Git provider may be temporarily unavailable.', 'ran-booster' ),
+					hidden: false,
+					show_retry: true,
+					show_switch_branch: true
+				);
+				?>
+				<span data-ran-booster-unavailable-badge><?php echo \RAN\Admin\Component\StatusBadge::for_intent( __( 'Unavailable', 'ran-booster' ), 'none' ); // phpcs:ignore WordPress.Security.EscapeOutput.OutputNotEscaped -- StatusBadge::for_intent() escapes every value. ?></span>
+			</template>
+			<?php
 			ob_start();
 			$this->render_prospective_candidates_block( $type );
 			$this->render_release_track(
@@ -3417,7 +3455,6 @@ final class ReleaseManagementDisplay {
 				)
 			);
 			?>
-			<button type="submit" formaction="<?php echo esc_url( admin_url( 'admin-post.php' ) ); ?>" formmethod="post" name="action" value="ran_booster_release_install" data-ran-booster-release-install hidden tabindex="-1" aria-hidden="true"></button>
 		</div>
 		<?php
 	}
@@ -3484,7 +3521,7 @@ final class ReleaseManagementDisplay {
 				_n( '%d eligible release available.', '%d eligible releases available.', count( $releases ), 'ran-booster' ),
 				count( $releases )
 			);
-			$this->render_prospective_candidates_block( $type, $releases, $selected_index, $latest_stable, $latest_prerelease, 'available' );
+			$this->render_prospective_candidates_block( $type, $releases, $selected_index, $latest_stable, $latest_prerelease, 'available', $channel );
 			$this->render_prospective_card_oob( $card_description, __( 'Available', 'ran-booster' ), 'stable' );
 			$this->render_prospective_status_block(
 				__( 'Releases loaded', 'ran-booster' ),
@@ -3646,9 +3683,6 @@ final class ReleaseManagementDisplay {
 						: $safe_provider;
 					$post_url    = admin_url( 'admin-post.php' );
 					$form_fields = $connect_form_fields;
-					if ( $working_copy ) {
-						$form_fields['deployment_policy'] = 'disabled';
-					}
 					?>
 					<div class="ran-booster-switch-confirmation" data-ran-booster-dialog-body>
 						<form

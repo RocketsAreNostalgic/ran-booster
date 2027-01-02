@@ -26,6 +26,7 @@ import {
 	assertHeadingHierarchy,
 	assertNoHorizontalOverflow,
 	assertShellComputedParity,
+	assertStableSwap,
 	VIEWPORTS,
 } from '../helpers/geometry.mjs';
 import {
@@ -400,14 +401,7 @@ test.describe('J05: Provider Credentials & First-Run Secure Storage', () => {
 		});
 
 		// Run inline HTMX Validate against stubbed GitHub /user endpoint (#1284 success Snackbar).
-		await savedRow
-			.getByRole('button', { name: 'Validate', exact: true })
-			.click();
-		await expect(
-			page.locator('.ran-booster-snackbar').filter({
-				hasText: 'Repository credential validated successfully.',
-			})
-		).toBeVisible({ timeout: 15_000 });
+		await assertValidateSwap(page, savedRow, 'J05 validate credential');
 
 		// Edit/update/rotate the saved credential while preserving Resource owner config.
 		await savedRow.getByRole('link', { name: 'Edit', exact: true }).click();
@@ -569,6 +563,23 @@ test.describe('J05: Provider Credentials & First-Run Secure Storage', () => {
 	});
 
 	const btn = (root, name) => root.getByRole('button', { name, exact: true });
+	const assertValidateSwap = async (page, targetRow, context) => {
+		const validateButton = btn(targetRow, 'Validate');
+		await validateButton.scrollIntoViewIfNeeded();
+		await assertStableSwap(
+			page,
+			async () => {
+				await validateButton.click();
+				await expect(
+					page.locator('.ran-booster-snackbar').filter({
+						hasText:
+							'Repository credential validated successfully.',
+					})
+				).toBeVisible({ timeout: 15_000 });
+			},
+			{ context }
+		);
+	};
 	const link = (root, name) => root.getByRole('link', { name, exact: true });
 	const field = (root, name) => root.getByLabel(name);
 	const fillCred = async (root, label, secret) => {
@@ -748,6 +759,7 @@ test.describe('J05: Provider Credentials & First-Run Secure Storage', () => {
 				'tbody > tr:not(.ran-booster-provider-management-table__details):not(.ran-booster-provider-management-table__result)'
 			)
 			.filter({ hasText: 'E2E J05 Return' });
+		await assertValidateSwap(page, row, 'J05 smoke validate');
 		const modalDelete = async () => {
 			await link(row, 'Delete').click();
 			const dlg = page.getByRole('alertdialog', {

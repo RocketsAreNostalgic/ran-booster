@@ -20,7 +20,7 @@
 import { expect, test } from '@playwright/test';
 import path from 'node:path';
 import { scanBoosterAccessibility } from '../helpers/axe.mjs';
-import { VIEWPORTS } from '../helpers/geometry.mjs';
+import { assertStableSwap, VIEWPORTS } from '../helpers/geometry.mjs';
 import {
 	buildReleaseAssetDescriptor,
 	buildStubRepository,
@@ -643,10 +643,31 @@ test.describe('J15: Release Panels HTMX Regression Contracts', () => {
 			'#ran-booster-release-readiness-check'
 		);
 		await expect(checkNowBtn).toBeVisible();
-		await checkNowBtn.click();
-		await expect(
-			page.locator('#ran-booster-release-readiness-status')
-		).toContainText('4 of 4 ready', { timeout: 15_000 });
+		await checkNowBtn.scrollIntoViewIfNeeded();
+		await assertStableSwap(
+			page,
+			async () => {
+				const [response] = await Promise.all([
+					page.waitForResponse(
+						(r) =>
+							r.request().method() === 'POST' &&
+							r.request().headers()['hx-request'] === 'true' &&
+							r.url().includes('admin-post.php') &&
+							(r.request().postData() || '').includes(
+								'ran_booster_release_refresh'
+							),
+						{ timeout: 15_000 }
+					),
+					checkNowBtn.click(),
+				]);
+				expect(response.ok()).toBe(true);
+				await expect(checkNowBtn).toBeEnabled({ timeout: 15_000 });
+				await expect(
+					page.locator('#ran-booster-release-readiness-status')
+				).toContainText('4 of 4 ready', { timeout: 15_000 });
+			},
+			{ context: 'J15 readiness' }
+		);
 		if ((await readinessTrigger.getAttribute('aria-expanded')) !== 'true') {
 			await readinessTrigger.click();
 		}

@@ -34,7 +34,11 @@ import { expect, test } from '@playwright/test';
 import fs from 'node:fs';
 import path from 'node:path';
 import { scanBoosterAccessibility } from '../helpers/axe.mjs';
-import { assertNoHorizontalOverflow, VIEWPORTS } from '../helpers/geometry.mjs';
+import {
+	assertNoHorizontalOverflow,
+	assertStableSwap,
+	VIEWPORTS,
+} from '../helpers/geometry.mjs';
 import {
 	readMaxActivityId,
 	restoreOptions,
@@ -394,18 +398,45 @@ test.describe('J07: Managed Plugins Index & Working-Copy Guard', () => {
 			await expect(reinstallDialog).toHaveCount(0);
 			await expect(normalReinstallButton).toBeFocused();
 
-			await normalReinstallButton.click();
-			await expect(reinstallDialog).toBeVisible();
-			await reinstallDialog
-				.getByRole('button', { name: 'Reinstall', exact: true })
-				.click();
-			await expect(reinstallDialog).toHaveCount(0, { timeout: 20_000 });
-
-			await expect
-				.poll(() => readPluginState(runtime, NORMAL_SLUG).version, {
-					timeout: 20_000,
-				})
-				.toBe('2.0.0');
+			await normalReinstallButton.scrollIntoViewIfNeeded();
+			await assertStableSwap(
+				page,
+				async () => {
+					await normalReinstallButton.click();
+					await expect(reinstallDialog).toBeVisible();
+					const confirmBtn = reinstallDialog.getByRole('button', {
+						name: 'Reinstall',
+						exact: true,
+					});
+					const [response] = await Promise.all([
+						page.waitForResponse(
+							(r) =>
+								r.request().method() === 'POST' &&
+								r.request().headers()['hx-request'] ===
+									'true' &&
+								r.url().includes('page=ran-booster-plugins') &&
+								(r.request().postData() || '').includes(
+									'update-plugin'
+								),
+							{ timeout: 20_000 }
+						),
+						confirmBtn.click(),
+					]);
+					expect(response.ok()).toBe(true);
+					await expect(reinstallDialog).toHaveCount(0);
+					await expect
+						.poll(
+							() => readPluginState(runtime, NORMAL_SLUG).version,
+							{ timeout: 20_000 }
+						)
+						.toBe('2.0.0');
+					await expect(normalReinstallButton).not.toHaveAttribute(
+						'aria-busy',
+						'true'
+					);
+				},
+				{ context: 'J07 reinstall' }
+			);
 
 			// Verify Activity recorded a succeeded update for the normal plugin.
 			const updateActivity = readSharedPluginState(NORMAL_SLUG, {

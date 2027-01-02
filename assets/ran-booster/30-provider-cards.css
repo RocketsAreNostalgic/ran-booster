@@ -751,12 +751,77 @@
 }
 
 /*
+ * Reserve the localized busy-label width on Credentials' Validate submit
+ * button via ::after (keeping ::before free for .ran-booster-update-is-active
+ * progress stripes) so Validate -> Validating… -> Validate causes 0px width or
+ * row-height shift while staying out of the accessibility tree.
+ */
+
+.ran-booster-admin
+	[data-ran-booster-credential-validation]
+	button[type="submit"][data-ran-booster-busy-label]:not([hidden]) {
+	display: inline-grid;
+	place-content: center;
+	justify-items: center;
+	row-gap: 0;
+	vertical-align: top;
+}
+
+.ran-booster-admin
+	[data-ran-booster-credential-validation]
+	button[type="submit"][data-ran-booster-busy-label]::after {
+	content: attr(data-ran-booster-busy-label);
+	block-size: 0;
+	overflow: hidden;
+	visibility: hidden;
+	white-space: nowrap;
+	pointer-events: none;
+	user-select: none;
+}
+
+/*
+ * Size Credentials' action group to fit-content (clamped to the cell) so
+ * single-row action sets stay crisp at intrinsic width while wrapped rows
+ * expand cleanly to match the combined width of the row above. :where() keeps
+ * specificity aligned so 80-responsive.css (<= 1100px / <= 782px) overrides
+ * display and alignment cleanly.
+ */
+
+.ran-booster-admin
+	:where(.ran-booster-provider-management-table--access)
+	.ran-booster-provider-management-table__actions
+	> .ran-booster-actions {
+	inline-size: fit-content;
+	max-inline-size: 100%;
+
+	& > :is(.ran-booster-inline-form, .button, .ran-wp-ui-button) {
+		flex: 1 1 auto;
+	}
+
+	& > .ran-booster-inline-form {
+		display: flex;
+
+		& > :is(.button, .ran-wp-ui-button) {
+			inline-size: 100%;
+		}
+	}
+}
+
+/*
  * Keep Webhook secrets' 1-2 buttons on one line above mobile, and give
- * Credentials' actions column enough desktop room for 2-3 buttons on one line
- * while 4-5 buttons wrap cleanly into two right-aligned rows without clipping.
+ * Credentials' actions column enough desktop room for Validate (sized to its
+ * busy label), Edit, and Delete on one row while 4+ actions wrap cleanly into
+ * full-width rows without clipping or crowding sibling columns.
  */
 
 @media screen and (min-width: 783px) {
+	.ran-booster-admin
+		:where(.ran-booster-provider-management-table--access)
+		.ran-booster-provider-management-table__actions
+		> .ran-booster-actions {
+		margin-inline-start: auto;
+	}
+
 	.ran-booster-admin
 		.ran-booster-provider-management-table--webhook
 		.ran-booster-provider-management-table__actions {
@@ -778,7 +843,8 @@
 	.ran-booster-admin
 		.ran-booster-provider-management-table--access
 		.ran-booster-provider-management-table__actions {
-		min-inline-size: 16rem;
+		inline-size: 19rem;
+		min-inline-size: 19rem;
 	}
 }
 

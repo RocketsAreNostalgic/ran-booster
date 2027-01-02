@@ -1021,6 +1021,7 @@ test.describe('J05: Provider Credentials & First-Run Secure Storage', () => {
 			}),
 			'Popover must stack above open Dialog portal and backdrop.'
 		).toBe(true);
+		await expect(popup).toHaveCSS('opacity', '1');
 		await scanBoosterAccessibility(page, {
 			journey: 'J05',
 			state: 'delete-credential-dialog-popover-open',
@@ -1067,6 +1068,254 @@ test.describe('J05: Provider Credentials & First-Run Secure Storage', () => {
 		).toHaveText('Connected packages (2)');
 		await btn(swapDialog, 'Cancel').click();
 		await expect(swapDialog).toHaveCount(0);
+
+		// Verify #2896: Validate button width/height/row stability, 1-row 3-action desktop fit,
+		// balanced full-width wrapped stacking for 4 actions & narrow viewports, LTR/RTL, forced-colors.
+		const backupRow = page
+			.locator(
+				'tbody > tr:not(.ran-booster-provider-management-table__details):not(.ran-booster-provider-management-table__result)'
+			)
+			.filter({ hasText: 'E2E J05 Backup PAT' });
+		const measureActions = (rowLocator) =>
+			rowLocator.evaluate((tr) => {
+				const cell = tr.querySelector(
+					'.ran-booster-provider-management-table__actions'
+				);
+				const group = cell?.querySelector('.ran-booster-actions');
+				const controls = [
+					...(group?.querySelectorAll(
+						':is(.button, .ran-wp-ui-button)'
+					) || []),
+				];
+				const cs = cell ? window.getComputedStyle(cell) : null;
+				const cellRect = cell?.getBoundingClientRect();
+				const padL = cs ? parseFloat(cs.paddingLeft) || 0 : 0;
+				const padR = cs ? parseFloat(cs.paddingRight) || 0 : 0;
+				const labelCenterY = (el) => {
+					const textNode = document
+						.createTreeWalker(el, window.NodeFilter.SHOW_TEXT)
+						.nextNode();
+					if (!textNode) {
+						return null;
+					}
+					const range = document.createRange();
+					range.selectNodeContents(textNode);
+					const r = range.getBoundingClientRect();
+					return r.top + r.height / 2;
+				};
+				const items = controls.map((el) => {
+					const r = el.getBoundingClientRect();
+					return {
+						x: r.left,
+						y: r.top,
+						width: r.width,
+						height: r.height,
+						right: r.right,
+						labelCenterY: labelCenterY(el),
+						beforeContent: window.getComputedStyle(el, '::before')
+							.content,
+					};
+				});
+				const rows = [];
+				for (const item of items) {
+					const bucket = rows.find(
+						(row) => Math.abs(row[0].y - item.y) <= 2
+					);
+					if (bucket) {
+						bucket.push(item);
+					} else {
+						rows.push([item]);
+					}
+				}
+				const g = group?.getBoundingClientRect();
+				return {
+					rowHeight: tr.getBoundingClientRect().height,
+					groupRect: g
+						? { x: g.left, right: g.right, width: g.width }
+						: null,
+					cellInnerLeft: cellRect ? cellRect.left + padL : 0,
+					cellInnerRight: cellRect ? cellRect.right - padR : 0,
+					cellInnerWidth: cellRect ? cellRect.width - padL - padR : 0,
+					items,
+					rows,
+				};
+			});
+
+		const assertBalancedWrappedRows = (metrics, label) => {
+			expect(
+				metrics.rows.length,
+				`${label}: expected wrapped action rows`
+			).toBeGreaterThanOrEqual(2);
+			const span = (row) => ({
+				left: Math.min(...row.map((i) => i.x)),
+				right: Math.max(...row.map((i) => i.right)),
+			});
+			const base = span(metrics.rows[0]);
+			for (let idx = 1; idx < metrics.rows.length; idx += 1) {
+				const cur = span(metrics.rows[idx]);
+				expect(
+					Math.abs(cur.left - base.left),
+					`${label}: wrapped row ${idx} left edge must align with row 0`
+				).toBeLessThanOrEqual(1);
+				expect(
+					Math.abs(cur.right - base.right),
+					`${label}: wrapped row ${idx} right edge must align with row 0`
+				).toBeLessThanOrEqual(1);
+			}
+		};
+
+		const validateBtn = backupRow.locator(
+			'[data-ran-booster-credential-validation] button[type="submit"]'
+		);
+		await expect(validateBtn).toHaveAccessibleName('Validate');
+		const idle3 = await measureActions(backupRow);
+		expect(idle3.items).toHaveLength(3);
+		expect(idle3.rows).toHaveLength(1);
+		expect(
+			Math.abs(idle3.items[0].height - idle3.items[1].height)
+		).toBeLessThanOrEqual(0.5);
+		expect(
+			Math.abs(idle3.items[0].height - idle3.items[2].height)
+		).toBeLessThanOrEqual(0.5);
+		expect(
+			Math.abs(idle3.items[0].labelCenterY - idle3.items[1].labelCenterY)
+		).toBeLessThanOrEqual(1);
+		expect(idle3.groupRect.width).toBeLessThan(idle3.cellInnerWidth - 2);
+		expect(
+			Math.abs(idle3.groupRect.right - idle3.cellInnerRight)
+		).toBeLessThanOrEqual(1.5);
+
+		// Intercept Validate POST to inspect live Validating… + ran-booster-update-is-active state.
+		let releaseValidate;
+		const validatePaused = new Promise((resolve) => {
+			releaseValidate = resolve;
+		});
+		let markIntercepted;
+		const validateIntercepted = new Promise((resolve) => {
+			markIntercepted = resolve;
+		});
+		const interceptValidate = async (route) => {
+			const req = route.request();
+			if (
+				req.method() === 'POST' &&
+				(req.postData() || '').includes('validate-access-profile')
+			) {
+				markIntercepted();
+				await validatePaused;
+			}
+			await route.continue().catch(() => {});
+		};
+		await page.route('**/wp-admin/admin.php**', interceptValidate);
+		try {
+			await validateBtn.click();
+			await validateIntercepted;
+			await expect(validateBtn).toHaveClass(
+				/ran-booster-update-is-active/
+			);
+			await expect(validateBtn).toHaveAccessibleName('Validating…');
+
+			const busy3 = await measureActions(backupRow);
+			expect(busy3.rows).toHaveLength(1);
+			expect(
+				Math.abs(busy3.items[0].width - idle3.items[0].width)
+			).toBeLessThanOrEqual(0.05);
+			expect(
+				Math.abs(busy3.rowHeight - idle3.rowHeight)
+			).toBeLessThanOrEqual(0.05);
+			expect(busy3.items[0].beforeContent).not.toBe('none');
+		} finally {
+			releaseValidate();
+			await page.unroute('**/wp-admin/admin.php**', interceptValidate);
+		}
+		await expect(validateBtn).not.toHaveClass(
+			/ran-booster-update-is-active/,
+			{ timeout: 15_000 }
+		);
+		await expect(validateBtn).toHaveAccessibleName('Validate');
+		const restored3 = await measureActions(backupRow);
+		expect(
+			Math.abs(restored3.items[0].width - idle3.items[0].width)
+		).toBeLessThanOrEqual(0.05);
+		expect(
+			Math.abs(restored3.rowHeight - idle3.rowHeight)
+		).toBeLessThanOrEqual(0.05);
+
+		// 4-action desktop row (with Swap consumers) wraps cleanly into balanced full-width rows.
+		const desktop4 = await measureActions(primaryRow);
+		expect(desktop4.items).toHaveLength(4);
+		assertBalancedWrappedRows(desktop4, 'desktop 4-action');
+		await assertNoHorizontalOverflow(
+			page,
+			'J05 credentials desktop 3-and-4 actions'
+		);
+
+		// RTL desktop parity: 3-action row stays 1 row aligned inline-end (left); 4-action wraps cleanly.
+		await page.evaluate(() => {
+			document.documentElement.dir = 'rtl';
+			document.body.classList.add('rtl');
+		});
+		await waitForPaintSettle(page);
+		const rtl3 = await measureActions(backupRow);
+		expect(rtl3.rows).toHaveLength(1);
+		expect(
+			Math.abs(rtl3.groupRect.x - rtl3.cellInnerLeft)
+		).toBeLessThanOrEqual(1.5);
+		assertBalancedWrappedRows(
+			await measureActions(primaryRow),
+			'RTL desktop 4-action'
+		);
+		await assertNoHorizontalOverflow(page, 'J05 credentials desktop RTL');
+		await page.evaluate(() => {
+			document.documentElement.dir = 'ltr';
+			document.body.classList.remove('rtl');
+		});
+		await waitForPaintSettle(page);
+
+		// Forced-colors table scan + layout parity.
+		await page.emulateMedia({
+			forcedColors: 'active',
+			reducedMotion: 'reduce',
+		});
+		await waitForPaintSettle(page);
+		const fc3 = await measureActions(backupRow);
+		expect(fc3.rows).toHaveLength(1);
+		expect(
+			Math.abs(fc3.items[0].height - fc3.items[1].height)
+		).toBeLessThanOrEqual(0.5);
+		assertBalancedWrappedRows(
+			await measureActions(primaryRow),
+			'forced-colors desktop 4-action'
+		);
+		await scanBoosterAccessibility(page, {
+			journey: 'J05',
+			state: 'credentials-actions-forced-colors',
+			media: 'forced-colors+reduced-motion',
+		});
+		await page.emulateMedia({
+			forcedColors: 'none',
+			reducedMotion: 'no-preference',
+		});
+
+		// Narrow/mobile viewport (<= 782px): 4-action wrapped row spans full combined width cleanly.
+		await page.setViewportSize(VIEWPORTS.mobile);
+		await waitForPaintSettle(page);
+		assertBalancedWrappedRows(
+			await measureActions(primaryRow),
+			'mobile 4-action'
+		);
+		const mobile3 = await measureActions(backupRow);
+		expect(
+			Math.abs(mobile3.items[0].height - mobile3.items[1].height)
+		).toBeLessThanOrEqual(0.5);
+		if (mobile3.rows.length > 1) {
+			assertBalancedWrappedRows(mobile3, 'mobile 3-action');
+		} else {
+			expect(
+				Math.abs(mobile3.groupRect.x - mobile3.cellInnerLeft)
+			).toBeLessThanOrEqual(1.5);
+		}
+		await page.setViewportSize(VIEWPORTS.desktop);
+		await waitForPaintSettle(page);
 
 		assertZeroBlockedOutbound();
 		await assertNoPhpErrors(page, { logOffset: phpLogOffset });

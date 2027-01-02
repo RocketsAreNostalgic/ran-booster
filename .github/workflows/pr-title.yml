@@ -20,10 +20,9 @@ jobs:
     steps:
       - name: Check the pull-request title
         shell: bash
-        env:
-          PR_TITLE: ${{ github.event.pull_request.title }}
         run: |
           set -euo pipefail
+          PR_TITLE="$(jq -r '.pull_request.title // ""' "$GITHUB_EVENT_PATH")"
           # Types match release-please-config.json. The squash commit subject is the
           # title plus " (#NNNN)", so the limit is 64 characters. AGENTS.md (commit
           # messages) says dependency changes are build(deps), never fix(deps).
@@ -48,9 +47,4 @@ jobs:
           persist-credentials: false
       - name: Check pull-request metadata and commit hygiene
         shell: bash
-        env:
-          PR_TITLE: ${{ github.event.pull_request.title }}
-          PR_BODY: ${{ github.event.pull_request.body }}
-          PR_BASE_SHA: ${{ github.event.pull_request.base.sha }}
-          PR_HEAD_SHA: ${{ github.event.pull_request.head.sha }}
         run: php scripts/check-pr-metadata.php

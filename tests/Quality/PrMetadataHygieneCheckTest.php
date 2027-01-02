@@ -9,73 +9,96 @@ declare(strict_types=1);
 
 namespace RAN\Tests\Quality;
 
+use PHPUnit\Framework\Attributes\DataProvider;
 use PHPUnit\Framework\TestCase;
 use RAN\Tests\Support\TempDirectoryTrait;
 
-/** Verifies positive leak catches, non-echoing diagnostics, >250 commit history, shallow rejection, and zero bot/template false positives. */
+/** Verifies GITHUB_EVENT_PATH validation, positive leak catches (including fenced blocks and branch), non-echoing diagnostics, >250 commit traversal, fail-closed merge-commit base check, and zero bot/template false positives. */
 final class PrMetadataHygieneCheckTest extends TestCase {
 	use TempDirectoryTrait;
 
 	public function test_stock_template_release_please_and_dependabot_pass_with_zero_false_positives(): void {
 		$repo                    = $this->create_repo_with_commits( array( 'ci(pr): baseline commit' ) );
 		$template                = (string) file_get_contents( dirname( __DIR__, 2 ) . '/.github/pull_request_template.md' ); // phpcs:ignore WordPress.WP.AlternativeFunctions.file_get_contents_file_get_contents -- Read tracked PR template for test fixture.
-		$body                    = "## Why\n\nPlain scope against http://localhost:8888/home/ and cursor: pointer.\n\n```sh\ngrep -nE '/Users/|/home/|Co-Authored-By:'\n```\n\n" . str_replace( '- [ ] ', '- [x] ', $template );
-		list( $code, , $stderr ) = $this->run_checker( $repo[0], $repo[1], $repo[2], 'ci(pr): check PR metadata and commits for leak patterns', $body );
+		$body                    = "## Why\n\nPlain scope against http://localhost:8888/home/ and cursor: pointer.\n\n" . str_replace( '- [ ] ', '- [x] ', $template );
+		list( $code, , $stderr ) = $this->run_checker( $repo[0], $repo[1], $repo[2], 'ci(pr): check PR metadata and commits for leak patterns', $body, 'ci/2910-pr-metadata-leak-hygiene-gate' );
 		self::assertSame( 0, $code, $stderr );
 
 		$rp_repo = $this->create_repo_with_commits( array( 'chore(main): release 1.0.0-beta.63' ) );
 		$rp_body = ":robot: I have created a release *beep* *boop*\n---\n## [1.0.0-beta.63](https://github.com/RocketsAreNostalgic/ran-booster/compare/v1.0.0-beta.62...v1.0.0-beta.63)\n\n---\nThis PR was generated with [Release Please](https://github.com/googleapis/release-please). See [documentation](https://github.com/googleapis/release-please#release-please).\n";
-		self::assertSame( 0, $this->run_checker( $rp_repo[0], $rp_repo[1], $rp_repo[2], 'chore(main): release 1.0.0-beta.63', $rp_body )[0] );
+		self::assertSame( 0, $this->run_checker( $rp_repo[0], $rp_repo[1], $rp_repo[2], 'chore(main): release 1.0.0-beta.63', $rp_body, 'release-please--branches--main--components--ran-booster' )[0] );
 
 		$dep_repo = $this->create_repo_with_commits( array( "build(deps): bump phpstan-wordpress\n\nSigned-off-by: dependabot[bot] <support@github.com>\nCo-authored-by: dependabot[bot] <49699333+dependabot[bot]@users.noreply.github.com>" ) );
-		self::assertSame( 0, $this->run_checker( $dep_repo[0], $dep_repo[1], $dep_repo[2], 'build(deps): bump phpstan-wordpress', "Bumps composer dependency.\n\nDependabot will resolve any conflicts." )[0] );
+		self::assertSame( 0, $this->run_checker( $dep_repo[0], $dep_repo[1], $dep_repo[2], 'build(deps): bump phpstan-wordpress', "Bumps composer dependency.\n\nDependabot will resolve any conflicts.", 'dependabot/composer/phpstan-wordpress-2.0.6' )[0] );
 	}
 
-	public function test_catches_paths_attribution_and_secrets_without_echoing_sensitive_values(): void {
-		$secret_ghp   = sprintf( '%s%s', 'ghp_', 'CanaryTokenValue1234567890' );
-		$secret_atbb  = sprintf( '%s%s', 'ATBB', 'CanaryBitbucketSecret12345' );
-		$secret_atatt = sprintf( '%s%s', 'ATATT', 'CanaryAtlassianSecret1234' );
-		$secret_pat   = sprintf( '%s%s', 'github_pat_', '11CANARY_Secret987654321' );
-		$local_path   = '/Users/canary-dev/Local Sites/demo.local';
-		$win_path     = 'C:\\Work\\canary-repo';
-		$thread_uri   = 't3-thread://canary-9999';
-
-		$repo                           = $this->create_repo_with_commits(
-			array(
-				"ci(pr): clean subject\n\nBody line with {$win_path}\nCo-Authored-By: Claude <noreply@anthropic.com>",
-				"ci(pr): leak token in commit\n\n{$secret_atbb} and {$secret_atatt}",
-			)
-		);
-		$body                           = "Line one clean\nSee {$local_path}\nOpen {$thread_uri}\nGenerated with Gemini and Copilot\n```sh\nexport TOKEN={$secret_ghp}\n```\nUnclosed:\n```\n/private/tmp/canary-unclosed\n";
-		list( $code, $stdout, $stderr ) = $this->run_checker( $repo[0], $repo[1], $repo[2], 'ci(pr): test ' . $secret_pat, $body );
+	public function test_catches_fenced_and_unfenced_leaks_across_title_body_branch_and_commits_without_echoing(): void {
+		$secret_ghp                     = sprintf( '%s%s', 'ghp_', 'CanaryTokenValue1234567890' );
+		$secret_pat                     = sprintf( '%s%s', 'github_pat_', '11CANARY_Secret987654321' );
+		$local_path                     = '/Users/canary-dev/Local Sites/demo.local';
+		$win_path                       = 'C:\\Work\\canary-repo';
+		$thread_uri                     = 't3-thread://canary-9999';
+		$repo                           = $this->create_repo_with_commits( array( "ci(pr): clean subject\n\nBody line with {$win_path}\nCo-Authored-By: Claude <noreply@anthropic.com>" ) );
+		$body                           = "Line one clean\nSee {$local_path}\nOpen {$thread_uri}\n```sh\n/private/tmp/canary-fenced\nGenerated with Gemini and Copilot\nexport TOKEN={$secret_ghp}\n```\n";
+		list( $code, $stdout, $stderr ) = $this->run_checker( $repo[0], $repo[1], $repo[2], 'ci(pr): test ' . $secret_pat, $body, 'fix/canary-site.local' );
 
 		self::assertSame( 1, $code );
-		foreach ( array( 'PR title line 1 matched forbidden secret-prefix pattern.', 'PR body line 2 matched forbidden local-path pattern.', 'PR body line 3 matched forbidden local-path pattern.', 'PR body line 4 matched forbidden attribution pattern.', 'PR body line 6 matched forbidden secret-prefix pattern.', 'PR body line 10 matched forbidden local-path pattern.' ) as $expected ) {
+		foreach ( array( 'PR title line 1 matched forbidden secret-prefix pattern.', 'PR body line 2 matched forbidden local-path pattern.', 'PR body line 3 matched forbidden local-path pattern.', 'PR body line 5 matched forbidden local-path pattern.', 'PR body line 6 matched forbidden attribution pattern.', 'PR body line 7 matched forbidden secret-prefix pattern.', 'PR branch line 1 matched forbidden local-path pattern.' ) as $expected ) {
 			self::assertStringContainsString( $expected, $stderr );
 		}
 		self::assertMatchesRegularExpression( '/commit [0-9a-f]{12} line 3 matched forbidden local-path pattern\./', $stderr );
 		self::assertMatchesRegularExpression( '/commit [0-9a-f]{12} line 4 matched forbidden attribution pattern\./', $stderr );
-		self::assertMatchesRegularExpression( '/commit [0-9a-f]{12} line 3 matched forbidden secret-prefix pattern\./', $stderr );
 
-		$output = $stdout . $stderr;
-		foreach ( array( $secret_ghp, $secret_atbb, $secret_atatt, $secret_pat, $local_path, $win_path, $thread_uri, 'canary-unclosed', 'Claude', 'Gemini', 'Copilot' ) as $canary ) {
-			self::assertStringNotContainsString( $canary, $output );
+		foreach ( array( $secret_ghp, $secret_pat, $local_path, $win_path, $thread_uri, 'canary-fenced', 'canary-site.local', 'Claude', 'Gemini', 'Copilot' ) as $canary ) {
+			self::assertStringNotContainsString( $canary, $stdout . $stderr );
 		}
 	}
 
-	public function test_scans_more_than_250_commits_and_rejects_unresolvable_shallow_range(): void {
-		$messages   = array_fill( 0, 255, 'chore(ci): clean history commit' );
-		$messages[] = "chore(ci): commit 256 leak\n\nfile:///var/folders/canary/trace.log";
-		$repo       = $this->create_repo_with_commits( $messages );
+	/** @return array<string, array{string, string}> */
+	public static function token_prefix_provider(): array {
+		return array(
+			'ghp'        => array( 'ghp_', 'CanaryValue12345678' ),
+			'gho'        => array( 'gho_', 'CanaryValue12345678' ),
+			'ghu'        => array( 'ghu_', 'CanaryValue12345678' ),
+			'ghs'        => array( 'ghs_', 'CanaryValue12345678' ),
+			'github_pat' => array( 'github_pat_', '11CANARY_Secret1234' ),
+			'ATBB'       => array( 'ATBB', 'CanaryBitbucket1234' ),
+			'ATATT'      => array( 'ATATT', 'CanaryAtlassian1234' ),
+			'ATCTT'      => array( 'ATCTT', 'CanaryScopedToken12' ),
+			'whsec'      => array( 'whsec_', 'CanaryWebhookKey1234==' ),
+			'AKIA'       => array( 'AKIA', '0123456789ABCDEF' ),
+			'sk'         => array( 'sk-ant-', 'CanaryApiKeyValue1234567890' ),
+		);
+	}
 
+	#[DataProvider( 'token_prefix_provider' )]
+	public function test_catches_every_secret_token_prefix_without_echoing( string $prefix, string $suffix ): void {
+		$repo                           = $this->create_repo_with_commits( array( 'ci(pr): baseline' ) );
+		$token                          = sprintf( '%s%s', $prefix, $suffix );
+		list( $code, $stdout, $stderr ) = $this->run_checker( $repo[0], $repo[1], $repo[2], 'ci(pr): clean title', "Token: {$token}" );
+
+		self::assertSame( 1, $code );
+		self::assertStringContainsString( 'PR body line 1 matched forbidden secret-prefix pattern.', $stderr );
+		self::assertStringNotContainsString( $token, $stdout . $stderr );
+	}
+
+	public function test_traverses_past_250_commits_and_fails_closed_on_missing_base_even_on_merge_head_and_bad_event_json(): void {
+		$repo                    = $this->create_repo_with_commits( array_merge( array( "chore(ci): oldest commit leak\n\nfile:///var/folders/canary/trace.log" ), array_fill( 0, 255, 'chore(ci): clean history commit' ) ) );
 		list( $code, , $stderr ) = $this->run_checker( $repo[0], $repo[1], $repo[2], 'ci(pr): clean title', 'Clean PR body' );
 		self::assertSame( 1, $code );
 		self::assertMatchesRegularExpression( '/commit [0-9a-f]{12} line 3 matched forbidden local-path pattern\./', $stderr );
 		self::assertStringNotContainsString( 'canary', $stderr );
 
-		list( $shallow_code, , $shallow_err ) = $this->run_checker( $repo[0], str_repeat( 'a', 40 ), $repo[2], 'ci(pr): clean title', 'Clean PR body' );
-		self::assertSame( 2, $shallow_code );
-		self::assertStringContainsString( 'unable to resolve base..head commit history', $shallow_err );
+		// Merge HEAD (HEAD^2 === head) with an unavailable base SHA must still fail closed.
+		$this->exec_command( array( 'git', '-C', $repo[0], 'checkout', '-q', 'main' ) );
+		$this->exec_command( array( 'git', '-C', $repo[0], '-c', 'user.name=Test', '-c', 'user.email=test@example.com', 'merge', '--no-ff', '-q', '-m', 'Merge feature', 'feature' ) );
+		list( $merge_code, , $merge_err ) = $this->run_checker( $repo[0], str_repeat( 'a', 40 ), $repo[2], 'ci(pr): clean title', 'Clean PR body' );
+		self::assertSame( 2, $merge_code );
+		self::assertStringContainsString( 'unable to resolve base..head commit history', $merge_err );
+
+		list( $bad_code, , $bad_err ) = $this->run_checker( $repo[0], $repo[1], $repo[2], 'ci(pr): clean title', 'Clean PR body', 'ci/clean-branch', '{not-json' );
+		self::assertSame( 2, $bad_code );
+		self::assertStringContainsString( 'valid pull_request JSON object', $bad_err );
 	}
 
 	/**
@@ -94,16 +117,26 @@ final class PrMetadataHygieneCheckTest extends TestCase {
 	}
 
 	/** @return array{int, string, string} */
-	private function run_checker( string $repo_dir, string $base, string $head, string $title, string $body ): array {
+	private function run_checker( string $repo_dir, string $base, string $head, string $title, string $body, string $head_ref = 'ci/clean-branch', ?string $raw_json = null ): array {
+		$event_path = $repo_dir . '/event.json';
+		$payload    = array(
+			'pull_request' => array(
+				'title' => $title,
+				'body'  => $body,
+				'base'  => array( 'sha' => $base ),
+				'head'  => array(
+					'sha' => $head,
+					'ref' => $head_ref,
+				),
+			),
+		);
+		// phpcs:ignore WordPress.WP.AlternativeFunctions.json_encode_json_encode, WordPress.WP.AlternativeFunctions.file_system_operations_file_put_contents -- Write isolated GitHub event JSON fixture for CLI test.
+		file_put_contents( $event_path, $raw_json ?? json_encode( $payload, JSON_THROW_ON_ERROR ) );
 		$env = array_merge(
-			$_ENV,
+			getenv(),
 			array(
-				'PATH'        => (string) getenv( 'PATH' ),
-				'PR_REPO_DIR' => $repo_dir,
-				'PR_BASE_SHA' => $base,
-				'PR_HEAD_SHA' => $head,
-				'PR_TITLE'    => $title,
-				'PR_BODY'     => $body,
+				'PR_REPO_DIR'       => $repo_dir,
+				'GITHUB_EVENT_PATH' => $event_path,
 			)
 		);
 		return $this->exec_command( array( PHP_BINARY, dirname( __DIR__, 2 ) . '/scripts/check-pr-metadata.php' ), '', $env );

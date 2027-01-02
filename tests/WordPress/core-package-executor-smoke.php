@@ -203,13 +203,12 @@ final class RAN_Booster_CorePackageExecutorSmoke {
 		$executor       = new RAN\WPBranchUpdater\V1\WordPress\WordPressCorePackageExecutor();
 
 		$missing_requests = 0;
-		// phpcs:ignore Generic.CodeAnalysis.UnusedFunctionParameter.Found -- Preserve the WordPress callback argument positions; the fixture uses only the arguments needed for its controlled result.
-		$block_request = static function ( mixed $response ) use ( &$missing_requests ): WP_Error {
+		$block_request    = static function () use ( &$missing_requests ): WP_Error {
 			++$missing_requests;
 			return new WP_Error( 'unexpected_request' );
 		};
-		$before        = $this->hook_fingerprint();
-		add_filter( 'pre_http_request', $block_request, 100, 3 ); // @phpstan-ignore arguments.count (WordPress supplies the documented hook arguments; this controlled callback deliberately consumes only the needed subset.)
+		$before           = $this->hook_fingerprint();
+		add_filter( 'pre_http_request', $block_request, 100 );
 		try {
 			$missing = $executor->install_theme(
 				$this->artifact( 'theme', $child_slug, '1.0.0', 'missing-child', null, $missing_parent ),
@@ -397,8 +396,8 @@ final class RAN_Booster_CorePackageExecutorSmoke {
 
 			return $reply;
 		};
-		add_filter( 'upgrader_pre_download', $veto, 5, 4 ); // @phpstan-ignore arguments.count (WordPress supplies the documented hook arguments; this controlled callback deliberately consumes only the needed subset.)
-		add_filter( 'upgrader_pre_download', $observer, 20, 4 ); // @phpstan-ignore arguments.count (WordPress supplies the documented hook arguments; this controlled callback deliberately consumes only the needed subset.)
+		add_filter( 'upgrader_pre_download', $veto, 5 );
+		add_filter( 'upgrader_pre_download', $observer, 20 );
 		$before = $this->hook_fingerprint();
 		try {
 			$vetoed = ( new RAN\WPBranchUpdater\V1\WordPress\WordPressCorePackageExecutor() )->install_plugin( $veto_artifact, $veto_slug, null );

@@ -327,16 +327,13 @@ test.describe('J12: Install a Theme', () => {
 			).toBeVisible({ timeout: 15_000 });
 			await expect(repoInput).not.toHaveAttribute('aria-invalid', 'true');
 
-			const releasesChoice = page.getByRole('button', {
+			const releasesChoice = page.getByRole('radio', {
 				name: /^Releases$/i,
 			});
-			await expect(releasesChoice).toBeVisible();
+			await expect(releasesChoice).toBeEnabled({ timeout: 15_000 });
 			await releasesChoice.focus();
-			await page.keyboard.press('Enter');
-			await expect(releasesChoice).toHaveAttribute(
-				'aria-pressed',
-				'true'
-			);
+			await page.keyboard.press('Space');
+			await expect(releasesChoice).toBeChecked({ timeout: 15_000 });
 			await expect(installButton).toBeEnabled({ timeout: 15_000 });
 			await scanBoosterAccessibility(page, {
 				journey: 'J12',

@@ -168,12 +168,27 @@ final class ReleaseManagementProspectiveAdministrationTest extends TestCase {
 					'https://example.test/wp-admin/admin.php?page=ran-booster-' . $type . 's-create'
 				)
 			);
-			self::assert_contains_all( $html, array( 'name="expected_type" value="' . $type . '"', 'name="ran_booster_release_install_another"', 'data-ran-booster-release-select' ), $type );
+			self::assert_contains_all(
+				$html,
+				array(
+					'hx-post=',
+					'hx-target="#ran-booster-prospective-candidates"',
+					'hx-swap="outerHTML"',
+					'hx-sync="this:replace"',
+					'hx-params="none"',
+					'id="ran-booster-prospective-unavailable-template"',
+					'id="ran-booster-release-select-' . $type . '"',
+					'data-ran-booster-release-select',
+				),
+				$type
+			);
 		}
 
 		$js_file = new SplFileObject( dirname( __DIR__, 3 ) . '/assets/ran-booster-release-management-create.js' );
 		$script  = (string) $js_file->fread( max( 1, (int) $js_file->getSize() ) );
-		self::assert_contains_all( $script, array( "form.elements.namedItem('ran_booster[action]')", 'branchAction.disabled = true', 'branchAction.disabled = branchActionWasDisabled' ) );
+		self::assertSame( 1, preg_match( '/ALLOWED_FIELDS\s*=\s*\[(?P<fields>[^\]]+)\]/s', $script, $match ) );
+		self::assertStringNotContainsString( "'action'", $match['fields'] ?? '' );
+		self::assertStringNotContainsString( "'branch'", $match['fields'] ?? '' );
 	}
 
 	public function test_create_release_advanced_disclosure_renders_sliders_icon_for_plugins_and_themes(): void {
@@ -535,12 +550,16 @@ final class ReleaseManagementProspectiveAdministrationTest extends TestCase {
 			array(
 				'data-ran-booster-prospective-list-fragment',
 				'data-state="unavailable"',
-				'data-card-badge="Unavailable"',
-				'data-card-badge-intent="none"',
-				'data-card-description="This repository&#039;s provider plan does not include published release downloads."',
+				'id="ran-booster-source-tab-release_asset-badge"',
+				'data-ran-booster-badge-intent="none">Unavailable</span>',
+				'id="ran-booster-source-tab-release_asset-description" data-ran-booster-source-description hx-swap-oob="outerHTML">This repository&#039;s provider plan does not include published release downloads.</small>',
+				'id="ran-booster-prospective-status" hx-swap-oob="innerHTML"',
+				'id="ran-booster-prospective-retry"',
 				'The Git provider plan does not include this feature.',
 			)
 		);
+		self::assertStringNotContainsString( 'data-ran-booster-source-card', $plan_response['html'] );
+		self::assertStringNotContainsString( 'ran-booster-popover-anchor', $plan_response['html'] );
 		self::assertStringNotContainsStringIgnoringCase( 'bitbucket', $plan_response['html'] );
 
 		$general_prospective                             = new ProspectiveReleaseFacadeDouble();
@@ -557,9 +576,9 @@ final class ReleaseManagementProspectiveAdministrationTest extends TestCase {
 			array(
 				'data-ran-booster-prospective-list-fragment',
 				'data-state="unavailable"',
-				'data-card-badge="Unavailable"',
-				'data-card-badge-intent="none"',
-				'data-card-description="Published releases could not be checked right now."',
+				'id="ran-booster-source-tab-release_asset-badge"',
+				'data-ran-booster-badge-intent="none">Unavailable</span>',
+				'id="ran-booster-source-tab-release_asset-description" data-ran-booster-source-description hx-swap-oob="outerHTML">Published releases could not be checked right now.</small>',
 				'The Git provider reported an error.',
 			)
 		);

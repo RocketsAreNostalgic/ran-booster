@@ -440,7 +440,7 @@ final class ReleaseManagementControlsTest extends TestCase {
 	public function test_connect_inspect_fragment_renders_working_copy_and_replace_modes_with_provider_metadata(): void {
 		$js_file = new SplFileObject( dirname( __DIR__, 3 ) . '/assets/ran-booster-release-management-create.js' );
 		$js      = (string) $js_file->fread( max( 1, (int) $js_file->getSize() ) );
-		self::assertSame( 1, preg_match( "/postProspectiveFragment\(\s*'inspect',\s*\{(?P<fields>[^}]+)\}/s", $js, $js_match ) );
+		self::assertSame( 1, preg_match( '/\.actions\.inspect,\s*\{(?P<fields>[^}]+)\}/s', $js, $js_match ) );
 		foreach ( array( 'release_id', 'release_tag', 'release_version', 'connect_package_name', 'connect_provider_label', 'connect_working_copy_marker' ) as $field ) {
 			self::assertMatchesRegularExpression( '/\b' . preg_quote( $field, '/' ) . '\s*:/', $js_match['fields'] ?? '', $field );
 		}

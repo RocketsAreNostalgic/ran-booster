@@ -14,14 +14,15 @@ jobs:
   title:
     name: Conventional Commit title
     runs-on: ubuntu-24.04
-    timeout-minutes: 2
+    timeout-minutes: 5
+    permissions:
+      contents: read
     steps:
       - name: Check the pull-request title
         shell: bash
-        env:
-          PR_TITLE: ${{ github.event.pull_request.title }}
         run: |
           set -euo pipefail
+          PR_TITLE="$(jq -r '.pull_request.title // ""' "$GITHUB_EVENT_PATH")"
           # Types match release-please-config.json. The squash commit subject is the
           # title plus " (#NNNN)", so the limit is 64 characters. AGENTS.md (commit
           # messages) says dependency changes are build(deps), never fix(deps).
@@ -39,3 +40,11 @@ jobs:
             echo "::error::Change fix(deps) or fix(deps-dev) to build(deps) or build(deps-dev), because dependency updates are not user-visible fixes."
             exit 1
           fi
+      - name: Check out pull request history
+        uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - name: Check pull-request metadata and commit hygiene
+        shell: bash
+        run: php scripts/check-pr-metadata.php

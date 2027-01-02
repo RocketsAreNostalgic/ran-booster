@@ -1662,7 +1662,7 @@ final class ReleaseManagementControls {
 	}
 
 	/**
-	 * Process an HTMX prospective Create/Connect candidate-list POST (#1605).
+	 * Process an HTMX prospective Create/Connect candidate-list POST (#1605, #2887).
 	 *
 	 * @param array<string, mixed> $request
 	 * @return array{status:int,html:string}
@@ -1673,15 +1673,26 @@ final class ReleaseManagementControls {
 		if ( null !== $error ) {
 			return $error;
 		}
-		$type       = '' !== $outcome['type'] ? $outcome['type'] : 'plugin';
-		$channel    = array_key_exists( 'release_channel', $request ) ? ReleaseSwitchWorkflowController::release_channel_from( $request ) : 'stable';
-		$connecting = is_array( $request['ran_booster'] ?? null ) && is_string( $request['ran_booster']['connect'] ?? null ) && '' !== trim( $request['ran_booster']['connect'] );
+		$type                = '' !== $outcome['type'] ? $outcome['type'] : 'plugin';
+		$channel             = array_key_exists( 'release_channel', $request ) ? ReleaseSwitchWorkflowController::release_channel_from( $request ) : 'stable';
+		$connecting          = is_array( $request['ran_booster'] ?? null ) && is_string( $request['ran_booster']['connect'] ?? null ) && '' !== trim( $request['ran_booster']['connect'] );
+		$release_selected    = is_scalar( $request['release_selected'] ?? null ) && '1' === (string) $request['release_selected'];
+		$selected_release_id = is_string( $request['ran_booster_release_candidate'] ?? null ) ? wp_unslash( $request['ran_booster_release_candidate'] ) : '';
 
-		return self::htmx_html( fn () => $this->display->render_prospective_list_fragment( $outcome, $type, '' !== $channel ? $channel : 'stable', $connecting ) );
+		return self::htmx_html(
+			fn () => $this->display->render_prospective_list_fragment(
+				$outcome,
+				$type,
+				'' !== $channel ? $channel : 'stable',
+				$connecting,
+				$release_selected,
+				$selected_release_id
+			)
+		);
 	}
 
 	/**
-	 * Process an HTMX prospective Create/Connect release-inspect POST (#1605).
+	 * Process an HTMX prospective Create/Connect release-inspect POST (#1605, #2887).
 	 *
 	 * @param array<string, mixed> $request
 	 * @return array{status:int,html:string}
@@ -1693,6 +1704,7 @@ final class ReleaseManagementControls {
 			return $error;
 		}
 		$type           = '' !== $outcome['type'] ? $outcome['type'] : 'plugin';
+		$channel        = array_key_exists( 'release_channel', $request ) ? ReleaseSwitchWorkflowController::release_channel_from( $request ) : 'stable';
 		$raw_version    = is_string( $request['release_version'] ?? null ) ? trim( sanitize_text_field( wp_unslash( $request['release_version'] ) ) ) : '';
 		$raw_tag        = is_string( $request['release_tag'] ?? null ) ? trim( sanitize_text_field( wp_unslash( $request['release_tag'] ) ) ) : '';
 		$clean_ver      = ltrim( $raw_version, 'vV' );
@@ -1711,7 +1723,15 @@ final class ReleaseManagementControls {
 			? sanitize_text_field( wp_unslash( $request['connect_working_copy_marker'] ) )
 			: '';
 		$connect_docs   = ReleaseSwitchWorkflowController::admin_page_url( 'admin.php?page=ran-booster&tab=documentation#ran-booster-working-copies' );
-		$other_url      = '';
+		$connect_fields = array();
+		if ( $connecting ) {
+			foreach ( array( 'provider', 'repository', 'credential_id', 'provider_repository_id', 'provider_repository_identity_source', 'deployment_policy', 'connect' ) as $field_key ) {
+				if ( is_string( $ran_booster[ $field_key ] ?? null ) ) {
+					$connect_fields[ $field_key ] = wp_unslash( $ran_booster[ $field_key ] );
+				}
+			}
+		}
+		$other_url = '';
 		if ( ! $connecting ) {
 			$other_base = ReleaseSwitchWorkflowController::admin_page_url( 'admin.php?page=ran-booster-' . ( 'theme' === $type ? 'plugins' : 'themes' ) . '-create' );
 			$other_args = array();
@@ -1737,7 +1757,9 @@ final class ReleaseManagementControls {
 				$provider_label,
 				$wc_marker,
 				$connect_docs,
-				$other_url
+				$other_url,
+				$connect_fields,
+				'' !== $channel ? $channel : 'stable'
 			)
 		);
 	}

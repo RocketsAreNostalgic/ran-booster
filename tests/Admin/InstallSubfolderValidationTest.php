@@ -530,13 +530,15 @@ final class InstallSubfolderValidationTest extends TestCase {
 		self::assert_xpath_count( 1, $xpath, '//fieldset[@data-ran-booster-source-panes and @disabled]' );
 		self::assert_xpath_count( 2, $xpath, '//div[@data-ran-booster-source-card and contains(concat(" ", @class, " "), " ran-booster-choice-card ") and contains(concat(" ", @class, " "), " ran-booster-source-choice ")]' );
 		self::assert_xpath_count( 0, $xpath, '//*[contains(@class,"ran-booster-source-choice__radio")]' );
-		self::assert_xpath_count( 2, $xpath, '//button[contains(@class,"ran-booster-source-choice__trigger") and @disabled]' );
+		self::assert_xpath_count( 2, $xpath, '//input[@type="radio" and contains(@class,"ran-booster-source-choice__input") and @disabled]' );
+		self::assert_xpath_count( 2, $xpath, '//label[contains(@class,"ran-booster-source-choice__trigger") and @for]' );
+		self::assert_xpath_count( 0, $xpath, '//label//details[@data-ran-booster-popover]' );
 		self::assert_xpath_count( 1, $xpath, '//div[@data-ran-booster-source-card="branch"]/div[@class="ran-booster-source-choice__content"]/div[contains(@class,"ran-booster-popover-anchor")]/span[@id="ran-booster-source-tab-branch-meta"]' );
 		self::assert_xpath_count( 1, $xpath, '//div[@data-ran-booster-source-card="branch"]/div[@class="ran-booster-source-choice__content"]/div[contains(@class,"ran-booster-popover-anchor")]/details[@data-ran-booster-popover and not(@id)]' );
 		self::assert_xpath_count( 1, $xpath, '//div[@data-ran-booster-source-card="release_asset"]/div[@class="ran-booster-source-choice__content"]/div[contains(@class,"ran-booster-popover-anchor")]/span[@id="ran-booster-source-tab-release_asset-note" and @data-ran-booster-source-note]' );
 		self::assert_xpath_count( 1, $xpath, '//div[@data-ran-booster-source-card="release_asset"]/div[@class="ran-booster-source-choice__content"]/div[contains(@class,"ran-booster-popover-anchor")]/details[@data-ran-booster-popover and not(@id)]' );
 		self::assert_xpath_count( 1, $xpath, '//div[@data-ran-booster-source-card="release_asset"]/div[@class="ran-booster-source-choice__content"]/span[@id="ran-booster-source-tab-release_asset-meta" and @data-ran-booster-source-meta and @hidden]' );
-		self::assert_xpath_count( 1, $xpath, '//button[@id="ran-booster-source-tab-release_asset" and @aria-describedby="ran-booster-source-tab-release_asset-description ran-booster-source-tab-release_asset-note"]' );
+		self::assert_xpath_count( 1, $xpath, '//input[@id="ran-booster-source-tab-release_asset" and @type="radio" and @aria-describedby="ran-booster-source-tab-release_asset-description ran-booster-source-tab-release_asset-note"]' );
 		self::assert_xpath_count( 0, $xpath, '//fieldset[@disabled]//details[@data-ran-booster-popover] | //details[@data-ran-booster-popover]//*[@id="ran-booster-source-tab-branch-meta" or @id="ran-booster-source-tab-release_asset-note" or @id="ran-booster-source-tab-release_asset-meta"] | //span//details[@data-ran-booster-popover] | //p//details[@data-ran-booster-popover]' );
 		self::assertSame( 'About branch installs', self::xpath_text( $xpath, '//div[@data-ran-booster-source-card="branch"]//details[@data-ran-booster-popover]/summary' ) );
 		self::assertStringContainsString( 'without running build steps', self::xpath_text( $xpath, '//div[@data-ran-booster-source-card="branch"]//*[@data-ran-booster-popover-content]' ) );

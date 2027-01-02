@@ -367,6 +367,7 @@ function initCreateReleases() {
 	const st = {
 		inspectSeq: 0,
 		loadedKey: '',
+		userSelectedReleaseId: '',
 		timer: null,
 		pendingDisc: null,
 		activeDisc: null,
@@ -631,6 +632,7 @@ function initCreateReleases() {
 		hide(badge);
 		if (cardState === 'waiting') {
 			st.userPicked = false;
+			st.userSelectedReleaseId = '';
 			[
 				[relRadio, relCard],
 				[brRadio, brCard],
@@ -696,6 +698,12 @@ function initCreateReleases() {
 			return;
 		}
 		if (listState === 'available' && relOpt()) {
+			if (
+				st.userSelectedReleaseId &&
+				String(relOpt()?.value || '') !== st.userSelectedReleaseId
+			) {
+				st.userSelectedReleaseId = '';
+			}
 			st.loadedKey = candKey();
 			clearErrors();
 			setCardState('available');
@@ -761,7 +769,7 @@ function initCreateReleases() {
 			return;
 		}
 		const sel = relSelect();
-		const selectedId = sel?.value || '';
+		const selectedId = st.userSelectedReleaseId;
 		if (sel && !cands.hidden) {
 			sel.disabled = true;
 			sel.setAttribute?.('aria-busy', 'true');
@@ -1232,9 +1240,11 @@ function initCreateReleases() {
 		) {
 			cancelInspect();
 			st.userPicked = false;
+			st.userSelectedReleaseId = '';
 			scheduleDiscovery(true);
 		} else {
 			cancelInspect();
+			st.userSelectedReleaseId = '';
 			resetLocal('waiting', staticRelDesc);
 		}
 	}
@@ -1307,6 +1317,7 @@ function initCreateReleases() {
 		if (t?.matches?.('[data-ran-booster-release-select]')) {
 			cancelInspect();
 			const opt = relOpt();
+			st.userSelectedReleaseId = String(opt?.value || '');
 			const desc = attr(opt, 'data-card-description');
 			const descEl = $(relCard, '[data-ran-booster-source-description]');
 			if (descEl && desc) {
@@ -1324,6 +1335,7 @@ function initCreateReleases() {
 				'.ran-booster-deployment-policy-input, [name="ran_booster[deployment_policy]"]'
 			)
 		) {
+			cancelInspect();
 			updateImmutability();
 		} else if (t?.matches?.('.ran-booster-branch-input')) {
 			syncBranchDesc(form, brCard, staticBrDesc);
@@ -1333,6 +1345,7 @@ function initCreateReleases() {
 			)
 		) {
 			cancelInspect();
+			st.userSelectedReleaseId = '';
 			scheduleDiscovery(false);
 		}
 	};

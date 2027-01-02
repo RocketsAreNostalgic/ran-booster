@@ -220,37 +220,67 @@ function buildCandidatesFragment(
 		<span id="ran-booster-source-tab-release_asset-meta" data-ran-booster-source-meta hidden hx-swap-oob="outerHTML"></span>
 		<div id="ran-booster-prospective-status" hx-swap-oob="innerHTML"><div class="ran-booster-release-status screen-reader-text" data-ran-booster-release-status-inner><p data-ran-booster-release-status-heading>Releases loaded</p><p><span data-ran-booster-release-status-message>1 release found.</span></p></div></div>`;
 	}
-	const sel124 = selectedId === 'gh-1.2.4';
-	const activeDesc = sel124
-		? `v1.2.4 · ${trackLabel}`
-		: `v1.2.3 · ${trackLabel}`;
+	const options =
+		channel === 'prerelease'
+			? [
+					{
+						id: 'gh-1.3.0-beta.1',
+						tag: 'v1.3.0-beta.1',
+						version: '1.3.0-beta.1',
+						immutable: '1',
+					},
+					{
+						id: 'gh-1.2.3',
+						tag: 'v1.2.3',
+						version: '1.2.3',
+						immutable: '0',
+					},
+					{
+						id: 'gh-1.2.4',
+						tag: 'v1.2.4',
+						version: '1.2.4',
+						immutable: '1',
+					},
+				]
+			: [
+					{
+						id: 'gh-1.2.3',
+						tag: 'v1.2.3',
+						version: '1.2.3',
+						immutable: '0',
+					},
+					{
+						id: 'gh-1.2.4',
+						tag: 'v1.2.4',
+						version: '1.2.4',
+						immutable: '1',
+					},
+				];
+	const activeOpt =
+		options.find((item) => item.id === selectedId) || options[0];
+	const optionMarkup = options
+		.map(
+			(item) => `<option
+				value="${item.id}"
+				data-release-tag="${item.tag}"
+				data-release-version="${item.version}"
+				data-card-description="v${item.version} · ${trackLabel}"
+				data-publication-immutable="${item.immutable}"
+				data-provenance-verified="0"
+				${item.id === activeOpt.id ? 'selected' : ''}
+			>${item.tag}</option>`
+		)
+		.join('\n');
 	return `<div id="ran-booster-prospective-candidates" data-ran-booster-release-candidates data-ran-booster-prospective-list-fragment data-state="available">
 		<label for="ran-booster-release-select">Release</label>
 		<select id="ran-booster-release-select" name="ran_booster_release_candidate" data-ran-booster-release-select>
-			<option
-				value="gh-1.2.3"
-				data-release-tag="v1.2.3"
-				data-release-version="1.2.3"
-				data-card-description="v1.2.3 · ${trackLabel}"
-				data-publication-immutable="0"
-				data-provenance-verified="0"
-				${sel124 ? '' : 'selected'}
-			>v1.2.3</option>
-			<option
-				value="gh-1.2.4"
-				data-release-tag="v1.2.4"
-				data-release-version="1.2.4"
-				data-card-description="v1.2.4 · ${trackLabel}"
-				data-publication-immutable="1"
-				data-provenance-verified="0"
-				${sel124 ? 'selected' : ''}
-			>v1.2.4</option>
+			${optionMarkup}
 		</select>
 	</div>
 	<span id="ran-booster-source-tab-release_asset-badge" data-ran-booster-source-badge hx-swap-oob="outerHTML"><span class="ran-wp-ui-text is-body-sm ran-wp-ui-badge is-stable-intent" data-ran-booster-badge data-ran-booster-badge-intent="stable">Available</span></span>
-	<small id="ran-booster-source-tab-release_asset-description" data-ran-booster-source-description hx-swap-oob="outerHTML">${activeDesc}</small>
+	<small id="ran-booster-source-tab-release_asset-description" data-ran-booster-source-description hx-swap-oob="outerHTML">v${activeOpt.version} · ${trackLabel}</small>
 	<span id="ran-booster-source-tab-release_asset-meta" data-ran-booster-source-meta hidden hx-swap-oob="outerHTML"></span>
-	<div id="ran-booster-prospective-status" hx-swap-oob="innerHTML"><div class="ran-booster-release-status screen-reader-text" data-ran-booster-release-status-inner><p data-ran-booster-release-status-heading>Releases loaded</p><p><span data-ran-booster-release-status-message>2 releases found.</span></p></div></div>`;
+	<div id="ran-booster-prospective-status" hx-swap-oob="innerHTML"><div class="ran-booster-release-status screen-reader-text" data-ran-booster-release-status-inner><p data-ran-booster-release-status-heading>Releases loaded</p><p><span data-ran-booster-release-status-message>${options.length} releases found.</span></p></div></div>`;
 }
 
 async function mountInstallForm(
@@ -663,11 +693,8 @@ test.describe('J18: Install form release immutability warning @smoke', () => {
 		);
 		const releaseSelect = page.locator('[data-ran-booster-release-select]');
 
-		// Select older release gh-1.2.4, toggle Preview, and confirm ran_booster_release_candidate=gh-1.2.4 is sent & kept.
+		// (a) Unmodified default selection advances to newest pre-release when Preview turns on (omitting ran_booster_release_candidate).
 		await expect(releaseSelect).toHaveValue('gh-1.2.3');
-		await releaseSelect.selectOption('gh-1.2.4');
-		await expect(summary).toHaveText('v1.2.4 · Stable track');
-
 		await switchBtn.click();
 		await expect(switchBtn).toBeFocused();
 		await expect(switchBtn).toHaveAttribute('aria-checked', 'true');
@@ -676,14 +703,37 @@ test.describe('J18: Install form release immutability warning @smoke', () => {
 			'data-ran-booster-badge-intent',
 			'stable'
 		);
-		await expect(releaseSelect).toHaveValue('gh-1.2.4');
-		await expect(summary).toHaveText('v1.2.4 · Preview track');
-		const previewReq = runtime.ajaxPosts.find((b) =>
+		await expect(releaseSelect).toHaveValue('gh-1.3.0-beta.1');
+		await expect(summary).toHaveText('v1.3.0-beta.1 · Preview track');
+		const defaultPreviewReq = runtime.ajaxPosts.find((b) =>
 			b.includes('release_channel=prerelease')
 		);
-		expect(previewReq).toBeTruthy();
+		expect(defaultPreviewReq).toBeTruthy();
 		expect(
-			new URLSearchParams(previewReq).get('ran_booster_release_candidate')
+			new URLSearchParams(defaultPreviewReq).has(
+				'ran_booster_release_candidate'
+			)
+		).toBe(false);
+
+		// Turn Preview back off before testing explicit user selection.
+		await page.keyboard.press('Space');
+		await expect(switchBtn).toBeFocused();
+		await expect(switchBtn).toHaveAttribute('aria-checked', 'false');
+		await expect(releaseSelect).toHaveValue('gh-1.2.3');
+		await expect(summary).toHaveText('v1.2.3 · Stable track');
+
+		// (b) Explicit user pick (gh-1.2.4) sends ran_booster_release_candidate and stays preserved across Preview toggles.
+		await releaseSelect.selectOption('gh-1.2.4');
+		await expect(summary).toHaveText('v1.2.4 · Stable track');
+		const prevCount = runtime.ajaxPosts.length;
+		await switchBtn.click();
+		await expect.poll(() => runtime.ajaxPosts.length).toBe(prevCount + 1);
+		await expect(releaseSelect).toHaveValue('gh-1.2.4');
+		await expect(summary).toHaveText('v1.2.4 · Preview track');
+		expect(
+			new URLSearchParams(runtime.ajaxPosts[prevCount]).get(
+				'ran_booster_release_candidate'
+			)
 		).toBe('gh-1.2.4');
 
 		await page.keyboard.press('Space');

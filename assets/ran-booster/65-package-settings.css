@@ -193,12 +193,8 @@
 /* Stretched card label keeps the radio accessible name on the short heading only (WCAG 2.5.3). */
 .ran-booster-source-choice__trigger {
 	display: inline-block;
-	padding: 0;
-	border: 0;
-	background: transparent;
 	color: inherit;
 	font: inherit;
-	text-align: start;
 	cursor: inherit;
 }
 
@@ -209,13 +205,11 @@
 	content: "";
 }
 
-.ran-booster-source-choice__trigger:focus-visible,
 .ran-booster-source-choice__input:focus-visible {
 	outline: 2px solid transparent;
 }
 
 .ran-booster-source-choice:has(
-	.ran-booster-source-choice__trigger:focus-visible,
 	.ran-booster-source-choice__input:focus-visible
 ) {
 	outline: 2px solid var(--ran-booster-focus-color);

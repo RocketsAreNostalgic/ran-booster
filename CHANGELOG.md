@@ -1,5 +1,23 @@
 # Changelog
 
+## [1.0.0-beta.63](https://github.com/RocketsAreNostalgic/ran-booster/compare/v1.0.0-beta.62...v1.0.0-beta.63) (2027-01-02)
+
+
+### Features
+
+* **credentials:** move modal help text into popovers ([#2915](https://github.com/RocketsAreNostalgic/ran-booster/issues/2915)) ([1656f5d](https://github.com/RocketsAreNostalgic/ran-booster/commit/1656f5d03ee5030c495352c6c6f863efe0badec1))
+
+
+### Bug Fixes
+
+* **a11y:** restore disabled source-choice label contrast ([#2921](https://github.com/RocketsAreNostalgic/ran-booster/issues/2921)) ([bef0244](https://github.com/RocketsAreNostalgic/ran-booster/commit/bef02445f2aedd35ae07aa7c7caa459f4df1bc27))
+* **credentials:** clarify expiry and automatic removal help ([#2922](https://github.com/RocketsAreNostalgic/ran-booster/issues/2922)) ([876e866](https://github.com/RocketsAreNostalgic/ran-booster/commit/876e8669a696434e4f1a989b326ecc57d261e1eb))
+
+
+### Performance
+
+* **assets:** scope JS and CSS per screen and split onboarding ([#2923](https://github.com/RocketsAreNostalgic/ran-booster/issues/2923)) ([b3c655a](https://github.com/RocketsAreNostalgic/ran-booster/commit/b3c655a5759e673a100d7399ffbbee57daaa35e8))
+
 ## [1.0.0-beta.62](https://github.com/RocketsAreNostalgic/ran-booster/compare/v1.0.0-beta.61...v1.0.0-beta.62) (2027-01-02)
 
 

@@ -326,7 +326,7 @@ try {
 		$ran_booster_clean_streams();
 		$ran_booster_identifier = 'plugin' === $type ? $ran_booster_fixture['slug'] . '/' . $ran_booster_fixture['metadata'] : $ran_booster_fixture['slug'];
 		$ran_booster_veto       = static fn (): WP_Error => new WP_Error( 'c4_post_acquisition_veto' );
-		add_filter( 'upgrader_pre_install', $ran_booster_veto, PHP_INT_MIN, 2 ); // @phpstan-ignore arguments.count (WordPress supplies the documented hook arguments; this controlled callback deliberately consumes only the needed subset.)
+		add_filter( 'upgrader_pre_install', $ran_booster_veto, PHP_INT_MIN );
 		try {
 			$ran_booster_failed = $ran_booster_facade->install( $type, $ran_booster_request, '42', 'v2.0.0', $ran_booster_fingerprint, 'stable' ); } finally {
 			remove_filter( 'upgrader_pre_install', $ran_booster_veto, PHP_INT_MIN ); }

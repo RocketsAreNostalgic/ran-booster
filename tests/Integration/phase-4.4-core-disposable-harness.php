@@ -236,14 +236,13 @@ function ran_booster_phase44_worker(): void {
 		},
 		PHP_INT_MIN
 	);
-	add_filter( // @phpstan-ignore arguments.count (WordPress supplies the documented hook arguments; this controlled callback deliberately consumes only the needed subset.)
+	add_filter(
 		'pre_wp_mail',
 		static function () use ( &$mail ): bool {
 			++$mail;
 			return true;
 		},
-		PHP_INT_MIN,
-		2
+		PHP_INT_MIN
 	);
 	$http = array(
 		'allowed'           => 0,
@@ -396,7 +395,7 @@ function ran_booster_phase44_native( string $site, string $type, string $policy,
 			$rollback['backup']    = is_dir( WP_CONTENT_DIR . '/upgrade-temp-backup/' . ( 'plugin' === $type ? 'plugins/' : 'themes/' ) . $slug );
 			return new WP_Error( 'phase44_injected_rollback' );
 		};
-		add_filter( 'upgrader_post_install', $fail, PHP_INT_MAX, 3 ); } // @phpstan-ignore arguments.count (WordPress supplies the documented hook arguments; this controlled callback deliberately consumes only the needed subset.)
+		add_filter( 'upgrader_post_install', $fail, PHP_INT_MAX, 2 ); }
 	try {
 		if ( 'automatic' === $policy ) {
 			if ( 'plugin' === $type && is_plugin_active( $id ) ) {

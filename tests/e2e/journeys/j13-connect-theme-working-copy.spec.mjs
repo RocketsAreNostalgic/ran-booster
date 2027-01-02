@@ -76,19 +76,6 @@ const REPLACE_OLDER_SHA = '5'.repeat(40);
 const WC_SHA = '4'.repeat(40);
 const WC_GIT_HEAD = 'ref: refs/heads/main\n';
 
-const REPLACE_OLDER_STYLE_CSS = [
-	'/*',
-	`Theme Name: ${REPLACE_NAME}`,
-	'Version: 0.5.0',
-	'Requires at least: 7.0',
-	'Requires PHP: 8.3',
-	`Update URI: ${REPLACE_UPDATE_URI}`,
-	'Description: Older J13 v0.5.0 branch theme',
-	'*/',
-	'/* E2E-J13-REMOTE-OLDER-SENTINEL */',
-	'',
-].join('\n');
-
 const REPLACE_LOCAL_STYLE_CSS = [
 	'/*',
 	`Theme Name: ${REPLACE_NAME}`,
@@ -114,6 +101,10 @@ const REPLACE_REMOTE_STYLE_CSS = [
 	'/* E2E-J13-REMOTE-V2-SENTINEL */',
 	'',
 ].join('\n');
+const REPLACE_OLDER_STYLE_CSS = REPLACE_REMOTE_STYLE_CSS.replace(
+	'Version: 2.0.0',
+	'Version: 0.5.0'
+);
 
 const WC_LOCAL_STYLE_CSS = [
 	'/*',
@@ -404,26 +395,21 @@ test.describe('J13: Connect an Installed Theme & Working-Copy Guard', () => {
 			await expect(replaceConnectButton).toBeFocused();
 
 			// Verify older-branch 409 over HTMX tears down the dialog, focuses confirm_older, and shows zero false "settings changed" error.
-			const branchDisclosure = page.locator(
-				'[data-ran-booster-ui-disclosure="package-branch-advanced"]'
-			);
-			await branchDisclosure.getByRole('button').first().click();
-			const branchInput = page.getByLabel('Repository branch', {
-				exact: true,
-			});
-			await branchInput.fill('older');
+			await page
+				.locator(
+					'[data-ran-booster-ui-disclosure="package-branch-advanced"]'
+				)
+				.getByRole('button')
+				.first()
+				.click();
+			await page
+				.getByLabel('Repository branch', { exact: true })
+				.fill('older');
 			await replaceConnectButton.click();
 			await expect(replaceDialog).toBeVisible();
+			await replaceDialog.getByRole('checkbox').check();
 			await replaceDialog
-				.getByRole('checkbox', {
-					name: 'I understand this will replace the installed files.',
-				})
-				.check();
-			await replaceDialog
-				.getByRole('button', {
-					name: 'Replace files and connect',
-					exact: true,
-				})
+				.getByRole('button', { name: 'Replace files and connect' })
 				.click();
 			const olderBlock = page.locator('[data-ran-booster-connect-older]');
 			await expect(olderBlock).toBeVisible({ timeout: 15_000 });
@@ -442,11 +428,9 @@ test.describe('J13: Connect an Installed Theme & Working-Copy Guard', () => {
 				'Package settings changed before this request'
 			);
 
-			// Pivot cleanly back to fresh Connect state on main (v2.0.0), verify consent gating, and confirm replacement.
+			// Pivot back to main (v2.0.0), verify consent gating, and confirm replacement.
 			await page.goto(page.url(), { waitUntil: 'domcontentloaded' });
-			await page
-				.getByRole('button', { name: 'Look up', exact: true })
-				.click();
+			await page.getByRole('button', { name: 'Look up' }).click();
 			await expect(
 				page.getByText('Repository found.', { exact: true }).first()
 			).toBeVisible({ timeout: 15_000 });
@@ -707,15 +691,9 @@ test.describe('J13: Connect an Installed Theme & Working-Copy Guard', () => {
 				logOffset: phpLogOffset,
 				runtime,
 			});
+			expect(errors.pageErrors).toEqual([]);
 			expect(
-				errors.pageErrors,
-				'No uncaught page errors during J13 Connect journey'
-			).toEqual([]);
-			expect(
-				errors.consoleErrors.filter(
-					(line) => !/status of 409/i.test(line)
-				),
-				'No unexpected console errors beyond the intentional older-version 409 check'
+				errors.consoleErrors.filter((l) => !/status of 409/i.test(l))
 			).toEqual([]);
 		} finally {
 			runTeardownSteps([...teardownSteps].reverse());

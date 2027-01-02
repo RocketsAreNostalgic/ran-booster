@@ -281,12 +281,14 @@ test('hasPivotMarkup, declarative Connect pivot state restore, error rollback, a
 				? confirmReplace
 				: null,
 		};
-		form.querySelector = (sel) =>
-			sel === '[data-ran-booster-source-choice][aria-pressed="true"]'
-				? relSelected
-					? rel
-					: null
-				: (map[sel] ?? null);
+		form.querySelector = (sel) => {
+			if (
+				sel === '[data-ran-booster-source-choice][aria-pressed="true"]'
+			) {
+				return relSelected ? rel : null;
+			}
+			return map[sel] ?? null;
+		};
 		form.querySelectorAll = () => [];
 		return {
 			form,

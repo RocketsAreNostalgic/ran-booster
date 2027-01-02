@@ -1052,9 +1052,17 @@ test.describe('J15: Release Panels HTMX Regression Contracts', () => {
 				'[role="dialog"] form.ran-booster-switch-confirmation__form',
 			trigger: releasesConfirm,
 			dialog: releasesDialog,
+			response: { status: 503, body: 'Service Unavailable' },
 		});
 		expect(submittedSwitchBody).toContain('confirmed_release_tag=v2.0.0');
 		expect(submittedSwitchBody).not.toContain('confirm_older_release=1');
+		const swErr = releasesDialog.locator(
+			'#ran-booster-switch-dialog-error'
+		);
+		await expect(releasesDialog).toBeVisible();
+		await expect(swErr).toBeVisible();
+		await expect(swErr).toContainText(/may have finished/i);
+		await expect(swErr).toBeFocused();
 
 		// 2. Direct branch switch: locks Escape mid-submit and HTTP 503 closes dialog & clears #wpwrap inert.
 		await page.goto(editUrl, { waitUntil: 'domcontentloaded' });

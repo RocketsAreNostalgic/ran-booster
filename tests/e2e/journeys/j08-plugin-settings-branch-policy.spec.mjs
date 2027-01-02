@@ -543,27 +543,21 @@ test.describe('J08: Plugin Settings — Branch, Subfolder, Policy & Dirty Guard'
 
 			// Gap #3 (#2890): dirty Edit Save opens the Direct Branch Switch dialog via HX-Retarget + HX-Reselect
 			// and confirms via portal form with HX-Redirect and zero beforeunload leave prompts.
-			const saveButton = page.locator(
-				'#ran-booster-package-settings-save'
-			);
 			const [savePreflightResponse] = await Promise.all([
 				page.waitForResponse(
-					(response) =>
-						response.request().method() === 'POST' &&
-						response.url().includes('/wp-admin/admin.php') &&
-						Boolean(response.headers()['hx-retarget'])
+					(r) =>
+						r.request().method() === 'POST' &&
+						r.url().includes('/wp-admin/admin.php') &&
+						Boolean(r.headers()['hx-retarget'])
 				),
-				saveButton.click(),
+				page.locator('#ran-booster-package-settings-save').click(),
 			]);
-			expect(savePreflightResponse.headers()['hx-retarget']).toBe(
-				'#ran-booster-branch-switch-dialog-host'
-			);
-			expect(savePreflightResponse.headers()['hx-reswap']).toBe(
-				'innerHTML'
-			);
-			expect(savePreflightResponse.headers()['hx-reselect']).toBe(
-				'[data-ran-booster-branch-switch-dialog-fragment]'
-			);
+			expect(savePreflightResponse.headers()).toMatchObject({
+				'hx-retarget': '#ran-booster-branch-switch-dialog-host',
+				'hx-reswap': 'innerHTML',
+				'hx-reselect':
+					'[data-ran-booster-branch-switch-dialog-fragment]',
+			});
 			await expect(switchDialog).toBeVisible({ timeout: 15_000 });
 			await expect(
 				switchDialog.locator(

@@ -897,7 +897,7 @@
 			failClosed();
 			return;
 		}
-		innerForms.forEach((f) => dialogHandles.set(f, handle));
+		innerForms.forEach((f) => dialogHandles.set(f, { handle, body }));
 		const staleErr =
 			errorRegion(form) ||
 			errorRegion(trigger) ||
@@ -1195,16 +1195,14 @@
 					err.hidden = true;
 				}
 				const older = query(scope, '[data-ran-booster-connect-older]');
-				const olderBox =
+				focusEl(
 					query(older, 'input[name="ran_booster[confirm_older]"]') ||
-					older;
-				if (olderBox) {
-					focusEl(olderBox);
-				}
+						older
+				);
 				const olderText = (
 					query(older, '#ran-booster-connect-older-error')
 						?.textContent ||
-					older?.textContent ||
+					older.textContent ||
 					''
 				).trim();
 				if (olderText) {
@@ -1341,11 +1339,6 @@
 				if (form) {
 					resetBusy(form, xhr);
 				}
-				const dialogHandle = form ? dialogHandles.get(form) : null;
-				if (dialogHandle) {
-					dialogHandles.delete(form);
-					dialogHandle.teardown?.();
-				}
 				if (
 					(!form && !isDialog) ||
 					(form?.dataset?.ranBoosterSettingsScope &&
@@ -1362,9 +1355,18 @@
 					ev.detail?.requestConfig?.elt ||
 					ev.detail?.elt ||
 					null;
-				const region = isDialog
+				let region = isDialog
 					? dialogErrorRegion(form, target, trigger, intent)
 					: errorRegion(form);
+				const dialogEntry = form ? dialogHandles.get(form) : null;
+				if (
+					dialogEntry &&
+					(!region || !dialogEntry.body.contains?.(region))
+				) {
+					dialogHandles.delete(form);
+					dialogEntry.handle.teardown?.();
+					region = region || byId(ERR_ID);
+				}
 				if (
 					has(form, 'data-ran-booster-package-mutation') ||
 					region?.id === ERR_ID ||

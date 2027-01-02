@@ -39,7 +39,7 @@ namespace RAN\Admin\Component;
  *     meta_classes?: list<string>,
  *     meta_attributes?: array<string, string|bool|null>,
  *     body_classes?: list<string>,
- *     tone?: ''|'danger',
+ *     tone?: ''|'warning'|'danger',
  *     force_open?: bool,
  *     disabled?: bool,
  *     disabled_describedby?: string,
@@ -83,6 +83,7 @@ namespace RAN\Admin\Component;
 final class AdminDisclosure {
 
 	private const array HEADING_TAGS = array( 'h3', 'h4' );
+	private const array TONES        = array( 'warning', 'danger' );
 
 	/**
 	 * Build escaped HTML for an interactive progressive-enhancement disclosure host.
@@ -95,10 +96,11 @@ final class AdminDisclosure {
 	public static function markup( string $kind, string $label, string $body_html, array $args = array() ): string {
 		$disabled    = true === ( $args['disabled'] ?? false );
 		$describedby = trim( $args['disabled_describedby'] ?? '' );
+		$tone        = $args['tone'] ?? '';
 		$host_attrs  = self::id_attr( $args['id'] ?? '' ) . self::class_attr( self::merge_classes( array(), $args['classes'] ?? array() ) )
 			. ' data-ran-booster-ui-disclosure="' . esc_attr( $kind ) . '"'
 			. ' data-ran-booster-ui-disclosure-density="' . ( 'prominent' === ( $args['density'] ?? 'compact' ) ? 'prominent' : 'compact' ) . '"'
-			. ( 'danger' === ( $args['tone'] ?? '' ) ? ' data-ran-booster-ui-disclosure-tone="danger"' : '' )
+			. ( in_array( $tone, self::TONES, true ) ? ' data-ran-booster-ui-disclosure-tone="' . $tone . '"' : '' )
 			. ( $disabled ? ' data-ran-booster-disclosure-disabled="true"' : '' )
 			. ( $disabled && '' !== $describedby ? ' data-ran-booster-disclosure-describedby="' . esc_attr( $describedby ) . '"' : '' )
 			. self::render_attributes( $args['attributes'] ?? array(), array( 'id', 'class', 'data-ran-booster-ui-disclosure', 'data-ran-booster-ui-disclosure-density', 'data-ran-booster-ui-disclosure-tone', 'data-ran-booster-disclosure-disabled', 'data-ran-booster-disclosure-describedby' ) );

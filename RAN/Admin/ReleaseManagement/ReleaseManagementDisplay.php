@@ -3319,6 +3319,7 @@ final class ReleaseManagementDisplay {
 					array(
 						'heading_tag'        => 'h4',
 						'heading_id'         => 'ran-booster-release-advanced-heading',
+						'icon'               => 'sliders',
 						'classes'            => array( 'ran-booster-release-advanced-disclosure' ),
 						'details_id'         => 'ran-booster-release-advanced-disclosure',
 						'details_attributes' => array( 'data-ran-booster-package-disclosure' => true ),

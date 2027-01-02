@@ -179,15 +179,6 @@
 	gap: var(--ran-booster-space-16);
 }
 
-.ran-booster-admin .ran-booster-repository-webhook-management__cleanup-actions,
-.ran-booster-admin .ran-booster-repository-webhook-management__actions-start,
-.ran-booster-admin .ran-booster-manual-setup__secret-actions {
-	display: flex;
-	flex-wrap: wrap;
-	align-items: center;
-	gap: var(--ran-booster-space-12);
-}
-
 .ran-booster-admin
 	.ran-booster-repository-webhook-section
 	.ran-booster-repository-webhook-management__notice {
@@ -202,10 +193,6 @@
 }
 
 .ran-booster-admin .ran-booster-repository-publishing__heading {
-	display: flex;
-	align-items: center;
-	flex-wrap: wrap;
-	gap: var(--ran-booster-space-8);
 	min-inline-size: 0;
 }
 
@@ -301,15 +288,6 @@
 
 .ran-booster-admin .ran-booster-manual-setup__secret-actions {
 	margin-block-start: var(--ran-booster-space-12);
-}
-
-:is(.ran-booster-admin, .ran-booster-ui-dialog-portal)
-	.ran-booster-manual-setup__footer {
-	display: flex;
-	flex-wrap: wrap;
-	align-items: center;
-	justify-content: flex-end;
-	gap: var(--ran-booster-space-8);
 }
 
 /* Dialog portals move secret actions into Dialog.Footer; explicit [hidden] rules beat flex displays above. */

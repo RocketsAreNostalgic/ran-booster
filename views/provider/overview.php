@@ -158,23 +158,33 @@ if ( ! $repository_integration_available ) {
 			hx-history="false"
 			hx-sync="this:replace"
 		>
-			<nav class="<?php echo esc_attr( \RAN\Admin\Component\SectionTabs::STRIP_CLASS ); ?>" aria-label="<?php esc_attr_e( 'Repository integration views', 'ran-booster' ); ?>" hx-boost="true" data-ran-booster-ui-navigation="thin">
-				<ul class="<?php echo esc_attr( \RAN\Admin\Component\SectionTabs::LIST_CLASS ); ?>">
-				<?php
-				foreach ( array(
-					'repositories'   => __( 'Repositories', 'ran-booster' ),
-					'push-to-deploy' => __( 'Push-to-Deploy', 'ran-booster' ),
-				) as $task => $label ) {
-					?>
-					<li><a id="ran-booster-provider-task-tab-<?php echo esc_attr( $task ); ?>" class="<?php echo esc_attr( \RAN\Admin\Component\SectionTabs::TAB_CLASS ); ?><?php echo $provider_task === $task ? ' current' : ''; ?>" href="<?php echo esc_url( $task_urls[ $task ] ); ?>" hx-get="<?php echo esc_url( $task_request_urls[ $task ] ); ?>" data-ran-booster-provider-task="<?php echo esc_attr( $task ); ?>" aria-controls="ran-booster-provider-task-panel" <?php echo $provider_task === $task ? 'aria-current="page"' : ''; ?>><?php echo esc_html( $label ); ?></a></li>
-				<?php } ?>
-				</ul>
-				<p class="ran-booster-provider-task-progress" data-ran-booster-provider-task-progress hidden>
-					<span class="spinner is-active" aria-hidden="true"></span>
-					<span class="screen-reader-text"><?php esc_html_e( 'Loading Git provider details…', 'ran-booster' ); ?></span>
-				</p>
-			</nav>
 			<?php
+			$provider_tab_items = array();
+			foreach ( array(
+				'repositories'   => __( 'Repositories', 'ran-booster' ),
+				'push-to-deploy' => __( 'Push-to-Deploy', 'ran-booster' ),
+			) as $tab_key => $tab_label ) {
+				$provider_tab_items[] = array(
+					'id'         => 'ran-booster-provider-task-tab-' . $tab_key,
+					'label'      => $tab_label,
+					'url'        => $task_urls[ $tab_key ],
+					'current'    => $tab_key === $provider_task,
+					'attributes' => array(
+						'hx-get'                         => $task_request_urls[ $tab_key ],
+						'data-ran-booster-provider-task' => $tab_key,
+						'aria-controls'                  => 'ran-booster-provider-task-panel',
+					),
+				);
+			}
+			\RAN\Admin\Component\SectionTabs::print(
+				__( 'Repository integration views', 'ran-booster' ),
+				$provider_tab_items,
+				attributes: array(
+					'hx-boost'                       => 'true',
+					'data-ran-booster-ui-navigation' => 'thin',
+				),
+				progress_label: __( 'Loading Git provider details…', 'ran-booster' )
+			);
 			\RAN\Admin\Component\AdminNotice::print_text(
 				'error',
 				__( 'Booster could not load that Git provider view. The current view is unchanged; choose the task again to retry.', 'ran-booster' ),

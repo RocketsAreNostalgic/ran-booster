@@ -1059,3 +1059,167 @@ test('delete credential modal hierarchy, Dialog-portal Popover stacking, chip ta
 		'Delete credential modal CSS must use logical properties for RTL parity.'
 	);
 });
+
+test('onboarding and overview presentation toggle buttons share coordinate tokens, logical offsets, min-inline-size, and mobile reset', () => {
+	assert.equal(
+		extractTokenValue(
+			onboarding,
+			'--ran-booster-onboarding-toggle-inset-block'
+		),
+		'13px'
+	);
+	assert.equal(
+		extractTokenValue(
+			onboarding,
+			'--ran-booster-onboarding-toggle-inset-inline'
+		),
+		'13px'
+	);
+
+	matchAll(onboarding, [
+		/\.ran-booster-admin\s+\.ran-booster-onboarding\s*\{[^}]*--ran-booster-onboarding-toggle-inset-block:\s*13px;[^}]*--ran-booster-onboarding-toggle-inset-inline:\s*13px;/,
+		/\.ran-booster-admin\s+\.ran-booster-onboarding__header\s*>\s*\.ran-booster-identity-header__actions\s*\{[^}]*align-self:\s*start;[^}]*padding-block-start:\s*var\(--ran-booster-onboarding-toggle-inset-block\);[^}]*padding-inline-end:\s*var\(--ran-booster-onboarding-toggle-inset-inline\);/,
+		/\.ran-booster-admin\s+\[data-ran-booster-ui-button="overview-presentation"\]\s+:is\(\s*\[data-ran-booster-ui-button-fallback\],\s*\[data-ran-booster-ui-button-mount\]\s+button\s*\)\s*\{[^}]*min-inline-size:\s*192px;[^}]*justify-content:\s*center;[^}]*text-align:\s*center;/,
+		/\.ran-booster-admin\s+\.ran-booster-onboarding__welcome-skip\s*\{[^}]*float:\s*inline-end;[^}]*margin-block:\s*calc\(\s*var\(--ran-booster-onboarding-toggle-inset-block\)\s*-\s*var\(--ran-booster-space-24\)\s*-\s*1px\s*\)\s+var\(--ran-booster-space-12\);[^}]*margin-inline:\s*var\(--ran-booster-space-16\)\s+calc\(\s*var\(--ran-booster-onboarding-toggle-inset-inline\)\s*-\s*var\(--ran-booster-space-24\)\s*-\s*1px\s*\);/,
+		/@media\s+screen\s+and\s+\(max-width:\s*600px\)\s*\{[^}]*\.ran-booster-admin\s+\.ran-booster-onboarding__header\s*>\s*\.ran-booster-identity-header__actions\s*\{\s*padding:\s*0;\s*\}/,
+		/@media\s+screen\s+and\s+\(max-width:\s*480px\)\s*\{[\s\S]*?\.ran-booster-admin\s+\.ran-booster-onboarding__welcome-skip\s*\{\s*margin-inline-end:\s*calc\(\s*var\(--ran-booster-onboarding-toggle-inset-inline\)\s*-\s*var\(--ran-booster-space-16\)\s*-\s*1px\s*\);\s*\}/,
+	]);
+
+	// Consolidated button sizing rule must not be duplicated under header/welcome-skip or use fixed inline-size.
+	assert.doesNotMatch(
+		onboarding,
+		/\.ran-booster-onboarding__(?:header|welcome-skip)\s+\[data-ran-booster-ui-button="overview-presentation"\][^{]*\{[^}]*(?:min-)?inline-size:/,
+		'Presentation toggle sizing must stay consolidated in the shared [data-ran-booster-ui-button="overview-presentation"] rule.'
+	);
+	assert.doesNotMatch(
+		onboarding,
+		/\[data-ran-booster-ui-button="overview-presentation"\][^{]*\{[^}]*(?<![\w-])(?:inline-size|width):/,
+		'Presentation toggle buttons must use min-inline-size (never fixed inline-size/width) so longer translations expand cleanly.'
+	);
+});
+
+test('toned warning and danger disclosures unify 2px/1.5px borders, global semantic icons, and cascade-ordered forced-colors overrides', () => {
+	const warningBorderRule =
+		'.ran-booster-admin [data-ran-booster-ui-disclosure-tone="warning"] {';
+	const dangerBorderRule =
+		'.ran-booster-admin [data-ran-booster-ui-disclosure-tone="danger"] {';
+	const warningIconRule = '.ran-booster-icon--warning {';
+	const dangerIconRule = '.ran-booster-icon--danger {';
+	const hidpiBlock =
+		'@media (-webkit-min-device-pixel-ratio: 2), (min-resolution: 192dpi)';
+	const forcedColorsIndex = primitives.lastIndexOf(
+		'@media (forced-colors: active)'
+	);
+
+	assert.ok(forcedColorsIndex >= 0, 'Missing forced-colors block');
+	for (const needle of [
+		warningBorderRule,
+		dangerBorderRule,
+		warningIconRule,
+		dangerIconRule,
+	]) {
+		const idx = primitives.indexOf(needle);
+		assert.ok(idx >= 0, `Missing base rule: ${needle}`);
+		assert.ok(
+			forcedColorsIndex > idx,
+			`@media (forced-colors: active) must appear after ${needle}`
+		);
+	}
+	assert.ok(
+		primitives.indexOf(hidpiBlock) > primitives.indexOf(dangerBorderRule),
+		'HiDPI border-width media query must appear after toned disclosure base rules.'
+	);
+
+	assert.ok(
+		outranks(
+			specificity(
+				'.ran-booster-admin [data-ran-booster-ui-disclosure]:is([data-ran-booster-ui-disclosure-tone="warning"], [data-ran-booster-ui-disclosure-tone="danger"]):not([data-ran-booster-ui-disclosure="documentation"]) > details[data-ran-booster-ui-disclosure-fallback]'
+			),
+			specificity(
+				'.ran-booster-admin [data-ran-booster-ui-disclosure]:not([data-ran-booster-ui-disclosure="documentation"]) > details[data-ran-booster-ui-disclosure-fallback]'
+			)
+		),
+		'Toned fallback disclosure selector must outrank the neutral fallback frame selector.'
+	);
+
+	const forcedColorsSlice = primitives.slice(forcedColorsIndex);
+	matchPairs([
+		[
+			primitives,
+			/\.ran-booster-admin\s+\[data-ran-booster-ui-disclosure-tone="warning"\]\s*\{\s*--_disclosure-tone-border:\s*var\(--ran-booster-status-warning-border\);\s*\}/,
+		],
+		[
+			primitives,
+			/\.ran-booster-admin\s+\[data-ran-booster-ui-disclosure-tone="danger"\]\s*\{\s*--_disclosure-tone-border:\s*var\(--ran-booster-status-error-border\);\s*\}/,
+		],
+		[
+			primitives,
+			/\.ran-booster-admin\s+:is\(\s*\[data-ran-booster-ui-disclosure-tone="warning"\],\s*\[data-ran-booster-ui-disclosure-tone="danger"\]\s*\)\s*>\s*\*\s*>\s*\.ran-booster-ui-disclosure,\s*\.ran-booster-admin\s+\[data-ran-booster-ui-disclosure\]:is\(\s*\[data-ran-booster-ui-disclosure-tone="warning"\],\s*\[data-ran-booster-ui-disclosure-tone="danger"\]\s*\):not\(\[data-ran-booster-ui-disclosure="documentation"\]\)\s*>\s*details\[data-ran-booster-ui-disclosure-fallback\]\s*\{\s*border-width:\s*var\(--_disclosure-tone-width,\s*var\(--wpds-border-width-sm\)\);\s*border-color:\s*var\(--_disclosure-tone-border\);\s*\}/,
+		],
+		[
+			primitives,
+			/@media\s*\(-webkit-min-device-pixel-ratio:\s*2\),\s*\(min-resolution:\s*192dpi\)\s*\{\s*\.ran-booster-admin\s+:is\(\s*\[data-ran-booster-ui-disclosure-tone="warning"\],\s*\[data-ran-booster-ui-disclosure-tone="danger"\]\s*\)\s*\{\s*--_disclosure-tone-width:\s*1\.5px;\s*\}\s*\}/,
+		],
+		[
+			primitives,
+			/\.ran-booster-icon--warning\s*\{\s*color:\s*var\(--ran-booster-status-warning\);\s*\}/,
+		],
+		[
+			primitives,
+			/\.ran-booster-icon--danger\s*\{\s*color:\s*var\(--ran-booster-text-danger\);\s*\}/,
+		],
+		[
+			forcedColorsSlice,
+			/\.ran-booster-admin\s+:is\(\s*\[data-ran-booster-ui-disclosure-tone="warning"\],\s*\[data-ran-booster-ui-disclosure-tone="danger"\]\s*\)\s*\{\s*--_disclosure-tone-border:\s*CanvasText;\s*\}/,
+		],
+		[
+			forcedColorsSlice,
+			/\.ran-booster-icon--branded,\s*\.ran-booster-icon--danger,\s*\.ran-booster-icon--muted,\s*\.ran-booster-icon--warning\s*\{\s*color:\s*CanvasText;\s*\}/,
+		],
+	]);
+
+	assert.doesNotMatch(
+		onboarding,
+		/\.ran-booster-overview-attention--warning\b/,
+		'Bespoke .ran-booster-overview-attention--warning border override must stay retired.'
+	);
+	assert.doesNotMatch(
+		settings,
+		/\.ran-booster-package-danger-zone\s+(?:\.ran-booster-ui-disclosure|>\s*details\[data-ran-booster-ui-disclosure-fallback\]|\.ran-booster-icon--danger)\b/,
+		'Bespoke .ran-booster-package-danger-zone border/icon overrides must stay retired.'
+	);
+});
+
+test('Credentials Validate button reserves busy-label width via ::after without colliding with ::before stripes and balances wrapped actions (#2896)', () => {
+	assert.match(
+		buttons,
+		/\.ran-booster-update-is-active::before\s*\{/,
+		'Animated progress stripes must remain on ::before so ::after stays free for the busy-label sizer.'
+	);
+	assert.doesNotMatch(
+		provider,
+		/\[data-ran-booster-credential-validation\]\s+button\[type="submit"\]\[data-ran-booster-busy-label\][^:]*::before/,
+		'Credentials Validate sizer must not use ::before (reserved for .ran-booster-update-is-active).'
+	);
+
+	const actionsSlice = provider.slice(
+		provider.indexOf('[data-ran-booster-credential-validation]'),
+		provider.indexOf('.ran-booster-usage-list__locator')
+	);
+	assert.ok(
+		actionsSlice.length > 0,
+		'Expected Credentials action rules in 30-provider-cards.css.'
+	);
+	matchAll(actionsSlice, [
+		/\[data-ran-booster-credential-validation\]\s+button\[type="submit"\]\[data-ran-booster-busy-label\]:not\(\[hidden\]\)\s*\{[^}]*display:\s*inline-grid;[^}]*place-content:\s*center;[^}]*justify-items:\s*center;[^}]*row-gap:\s*0;/,
+		/\[data-ran-booster-credential-validation\]\s+button\[type="submit"\]\[data-ran-booster-busy-label\]::after\s*\{[^}]*content:\s*attr\(data-ran-booster-busy-label\);[^}]*block-size:\s*0;[^}]*overflow:\s*hidden;[^}]*visibility:\s*hidden;[^}]*white-space:\s*nowrap;[^}]*pointer-events:\s*none;[^}]*user-select:\s*none;/,
+		/:where\(\.ran-booster-provider-management-table--access\)\s+\.ran-booster-provider-management-table__actions\s+>\s+\.ran-booster-actions\s*\{[\s\S]*?inline-size:\s*fit-content;[\s\S]*?max-inline-size:\s*100%;[\s\S]*?&\s*>\s*:is\(\.ran-booster-inline-form,\s*\.button,\s*\.ran-wp-ui-button\)\s*\{\s*flex:\s*1 1 auto;\s*\}[\s\S]*?&\s*>\s*\.ran-booster-inline-form\s*\{\s*display:\s*flex;[\s\S]*?&\s*>\s*:is\(\.button,\s*\.ran-wp-ui-button\)\s*\{\s*inline-size:\s*100%;\s*\}[\s\S]*?&\s*>\s*\.ran-booster-inline-form:has\(\+\s*\.description\)\s*\{\s*flex-grow:\s*0;\s*\}[\s\S]*?&\s*>\s*\.description\s*\{\s*flex:\s*1 0 100%;\s*\}/,
+		/@media\s+screen\s+and\s+\(min-width:\s*783px\)\s*\{[\s\S]*:where\(\.ran-booster-provider-management-table--access\)\s+\.ran-booster-provider-management-table__actions\s+>\s+\.ran-booster-actions\s*\{\s*margin-inline-start:\s*auto;\s*&\s*>\s*\.description\s*\{\s*text-align:\s*end;\s*\}\s*\}/,
+		/@media\s+screen\s+and\s+\(min-width:\s*1101px\)\s*\{[\s\S]*\.ran-booster-provider-management-table--access\s+\.ran-booster-provider-management-table__actions\s*\{[^}]*inline-size:\s*19rem;[^}]*min-inline-size:\s*19rem;/,
+	]);
+	assert.doesNotMatch(
+		actionsSlice,
+		/\b(?:margin|padding|border)-(?:left|right|top|bottom)\b/,
+		'Credentials action layout rules must use logical properties for RTL parity.'
+	);
+});

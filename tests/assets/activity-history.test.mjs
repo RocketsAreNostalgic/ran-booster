@@ -1,378 +1,368 @@
-// Non-E2E unit & pagination-guard tests for assets/ran-booster.js activity
-// history "Load older" (not exercised in Chromium Playwright journeys).
+// Behavioral and security tests for assets/ran-booster.js declarative HTMX
+// Activity "Load older" lifecycle (busy state, login/fragment veto, rate-limit
+// upgrade, accessible announcements, focus retention, and error alerts).
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import { makeEl, makeEvent, readAsset, runAsset } from './helpers.mjs';
 
 const source = readAsset('ran-booster.js');
-const filterKey = 'a'.repeat(64);
-const cursor = (id, key = filterKey) =>
-	`v1|${key}|2026-10-12 17:00:00|activity|${id}`;
-const range = (n, start = 1) =>
-	Array.from({ length: n }, (_, i) => String(i + start));
+const WRAP_ID = 'ran-booster-activity-load-older-wrap';
+const ACTIVITY_URL =
+	'https://example.test/wp-admin/admin.php?page=ran-booster&tab=troubleshooting&panel=activity';
+const NEXT_HREF = `${ACTIVITY_URL}&before=v1|${'a'.repeat(64)}|2026-10-12+17:00:00|activity|25`;
 
-const el = (attrs = {}, extra = {}) =>
-	makeEl(
+function makeRow(id, focusTarget) {
+	const row = makeEl(
 		{
-			remove() {
-				this.removed = true;
-			},
-			trigger(type, fields = {}) {
-				return this.fire(
-					type,
-					makeEvent({ currentTarget: this, ...fields })
-				).defaultPrevented;
-			},
-			...extra,
+			querySelector: (sel) =>
+				sel.includes('summary') ? focusTarget : null,
 		},
-		attrs
+		{ 'data-ran-booster-activity-row': String(id) }
 	);
+	return row;
+}
 
-function makeRoot(opts = {}) {
-	const o = {
-		cursor: cursor(25),
-		filter: filterKey,
-		hasCursor: true,
-		exhausted: false,
-		includeList: true,
-		rows: range(25),
-		selectedActivityId: '',
-		selectedPackage: '["gh","plugin","example/example.php"]',
-		selectedProvider: 'gh',
-		unavailable: false,
-		hasRunner: false,
-		...opts,
-	};
-	const list = el();
-	list.children = o.rows.map((id, i) => {
-		const summary = el();
-		return el(
-			{ 'data-ran-booster-activity-row': String(id) },
-			{
-				details: { open: i === 0 },
-				summary,
-				querySelector: (s) => (s.includes('summary') ? summary : null),
-			}
-		);
+function setup() {
+	const announcements = [];
+	const upgraded = [];
+	const assigned = [];
+	const body = makeEl();
+	const firstSummary = makeEl();
+	const row1 = makeRow(1, firstSummary);
+	const rows = [row1];
+	const list = makeEl({
+		querySelectorAll: (sel) => (sel.includes('row') ? rows : []),
 	});
-	list.querySelectorAll = (s) => (s.includes('row') ? list.children : []);
-	const href = `https://example.test/wp-admin/admin.php?page=ran-booster&tab=troubleshooting&panel=activity&activity_provider=${o.selectedProvider}&activity_package=${encodeURIComponent(o.selectedPackage)}${o.selectedActivityId ? `&activity_id=${encodeURIComponent(o.selectedActivityId)}` : ''}&before=${o.cursor}`;
-	const loadOlder = o.cursor ? el({ href }, { parentElement: el() }) : null;
-	const progress = el({}, { hidden: true });
-	const error = el({}, { hidden: true });
-	const announcement = el({ class: 'screen-reader-text' });
-	let runner = o.hasRunner ? el({ method: 'post' }) : null;
-	const provider = { value: o.selectedProvider };
-	const activityId = { value: o.selectedActivityId };
-	const map = {
-		'[data-ran-booster-activity-list]': o.includeList ? list : null,
-		'[data-ran-booster-activity-load-older]': loadOlder,
-		'[data-ran-booster-activity-progress]': progress,
-		'[data-ran-booster-activity-error]': error,
-		'[data-ran-booster-activity-announcement]': announcement,
-		'[data-ran-booster-activity-exhausted]': o.exhausted ? el() : null,
-		'.ran-booster-attempt-table': el(
-			{},
-			{ before: (node) => (runner = node) }
-		),
-		'[name="activity_id"]': activityId,
-		'[name="activity_provider"]': provider,
-		'[name="activity_package"]': { value: o.selectedPackage },
+	const loadOlder = makeEl({}, { href: NEXT_HREF });
+	const wrap = makeEl({
+		id: WRAP_ID,
+		contains: (node) => node === loadOlder || node === wrap,
+	});
+	const progress = makeEl({
+		hidden: true,
+		textContent: 'Loading older activity…',
+	});
+	const error = makeEl({
+		hidden: true,
+		textContent: 'Older activity could not be loaded. Try again.',
+		scrollIntoView(opts) {
+			this.scrollOptions = opts;
+		},
+	});
+	const announcement = makeEl({ textContent: '' });
+	let exhausted = null;
+
+	const root = makeEl({
+		querySelector: (sel) =>
+			({
+				'[data-ran-booster-activity-list]': list,
+				'[data-ran-booster-activity-progress]': progress,
+				'[data-ran-booster-activity-error]': error,
+				'[data-ran-booster-activity-announcement]': announcement,
+				'[data-ran-booster-activity-exhausted]': exhausted,
+				'[data-ran-booster-activity-load-older]': loadOlder,
+			})[sel] ?? null,
+	});
+
+	const doc = makeEl({
+		readyState: 'complete',
+		body,
+		activeElement: loadOlder,
+		querySelector: (sel) =>
+			sel === '[data-ran-booster-activity]' ? root : null,
+		querySelectorAll: () => [],
+		getElementById: () => null,
+	});
+
+	const win = {
+		location: {
+			href: ACTIVITY_URL,
+			assign: (url) => assigned.push(url),
+		},
+		addEventListener() {},
+		ranBoosterAnnounce(msg, politeness, host) {
+			announcements.push({ msg, politeness, host });
+		},
+		ranBoosterRateLimit: {
+			upgrade: (node) => upgraded.push(node),
+		},
 	};
-	const root = el(
-		{},
-		{
-			dataset: {
-				ranBoosterActivityFilter: o.filter,
-				ranBoosterActivityHasCursor: o.hasCursor ? '1' : '0',
-				ranBoosterActivityId: o.selectedActivityId,
-				ranBoosterActivityPackage: o.selectedPackage,
-				ranBoosterActivityProvider: o.selectedProvider,
-				ranBoosterActivityUnavailable: o.unavailable ? '1' : '0',
-			},
-			querySelector: (s) =>
-				s === '[data-ran-booster-activity-runner]'
-					? runner
-					: (map[s] ?? null),
-		}
-	);
+
+	runAsset(source, { doc, win, globals: { URL } });
+
+	const detail = (extra = {}) => ({
+		target: wrap,
+		elt: loadOlder,
+		requestConfig: { elt: loadOlder },
+		shouldSwap: true,
+		xhr: { status: 200, responseURL: NEXT_HREF },
+		...extra,
+	});
+
 	return {
-		activityId,
 		announcement,
+		announcements,
+		assigned,
+		body,
+		detail,
+		doc,
 		error,
 		list,
 		loadOlder,
 		progress,
-		provider,
 		root,
-		get runner() {
-			return runner;
+		row1,
+		rows,
+		upgraded,
+		wrap,
+		fire(type, extra) {
+			const ev = makeEvent(extra);
+			doc.fire(type, ev);
+			return ev;
+		},
+		focusable() {
+			const el = makeEl({
+				focus(opts) {
+					this.focusCount += 1;
+					this.focusOptions = opts;
+					doc.activeElement = el;
+				},
+			});
+			return el;
+		},
+		setExhausted: (node) => {
+			exhausted = node;
+		},
+		appendRow(id, control) {
+			const next = makeRow(id, control);
+			const prev = rows[rows.length - 1];
+			if (prev) {
+				prev.nextElementSibling = next;
+			}
+			rows.push(next);
+			return next;
 		},
 	};
 }
 
-const pageRoot = (opts = {}) =>
-	makeRoot({ cursor: cursor(50), rows: range(25, 26), ...opts });
-const ok = (responseURL = '', status = 200) => ({
-	xhr: {
-		responseText: '<section data-ran-booster-activity></section>',
-		responseURL,
-		status,
-	},
+test('declarative Activity Load older retires DOMParser and htmx.ajax loop', () => {
+	assert.doesNotMatch(source, /\binitActivityHistoryAppend\b/);
+	assert.doesNotMatch(source, /\bhtmx\.ajax\b/);
+	assert.doesNotMatch(source, /\bDOMParser\b/);
 });
 
-function setup(responses, parsedRoots = [], htmxOn = true) {
-	const initial = makeRoot();
-	const requests = [];
-	const doc = makeEl({
-		activeElement: null,
-		readyState: 'complete',
-		querySelector: (s) => (s.includes('activity') ? initial.root : null),
-		getElementById: () => null,
-	});
-	initial.loadOlder.ownerDocument = doc;
-	const origRemove = initial.loadOlder.parentElement.remove;
-	initial.loadOlder.parentElement.remove = function () {
-		if (doc.activeElement === initial.loadOlder) {
-			doc.activeElement = doc;
-		}
-		origRemove.call(this);
-	};
-	const htmx = htmxOn
-		? {
-				ajax(method, url, ctx) {
-					requests.push({ ctx, method, url });
-					const next = responses.shift();
-					return Promise.resolve(
-						typeof next === 'function' ? next() : next
-					).then((res) => {
-						res.xhr.responseURL ||= url;
-						ctx.handler(ctx.source, res);
-						return res;
-					});
-				},
-			}
-		: undefined;
-	const win = {
-		location: new URL(
-			'https://example.test/wp-admin/admin.php?page=ran-booster&tab=troubleshooting&panel=activity'
-		),
-	};
-	const DOMParser = class {
-		parseFromString() {
-			const r = parsedRoots.shift()?.root ?? null;
-			return {
-				querySelectorAll: (s) =>
-					s.includes('activity') && r ? [r] : [],
-			};
-		}
-	};
-	const globals = { DOMParser, URL, ...(htmx ? { htmx } : {}) };
-	globals.globalThis = globals;
-	runAsset(source, { doc, win, globals });
-	return { initial, requests, win };
-}
+test('beforeRequest, afterSwap, and afterSettle manage busy state, rate-limit upgrade, announcements, and focus recovery', () => {
+	const fx = setup();
+	fx.error.hidden = false;
+	fx.announcement.textContent = 'Stale';
 
-const settle = async () => {
-	for (let i = 0; i < 3; i++) {
-		await Promise.resolve();
-	}
-};
+	fx.fire('htmx:beforeRequest', { detail: fx.detail() });
+	assert.equal(fx.root.getAttribute('aria-busy'), 'true');
+	assert.equal(fx.progress.hidden, false);
+	assert.equal(fx.error.hidden, true);
+	assert.equal(fx.announcement.textContent, '');
+	assert.deepEqual(fx.announcements, [
+		{
+			msg: 'Loading older activity…',
+			politeness: 'polite',
+			host: fx.progress,
+		},
+	]);
 
-async function clickLoadOlder(fx) {
-	const prevented = fx.initial.loadOlder.trigger('click');
-	await settle();
-	return prevented;
-}
+	const summary26 = fx.focusable();
+	const row26 = fx.appendRow(26, summary26);
 
-test('Load older appends rows, preserves nodes, upgrades rate limits, and manages focus', async () => {
-	const last = pageRoot({ cursor: null, rows: range(5, 51) });
-	const fx = setup([ok(), ok()], [pageRoot(), last]);
-	const upgraded = [];
-	fx.win.ranBoosterRateLimit = {
-		upgrade: (r) =>
-			upgraded.push(r.getAttribute('data-ran-booster-activity-row')),
-	};
-	const firstRow = fx.initial.list.children[0];
-	fx.initial.loadOlder.ownerDocument.activeElement = fx.initial.loadOlder;
+	fx.fire('htmx:afterSwap', { target: fx.wrap, detail: fx.detail() });
+	assert.equal(fx.root.getAttribute('aria-busy'), 'false');
+	assert.equal(fx.progress.hidden, true);
+	assert.deepEqual(fx.upgraded, [fx.list]);
+	assert.equal(fx.announcement.textContent, 'Older activity loaded.');
+	assert.equal(summary26.focusCount, 1);
+	assert.equal(summary26.focusOptions.preventScroll, true);
 
-	assert.equal(await clickLoadOlder(fx), true);
-	assert.equal(fx.initial.announcement.textContent, 'Older activity loaded.');
-	assert.equal(
-		fx.initial.loadOlder.ownerDocument.activeElement,
-		fx.initial.loadOlder
-	);
+	// Simulate disclosure microtask replacing <summary> so activeElement drops to body before settle.
+	const disclosureBtn = fx.focusable();
+	row26.querySelector = (sel) =>
+		sel.includes('[role="button"]') ? disclosureBtn : null;
+	fx.doc.activeElement = fx.body;
 
-	assert.equal(await clickLoadOlder(fx), true);
-	assert.equal(fx.initial.list.children.length, 55);
-	assert.equal(fx.initial.list.children[0], firstRow);
-	assert.equal(firstRow.details.open, true);
-	assert.deepEqual(
-		fx.requests.map((r) => new URL(r.url).searchParams.get('before')),
-		[cursor(25), cursor(50)]
-	);
-	assert.equal(fx.initial.loadOlder.parentElement.removed, true);
-	assert.equal(last.list.children[0].summary.focusCount, 1);
-	assert.equal(upgraded.length, 30);
+	fx.fire('htmx:afterSettle', { target: fx.wrap, detail: fx.detail() });
+	assert.equal(disclosureBtn.focusCount, 1);
+	assert.equal(fx.doc.activeElement, disclosureBtn);
 });
 
-test('Load older suppresses duplicate clicks, stale filters, and modified/no-HTMX clicks', async () => {
-	let resolvePending;
-	const fx = setup([new Promise((r) => (resolvePending = r))], [pageRoot()]);
-	assert.equal(fx.initial.loadOlder.trigger('click'), true);
-	assert.equal(fx.initial.root.getAttribute('aria-busy'), 'true');
-	assert.equal(fx.initial.progress.hidden, false);
-	assert.equal(fx.initial.loadOlder.trigger('click'), true);
-	fx.initial.provider.value = 'bb';
-	resolvePending(ok());
-	await settle();
-	assert.equal(fx.requests.length, 1);
-	assert.equal(fx.initial.list.children.length, 25);
-	assert.equal(fx.initial.root.getAttribute('aria-busy'), 'false');
-
-	const mod = setup([ok()], [pageRoot()]);
-	for (const ev of [{ ctrlKey: true }, { metaKey: true }, { button: 1 }]) {
-		assert.equal(mod.initial.loadOlder.trigger('click', ev), false);
-	}
-	assert.equal(
-		setup([], [], false).initial.loadOlder.trigger('click'),
-		false
-	);
-});
-
-test('Load older rejects malformed, mismatched, duplicate, login, unavailable, and offline responses', async () => {
-	for (const [http, parsed, url = ''] of [
-		[200, null],
-		[500, pageRoot()],
-		[200, pageRoot({ cursor: cursor(25) })],
-		[200, pageRoot({ cursor: 'garbage' })],
-		[200, pageRoot({ exhausted: true })],
-		[200, pageRoot({ includeList: false, cursor: null, rows: [] })],
-		[
-			200,
-			pageRoot(),
-			'https://example.test/wp-admin/admin.php?before=other',
-		],
-		[200, pageRoot({ selectedProvider: 'bb' })],
-		[200, pageRoot({ selectedPackage: '["bb","theme","example"]' })],
-		[200, pageRoot({ selectedActivityId: 'a'.repeat(32) })],
-		[200, pageRoot({ filter: 'b'.repeat(64) })],
-		[200, pageRoot({ hasCursor: false })],
-		[200, pageRoot({ rows: range(25) })],
-		[200, pageRoot({ rows: ['26', '26'] })],
-		[200, pageRoot({ rows: range(26, 26) })],
-		[200, pageRoot({ unavailable: true })],
+test('modified clicks on View older activity bypass HTMX without preventing native link navigation', () => {
+	const fx = setup();
+	const linkTarget = {
+		closest: (sel) =>
+			sel === 'a[href][hx-get]' ||
+			sel.includes('[data-ran-booster-activity-load-older]')
+				? fx.loadOlder
+				: null,
+	};
+	for (const mod of [
+		{ metaKey: true, button: 0 },
+		{ ctrlKey: true, button: 0 },
+		{ shiftKey: true, button: 0 },
+		{ altKey: true, button: 0 },
+		{ button: 1 },
 	]) {
-		const fx = setup([ok(url, http)], parsed ? [parsed] : []);
-		await clickLoadOlder(fx);
-		assert.equal(fx.initial.list.children.length, 25);
-		assert.equal(fx.initial.error.hidden, false);
-		assert.equal(fx.initial.error.focusCount, 1);
+		let stopped = false;
+		const ev = makeEvent({
+			target: linkTarget,
+			stopPropagation: () => (stopped = true),
+			...mod,
+		});
+		fx.doc.fire('click', ev);
+		assert.equal(stopped, true, JSON.stringify(mod));
+		assert.equal(ev.defaultPrevented, false, JSON.stringify(mod));
 	}
-	const offline = setup(
-		[() => Promise.reject(new Error('offline')), ok()],
-		[pageRoot()]
-	);
-	await clickLoadOlder(offline);
-	assert.equal(
-		offline.initial.loadOlder.getAttribute('aria-disabled'),
-		'false'
-	);
-	assert.equal(offline.initial.error.hidden, false);
-	offline.initial.loadOlder.trigger('click');
-	assert.equal(offline.initial.error.hidden, true);
+
+	// Ordinary left-click and unrelated anchors pass through to HTMX.
+	for (const [target, extra] of [
+		[linkTarget, { button: 0 }],
+		[{ closest: () => null }, { metaKey: true, button: 0 }],
+	]) {
+		let stopped = false;
+		fx.doc.fire(
+			'click',
+			makeEvent({
+				target,
+				stopPropagation: () => (stopped = true),
+				...extra,
+			})
+		);
+		assert.equal(stopped, false);
+	}
 });
 
-test('Load older imports queued runner once and announces exhausted pages', async () => {
-	const first = pageRoot({ hasRunner: true });
-	const fx = setup(
-		[ok(), ok()],
-		[first, pageRoot({ cursor: null, hasRunner: true, rows: ['51'] })]
-	);
-	await clickLoadOlder(fx);
-	await clickLoadOlder(fx);
-	assert.equal(fx.initial.runner, first.runner);
-	assert.equal(fx.initial.list.children.length, 51);
+test('OOB runner afterSwap and afterSettle with primary detail.target do not preempt pagination lifecycle', () => {
+	const fx = setup();
+	fx.fire('htmx:beforeRequest', { detail: fx.detail() });
+	const summary26 = fx.focusable();
+	fx.appendRow(26, summary26);
 
-	const doneRoot = pageRoot({
-		cursor: null,
-		exhausted: true,
-		includeList: false,
-		rows: [],
+	const oobRunnerSlot = makeEl({ id: 'ran-booster-activity-runner-slot' });
+	fx.fire('htmx:afterSwap', { target: oobRunnerSlot, detail: fx.detail() });
+	fx.fire('htmx:afterSettle', { target: oobRunnerSlot, detail: fx.detail() });
+	assert.equal(fx.root.getAttribute('aria-busy'), 'true');
+	assert.equal(fx.announcement.textContent, '');
+	assert.equal(summary26.focusCount, 0);
+
+	fx.fire('htmx:afterSwap', { target: fx.wrap, detail: fx.detail() });
+	fx.fire('htmx:afterSettle', { target: fx.wrap, detail: fx.detail() });
+	assert.equal(fx.root.getAttribute('aria-busy'), 'false');
+	assert.equal(fx.announcement.textContent, 'Older activity loaded.');
+	assert.equal(summary26.focusCount, 1);
+});
+
+test('beforeSwap does not steal focus when the user moved focus outside the pagination wrapper while loading', () => {
+	const fx = setup();
+	fx.fire('htmx:beforeRequest', { detail: fx.detail() });
+
+	const unrelatedSelect = makeEl();
+	fx.doc.activeElement = unrelatedSelect;
+	const summary26 = fx.focusable();
+	fx.appendRow(26, summary26);
+
+	const swapDetail = fx.detail({
+		serverResponse: `<div id="${WRAP_ID}"></div>`,
 	});
-	const done = setup([ok()], [doneRoot]);
-	done.initial.loadOlder.ownerDocument.activeElement = done.initial.loadOlder;
-	await clickLoadOlder(done);
-	assert.equal(done.initial.loadOlder.parentElement.removed, true);
+	fx.fire('htmx:beforeSwap', { detail: swapDetail });
+	assert.equal(swapDetail.shouldSwap, true);
+	fx.fire('htmx:afterSwap', { target: fx.wrap, detail: swapDetail });
+	fx.fire('htmx:afterSettle', { target: fx.wrap, detail: swapDetail });
+	assert.equal(summary26.focusCount, 0);
+	assert.equal(fx.doc.activeElement, unrelatedSelect);
+	assert.equal(fx.announcement.textContent, 'Older activity loaded.');
+});
+
+test('htmx:sendAbort clears busy state and resets pending pagination state without showing error', () => {
+	const fx = setup();
+	fx.fire('htmx:beforeRequest', { detail: fx.detail() });
+	assert.equal(fx.root.getAttribute('aria-busy'), 'true');
+	assert.equal(fx.progress.hidden, false);
+
+	fx.fire('htmx:sendAbort', { detail: fx.detail() });
+	assert.equal(fx.root.getAttribute('aria-busy'), 'false');
+	assert.equal(fx.progress.hidden, true);
+	assert.equal(fx.error.hidden, true);
+});
+
+test('exhausted fragment announces end of history and focuses exhausted message', () => {
+	const fx = setup();
+	const exhaustedEl = fx.focusable();
+
+	fx.fire('htmx:beforeRequest', { detail: fx.detail() });
+	fx.setExhausted(exhaustedEl);
+	fx.fire('htmx:afterSwap', { target: fx.wrap, detail: fx.detail() });
+
 	assert.equal(
-		done.initial.announcement.textContent,
+		fx.announcement.textContent,
 		'No older activity is available.'
 	);
-	assert.equal(done.initial.announcement.getAttribute('tabindex'), '-1');
-	assert.equal(done.initial.announcement.focusCount, 1);
+	assert.equal(exhaustedEl.focusCount, 1);
+	assert.equal(exhaustedEl.focusOptions.preventScroll, true);
 });
 
-test('Load older preserves activity_id across pages and rejects stale or mismatched activity_id', async () => {
-	const activityId = 'e'.repeat(32);
-	const first = makeRoot({ selectedActivityId: activityId });
-	const requests = [];
-	const doc = makeEl({
-		activeElement: null,
-		readyState: 'complete',
-		querySelector: (s) => (s.includes('activity') ? first.root : null),
-		getElementById: () => null,
+test('beforeSwap vetoes lapsed-session login pages and unexpected non-fragment 200 HTML', () => {
+	const loginFx = setup();
+	loginFx.fire('htmx:beforeRequest', { detail: loginFx.detail() });
+	const loginDetail = loginFx.detail({
+		serverResponse: '<form id="loginform"></form>',
+		xhr: { status: 200, responseURL: 'https://attacker.example/login' },
 	});
-	first.loadOlder.ownerDocument = doc;
-	const parsed = [
-		pageRoot({ selectedActivityId: activityId }),
-		pageRoot({ selectedActivityId: activityId, cursor: cursor(75) }),
-	];
-	// Alter the second response's next href to drop activity_id.
-	parsed[1].loadOlder.setAttribute(
-		'href',
-		`https://example.test/wp-admin/admin.php?page=ran-booster&tab=troubleshooting&panel=activity&activity_provider=gh&activity_package=${encodeURIComponent('["gh","plugin","example/example.php"]')}&before=${cursor(75)}`
-	);
-	const responses = [ok(), ok()];
-	const htmx = {
-		ajax(method, url, ctx) {
-			requests.push({ ctx, method, url });
-			const res = responses.shift();
-			res.xhr.responseURL ||= url;
-			return Promise.resolve(res).then((r) => {
-				ctx.handler(ctx.source, r);
-				return r;
-			});
-		},
-	};
-	const win = {
-		location: new URL(
-			'https://example.test/wp-admin/admin.php?page=ran-booster&tab=troubleshooting&panel=activity'
-		),
-	};
-	const DOMParser = class {
-		parseFromString() {
-			const r = parsed.shift()?.root ?? null;
-			return {
-				querySelectorAll: (s) =>
-					s.includes('activity') && r ? [r] : [],
-			};
-		}
-	};
-	const globals = { DOMParser, URL, htmx };
-	globals.globalThis = globals;
-	runAsset(source, { doc, win, globals });
+	const loginEv = loginFx.fire('htmx:beforeSwap', { detail: loginDetail });
+	assert.equal(loginDetail.shouldSwap, false);
+	assert.equal(loginEv.defaultPrevented, true);
+	assert.deepEqual(loginFx.assigned, [NEXT_HREF]);
+	assert.equal(loginFx.error.hidden, true);
+	assert.equal(loginFx.root.getAttribute('aria-busy'), 'false');
 
-	assert.equal(first.loadOlder.trigger('click'), true);
-	await settle();
-	assert.equal(
-		new URL(requests[0].url).searchParams.get('activity_id'),
-		activityId
-	);
-	assert.equal(first.list.children.length, 50);
+	for (const html of [
+		'<html><body>Proxy error</body></html>',
+		`<!DOCTYPE html><html><body><div id="${WRAP_ID}"></div></body></html>`,
+	]) {
+		const fx = setup();
+		const d = fx.detail({ serverResponse: html });
+		const ev = fx.fire('htmx:beforeSwap', { detail: d });
+		assert.equal(d.shouldSwap, false);
+		assert.equal(ev.defaultPrevented, true);
+		assert.equal(fx.error.hidden, false);
+		assert.equal(fx.error.focusCount, 1);
+	}
 
-	// Second response whose next link drops activity_id is rejected.
-	assert.equal(first.loadOlder.trigger('click'), true);
-	await settle();
-	assert.equal(first.list.children.length, 50);
-	assert.equal(first.error.hidden, false);
+	const validFx = setup();
+	const validDetail = validFx.detail({
+		serverResponse: `<div id="${WRAP_ID}"></div>`,
+	});
+	const validEv = validFx.fire('htmx:beforeSwap', { detail: validDetail });
+	assert.equal(validDetail.shouldSwap, true);
+	assert.equal(validEv.defaultPrevented, false);
+});
+
+test('HTMX error events clear busy state, reveal error alert, announce assertively, and move focus', () => {
+	for (const eventName of [
+		'htmx:responseError',
+		'htmx:sendError',
+		'htmx:timeout',
+	]) {
+		const fx = setup();
+		fx.fire('htmx:beforeRequest', { detail: fx.detail() });
+		fx.fire(eventName, { detail: fx.detail() });
+		assert.equal(fx.root.getAttribute('aria-busy'), 'false', eventName);
+		assert.equal(fx.progress.hidden, true, eventName);
+		assert.equal(fx.error.hidden, false, eventName);
+		assert.equal(fx.error.focusCount, 1, eventName);
+		assert.equal(fx.error.scrollOptions.block, 'nearest', eventName);
+		assert.deepEqual(
+			fx.announcements.at(-1),
+			{
+				msg: 'Older activity could not be loaded. Try again.',
+				politeness: 'assertive',
+				host: fx.error,
+			},
+			eventName
+		);
+	}
 });

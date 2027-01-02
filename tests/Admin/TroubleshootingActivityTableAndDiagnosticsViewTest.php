@@ -55,8 +55,108 @@ final class TroubleshootingActivityTableAndDiagnosticsViewTest extends Troublesh
 		);
 		$url     = 'page=ran-booster&amp;tab=troubleshooting&amp;panel=activity&amp;activity_provider=gh&amp;activity_package=%5B%22gh%22%2C%22plugin%22%2C%22example%2Fa%26b%3D1%3Fx%23quote%5C%22.php%22%5D';
 		self::assertStringContainsString( $url . '&amp;before=v1%7Cfingerprint%7C2026-10-12%2017%3A00%3A00%7Cactivity%7C7', $next );
+		self::assert_contains_all(
+			$next,
+			array(
+				'id="ran-booster-activity-list"',
+				'id="ran-booster-activity-load-older-wrap"',
+				'<div id="ran-booster-activity-runner-slot" hidden></div>',
+				'hx-get="admin.php?' . $url . '&amp;before=v1%7Cfingerprint%7C2026-10-12%2017%3A00%3A00%7Cactivity%7C7"',
+				'hx-target="#ran-booster-activity-load-older-wrap"',
+				'hx-swap="outerHTML show:none"',
+				'hx-sync="this:drop"',
+				'href="https://example.test/wp-admin/admin.php?' . $url . '&amp;before=v1%7Cfingerprint%7C2026-10-12%2017%3A00%3A00%7Cactivity%7C7">View older activity</a>',
+			)
+		);
 		self::assertStringContainsString( $url . '">View latest activity</a>', $latest );
 		self::assertStringNotContainsString( '&amp;before=', $latest );
+	}
+
+	public function test_activity_older_fragment_emits_oob_rows_exhausted_state_and_fails_closed(): void {
+		$frag = static fn ( ?string $next, array $items ): string => trim(
+			self::render_attempts(
+				'index',
+				array(
+					'has_cursor'  => true,
+					'next_cursor' => $next,
+					'unavailable' => false,
+					'items'       => $items,
+				),
+				true
+			)
+		);
+		$row  = static fn ( string $id, string $state, string $op ): array => self::json_row( '{"record_source":"activity","activity_record_id":"' . $id . '","created_at":"2026-11-10 22:00:00","state":"' . $state . '","package_type":"site","subject_identity":"site","operation":"' . $op . '"}' );
+
+		$page_html = $frag( 'v1|fingerprint|2026-10-12 16:00:00|activity|50', array( $row( '26', 'queued', 'diagnostics.<xss>' ) ) );
+		self::assert_contains_all( $page_html, array( '<table hx-swap-oob="beforeend:#ran-booster-activity-list">', 'data-ran-booster-activity-row="26"', 'Diagnostics &lt;xss&gt;', '<div id="ran-booster-activity-runner-slot" hx-swap-oob="true">', 'data-ran-booster-activity-runner', 'id="ran-booster-activity-load-older-wrap"', 'hx-get="admin.php?page=ran-booster&amp;tab=troubleshooting&amp;panel=activity&amp;before=v1%7Cfingerprint%7C2026-10-12%2016%3A00%3A00%7Cactivity%7C50"' ) );
+		self::assertStringNotContainsString( '<xss>', $page_html );
+
+		$final_html = $frag( null, array( $row( '51', 'succeeded', 'diagnostics.run' ) ) );
+		self::assert_contains_all( $final_html, array( '<table hx-swap-oob="beforeend:#ran-booster-activity-list">', 'data-ran-booster-activity-row="51"', 'id="ran-booster-activity-load-older-wrap"' ) );
+		self::assert_omits_all( $final_html, array( 'data-ran-booster-activity-load-older=', 'data-ran-booster-activity-exhausted' ) );
+
+		$exhausted = $frag( null, array() );
+		self::assert_contains_all( $exhausted, array( 'id="ran-booster-activity-load-older-wrap"', 'data-ran-booster-activity-exhausted', 'tabindex="-1"', 'No older activity is available.' ) );
+		self::assertStringNotContainsString( 'hx-swap-oob', $exhausted );
+
+		require_once dirname( __DIR__ ) . '/Activity/ActivityConnection.php';
+		require_once dirname( __DIR__ ) . '/Activity/ActivityWordPressFunctions.php';
+		// phpcs:ignore WordPress.Security.NonceVerification.Recommended -- Preserve isolated request fixture.
+		$prev_get  = $_GET;
+		$prev_opts = $GLOBALS['ran_booster_activity_options'] ?? null;
+		$make_dash = function ( ?\RAN\Admin\DeploymentAdminPresenter $presenter ): \RAN\Dashboard {
+			$secrets = $this->createStub( \RAN\Secrets\SecretsFile::class );
+			return new \RAN\Dashboard( $this->createStub( \RAN\Storage\Database::class ), $this->createStub( \RAN\Storage\PluginRepository::class ), $this->createStub( \RAN\Booster::class ), $this->createStub( \RAN\Storage\ThemeRepository::class ), new \RAN\Admin\ProviderSettingsPresenter( new \RAN\RepositoryProvider\ProviderRegistry(), $secrets, new \RAN\Storage\CredentialUsageReader() ), new \RAN\Troubleshooting\TroubleshootingService( new \RAN\Troubleshooting\LocalTroubleshootingService( $secrets ), new \RAN\RepositoryProvider\ProviderRegistry() ), deployment_admin: $presenter );
+		};
+
+		try {
+			$_GET = array();
+			self::assertSame(
+				array(
+					'status' => 503,
+					'html'   => '',
+				),
+				$make_dash( new \RAN\Admin\DeploymentAdminPresenter() )->render_activity_older_fragment()
+			);
+
+			$GLOBALS['ran_booster_activity_options'] = array( \RAN\Activity\ActivityStore::VERSION_OPTION => \RAN\Activity\ActivityStore::SCHEMA_VERSION );
+			$attempts                                = new \RAN\Deployment\DeploymentAttemptRepository( new \RAN\Tests\Deployment\AttemptRepositoryDatabase(), 'wp_ran_booster_deployment_attempts' );
+			$empty_db                                = static function (): \RAN\Tests\Activity\ActivityConnection {
+				$db               = new \RAN\Tests\Activity\ActivityConnection();
+				$db->read_results = array( array(), array(), array() );
+				return $db;
+			};
+
+			$_GET = array();
+			self::assertSame(
+				array(
+					'status' => 422,
+					'html'   => '',
+				),
+				$make_dash( new \RAN\Admin\DeploymentAdminPresenter( attempts: $attempts, activity_store: new \RAN\Activity\ActivityStore( $empty_db() ) ) )->render_activity_older_fragment()
+			);
+
+			$_GET = array( 'before' => 'v1|' . hash( 'sha256', '' ) . '|2026-10-12 17:00:00|activity|25' );
+			$ok   = $make_dash( new \RAN\Admin\DeploymentAdminPresenter( attempts: $attempts, activity_store: new \RAN\Activity\ActivityStore( $empty_db() ) ) )->render_activity_older_fragment();
+			self::assertSame( 200, $ok['status'] );
+			self::assertStringContainsString( 'data-ran-booster-activity-exhausted', $ok['html'] );
+		} finally {
+			$_GET = $prev_get;
+			unset( $GLOBALS['ran_booster_activity_options'] );
+			if ( null !== $prev_opts ) {
+				$GLOBALS['ran_booster_activity_options'] = $prev_opts;
+			}
+		}
+	}
+
+	public function test_troubleshooting_sub_tabs_swap_panel_region_without_replacing_page_header(): void {
+		$html = self::render_troubleshooting( 'installation', array( 'providers' => array() ) );
+		self::assert_contains_all( $html, array( 'id="ran-booster-troubleshooting-diagnostics-region"', 'id="ran-booster-troubleshooting-panel-region"', 'aria-label="Troubleshooting views"', 'aria-current="page"', 'hx-boost="true"', 'hx-target="#ran-booster-troubleshooting-panel-region"', 'hx-select="#ran-booster-troubleshooting-panel-region"', 'hx-swap="outerHTML transition:false show:none"', 'hx-push-url="true"', 'hx-history="false"', 'hx-sync="#ran-booster-troubleshooting-diagnostics-region:replace"', 'hx-get="admin.php?page=ran-booster&amp;tab=troubleshooting&amp;panel=diagnostics"', 'data-ran-booster-provider-task-progress', 'data-ran-booster-provider-task-error' ) );
+		$header_pos = strpos( $html, 'class="ran-booster-identity-header"' );
+		$panel_pos  = strpos( $html, 'id="ran-booster-troubleshooting-panel-region"' );
+		self::assertIsInt( $header_pos );
+		self::assertIsInt( $panel_pos );
+		self::assertLessThan( $panel_pos, $header_pos, 'PageHeader must remain outside the HTMX sub-tab swap target.' );
 	}
 
 	public function test_activity_id_filter_renders_accessible_input_auto_expands_single_match_and_shows_pruned_empty_state(): void {
@@ -119,7 +219,7 @@ final class TroubleshootingActivityTableAndDiagnosticsViewTest extends Troublesh
 				'unavailable' => false,
 			)
 		);
-		self::assert_contains_all( $index, array( 'name="_wpnonce"', 'name="ran_booster[action]" value="request-deployment-runner"' ) );
+		self::assert_contains_all( $index, array( '<div id="ran-booster-activity-runner-slot">', 'name="_wpnonce"', 'name="ran_booster[action]" value="request-deployment-runner"' ) );
 
 		$attempt = DeploymentAttempt::from_database(
 			array_replace(
@@ -370,7 +470,7 @@ final class TroubleshootingActivityTableAndDiagnosticsViewTest extends Troublesh
 
 	/** @param array<string, mixed> $deployment_activity */
 	// phpcs:ignore Generic.CodeAnalysis.UnusedFunctionParameter.FoundInExtendedClassAfterLastUsed -- Consumed by required view template.
-	private static function render_attempts( string $view, array $deployment_activity ): string {
+	private static function render_attempts( string $view, array $deployment_activity, bool $activity_fragment = false ): string {
 		$troubleshooting_base = self::BASE_URL;
 		ob_start();
 		require dirname( __DIR__, 2 ) . '/views/attempts/' . $view . '.php';

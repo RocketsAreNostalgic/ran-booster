@@ -25,6 +25,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { scanBoosterAccessibility } from '../helpers/axe.mjs';
 import {
+	assertInsideContainer,
 	assertMinimumTargetSize,
 	assertNoHorizontalOverflow,
 	VIEWPORTS,
@@ -57,6 +58,44 @@ const PLUGIN_REPO_ID = '903301';
 const J03_SLUG_PATTERN = '/\\Ae2e-j03-[a-z0-9-]+\\z/';
 const PLUGIN_FILE = `${PLUGIN_SLUG}/${PLUGIN_SLUG}.php`;
 const J03_ACTIVITY_SUBJECTS = [PLUGIN_FILE, PLUGIN_SLUG, PLUGIN_REPO];
+
+async function measureToggleButtonInShell(page, button, label) {
+	const shell = page.locator('.ran-booster-page-shell').first();
+	await expect(shell, `${label}: page shell visible`).toBeVisible();
+	await expect(button, `${label}: toggle button visible`).toBeVisible();
+	const shellBox = await shell.boundingBox();
+	const buttonBox = await button.boundingBox();
+	expect(shellBox, `${label}: page shell box`).not.toBeNull();
+	expect(buttonBox, `${label}: toggle button box`).not.toBeNull();
+	return {
+		relX: buttonBox.x - shellBox.x,
+		relY: buttonBox.y - shellBox.y,
+		width: buttonBox.width,
+		height: buttonBox.height,
+	};
+}
+
+function assertToggleButtonsAligned(skipBox, returnBox, label) {
+	for (const metric of ['relX', 'relY', 'width', 'height']) {
+		expect(
+			Math.abs(returnBox[metric] - skipBox[metric]),
+			`${label}: ${metric} delta (${skipBox[metric]} vs ${returnBox[metric]})`
+		).toBeLessThanOrEqual(1);
+	}
+}
+
+async function readHeaderActionsLayout(locator) {
+	return locator.evaluate((node) => {
+		const style = window.getComputedStyle(node);
+		return {
+			alignSelf: style.alignSelf,
+			paddingTop: style.paddingTop,
+			paddingRight: style.paddingRight,
+			paddingBottom: style.paddingBottom,
+			paddingLeft: style.paddingLeft,
+		};
+	});
+}
 
 function inspectJ03Preconditions() {
 	return JSON.parse(
@@ -255,6 +294,11 @@ test.describe('J03: Onboarding + Live Overview + Install', () => {
 			name: 'Skip onboarding',
 			exact: true,
 		});
+		await expect(
+			page.locator(
+				'[data-ran-booster-ui-button="overview-presentation"][data-ran-booster-ui-mounted]'
+			)
+		).toBeVisible();
 		await expect(skipButton).toBeVisible();
 		await expect(async () => {
 			await assertMinimumTargetSize(
@@ -263,6 +307,22 @@ test.describe('J03: Onboarding + Live Overview + Install', () => {
 				24
 			);
 		}).toPass();
+		const skipDesktopLtr = await measureToggleButtonInShell(
+			page,
+			skipButton,
+			'J03 onboarding desktop LTR'
+		);
+		await page.evaluate(() => {
+			document.documentElement.dir = 'rtl';
+		});
+		const skipDesktopRtl = await measureToggleButtonInShell(
+			page,
+			skipButton,
+			'J03 onboarding desktop RTL'
+		);
+		await page.evaluate(() => {
+			document.documentElement.dir = 'ltr';
+		});
 		await assertNoHorizontalOverflow(page, 'J03 onboarding desktop');
 		await assertNoPhpErrors(page, { logOffset: phpLogOffset });
 		await scanBoosterAccessibility(page, {
@@ -318,11 +378,83 @@ test.describe('J03: Onboarding + Live Overview + Install', () => {
 			page.getByRole('heading', { name: 'Overview', level: 2 })
 		).toBeVisible();
 		await expect(
-			page.getByRole('button', { name: 'Return to onboarding' })
+			page.locator(
+				'[data-ran-booster-ui-button="overview-presentation"][data-ran-booster-ui-mounted]'
+			)
 		).toBeVisible();
+		const returnButton = page.getByRole('button', {
+			name: 'Return to onboarding',
+			exact: true,
+		});
+		await expect(returnButton).toBeVisible();
 		await expect(
 			page.getByRole('heading', { name: 'Managed packages', level: 3 })
 		).toBeVisible();
+
+		// Desktop LTR and RTL: Skip onboarding and Return to onboarding align within <= 1px.
+		const returnDesktopLtr = await measureToggleButtonInShell(
+			page,
+			returnButton,
+			'J03 overview desktop LTR'
+		);
+		assertToggleButtonsAligned(
+			skipDesktopLtr,
+			returnDesktopLtr,
+			'J03 desktop LTR'
+		);
+		await page.evaluate(() => {
+			document.documentElement.dir = 'rtl';
+		});
+		const returnDesktopRtl = await measureToggleButtonInShell(
+			page,
+			returnButton,
+			'J03 overview desktop RTL'
+		);
+		assertToggleButtonsAligned(
+			skipDesktopRtl,
+			returnDesktopRtl,
+			'J03 desktop RTL'
+		);
+		await assertNoHorizontalOverflow(page, 'J03 overview desktop RTL');
+		await page.evaluate(() => {
+			document.documentElement.dir = 'ltr';
+		});
+
+		// Mobile <= 600px: Overview header actions reset padding to 0px and stack below metadata.
+		await page.setViewportSize(VIEWPORTS.mobile);
+		const overviewHeaderActions = page.locator(
+			'.ran-booster-onboarding__header > .ran-booster-identity-header__actions'
+		);
+		const overviewHeaderMeta = page.locator(
+			'.ran-booster-onboarding__header > .ran-booster-identity-header__meta'
+		);
+		const mobileActionsStyle = await readHeaderActionsLayout(
+			overviewHeaderActions
+		);
+		expect(
+			mobileActionsStyle,
+			'Overview header actions must reset padding to 0px at <= 600px.'
+		).toMatchObject({
+			paddingTop: '0px',
+			paddingRight: '0px',
+			paddingBottom: '0px',
+			paddingLeft: '0px',
+		});
+		const mobileActionsBox = await overviewHeaderActions.boundingBox();
+		const mobileMetaBox = await overviewHeaderMeta.boundingBox();
+		expect(mobileActionsBox).not.toBeNull();
+		expect(mobileMetaBox).not.toBeNull();
+		expect(
+			mobileActionsBox.y,
+			'Overview header actions must stack cleanly below metadata on mobile.'
+		).toBeGreaterThanOrEqual(mobileMetaBox.y + mobileMetaBox.height - 1);
+		await assertInsideContainer(
+			overviewHeaderActions,
+			page.locator('.ran-booster-page-shell').first(),
+			'J03 overview mobile header actions'
+		);
+		await assertNoHorizontalOverflow(page, 'J03 skipped overview mobile');
+		await page.setViewportSize(VIEWPORTS.desktop);
 
 		await page.reload({ waitUntil: 'domcontentloaded' });
 		await expect(
@@ -446,6 +578,29 @@ test.describe('J03: Onboarding + Live Overview + Install', () => {
 		await page.setViewportSize(VIEWPORTS.mobile);
 		await assertNoHorizontalOverflow(page, 'J03 live overview mobile');
 
+		// Confirm non-Overview PageHeader screens retain untouched 0px action padding and default alignment.
+		await page.setViewportSize(VIEWPORTS.desktop);
+		await navigateToBoosterSection(page, 'Plugins');
+		await expect(
+			page.getByRole('heading', { name: 'Managed Plugins', level: 2 })
+		).toBeVisible();
+		const pluginsHeaderActions = page.locator(
+			'.ran-booster-identity-header > .ran-booster-identity-header__actions'
+		);
+		await expect(pluginsHeaderActions).toBeVisible();
+		const pluginsHeaderActionsStyle =
+			await readHeaderActionsLayout(pluginsHeaderActions);
+		expect(
+			pluginsHeaderActionsStyle,
+			'Non-Overview PageHeader actions must keep default center alignment and 0px padding.'
+		).toEqual({
+			alignSelf: 'center',
+			paddingTop: '0px',
+			paddingRight: '0px',
+			paddingBottom: '0px',
+			paddingLeft: '0px',
+		});
+
 		// 1 durable WP-CLI readback: DB row, installed plugin on disk, and fresh Activity row.
 		const durableReadback = readPluginState(PLUGIN_SLUG, {
 			activityQuery: {
@@ -493,21 +648,40 @@ test.describe('J03: Onboarding + Live Overview + Install', () => {
 			})
 		).toBeVisible();
 
-		await page
-			.getByRole('button', { name: 'Skip onboarding', exact: true })
-			.click();
+		const skipNoJsButton = page.getByRole('button', {
+			name: 'Skip onboarding',
+			exact: true,
+		});
+		const skipNoJsLtr = await measureToggleButtonInShell(
+			page,
+			skipNoJsButton,
+			'J03 no-JS onboarding desktop LTR'
+		);
+		await skipNoJsButton.click();
 		await expect(
 			page.getByRole('heading', { name: 'Overview', level: 2 })
 		).toBeVisible();
+		const returnNoJsButton = page.getByRole('button', {
+			name: 'Return to onboarding',
+			exact: true,
+		});
+		const returnNoJsLtr = await measureToggleButtonInShell(
+			page,
+			returnNoJsButton,
+			'J03 no-JS overview desktop LTR'
+		);
+		assertToggleButtonsAligned(
+			skipNoJsLtr,
+			returnNoJsLtr,
+			'J03 no-JS desktop LTR'
+		);
 
 		await page.reload({ waitUntil: 'domcontentloaded' });
 		await expect(
 			page.getByRole('heading', { name: 'Overview', level: 2 })
 		).toBeVisible();
 
-		await page
-			.getByRole('button', { name: 'Return to onboarding', exact: true })
-			.click();
+		await returnNoJsButton.click();
 		await expect(
 			page.getByRole('heading', {
 				name: 'Install plugins and themes straight from Git',

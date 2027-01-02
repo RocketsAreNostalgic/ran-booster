@@ -141,12 +141,44 @@ final class AdminDisclosureTest extends TestCase {
 				'tone'        => 'danger',
 			)
 		);
+		self::assertStringContainsString( 'data-ran-booster-ui-disclosure-tone="danger"', $danger );
 		self::assertStringContainsString(
 			'<span id="ran-booster-package-danger-zone-heading" data-ran-booster-ui-disclosure-heading="h3" role="heading" aria-level="3"><span class="ran-booster-inline-label">'
 				. \RAN\Admin\Component\AdminIcon::markup( 'alert', 'ran-booster-icon--danger', 16 )
 				. '<span>Danger zone</span></span></span>',
 			$danger
 		);
+
+		$warning = AdminDisclosure::markup(
+			'overview-attention',
+			'Needs attention',
+			'<p>Body</p>',
+			array(
+				'density'     => 'prominent',
+				'heading_tag' => 'h3',
+				'heading_id'  => 'ran-booster-overview-attention',
+				'icon'        => 'alert',
+				'icon_class'  => 'ran-booster-icon--warning',
+				'tone'        => 'warning',
+			)
+		);
+		self::assertStringContainsString( 'data-ran-booster-ui-disclosure-tone="warning"', $warning );
+		self::assertStringContainsString(
+			'<span id="ran-booster-overview-attention" data-ran-booster-ui-disclosure-heading="h3" role="heading" aria-level="3"><span class="ran-booster-inline-label">'
+				. \RAN\Admin\Component\AdminIcon::markup( 'alert', 'ran-booster-icon--warning', 16 )
+				. '<span>Needs attention</span></span></span>',
+			$warning
+		);
+
+		$neutral = AdminDisclosure::markup(
+			'overview-attention',
+			'Neutral',
+			'<p>Body</p>',
+			array(
+				'attributes' => array( 'data-ran-booster-ui-disclosure-tone' => 'warning' ),
+			)
+		);
+		self::assertStringNotContainsString( 'data-ran-booster-ui-disclosure-tone', $neutral );
 
 		$disabled_with_icon = AdminDisclosure::disabled_trigger(
 			'Switch to branch',

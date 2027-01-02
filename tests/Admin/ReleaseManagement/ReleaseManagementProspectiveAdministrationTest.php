@@ -19,6 +19,7 @@ require_once __DIR__ . '/../../Support/NonceFieldHttpFunctions.php';
 use PHPUnit\Framework\Attributes\{After, Before, DataProvider, TestWith};
 use PHPUnit\Framework\TestCase;
 use RAN\AddOn\ReleaseTracking\{NativeProspectiveReleaseFacade, ProspectiveReleaseResult};
+use RAN\Admin\Component\AdminIcon;
 use RAN\Admin\ReleaseManagement\{ReleaseManagementControls, ReleaseManagementDisplay};
 use RAN\Deployment\DeploymentPolicy;
 use RAN\Plugin;
@@ -173,6 +174,34 @@ final class ReleaseManagementProspectiveAdministrationTest extends TestCase {
 		$js_file = new SplFileObject( dirname( __DIR__, 3 ) . '/assets/ran-booster-release-management-create.js' );
 		$script  = (string) $js_file->fread( max( 1, (int) $js_file->getSize() ) );
 		self::assert_contains_all( $script, array( "form.elements.namedItem('ran_booster[action]')", 'branchAction.disabled = true', 'branchAction.disabled = branchActionWasDisabled' ) );
+	}
+
+	public function test_create_release_advanced_disclosure_renders_sliders_icon_for_plugins_and_themes(): void {
+		$controls      = ReleaseManagementFixture::controls();
+		$expected_icon = AdminIcon::markup( 'sliders', 'ran-booster-icon--muted', 16 );
+		self::assertStringContainsString( 'aria-hidden="true"', $expected_icon );
+		self::assertStringContainsString( 'focusable="false"', $expected_icon );
+
+		foreach ( array( 'plugin', 'theme' ) as $type ) {
+			$html = ReleaseManagementTestHelpers::capture_output(
+				static fn () => $controls->render_advanced_source_section(
+					'create',
+					$type,
+					'release_asset',
+					null,
+					'https://example.test/wp-admin/admin.php?page=ran-booster-' . $type . 's-create'
+				)
+			);
+			self::assert_contains_all(
+				$html,
+				array(
+					'data-ran-booster-ui-disclosure="package-release-advanced"',
+					'<details id="ran-booster-release-advanced-disclosure" data-ran-booster-ui-disclosure-fallback class="ran-booster-disclosure" data-ran-booster-package-disclosure>',
+					'<span id="ran-booster-release-advanced-heading" data-ran-booster-ui-disclosure-heading="h4" role="heading" aria-level="4"><span class="ran-booster-inline-label">' . $expected_icon . '<span>Advanced: release track</span></span></span>',
+				),
+				$type
+			);
+		}
 	}
 
 	public function test_invalid_authority_does_not_traverse_credential_bearing_repository_fields(): void {

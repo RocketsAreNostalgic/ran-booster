@@ -647,11 +647,6 @@
 }
 
 .ran-booster-admin .ran-booster-confirm-action__actions {
-	display: flex;
-	flex-wrap: wrap;
-	align-items: center;
-	justify-content: flex-start;
-	gap: var(--ran-booster-space-8);
 	margin-block-start: var(--ran-booster-space-20);
 }
 
@@ -992,14 +987,6 @@
 	gap: var(--ran-booster-space-24);
 }
 
-.ran-booster-ui-dialog__actions {
-	display: flex;
-	flex-wrap: wrap;
-	align-items: center;
-	justify-content: flex-end;
-	gap: var(--ran-booster-space-8);
-}
-
 @media screen and (max-width: 782px) {
 	.ran-booster-admin .ran-booster-page-shell__body {
 		padding-inline: var(--ran-booster-space-18);
@@ -1172,21 +1159,46 @@
 }
 
 /*
- * Danger-toned disclosures keep their destructive border in both the mounted
- * CollapsibleCard and the native <details> fallback. The fallback selector
- * carries the disclosure attribute so it outranks the neutral fallback frame
- * above.
+ * Toned disclosures (warning and danger) keep their semantic border color and
+ * shared frame width (2px on 1x displays where CSS floors 1.5px to 1px; 1.5px
+ * on 2x/HiDPI displays) in both mounted CollapsibleCard and native <details>
+ * fallback states. The fallback selector carries the disclosure attribute so
+ * it outranks the neutral fallback frame above.
  */
 
+.ran-booster-admin [data-ran-booster-ui-disclosure-tone="warning"] {
+	--_disclosure-tone-border: var(--ran-booster-status-warning-border);
+}
+
+.ran-booster-admin [data-ran-booster-ui-disclosure-tone="danger"] {
+	--_disclosure-tone-border: var(--ran-booster-status-error-border);
+}
+
 .ran-booster-admin
-	[data-ran-booster-ui-disclosure-tone="danger"]
-	.ran-booster-ui-disclosure,
-.ran-booster-admin
-	[data-ran-booster-ui-disclosure][data-ran-booster-ui-disclosure-tone="danger"]:not(
-		[data-ran-booster-ui-disclosure="documentation"]
+	:is(
+		[data-ran-booster-ui-disclosure-tone="warning"],
+		[data-ran-booster-ui-disclosure-tone="danger"]
 	)
+	> *
+	> .ran-booster-ui-disclosure,
+.ran-booster-admin
+	[data-ran-booster-ui-disclosure]:is(
+		[data-ran-booster-ui-disclosure-tone="warning"],
+		[data-ran-booster-ui-disclosure-tone="danger"]
+	):not([data-ran-booster-ui-disclosure="documentation"])
 	> details[data-ran-booster-ui-disclosure-fallback] {
-	border-color: var(--ran-booster-status-error-border);
+	border-width: var(--_disclosure-tone-width, var(--wpds-border-width-sm));
+	border-color: var(--_disclosure-tone-border);
+}
+
+@media (-webkit-min-device-pixel-ratio: 2), (min-resolution: 192dpi) {
+	.ran-booster-admin
+		:is(
+			[data-ran-booster-ui-disclosure-tone="warning"],
+			[data-ran-booster-ui-disclosure-tone="danger"]
+		) {
+		--_disclosure-tone-width: 1.5px;
+	}
 }
 
 .ran-booster-admin
@@ -1712,10 +1724,6 @@ div:has(> .ran-booster-popover__popup) {
 
 :is(.ran-booster-admin, .ran-booster-ui-dialog-portal)
 	.ran-booster-portability__password-control {
-	display: flex;
-	flex-wrap: wrap;
-	gap: var(--ran-booster-space-8);
-	align-items: center;
 	margin-block-start: var(--ran-booster-space-4);
 }
 
@@ -1958,6 +1966,14 @@ label + .ran-booster-secret-field {
 	color: var(--ran-booster-text-muted);
 }
 
+.ran-booster-icon--warning {
+	color: var(--ran-booster-status-warning);
+}
+
+.ran-booster-icon--danger {
+	color: var(--ran-booster-text-danger);
+}
+
 /* Declared after muted so contrast-verified brand marks win over fallback grey. */
 .ran-booster-icon--branded {
 	color: var(--ran-booster-icon-brand-color, currentColor);
@@ -2048,10 +2064,6 @@ label + .ran-booster-secret-field {
 .ran-booster-admin .ran-booster-identity-header__title-row {
 	grid-column: 2;
 	grid-row: 1;
-	display: flex;
-	flex-wrap: wrap;
-	align-items: center;
-	gap: var(--ran-booster-space-8);
 	min-inline-size: 0;
 }
 
@@ -2396,14 +2408,126 @@ label + .ran-booster-secret-field {
 }
 
 /*
+ * Shared wrapped action/control flex rows, end-aligned dialog footers,
+ * end-aligned inline footer slots, and borderless fieldset resets.
+ * Zero-specificity :where() preserves downstream overrides and [hidden].
+ */
+
+:is(.ran-booster-admin, .ran-booster-ui-dialog-portal)
+	:where(
+		.ran-booster-ui-dialog__actions,
+		.ran-booster-credential-modal__actions,
+		.ran-booster-switch-dialog__actions,
+		.ran-booster-manual-setup__footer
+	):where(:not([hidden])) {
+	display: flex;
+	flex-wrap: wrap;
+	align-items: center;
+	justify-content: flex-end;
+	gap: var(--ran-booster-space-8);
+}
+
+:is(.ran-booster-admin, .ran-booster-ui-dialog-portal)
+	:where(
+		.ran-booster-repository-field,
+		.ran-booster-branch-picker__name,
+		.ran-booster-confirm-action__actions,
+		.ran-booster-portability__password-control,
+		.ran-booster-identity-header__title-row,
+		.ran-booster-status-summary__heading,
+		.ran-booster-provider-receiver__field,
+		.ran-booster-package-list-filters,
+		.ran-booster-bulk-actions,
+		.ran-booster-source-choice__header,
+		.ran-booster-readiness-actions,
+		.ran-booster-switch-confirmation__older-actions,
+		.ran-booster-release-return__branch-row,
+		.ran-booster-release-check-failure__actions,
+		.ran-booster-switch-panel__footer,
+		.ran-booster-repository-publishing__heading
+	):where(:not([hidden])) {
+	display: flex;
+	flex-wrap: wrap;
+	align-items: center;
+	gap: var(--ran-booster-space-8);
+}
+
+.ran-booster-admin
+	:where(
+		.ran-booster-debug-capture__header,
+		.ran-booster-debug-capture__primary-actions,
+		.ran-booster-release-track-actions,
+		.ran-booster-settings__save-actions,
+		.ran-booster-settings__toggle-actions,
+		.ran-booster-repository-webhook-management__cleanup-actions,
+		.ran-booster-repository-webhook-management__actions-start,
+		.ran-booster-manual-setup__secret-actions
+	):where(:not([hidden])) {
+	display: flex;
+	flex-wrap: wrap;
+	align-items: center;
+	gap: var(--ran-booster-space-12);
+}
+
+.ran-booster-admin
+	:where(
+		.ran-booster-extension-card__metadata,
+		.ran-booster-package-row__state,
+		.ran-booster-package-row__activity-summary,
+		.ran-booster-package-summary__value--inline
+	):where(:not([hidden])) {
+	display: flex;
+	flex-wrap: wrap;
+	align-items: center;
+	gap: var(--ran-booster-space-6);
+}
+
+.ran-booster-admin
+	:where(
+		.ran-booster-readiness-actions__end,
+		.ran-booster-switch-panel__footer-end
+	):where(:not([hidden])) {
+	display: inline-flex;
+	flex-wrap: wrap;
+	align-items: center;
+	gap: var(--ran-booster-space-8);
+	margin-inline-start: auto;
+}
+
+.ran-booster-admin
+	:where(
+		.ran-booster-readiness-actions__end,
+		.ran-booster-switch-panel__footer-end
+	):empty {
+	display: none;
+}
+
+:is(.ran-booster-admin, .ran-booster-ui-dialog-portal)
+	:where(
+		.ran-booster-package-source-shell,
+		.ran-booster-settings-section fieldset,
+		.ran-booster-branch-settings,
+		.ran-booster-release-track-control,
+		.ran-booster-release-candidates,
+		.ran-booster-transition-card__choices
+	) {
+	min-inline-size: 0;
+	margin: 0;
+	padding: 0;
+	border: 0;
+}
+
+/*
  * Shared choice-card primitive (.ran-booster-choice-cards / .ran-booster-choice-card)
  * for equal-weight selection tiles with an optional 38x38 icon well and an
  * inline-end selected checkmark. Aliases legacy Portability API 6
  * .ran-booster-portability__mode* classes so external migrators share identical
- * framing. Scoped under .ran-booster-admin to outrank wp-admin common.css
- * a:focus / a:hover (0,1,1); bounded --ran-booster-choice-* custom properties
- * tint accents/wells; [hidden] stays authoritative, logical properties support
- * RTL, and forced-colors maps to Highlight/HighlightText/CanvasText/GrayText.
+ * framing. Scoped under .ran-booster-admin and .ran-booster-ui-dialog-portal
+ * so dialog-portalled choice cards inherit base geometry/tokens while outranking
+ * wp-admin common.css a:focus / a:hover (0,1,1); bounded --ran-booster-choice-*
+ * custom properties tint accents/wells; [hidden] stays authoritative, logical
+ * properties support RTL, and forced-colors maps to Highlight/HighlightText/
+ * CanvasText/GrayText.
  */
 
 .ran-booster-choice-cards {
@@ -2412,6 +2536,7 @@ label + .ran-booster-secret-field {
 	gap: var(--ran-booster-space-12);
 }
 
+.ran-booster-ui-dialog-portal .ran-booster-choice-card,
 .ran-booster-admin
 	:is(.ran-booster-choice-card, .ran-booster-portability__mode) {
 	--_cc-tone: var(
@@ -2447,11 +2572,13 @@ label + .ran-booster-secret-field {
 	cursor: pointer;
 }
 
+.ran-booster-ui-dialog-portal .ran-booster-choice-card[hidden],
 .ran-booster-admin
 	:is(.ran-booster-choice-card, .ran-booster-portability__mode)[hidden] {
 	display: none;
 }
 
+.ran-booster-ui-dialog-portal .ran-booster-choice-card:focus-visible,
 .ran-booster-admin
 	:is(
 		.ran-booster-choice-card,
@@ -2462,6 +2589,7 @@ label + .ran-booster-secret-field {
 }
 
 /* Upright circular checkmark badge anchored to inline-end so LTR/RTL flips position without inverting the glyph. */
+.ran-booster-ui-dialog-portal .ran-booster-choice-card::after,
 .ran-booster-admin
 	:is(.ran-booster-choice-card, .ran-booster-portability__mode)::after {
 	content: "";
@@ -2478,6 +2606,13 @@ label + .ran-booster-secret-field {
 	pointer-events: none;
 }
 
+.ran-booster-ui-dialog-portal
+	.ran-booster-choice-card:not(
+		:disabled,
+		[aria-disabled="true"],
+		.is-disabled,
+		:has(input:disabled)
+	):hover,
 .ran-booster-admin
 	:is(.ran-booster-choice-card, .ran-booster-portability__mode):not(
 		:disabled,
@@ -2492,6 +2627,16 @@ label + .ran-booster-secret-field {
 	--_cc-wc: var(--ran-booster-link);
 }
 
+.ran-booster-ui-dialog-portal
+	.ran-booster-choice-card:is(
+		[aria-expanded="true"],
+		[aria-pressed="true"],
+		[aria-checked="true"],
+		.is-active,
+		.is-selected,
+		:checked,
+		:has(input:checked)
+	),
 .ran-booster-admin
 	:is(.ran-booster-choice-card, .ran-booster-portability__mode):is(
 		[aria-expanded="true"],
@@ -2567,6 +2712,13 @@ label + .ran-booster-secret-field {
 	font-weight: var(--ran-booster-font-weight-medium);
 }
 
+.ran-booster-ui-dialog-portal
+	.ran-booster-choice-card:is(
+		:disabled,
+		[aria-disabled="true"],
+		.is-disabled,
+		:has(input:disabled)
+	),
 .ran-booster-admin
 	:is(.ran-booster-choice-card, .ran-booster-portability__mode):is(
 		:disabled,
@@ -2666,6 +2818,7 @@ label + .ran-booster-secret-field {
 		outline-color: Highlight;
 	}
 
+	.ran-booster-ui-dialog-portal .ran-booster-choice-card:focus-visible,
 	.ran-booster-admin
 		:is(
 			.ran-booster-choice-card,
@@ -2678,8 +2831,18 @@ label + .ran-booster-secret-field {
 		border-color: Highlight;
 	}
 
+	.ran-booster-admin
+		:is(
+			[data-ran-booster-ui-disclosure-tone="warning"],
+			[data-ran-booster-ui-disclosure-tone="danger"]
+		) {
+		--_disclosure-tone-border: CanvasText;
+	}
+
 	.ran-booster-icon--branded,
-	.ran-booster-icon--muted {
+	.ran-booster-icon--danger,
+	.ran-booster-icon--muted,
+	.ran-booster-icon--warning {
 		color: CanvasText;
 	}
 
@@ -2697,6 +2860,7 @@ label + .ran-booster-secret-field {
 	}
 
 	/* Selected state uses border (not outline) so :focus-visible keeps a distinct outer focus ring. */
+	.ran-booster-ui-dialog-portal .ran-booster-choice-card,
 	.ran-booster-admin
 		:is(.ran-booster-choice-card, .ran-booster-portability__mode) {
 		--_cc-tick: Highlight;
@@ -2716,6 +2880,7 @@ label + .ran-booster-secret-field {
 	}
 
 	/* Keep the circular selected badge legible under forced-colors where background-image is stripped. */
+	.ran-booster-ui-dialog-portal .ran-booster-choice-card::after,
 	.ran-booster-admin
 		:is(.ran-booster-choice-card, .ran-booster-portability__mode)::after {
 		content: "\2713\FE0E" / "";
@@ -2728,6 +2893,13 @@ label + .ran-booster-secret-field {
 		forced-color-adjust: none;
 	}
 
+	.ran-booster-ui-dialog-portal
+		.ran-booster-choice-card:is(
+			:disabled,
+			[aria-disabled="true"],
+			.is-disabled,
+			:has(input:disabled)
+		),
 	.ran-booster-admin
 		:is(.ran-booster-choice-card, .ran-booster-portability__mode):is(
 			:disabled,

@@ -68,14 +68,6 @@
 	color: inherit;
 }
 
-.ran-booster-admin .ran-booster-package-source-shell,
-.ran-booster-admin .ran-booster-settings-section fieldset {
-	min-inline-size: 0;
-	margin: 0;
-	padding: 0;
-	border: 0;
-}
-
 .ran-booster-admin .ran-booster-package-source__guidance {
 	margin-block: 0 var(--ran-booster-space-14);
 	color: var(--ran-booster-text-subtle);
@@ -132,12 +124,6 @@
 .ran-booster-admin .ran-booster-package-source-pane__header p {
 	margin: var(--ran-booster-space-3) 0 0;
 	color: var(--ran-booster-text-muted);
-}
-
-.ran-booster-admin .ran-booster-branch-settings {
-	margin: 0;
-	padding: 0;
-	border: 0;
 }
 
 .ran-booster-admin .ran-booster-package-source-readiness {
@@ -231,13 +217,6 @@
 ) {
 	outline: 2px solid var(--ran-booster-focus-color);
 	outline-offset: 2px;
-}
-
-.ran-booster-source-choice__header {
-	display: flex;
-	align-items: center;
-	flex-wrap: wrap;
-	gap: var(--ran-booster-space-8);
 }
 
 .ran-booster-source-choice__badge[hidden],
@@ -400,13 +379,6 @@
 	--ran-booster-footer-margin-block-start: var(--ran-booster-card-gap);
 }
 
-.ran-booster-admin .ran-booster-release-track-control {
-	min-inline-size: 0;
-	margin: 0;
-	padding: 0;
-	border: 0;
-}
-
 .ran-booster-admin .ran-booster-release-track-control > .description {
 	max-inline-size: 720px;
 	margin-block: var(--ran-booster-space-8) 0;
@@ -419,11 +391,7 @@
 	margin-block: var(--ran-booster-space-8) 0;
 }
 
-.ran-booster-admin .ran-booster-release-track-actions:where(:not([hidden])) {
-	display: flex;
-	align-items: center;
-	flex-wrap: wrap;
-	gap: var(--ran-booster-space-12);
+.ran-booster-admin .ran-booster-release-track-actions {
 	margin-block-start: var(--ran-booster-space-12);
 }
 
@@ -598,13 +566,6 @@
 	overflow-wrap: anywhere;
 }
 
-.ran-booster-admin .ran-booster-package-summary__value--inline {
-	display: flex;
-	flex-flow: row wrap;
-	align-items: center;
-	gap: var(--ran-booster-space-6);
-}
-
 .ran-booster-admin .ran-booster-package-summary__meta {
 	margin: var(--ran-booster-space-4) 0 0;
 	color: var(--ran-booster-text-subtle);
@@ -687,11 +648,7 @@
 	color: var(--ran-booster-text-muted);
 }
 
-.ran-booster-admin .ran-booster-readiness-actions:where(:not([hidden])) {
-	display: flex;
-	flex-wrap: wrap;
-	align-items: center;
-	gap: var(--ran-booster-space-8);
+.ran-booster-admin .ran-booster-readiness-actions {
 	padding-block: var(--ran-booster-space-14);
 	padding-inline: var(--ran-booster-space-18);
 	border-block-start: 1px solid var(--ran-booster-border);
@@ -710,18 +667,6 @@
 	margin: 0;
 	color: var(--ran-booster-text-subtle);
 	font-size: var(--ran-booster-font-size-sm);
-}
-
-.ran-booster-admin .ran-booster-readiness-actions__end:where(:not([hidden])) {
-	display: inline-flex;
-	flex-wrap: wrap;
-	align-items: center;
-	gap: var(--ran-booster-space-8);
-	margin-inline-start: auto;
-}
-
-.ran-booster-admin .ran-booster-readiness-actions__end:empty {
-	display: none;
 }
 
 .ran-booster-admin
@@ -932,18 +877,6 @@
 	margin-block: var(--ran-booster-space-16) 0;
 }
 
-.ran-booster-admin .ran-booster-package-danger-zone .ran-booster-ui-disclosure,
-.ran-booster-admin
-	.ran-booster-package-danger-zone
-	> details[data-ran-booster-ui-disclosure-fallback] {
-	border-color: var(--ran-booster-status-error-border);
-	border-width: var(--ran-booster-space-2);
-}
-
-.ran-booster-admin .ran-booster-package-danger-zone .ran-booster-icon--danger {
-	color: var(--ran-booster-text-danger);
-}
-
 .ran-booster-admin .ran-booster-package-danger-zone__actions {
 	display: grid;
 	grid-template-columns: repeat(auto-fit, minmax(min(100%, 18rem), 1fr));
@@ -1117,9 +1050,6 @@
 
 .ran-booster-admin
 	.ran-booster-settings__save-actions.ran-booster-settings__card-footer {
-	display: flex;
-	align-items: center;
-	flex-wrap: wrap;
 	justify-content: flex-start;
 	min-block-size: 0;
 	margin-block: 0;
@@ -1655,12 +1585,6 @@
 	}
 
 	.ran-booster-admin
-		.ran-booster-package-danger-zone
-		.ran-booster-icon--danger {
-		color: CanvasText;
-	}
-
-	.ran-booster-admin
 		:is(
 			.ran-booster-onboarding__storage,
 			.ran-booster-settings__card--storage,
@@ -1698,10 +1622,6 @@
 
 .ran-booster-admin .ran-booster-settings__save-actions,
 .ran-booster-admin .ran-booster-settings__toggle-actions {
-	display: flex;
-	align-items: center;
-	flex-wrap: wrap;
-	gap: var(--ran-booster-space-12);
 	min-block-size: 48px;
 	margin-block: var(--ran-booster-space-12);
 }

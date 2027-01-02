@@ -861,12 +861,122 @@ test.describe('J09: Overview Activity Geometry & Failure Notices', () => {
 			// 1. Login and provision Secure Storage + webhook signing secret via UI.
 			await loginAsAdmin(page, runtime);
 			await navigateToBoosterSection(page, 'GitHub');
-			await page
-				.getByRole('navigation', {
-					name: 'Repository integration views',
-				})
-				.getByRole('link', { name: 'Push-to-Deploy', exact: true })
-				.click();
+
+			// Prove hover-prefetch debounce (<65ms cancels, >=65ms fetches once), zero-duplicate click swap,
+			// zero spinner flicker, and preserved scrollY across Provider sub-tabs (Repositories <-> Push-to-Deploy).
+			const providerNav = page.getByRole('navigation', {
+				name: 'Repository integration views',
+			});
+			const repositoriesTab = providerNav.getByRole('link', {
+				name: 'Repositories',
+				exact: true,
+			});
+			const pushToDeployTab = providerNav.getByRole('link', {
+				name: 'Push-to-Deploy',
+				exact: true,
+			});
+			await expect(repositoriesTab).toHaveAttribute(
+				'aria-current',
+				'page'
+			);
+			const scrollBeforeSwap = await page.evaluate(() => {
+				window.__j09ProviderSentinel = 'alive';
+				window.scrollTo(
+					0,
+					Math.max(
+						120,
+						Math.min(
+							240,
+							document.documentElement.scrollHeight -
+								window.innerHeight
+						)
+					)
+				);
+				return window.scrollY;
+			});
+			expect(
+				scrollBeforeSwap,
+				'Expected scrolled GitHub Provider page before switching sub-tabs.'
+			).toBeGreaterThan(0);
+
+			let pushPrefetchCount = 0;
+			const countPushReqs = (req) => {
+				if (req.url().includes('panel=push-to-deploy')) {
+					pushPrefetchCount += 1;
+				}
+			};
+			page.on('request', countPushReqs);
+			await pushToDeployTab.dispatchEvent('pointerenter', {
+				pointerType: 'mouse',
+			});
+			await pushToDeployTab.dispatchEvent('pointerleave', {
+				pointerType: 'mouse',
+			});
+			await page.waitForTimeout(100);
+			expect(
+				pushPrefetchCount,
+				'Hover-out under 65ms must cancel prefetch.'
+			).toBe(0);
+
+			const pushPrefetchDone = page.waitForResponse(
+				(res) =>
+					res.url().includes('panel=push-to-deploy') &&
+					res.request().headers()['hx-request'] === 'true'
+			);
+			await pushToDeployTab.hover();
+			await pushPrefetchDone;
+			expect(pushPrefetchCount).toBe(1);
+
+			await pushToDeployTab.click();
+			await expect(page).toHaveURL(/panel=push-to-deploy/);
+			await expect(pushToDeployTab).toHaveAttribute(
+				'aria-current',
+				'page'
+			);
+			await expect(repositoriesTab).not.toHaveAttribute(
+				'aria-current',
+				'page'
+			);
+			expect(
+				pushPrefetchCount,
+				'Clicking a prefetched tab must not duplicate requests.'
+			).toBe(1);
+			await expect(
+				page.locator('[data-ran-booster-provider-task-progress]')
+			).toBeHidden();
+			page.off('request', countPushReqs);
+			const afterPushSwap = await page.evaluate(() => ({
+				sentinel: window.__j09ProviderSentinel,
+				scrollY: window.scrollY,
+			}));
+			expect(
+				afterPushSwap.sentinel,
+				'Provider sub-tab switch must not reload the page.'
+			).toBe('alive');
+			expect(
+				afterPushSwap.scrollY,
+				'Provider sub-tab switch must not yank scroll to y = 0.'
+			).toBeGreaterThan(0);
+			expect(
+				Math.abs(afterPushSwap.scrollY - scrollBeforeSwap)
+			).toBeLessThanOrEqual(40);
+
+			await repositoriesTab.click();
+			await expect(page).toHaveURL(/panel=repositories/);
+			await expect(repositoriesTab).toHaveAttribute(
+				'aria-current',
+				'page'
+			);
+			expect(await page.evaluate(() => window.scrollY)).toBeGreaterThan(
+				0
+			);
+
+			await pushToDeployTab.click();
+			await expect(page).toHaveURL(/panel=push-to-deploy/);
+			await expect(pushToDeployTab).toHaveAttribute(
+				'aria-current',
+				'page'
+			);
 			await page
 				.getByRole('link', { name: 'Add webhook secret', exact: true })
 				.first()

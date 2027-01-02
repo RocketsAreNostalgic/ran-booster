@@ -676,6 +676,126 @@ final class PackageAdminControllerDispatcherTest extends TestCase {
 		}
 	}
 
+	public function test_scoped_edit_htmx_non_409_failures_retarget_error_and_emit_lock_owner_oob_while_409_and_field_validation_keep_edit_region(): void {
+		$previous_server   = $_SERVER;
+		$previous_database = $GLOBALS['wpdb'] ?? null;
+		// phpcs:ignore WordPress.WP.GlobalVariablesOverride.Prohibited -- Isolated fake database for WordPressUpdaterLock owner proof.
+		$GLOBALS['wpdb'] = new AttemptRepositoryDatabase();
+		WordPressUpdaterLock::take_refusal();
+		try {
+			$_SERVER['REQUEST_METHOD']  = 'POST';
+			$_SERVER['HTTP_HX_REQUEST'] = 'true';
+			$_SERVER['HTTP_HX_TARGET']  = 'ran-booster-package-edit-region';
+			$_POST['_wpnonce']          = wp_create_nonce( PackageAdminController::package_nonce_action( 'edit-plugin', 'fixture/fixture.php' ) );
+
+			// 1. Non-409/non-field-validation edit failure (403 credential authority) retargets to #ran-booster-package-mutation-error + OOB lock delete.
+			$GLOBALS['ran_booster_test_capabilities'] = array( 'activate_plugins' => false );
+			$dashboard                                = $this->dashboard();
+			$controller                               = $this->edit_controller( $this->capturing_provider(), self::fixture_package() );
+			$captured_403                             = HtmxResponseCapture::capture(
+				fn (): bool|string => $controller->manage(
+					$dashboard,
+					'edit-plugin',
+					$this->unchanged_edit_request( array( 'credential_id' => 'saved-profile' ) ),
+					true
+				)
+			);
+			self::assertTrue( $captured_403->terminated );
+			self::assertSame( 403, $captured_403->status );
+			self::assertSame( '#ran-booster-package-mutation-error', $captured_403->header( 'HX-Retarget' ) );
+			self::assertSame( 'unset', $captured_403->header( 'HX-Reselect' ) );
+			self::assertSame( 'outerHTML', $captured_403->header( 'HX-Reswap' ) );
+			self::assert_contains_all(
+				$captured_403->body,
+				array(
+					'id="ran-booster-package-mutation-error"',
+					'data-feedback-key="package_edit_failed"',
+					'permission to choose a repository credential',
+				)
+			);
+			self::assertStringNotContainsString( 'hx-swap-oob="delete"', $captured_403->body );
+			self::assertStringNotContainsString( 'hx-swap-oob="afterend:#ran-booster-package-mutation-error"', $captured_403->body );
+
+			// 2. Contended updater lock on edit perform() emits afterend lock-owner notice without OOB delete.
+			$GLOBALS['ran_booster_test_capabilities'] = array();
+			$lock                                     = new WordPressUpdaterLock();
+			$lock_token                               = $lock->acquire();
+			$attempts                                 = new DeploymentAttemptRepository( new AttemptRepositoryDatabase(), 'wp_ran_booster_attempts', database_lifecycle: $this->createStub( Database::class ) );
+			$themes_stub                              = $this->createStub( ThemeRepository::class );
+			$make_perform_ctrl                        = function ( ?\Throwable $failure = null, ?WordPressUpdaterLock $use_lock = null ) use ( $attempts, $themes_stub ): PackageAdminController {
+				$plugins = $this->createStub( PluginRepository::class );
+				if ( null !== $failure ) {
+					$plugins->method( 'booster_plugin_from_file' )->willThrowException( $failure );
+				}
+				$active_lock = $use_lock ?? new WordPressUpdaterLock();
+				$ops         = new \RAN\PackageOperationService( $plugins, $themes_stub, $this->createStub( DeploymentCoordinator::class ), new PackageRemovalService( $plugins, $themes_stub, $this->createStub( PackageRemovalGateway::class ), $attempts, $active_lock ), $active_lock );
+				return new PackageAdminController( operations: $ops, deployments: new \RAN\Admin\DeploymentAdminPresenter() );
+			};
+			$perform_with                             = function ( PackageAdminController $ctrl, Dashboard $dash ): bool|string {
+				return $ctrl->perform(
+					$dash,
+					'edit-plugin',
+					$this->unchanged_edit_request(),
+					array(),
+					static function ( WP_Error|array $message ) use ( $dash ): void {
+						$dash->add_message( $message );
+					}
+				);
+			};
+
+			$captured_lock = HtmxResponseCapture::capture( fn (): bool|string => $perform_with( $make_perform_ctrl( null, $lock ), $this->dashboard() ) );
+			self::assertTrue( $captured_lock->terminated );
+			self::assertSame( 400, $captured_lock->status );
+			self::assertSame( '#ran-booster-package-mutation-error', $captured_lock->header( 'HX-Retarget' ) );
+			self::assertStringNotContainsString( 'hx-swap-oob="delete"', $captured_lock->body );
+			self::assert_contains_all( $captured_lock->body, array( '<div hx-swap-oob="afterend:#ran-booster-package-mutation-error">', 'id="ran-booster-updater-lock-owner"', 'value="' . $lock_token . '"' ) );
+			$lock->release( $lock_token );
+
+			// 3. Stored HTML notices (folder_mismatch &amp; + rate-limit <time>) and paused-source warning intent are preserved cleanly.
+			$captured_folder = HtmxResponseCapture::capture( fn (): bool|string => $perform_with( $make_perform_ctrl( new \RAN\PackageFolderMismatch( 'a&b', 'owner/repo', 'slug' ) ), $this->dashboard() ) );
+			self::assertStringContainsString( 'a&amp;b', $captured_folder->body );
+			self::assertStringNotContainsString( '&amp;amp;', $captured_folder->body );
+
+			$captured_rate = HtmxResponseCapture::capture(
+				fn (): bool|string => $this->edit_controller( $this->failing_provider( 429, new ProviderFailure( 'rate_limited', 429, retry_after: 60 ) ), self::fixture_package() )
+					->manage( $this->dashboard(), 'edit-plugin', $this->unchanged_edit_request( array( 'repository' => 'owner/replacement' ) ), true )
+			);
+			self::assert_contains_all( $captured_rate->body, array( '<time datetime="', 'data-ran-booster-rate-limit="GitHub"' ) );
+
+			$captured_warn = HtmxResponseCapture::capture( fn (): bool|string => $perform_with( $make_perform_ctrl( new \RAN\Deployment\DeploymentCheckFailure( 'source_paused', 'Paused.' ) ), $this->dashboard() ) );
+			self::assert_contains_all( $captured_warn->body, array( 'notice-warning', 'role="status"', 'ran-booster-general-branch_sources' ) );
+
+			// 4. Active-deployment DeploymentStorageFailure preserves 409 + rendered info notice (no data-feedback-key) on #ran-booster-package-edit-region.
+			$active_dash = $this->dashboard();
+			$active_ex   = \RAN\Deployment\DeploymentStorageFailure::contention( array( 'id' => 42, 'correlation_id' => str_repeat( 'a', 32 ), 'state' => 'running', 'package_type' => 'plugin', 'package_slug' => 'fixture' ) ); // phpcs:ignore WordPress.Arrays.ArrayDeclarationSpacing.AssociativeArrayFound -- Compact fixture payload.
+			self::assertFalse( $perform_with( $make_perform_ctrl( $active_ex ), $active_dash ) );
+			$messages = $active_dash->messages;
+			ob_start();
+			require dirname( __DIR__, 2 ) . '/views/notices.php';
+			$rendered_active = (string) ob_get_clean();
+			self::assert_contains_all( $rendered_active, array( 'notice-info', 'data-ran-booster-ui-notice-intent="info"', 'Review this deployment activity record' ) );
+			self::assertStringNotContainsString( 'data-feedback-key', $rendered_active );
+
+			// 5. 409 unavailable stored provider, 400 field validation, and branch-switch refusal return false (keep full edit-region swap).
+			$ctrl_409 = $this->edit_controller( new ProviderRegistry( array( new ExternalFixtureProvider( 'gh' ) ) ), self::make_package( 'fixture/fixture.php', 'offline-provider' ) );
+			self::assertFalse( $ctrl_409->manage( $this->dashboard(), 'edit-plugin', $this->unchanged_edit_request(), true ) );
+
+			$ctrl_val = $this->edit_controller( $this->capturing_provider(), self::fixture_package() );
+			self::assertFalse( $ctrl_val->manage( $this->dashboard(), 'edit-plugin', $this->unchanged_edit_request( array( 'branch' => 'bad..branch' ) ), true ) );
+			self::assertArrayHasKey( 'branch', PackageAdminController::take_form_field_errors( 'edit:plugin' ) );
+
+			$ctrl_branch = $this->edit_controller( $this->capturing_provider(), self::fixture_package() );
+			self::assertFalse( $ctrl_branch->manage( $this->dashboard(), 'edit-plugin', $this->unchanged_edit_request( array( 'branch' => 'release-next' ) ), true ) );
+		} finally {
+			WordPressUpdaterLock::take_refusal();
+			PackageAdminController::record_form_field_errors( 'edit:plugin', array() );
+			$_SERVER = $previous_server;
+			// phpcs:ignore WordPress.WP.GlobalVariablesOverride.Prohibited -- Restore the database boundary replaced above.
+			$GLOBALS['wpdb'] = $previous_database;
+			unset( $GLOBALS['ran_booster_test_capabilities'] );
+		}
+	}
+
 	/** @return array<string, array{0: string, 1: array<string, mixed>, 2: int, 3?: array<string, bool>, 4?: bool, 5?: bool}> */
 	public static function package_post_error_status_paths(): array {
 		return array(

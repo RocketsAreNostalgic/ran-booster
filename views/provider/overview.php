@@ -27,6 +27,7 @@
  * @var array{configured_id: string, stale: bool}|null $public_lookup_profile
  * @var int $ready_webhook_profile_count
  * @var callable(string, bool, bool=): void $render_add_profile_action
+ * @var callable(string, string=): string $provider_modal_attrs
  * @var callable(array<string, mixed>): void $render_credential_package_item
  * @var list<array{step:string,message_html:string}>|null $repository_enrichment_warnings
  * @var bool $repository_integration_available
@@ -296,9 +297,9 @@ if ( ! $repository_integration_available ) {
 												<div class="ran-booster-push-readiness__actions">
 													<?php
 													if ( 0 === $webhook_row_count && ! $secrets_over_limit && ! $credentials_read_only && $credential_authority_held ) {
-														$readiness_create_webhook_nonce = wp_create_nonce( \RAN\Admin\ProviderProfileAdminController::nonce_action( 'save-webhook-profile', (string) $provider['code'] ) );
+														$readiness_modal_attrs = isset( $provider_modal_attrs ) && is_callable( $provider_modal_attrs ) ? $provider_modal_attrs( 'webhook' ) : '';
 														?>
-														<a href="<?php echo esc_url( $add_webhook_url ); ?>" class="ran-booster-open-credential-modal" data-modal="webhook" data-nonce="<?php echo esc_attr( $readiness_create_webhook_nonce ); ?>"><?php esc_html_e( 'Add webhook secret', 'ran-booster' ); ?></a>
+														<a href="<?php echo esc_url( $add_webhook_url ); ?>" class="ran-booster-open-credential-modal" data-modal="webhook"<?php echo $readiness_modal_attrs; // phpcs:ignore WordPress.Security.EscapeOutput.OutputNotEscaped -- $provider_modal_attrs escapes its URL and emits constant attribute tokens. ?>><?php esc_html_e( 'Add webhook secret', 'ran-booster' ); ?></a>
 													<?php } else { ?>
 														<a href="<?php echo esc_url( $secrets_url ); ?>"><?php esc_html_e( 'Manage webhook secrets', 'ran-booster' ); ?></a>
 													<?php } ?>

@@ -9,17 +9,19 @@ declare(strict_types=1);
 
 namespace RAN\Admin;
 
+use RAN\Admin\Component\{AdminNotice, NonceField, NoticeIcon};
 use RAN\Admin\Feedback\FeedbackFlash;
 use RAN\Admin\Interaction\{AdminHttpTransport, CoreAdminInteractionFacade, SignedAdminInteractionRequest};
 use RAN\Admin\WebhookManagement\Display\WebhookDisplayModel;
+use RAN\Admin\WebhookManagement\WebhookReadiness;
 use RAN\Dashboard;
 use RAN\Deployment\{PackageMutationGuard, RepositoryBranchCheckEvidenceStore};
 use RAN\Logging\BoosterLogger;
 use RAN\PackageConnectionEligibility;
-use RAN\RepositoryProvider\{InvalidCredentialInput, InvalidWebhookInput, ProviderCode, ProviderRegistry};
+use RAN\RepositoryProvider\{InvalidCredentialInput, InvalidWebhookInput, ProviderCode, ProviderMetadata, ProviderRegistry, WebhookNormalizer, WebhookVerificationSchemePolicy};
 use RAN\Secrets\{CredentialAuthority, SecretsFile, SecretsStorageProvisioner, SecretsStorageUnavailable};
 use RAN\Settings\PublicRepositoryLookupProfileStore;
-use RAN\Storage\CredentialUsageReader;
+use RAN\Storage\{CredentialUsageReader, Database, PluginRepository, ThemeRepository};
 use RAN\Webhook\WebhookStateStore;
 use RAN\WordPress\WordPressUpdaterLock;
 
@@ -133,8 +135,9 @@ class ProviderProfileAdminController {
 		private ?CoreAdminInteractionFacade $interaction = null,
 		?RepositoryBranchCheckEvidenceStore $branch_check_evidence = null,
 		?\RAN\Activity\ActivityStore $activity = null,
-		?SecretsStorageProvisioner $secrets_storage = null,
-		?WebhookStateStore $webhook_state = null
+		private ?SecretsStorageProvisioner $secrets_storage = null,
+		private ?WebhookStateStore $webhook_state = null,
+		private ?WebhookReadiness $webhook_readiness = null
 	) {
 		$this->expiry_observations->read_material_tags_with( $this->secrets->credential_material_tag( ... ) );
 		$this->credential_profiles = new CredentialProfileService(
@@ -224,7 +227,7 @@ class ProviderProfileAdminController {
 		if ( ! ( $is_htmx ?? AdminHttpTransport::is_htmx_request() ) ) {
 			return $empty( 400 );
 		}
-		if ( ! current_user_can( 'manage_options' ) || ! CredentialAuthority::held() ) {
+		if ( ! current_user_can( 'manage_options' ) ) {
 			return $empty( 403 );
 		}
 		try {
@@ -237,6 +240,25 @@ class ProviderProfileAdminController {
 			return $empty( 403 );
 		}
 		$modal = is_string( $query['modal'] ?? null ) ? sanitize_key( wp_unslash( $query['modal'] ) ) : '';
+		if ( 'manual-setup' === $modal ) {
+			$repository_id = AdminRoutes::repository_id( is_string( $query['repository_id'] ?? null ) ? wp_unslash( $query['repository_id'] ) : null );
+			if ( '' === $repository_id ) {
+				return $empty( 400 );
+			}
+			$html = $this->render_manual_setup_fragment( $provider, $repository_id );
+			if ( null === $html || '' === trim( $html ) ) {
+				return $empty( 404 );
+			}
+
+			return array(
+				'status'  => 200,
+				'html'    => $html,
+				'headers' => self::NO_STORE_HEADERS,
+			);
+		}
+		if ( ! CredentialAuthority::held() ) {
+			return $empty( 403 );
+		}
 		if ( ! in_array( $modal, array( 'access', 'webhook', 'delete-access', 'swap-access' ), true ) ) {
 			return $empty( 400 );
 		}
@@ -302,6 +324,7 @@ class ProviderProfileAdminController {
 		$warning             = false;
 		$provider            = null;
 		$id                  = null;
+		$validation_errors   = array();
 		try {
 			$provider = $this->provider_code( $request );
 			if ( null !== $this->interaction ) {
@@ -310,6 +333,7 @@ class ProviderProfileAdminController {
 			$this->assert_file_mods_allowed( $action );
 			$id        = $this->profile_id( $request );
 			$confirmed = '1' === ( $request['confirmed'] ?? null );
+			$is_htmx   = AdminHttpTransport::is_htmx_request() && null !== $error_region;
 			if ( 'swap-access-profile' === $action ) {
 				if ( ! $confirmed ) {
 					$this->require_confirmation( $provider, 'swap-credential', $this->credential_profiles->assert_swappable( $provider, $id ), __( 'Confirm this credential swap before continuing.', 'ran-booster' ) );
@@ -331,44 +355,44 @@ class ProviderProfileAdminController {
 				}
 				$message = $this->webhook_profiles->delete( $provider, $id );
 			} else {
-				$label = sanitize_text_field( self::request_string( $request, 'label' ) );
-				if ( '' === trim( $label ) ) {
-					// phpcs:ignore WordPress.Security.EscapeOutput.ExceptionNotEscaped -- Fixed translated failure text is escaped by the controller response boundary, not when thrown.
-					throw new CredentialRequestException( __( 'Enter a label for this credential.', 'ran-booster' ), field: 'label' );
-				}
+				$label  = sanitize_text_field( self::request_string( $request, 'label' ) );
+				$secret = trim( self::request_string( $request, 'secret' ) );
 				if ( 'save-access-profile' === $action ) {
+					$kind                    = sanitize_key( self::request_string( $request, 'kind' ) );
+					$config                  = is_array( $request['configuration'] ?? null ) ? wp_unslash( $request['configuration'] ) : array();
 					$manual_expiry_submitted = array_key_exists( 'expires_on', $request );
-					$raw_expires_on          = $manual_expiry_submitted && is_string( $request['expires_on'] )
-						? wp_unslash( $request['expires_on'] )
-						: ( $request['expires_on'] ?? null );
-					$saved                   = $this->credential_profiles->save(
-						$provider,
-						$id,
-						$label,
-						sanitize_key( self::request_string( $request, 'kind' ) ),
-						is_array( $request['configuration'] ?? null ) ? wp_unslash( $request['configuration'] ) : array(),
-						trim( self::request_string( $request, 'secret' ) ),
-						$manual_expiry_submitted,
-						$raw_expires_on,
-						isset( $request['self_destruct'] ) && '1' === $request['self_destruct']
-					);
-					$saved_credential_id     = $saved['id'];
-					$message                 = $saved['message'];
-					$warning                 = $saved['warning'];
+					$raw_expires_on          = $manual_expiry_submitted && is_string( $request['expires_on'] ) ? wp_unslash( $request['expires_on'] ) : ( $request['expires_on'] ?? null );
+					$self_destruct           = isset( $request['self_destruct'] ) && '1' === $request['self_destruct'];
+					$validation_errors       = $is_htmx ? $this->credential_profiles->validate_save_input( $provider, $id, $label, $kind, $config, $secret, $manual_expiry_submitted, $raw_expires_on, $self_destruct ) : array();
+					if ( array() === $validation_errors ) {
+						if ( '' === trim( $label ) ) {
+							// phpcs:ignore WordPress.Security.EscapeOutput.ExceptionNotEscaped -- Fixed translated failure text is escaped by the controller response boundary, not when thrown.
+							throw new CredentialRequestException( __( 'Enter a label for this credential.', 'ran-booster' ), field: 'label' );
+						}
+						$saved               = $this->credential_profiles->save( $provider, $id, $label, $kind, $config, $secret, $manual_expiry_submitted, $raw_expires_on, $self_destruct );
+						$saved_credential_id = $saved['id'];
+						$message             = $saved['message'];
+						$warning             = $saved['warning'];
+					}
 				} else {
-					$saved           = $this->webhook_profiles->save(
-						$provider,
-						$id,
-						$label,
-						sanitize_key( self::request_string( $request, 'scope' ) ),
-						sanitize_text_field( self::request_string( $request, 'target' ) ),
-						trim( self::request_string( $request, 'secret' ) )
-					);
-					$rotated_webhook = $saved['rotated_webhook'];
-					$message         = $saved['message'];
+					$scope             = sanitize_key( self::request_string( $request, 'scope' ) );
+					$target            = sanitize_text_field( self::request_string( $request, 'target' ) );
+					$is_manual_setup   = 'manual_setup' === ( $request['form_source'] ?? null );
+					$validation_errors = $is_htmx ? $this->webhook_profiles->validate_save_input( $provider, $id, $label, $scope, $target, $secret, $is_manual_setup ) : array();
+					if ( array() === $validation_errors ) {
+						if ( '' === trim( $label ) ) {
+							// phpcs:ignore WordPress.Security.EscapeOutput.ExceptionNotEscaped -- Fixed translated failure text is escaped by the controller response boundary, not when thrown.
+							throw new CredentialRequestException( __( 'Enter a label for this credential.', 'ran-booster' ), field: 'label' );
+						}
+						$saved           = $this->webhook_profiles->save( $provider, $id, $label, $scope, $target, $secret );
+						$rotated_webhook = $saved['rotated_webhook'];
+						$message         = $saved['message'];
+					}
 				}
 			}
-			$message = $this->bounded_interaction_error( $message, false );
+			if ( array() === $validation_errors ) {
+				$message = $this->bounded_interaction_error( $message, false );
+			}
 			if ( 'save-access-profile' === $action && null !== $saved_credential_id ) {
 				$return_url = $this->install_return_url( $request, $provider, $saved_credential_id );
 			}
@@ -379,6 +403,10 @@ class ProviderProfileAdminController {
 		} catch ( \Throwable $exception ) {
 			$this->profile_failure( $action, $interaction_request, $exception, $provider, $id, $request );
 			return;
+		}
+		if ( array() !== $validation_errors && null !== $error_region ) {
+			\RAN\Activity\ActivityStore::announce_held();
+			$this->respond_to_htmx_validation_errors( $action, $provider, $error_region, $validation_errors, $request );
 		}
 		if ( null !== $return_url ) {
 			$this->complete_install_return( $return_url, $message );
@@ -776,6 +804,19 @@ class ProviderProfileAdminController {
 				return;
 			}
 		}
+		if ( $htmx_request && null !== $actionable_error && null !== $error_field && $provider instanceof ProviderCode ) {
+			$error_region = $this->profile_error_region( $action, $submitted_request );
+			if ( null !== $error_region ) {
+				\RAN\Activity\ActivityStore::announce_held();
+				$this->respond_to_htmx_validation_errors(
+					$action,
+					$provider,
+					$error_region,
+					array( $error_field => $this->bounded_interaction_error( $error, $storage_unavailable ) ),
+					$submitted_request
+				);
+			}
+		}
 		if ( null === $request || null === $this->interaction ) {
 			if ( $htmx_request ) {
 				\RAN\Activity\ActivityStore::announce_held();
@@ -1019,6 +1060,163 @@ class ProviderProfileAdminController {
 
 	protected function redirect_native_success( string $url ): void {
 		wp_safe_redirect( $url );
+		$this->terminate_htmx_response();
+	}
+
+	/** Render the manual webhook setup modal fragment (read-only when CredentialAuthority is not held). */
+	private function render_manual_setup_fragment( ProviderCode $provider, string $repository_id ): ?string {
+		$metadata = $this->providers->metadata()[ $provider->value ] ?? null;
+		try {
+			$instance = $this->providers->get( $provider );
+		} catch ( \Throwable ) {
+			return null;
+		}
+		if ( ! $metadata instanceof ProviderMetadata || ! $instance instanceof WebhookNormalizer ) {
+			return null;
+		}
+		$readiness = $this->webhook_readiness ?? new WebhookReadiness( new PluginRepository(), new ThemeRepository(), $this->secrets, new Database(), state: $this->webhook_state, secrets_storage: $this->secrets_storage );
+		$target    = $readiness->target( $provider->value, $repository_id );
+		if ( null === $target ) {
+			return null;
+		}
+		$authority           = CredentialAuthority::held();
+		$scope_labels        = array_column( $metadata->admin->webhook_scopes ?? array(), 'label', 'code' );
+		$file_mods_disabled  = PackageMutationGuard::file_mods_disabled();
+		$file_mods_cause     = $file_mods_disabled ? SecretsStorageSetupPresenter::file_mods_disabled_cause_sentence( $authority ) : null;
+		$storage_state       = $readiness->storage_state( $provider->value );
+		$storage_unavailable = WebhookReadiness::STORAGE_UNAVAILABLE === $storage_state;
+		$profiles            = array();
+		$repository_profile  = null;
+		$stored_webhooks     = 0;
+		$scheme              = '';
+		try {
+			$policy = $instance->get_webhook_policy();
+			if ( $policy instanceof WebhookVerificationSchemePolicy && WebhookVerificationSchemePolicy::STANDARD_WEBHOOKS === $policy->get_verification_scheme() ) {
+				$scheme = WebhookVerificationSchemePolicy::STANDARD_WEBHOOKS;
+			}
+		} catch ( \Throwable ) {
+			$scheme = '';
+		}
+		if ( $authority ) {
+			try {
+				$raw_profiles       = array_map(
+					static fn ( array $p ): array => $p + array( 'editable' => empty( $p['immutable'] ) && 'file' === ( $p['source'] ?? 'file' ) && isset( $scope_labels[ (string) ( $p['scope'] ?? '' ) ] ) ),
+					$this->secrets->webhook_profiles( $provider )
+				);
+				$stored_webhooks    = count( array_filter( $raw_profiles, static fn ( array $p ): bool => 'file' === ( $p['source'] ?? 'file' ) ) );
+				$matched            = WebhookReadiness::applicable_webhook_profiles( $target['repository_id'], $target['repository'], $raw_profiles, $scope_labels );
+				$profiles           = $matched['profiles'];
+				$repository_profile = $matched['replaceable_repository_profile'];
+			} catch ( \Throwable ) {
+				$profiles = array();
+			}
+		}
+		$webhook_limit = SecretsFile::webhook_profile_limit();
+		$webhooks_url  = $this->providers->resolve_repository_webhook_settings_url( $provider->value, $target['repository'], $target['repository_id'], $target['preselected_credential_id'] );
+		$manual_setup  = ProviderProfileListPresenter::manual_setup_context(
+			$provider->value,
+			$metadata->label,
+			$target['repository'],
+			$webhooks_url,
+			$target['endpoint'],
+			null !== $metadata->admin?->setup ? $metadata->admin->setup->webhook_event : '',
+			$profiles,
+			$repository_profile,
+			$authority,
+			! $storage_unavailable && array() !== $scope_labels,
+			isset( $scope_labels['repository'] ),
+			$file_mods_disabled,
+			$file_mods_cause,
+			$storage_unavailable,
+			WebhookReadiness::STORAGE_SETUP_AVAILABLE === $storage_state && ! $file_mods_disabled,
+			$stored_webhooks >= $webhook_limit,
+			ProviderProfileListPresenter::webhook_capacity_note( $webhook_limit, isset( $scope_labels['owner'] ) ),
+			$scheme
+		);
+		ob_start();
+		require dirname( __DIR__, 2 ) . '/views/provider/manual-setup.php';
+		$inner = trim( (string) ob_get_clean() );
+
+		return '' === $inner ? null : '<div class="ran-booster-credential-dialog-host" data-provider-modal="manual-setup" data-dialog-title="' . esc_attr( __( 'Manual setup', 'ran-booster' ) ) . '" hx-history="false">' . $inner . '</div>';
+	}
+
+	/**
+	 * @param array<string, mixed> $request
+	 * @return array<string, string> Map of field name to control ID (error slot ID is `<control_id>-error`).
+	 */
+	private function profile_error_controls( string $action, ProviderCode $provider, #[\SensitiveParameter] array $request ): array {
+		if ( 'delete-access-profile' === $action || 'swap-access-profile' === $action ) {
+			return array( 'replacement_id' => 'delete-access-profile' === $action ? 'ran-booster-delete-access-replacement' : 'ran-booster-swap-access-replacement' );
+		}
+		if ( 'save-webhook-profile' === $action ) {
+			return 'manual_setup' === ( $request['form_source'] ?? null )
+				? array( 'secret' => 'ran-booster-manual-webhook-secret' )
+				: array(
+					'label'  => 'ran-booster-webhook-label',
+					'scope'  => 'ran-booster-webhook-scope',
+					'target' => 'ran-booster-webhook-target',
+					'secret' => 'ran-booster-webhook-secret',
+				);
+		}
+		$controls = array(
+			'label'      => 'ran-booster-access-label',
+			'kind'       => 'ran-booster-access-kind',
+			'expires_on' => 'ran-booster-access-expires-on',
+		);
+		foreach ( $this->providers->metadata()[ $provider->value ]->admin->credential_kinds ?? array() as $kind_meta ) {
+			foreach ( $kind_meta->fields as $field ) {
+				$controls[ 'configuration.' . $field->key ] ??= 'ran-booster-access-config-' . strtolower( (string) preg_replace( '/[^a-zA-Z0-9_-]/', '', $field->key ) );
+			}
+		}
+		$controls['secret'] = 'ran-booster-access-secret';
+		return $controls;
+	}
+
+	/**
+	 * Emit HTTP 422 targeting the error region plus hx-swap-oob ValidityIndicator slots without echoing secrets.
+	 *
+	 * @param array<string, string> $field_errors
+	 * @param array<string, mixed>  $request
+	 */
+	protected function respond_to_htmx_validation_errors( string $action, ProviderCode $provider, string $error_region_id, array $field_errors, #[\SensitiveParameter] array $request = array() ): never {
+		$this->emit_htmx_status( 422 );
+		foreach ( self::NO_STORE_HEADERS + array(
+			'HX-Retarget' => '#' . $error_region_id,
+			'HX-Reselect' => 'unset',
+			'HX-Reswap'   => 'outerHTML',
+		) as $header_name => $header_value ) {
+			$this->emit_htmx_header( $header_name, $header_value );
+		}
+		$controls = $this->profile_error_controls( $action, $provider, $request );
+		if ( 1 === count( $field_errors ) ) {
+			$only_field   = (string) array_key_first( $field_errors );
+			$only_message = $field_errors[ $only_field ];
+			$html         = NonceField::scoped_error_notice_markup( $error_region_id, $only_message, $only_field, 'interaction_validation_failure', self::storage_error_html( $only_message ) );
+		} else {
+			$items = '';
+			foreach ( $field_errors as $field_name => $field_message ) {
+				$cid    = $controls[ $field_name ] ?? '';
+				$items .= '' !== $cid ? '<li data-field-id="' . esc_attr( $cid ) . '"><a href="#' . esc_attr( $cid ) . '">' . esc_html( $field_message ) . '</a></li>' : '<li>' . esc_html( $field_message ) . '</li>';
+			}
+			$html = AdminNotice::markup(
+				'error',
+				'<p data-ran-booster-ui-notice-primary>' . esc_html__( 'Review the highlighted fields before saving.', 'ran-booster' ) . '</p><ul data-ran-booster-field-error-summary>' . $items . '</ul>',
+				array(
+					'id'         => $error_region_id,
+					'global'     => true,
+					'attributes' => array(
+						'data-ran-booster-admin-mutation-error' => true,
+						'data-ran-booster-validation-summary' => '1',
+						'tabindex' => '-1',
+					),
+				)
+			);
+		}
+		foreach ( $controls as $field_name => $control_id ) {
+			$msg   = $field_errors[ $field_name ] ?? '';
+			$html .= NoticeIcon::validity_indicator_markup( $control_id . '-error', $msg, $field_name, '' === $msg, attributes: array( 'hx-swap-oob' => 'outerHTML' ) );
+		}
+		echo $html; // phpcs:ignore WordPress.Security.EscapeOutput.OutputNotEscaped -- Primary notice and every OOB ValidityIndicator slot escape their attributes and text.
 		$this->terminate_htmx_response();
 	}
 

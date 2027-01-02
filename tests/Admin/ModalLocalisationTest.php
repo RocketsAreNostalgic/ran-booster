@@ -47,6 +47,8 @@ final class ModalLocalisationTest extends TestCase {
 				'Connected packages switch before deletion.' => 'Les paquets connectes basculent avant la suppression.',
 				'About replacement options'           => 'A propos des options de remplacement',
 				'Delete'                              => 'Supprimer',
+				'About %s'                            => 'A propos de %s',
+				'About expiry and automatic removal'  => 'A propos de l’expiration et de la suppression automatique',
 				'%1$s — already configured'           => '%1$s — deja configure',
 			),
 		);
@@ -92,7 +94,10 @@ final class ModalLocalisationTest extends TestCase {
 
 		self::assertStringContainsString( 'data-provider-label="Provider &lt;data&gt;"', $html );
 		self::assertStringContainsString( '>Provider credential kind</option>', $html );
-		self::assertStringContainsString( '>Provider field (requis) <input id="ran-booster-access-config-provider-field" type="text"', $html );
+		self::assertStringContainsString( '<label for="ran-booster-access-config-provider-field"><span data-credential-config-label>Provider field (requis)</span></label>', $html );
+		self::assertStringContainsString( 'A propos de Provider field</span>', $html );
+		self::assertStringContainsString( 'A propos de l’expiration et de la suppression automatique</span>', $html );
+		self::assertStringContainsString( '<input id="ran-booster-access-config-provider-field" type="text"', $html );
 		self::assertStringContainsString( 'placeholder="provider-field-placeholder" value=""', $html );
 		self::assertStringContainsString( '>Provider scope</option>', $html );
 		self::assertStringContainsString( 'data-target-label="Provider target"', $html );

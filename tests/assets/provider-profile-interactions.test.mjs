@@ -1,7 +1,8 @@
-// Behavioral and security tests for assets/ran-booster-secure-inputs.js:
-// on-demand HTMX provider modals + pointerdown prefetch (C2), same-origin guard,
-// authoritative profile swap rebinding (#1396), secret visibility/expiry reset,
-// replace_credential deep-link URL cleanup, concurrent delete lock, and manual webhook setup.
+// Unit tests for assets/ran-booster-secure-inputs.js:
+// declarative HTMX modals (hx-get + htmx:beforeRequest/beforeSwap/afterSwap),
+// preload-on-intent (65ms hover/focus, 0ms pointerdown, 15s TTL, invalidation),
+// 200ms delayed busy indicator, modified-click & missing-dialog native href fallback,
+// 422 OOB validity sync, pendingDeleteAlert 4xx/5xx recovery, manual-setup modal, and replace_credential cleanup.
 import assert from 'node:assert/strict';
 import { Buffer } from 'node:buffer';
 import test from 'node:test';
@@ -9,82 +10,54 @@ import { makeEl, makeEvent, readAsset, runAsset } from './helpers.mjs';
 
 const noticeSource = readAsset('ran-booster-notice.js');
 const source = readAsset('ran-booster-secure-inputs.js');
-const makeTrigger = (attrs = {}, props = {}) => makeEl(props, attrs);
-
-function makeHiddenInput(initialValue) {
-	let current = String(initialValue);
-	const prop = { get: () => current, set: (v) => (current = String(v)) };
-	return Object.defineProperties(
-		{ type: 'hidden' },
-		{ value: prop, defaultValue: prop }
-	);
-}
-
-function makeModal({
-	id = '',
-	nonce = '',
-	hidden = false,
-	elements = {},
-	formProps = {},
-	modalSelectors = {},
-	modalAttrs = {},
-	dataset = {},
-} = {}) {
-	const idInput = makeHiddenInput(id);
-	const nonceInput = makeHiddenInput(nonce);
-	const form = makeEl({
-		elements: {
-			_wpnonce: nonceInput,
-			'ran_booster[id]': idInput,
-			...elements,
-		},
-		reset() {},
-		...formProps,
-	});
-	const modal = makeEl(
-		{
-			hidden,
-			dataset,
-			ownerDocument: { getElementById: () => null },
-			selectors: { form, ...modalSelectors },
-		},
-		modalAttrs
-	);
-	return { modal, form, idInput, nonceInput };
-}
+const MODAL_ENDPOINT =
+	'https://example.test/wp-admin/admin-ajax.php?action=ran_booster_provider_modal&provider=gh&_wpnonce=read-nonce';
+const TRIGGER_SEL = '[hx-target="#ran-booster-provider-modal-host"][hx-get]';
 
 function boot({
 	elements = {},
 	lists = {},
 	byId = {},
 	url = 'https://example.test/wp-admin/admin.php?page=ran-booster&tab=gh',
-	dialogEnabled = true,
-	openDialogImpl = null,
 	failGenerate = false,
 	fetchImpl = null,
+	withDialog = true,
 } = {}) {
 	const announcements = [];
 	const openDialogCalls = [];
 	const confirmCalls = [];
 	const replacedUrls = [];
 	const assignedUrls = [];
-	const processedHosts = [];
-	const docQueries = [];
+	const processedNodes = [];
+	const timers = [];
+	let nextTimerId = 1;
 	let lastClose = null;
 	const doc = makeEl({
 		readyState: 'complete',
 		getElementById: (id) => byId[id] ?? null,
-		querySelector(sel) {
-			docQueries.push(sel);
-			return elements[sel] ?? null;
-		},
+		querySelector: (sel) => elements[sel] ?? null,
 		querySelectorAll: (sel) => lists[sel] ?? [],
 	});
 	const win = makeEl({
 		document: doc,
 		AbortController: globalThis.AbortController,
-		setTimeout: globalThis.setTimeout,
-		clearTimeout: globalThis.clearTimeout,
+		CustomEvent: class {
+			constructor(type, init) {
+				this.type = type;
+				this.detail = init?.detail;
+			}
+		},
+		setTimeout(fn, delay) {
+			const id = nextTimerId++;
+			timers.push({ id, fn, delay, cleared: false });
+			return id;
+		},
+		clearTimeout(id) {
+			const entry = timers.find((t) => t.id === id);
+			if (entry) {
+				entry.cleared = true;
+			}
+		},
 		CSS: { escape: (v) => v },
 		btoa: (v) => Buffer.from(v, 'binary').toString('base64'),
 		crypto: {
@@ -107,19 +80,17 @@ function boot({
 				win.location.href = nextUrl;
 			},
 		},
-		htmx: { process: (node) => processedHosts.push(node) },
+		htmx: { process: (node) => processedNodes.push(node) },
 		fetch: fetchImpl ?? undefined,
 		ranBoosterAnnounce: (text, politeness, region) =>
 			announcements.push({ text, politeness, region }),
 	});
-	if (dialogEnabled) {
-		const openDialog =
-			openDialogImpl ??
-			((trigger, content, options) => {
-				openDialogCalls.push({ trigger, content, options });
-				lastClose = () => options.onClose?.();
-				return { close: lastClose };
-			});
+	if (withDialog) {
+		const openDialog = (trigger, content, options) => {
+			openDialogCalls.push({ trigger, content, options });
+			lastClose = () => options.onClose?.();
+			return { close: lastClose };
+		};
 		win.ranBoosterOpenDialog = Object.assign(openDialog, {
 			confirm(trigger, title, desc, onConfirm, onCancel, opts) {
 				confirmCalls.push({
@@ -143,1047 +114,709 @@ function boot({
 	return {
 		doc,
 		win,
-		docQueries,
+		timers,
 		announcements,
 		openDialogCalls,
 		confirmCalls,
 		replacedUrls,
 		assignedUrls,
-		processedHosts,
+		processedNodes,
 		closeLastDialog: () => lastClose?.(),
-	};
-}
-
-function makeAccessModal({
-	id = '',
-	nonce = 'nonce-create-default',
-	hidden = false,
-	expiryValue = '',
-	providerMax = '',
-	iconDoc = null,
-} = {}) {
-	const kind = makeEl({
-		value: 'pat',
-		options: [makeEl({ value: 'pat' })],
-		selectedIndex: 0,
-	});
-	const expiry = makeEl({
-		value: expiryValue,
-		max: providerMax,
-		dataset: {
-			originalValue: expiryValue,
-			providerMax,
-			replacementStarted: 'false',
-		},
-	});
-	const selfDestruct = makeEl({ checked: false });
-	const secret = makeEl({
-		type: 'password',
-		required: !id,
-		dataset: { saved: id ? 'true' : 'false' },
-	});
-	const visibility = makeEl({
-		dataset: { hideLabel: 'Hide token', showLabel: 'Show token' },
-	});
-	const icon = makeEl(
-		{ ownerDocument: iconDoc },
-		{ 'data-icon-state': 'eye' }
-	);
-	const accessTools = makeEl({
-		selectors: {
-			'.ran-booster-secret-input': secret,
-			'[data-access-secret-visibility]': visibility,
-			'[data-access-secret-visibility-icon]': icon,
-		},
-	});
-	const footer = makeEl();
-	const shell = makeModal({
-		id,
-		nonce,
-		hidden,
-		dataset: { dialogTitle: 'Edit GitHub repository credential' },
-		elements: {
-			'ran_booster[label]': { value: '' },
-			'ran_booster[kind]': kind,
-			'ran_booster[expires_on]': expiry,
-			'ran_booster[self_destruct]': selfDestruct,
-			'ran_booster[secret]': secret,
-		},
-		formProps: {
-			selectors: {
-				'[data-dialog-footer]': footer,
-				'[data-credential-cancel]': makeEl(),
-			},
-		},
-		modalSelectors: {
-			'.ran-booster-dialog__title': {
-				textContent: 'Edit GitHub repository credential',
-			},
-			'.ran-booster-secret-input': secret,
-			'.ran-booster-secret-label': { textContent: '' },
-			'.ran-booster-credential-kind': kind,
-			'.ran-booster-credential-self-destruct': selfDestruct,
-			'[data-credential-native-help]': { hidden: false },
-			'[data-access-secret-tools]': accessTools,
-		},
-		modalAttrs: {
-			'data-credential-modal': 'access',
-			'data-provider-modal': 'access',
-			'data-provider-label': 'GitHub',
-		},
-	});
-	secret.form = shell.form;
-	shell.modal.querySelectorAll = (sel) =>
-		sel === '[data-access-secret-tools]' ? [accessTools] : [];
-	return {
-		...shell,
-		footer,
-		expiry,
-		selfDestruct,
-		secret,
-		visibility,
-		icon,
-		accessTools,
-	};
-}
-
-function makeDeleteFragmentModal({
-	id = 'cred-a',
-	nonce = 'nonce-delete-a',
-	dialogMode = 'alert',
-	publicLookupDefault = '0',
-	publicDefault = makeEl({ hidden: true }),
-} = {}) {
-	const errorRegion = makeEl({
-		hidden: true,
-		textContent: 'Could not delete credential.',
-	});
-	let submitCount = 0;
-	const shell = makeModal({
-		id,
-		nonce,
-		dataset: { dialogMode, publicLookupDefault },
-		formProps: {
-			requestSubmit: () => (submitCount += 1),
-			selectors: {
-				'#ran-booster-delete-access-profile-error': errorRegion,
-				'#ran-booster-delete-access-modal-description': {
-					textContent: 'Delete “Deploy Token A”?',
-				},
-				'[data-delete-credential-unused]': makeEl({
-					textContent: 'No managed package uses this credential.',
-				}),
-				'[data-delete-credential-public-default]': publicDefault,
-			},
-		},
-		modalSelectors: {
-			'.ran-booster-dialog__title': {
-				textContent: 'Delete repository credential?',
-			},
-		},
-		modalAttrs: { 'data-provider-modal': 'delete-access' },
-	});
-	shell.form.setAttribute(
-		'data-ran-booster-error-target',
-		'#ran-booster-delete-access-profile-error'
-	);
-	return {
-		...shell,
-		errorRegion,
-		get submitCount() {
-			return submitCount;
-		},
-	};
-}
-
-test('authoritative provider profile swaps rebind the live post-swap region instead of the detached target', () => {
-	const liveQueries = [];
-	const detachedQueries = [];
-	const makeRegion = (queries) => ({
-		id: 'ran-booster-provider-profile-region',
-		querySelector: () => null,
-		querySelectorAll: (sel) => (queries.push(sel), []),
-	});
-	const liveRegion = makeRegion(liveQueries);
-	const detachedTarget = makeRegion(detachedQueries);
-	const { doc } = boot({
-		byId: { 'ran-booster-provider-profile-region': liveRegion },
-	});
-
-	doc.fire('htmx:afterSwap', {
-		detail: { target: { id: 'unrelated-region' } },
-	});
-	assert.deepEqual(liveQueries, []);
-	assert.deepEqual(detachedQueries, []);
-
-	doc.fire('htmx:afterSwap', { detail: { target: detachedTarget } });
-	assert.deepEqual(detachedQueries, []);
-	assert.deepEqual(liveQueries, [
-		'[data-webhook-secret-tools]',
-		'[data-access-secret-tools]',
-		'[data-ran-booster-manual-setup-content]',
-		'[data-ran-booster-manual-setup-open]',
-	]);
-
-	liveQueries.length = 0;
-	doc.fire('ran-booster:provider-tasks-ready', {
-		detail: { root: liveRegion },
-	});
-	assert.deepEqual(liveQueries, [
-		'[data-webhook-secret-tools]',
-		'[data-access-secret-tools]',
-		'[data-ran-booster-manual-setup-content]',
-		'[data-ran-booster-manual-setup-open]',
-	]);
-});
-
-const MODAL_ENDPOINT =
-	'https://example.test/wp-admin/admin-ajax.php?action=ran_booster_provider_modal&provider=gh&_wpnonce=read-nonce';
-const makeModalRegion = (host = null) =>
-	makeEl(
-		{
-			id: 'ran-booster-provider-profile-region',
-			selectors: host
-				? { '[data-ran-booster-provider-modal-host]': host }
-				: {},
-		},
-		{ 'data-ran-booster-provider-modal-url': MODAL_ENDPOINT }
-	);
-const makeModalTrigger = (region, attrs, href) => {
-	const t = makeTrigger(attrs, {
-		href,
-		closest: (sel) => {
-			if (sel === '#ran-booster-provider-profile-region') {
-				return region;
+		flushTimers(predicate = () => true) {
+			for (const t of [...timers]) {
+				if (!t.cleared && predicate(t)) {
+					t.cleared = true;
+					t.fn();
+				}
 			}
-			return sel.includes('ran-booster-open-credential-modal') ? t : null;
 		},
-	});
-	return t;
-};
+	};
+}
 
-test('pointerdown prefetches same-origin modal once, reuses on click, rejects cross-origin, and clears host on close', async () => {
-	const access = makeAccessModal({ id: 'cred_1', nonce: 'fresh-nonce-1' });
-	const fetchCalls = [];
-	let cleared = 0;
-	const host = makeEl({
-		hidden: true,
-		selectors: { '[data-provider-modal]': access.modal },
-		replaceChildren: () => (cleared += 1),
-	});
-	const region = makeModalRegion(host);
-	const trigger = makeModalTrigger(
-		region,
-		{ 'data-modal': 'access', 'data-id': 'cred_1' },
-		'https://example.test/wp-admin/admin.php?page=ran-booster&tab=gh&view=credentials&replace_credential=cred_1'
-	);
-	const crossOriginTrigger = makeModalTrigger(
-		null,
-		{
-			'data-modal': 'access',
-			'data-modal-url': 'https://evil.example/wp-admin/admin-ajax.php',
+function makeAccessModal(id = 'cred_1') {
+	const form = makeEl({
+		elements: {
+			'ran_booster[id]': { value: id },
+			'ran_booster[label]': { value: '' },
+			'ran_booster[secret]': makeEl({
+				type: 'password',
+				dataset: { saved: 'true' },
+			}),
 		},
-		'https://example.test/wp-admin/admin.php?page=ran-booster&tab=gh&view=credentials&add_credential=1'
+		selectors: {
+			'[data-dialog-footer]': makeEl(),
+			'[data-credential-cancel]': makeEl(),
+		},
+	});
+	const modal = makeEl(
+		{
+			dataset: { dialogTitle: 'Edit GitHub repository credential' },
+			selectors: {
+				form,
+				'.ran-booster-dialog__title': { textContent: 'Edit' },
+			},
+			querySelectorAll: () => [],
+		},
+		{ 'data-provider-modal': 'access' }
+	);
+	return { modal, form };
+}
+
+function makeModalTrigger(hxGet, extra = {}) {
+	const trigger = makeEl(
+		{
+			href: 'https://example.test/wp-admin/admin.php?page=ran-booster&tab=gh&view=credentials',
+			closest: (sel) => (sel === TRIGGER_SEL ? trigger : null),
+		},
+		{
+			'hx-get': hxGet,
+			'hx-target': '#ran-booster-provider-modal-host',
+			...extra,
+		}
+	);
+	return trigger;
+}
+
+test('declarative HTMX modal lifecycle supports preload-on-intent, 200ms busy delay, invalidation, and cross-origin rejection', async () => {
+	const access = makeAccessModal();
+	const fetchCalls = [];
+	const hostEvents = [];
+	const host = makeEl({
+		id: 'ran-booster-provider-modal-host',
+		selectors: { '[data-provider-modal]': access.modal },
+		dispatchEvent: (e) => hostEvents.push(e.type),
+		replaceChildren: () => hostEvents.push('replaceChildren'),
+	});
+	const hxUrl = `${MODAL_ENDPOINT}&modal=access&id=cred_1`;
+	const trigger = makeModalTrigger(hxUrl, {
+		'data-modal': 'access',
+		'data-id': 'cred_1',
+	});
+	const crossOrigin = makeModalTrigger(
+		'https://evil.example/wp-admin/admin-ajax.php',
+		{ 'data-modal': 'access' }
 	);
 	const env = boot({
-		byId: { 'ran-booster-provider-profile-region': region },
+		byId: { 'ran-booster-provider-modal-host': host },
 		fetchImpl(reqUrl, opts) {
 			fetchCalls.push({ reqUrl, opts });
 			return Promise.resolve({
 				ok: true,
-				text: async () =>
-					'<div id="ran-booster-credential-editor" data-provider-modal="access"></div>',
+				redirected: false,
+				text: async () => '<div data-provider-modal="access"></div>',
 			});
 		},
 	});
 
-	// pointerdown warms the cache once; click reuses the in-flight promise (zero duplicate fetch).
-	env.doc.fire('pointerdown', { target: trigger, button: 0 });
+	// Cross-origin trigger is ignored on hover.
+	env.doc.fire(
+		'pointerenter',
+		makeEvent({ target: crossOrigin, pointerType: 'mouse' })
+	);
+	env.flushTimers();
+	assert.equal(fetchCalls.length, 0);
+
+	// 65ms hover debounce cancels cleanly on pointerleave.
+	env.doc.fire(
+		'pointerenter',
+		makeEvent({ target: trigger, pointerType: 'mouse' })
+	);
+	assert.equal(env.timers.at(-1)?.delay, 65);
+	env.doc.fire('pointerleave', makeEvent({ target: trigger }));
+	env.flushTimers();
+	assert.equal(fetchCalls.length, 0);
+
+	// pointerdown warms cache immediately; click consumes cache in 0ms without HTMX network request.
+	env.doc.fire('pointerdown', makeEvent({ target: trigger, button: 0 }));
+	await new Promise((r) => setTimeout(r, 0));
 	assert.equal(fetchCalls.length, 1);
-	assert.equal(fetchCalls[0].opts.credentials, 'same-origin');
+	assert.equal(fetchCalls[0].reqUrl, hxUrl);
 	assert.equal(fetchCalls[0].opts.headers['HX-Request'], 'true');
-	assert.match(fetchCalls[0].reqUrl, /modal=access/);
-	assert.match(fetchCalls[0].reqUrl, /id=cred_1/);
-
-	const clickEv = makeEvent({ target: trigger, button: 0 });
-	env.doc.fire('click', clickEv);
-	assert.equal(clickEv.defaultPrevented, true);
-	await new Promise((r) => setTimeout(r, 0));
-
-	assert.equal(fetchCalls.length, 1);
-	assert.deepEqual(env.processedHosts, [host]);
+	const warmClick = makeEvent({ target: trigger, button: 0 });
+	env.doc.fire('click', warmClick);
+	assert.equal(warmClick.defaultPrevented, true);
 	assert.equal(env.openDialogCalls.length, 1);
-	assert.equal(env.openDialogCalls[0].trigger, trigger);
-	assert.equal(
-		env.openDialogCalls[0].options.title,
-		'Edit GitHub repository credential'
-	);
-	assert.equal(trigger.getAttribute('aria-busy'), null);
-
-	// Closing the dialog clears the modal host so zero stale nonces or typed secrets persist.
+	assert.equal(env.processedNodes.includes(access.form), true);
 	env.closeLastDialog();
-	assert.equal(cleared, 1);
-
-	// Next click fetches a brand-new server fragment with fresh nonce (cache consumed on open).
-	env.doc.fire('click', makeEvent({ target: trigger, button: 0 }));
-	await new Promise((r) => setTimeout(r, 0));
-	assert.equal(fetchCalls.length, 2);
-
-	// Cross-origin data-modal-url fails closed without fetching or preventing default navigation.
-	const evilClick = makeEvent({ target: crossOriginTrigger, button: 0 });
-	env.doc.fire('pointerdown', { target: crossOriginTrigger, button: 0 });
-	env.doc.fire('click', evilClick);
-	assert.equal(fetchCalls.length, 2);
-	assert.equal(evilClick.defaultPrevented, false);
-});
-
-test('modal fetch failure falls back cleanly to no-JS trigger href and clears busy state', async () => {
-	const region = makeModalRegion();
-	const fallbackUrl =
-		'https://example.test/wp-admin/admin.php?page=ran-booster&tab=gh&view=credentials&add_credential=1';
-	const trigger = makeModalTrigger(
-		region,
-		{ 'data-modal': 'access' },
-		fallbackUrl
-	);
-	const env = boot({
-		byId: { 'ran-booster-provider-profile-region': region },
-		fetchImpl: async () => ({
-			ok: false,
-			status: 403,
-			text: async () => '',
-		}),
-	});
-
-	env.doc.fire('click', makeEvent({ target: trigger, button: 0 }));
-	await new Promise((r) => setTimeout(r, 0));
-	assert.deepEqual(env.assignedUrls, [fallbackUrl]);
-	assert.equal(trigger.getAttribute('aria-busy'), null);
-});
-
-test('credential secret visibility reveals only entered text and clears expiry on replacement', () => {
-	const sampleToken = 'github_pat_' + 'test-value';
-	const iconTemplate = {
-		content: {
-			querySelector(sel) {
-				const m = sel.match(/data-ran-booster-admin-icon="([^"]+)"/);
-				return m
-					? {
-							cloneNode: () =>
-								makeEl(
-									{ iconName: m[1] },
-									{ 'data-ran-booster-admin-icon': m[1] }
-								),
-						}
-					: null;
-			},
-		},
-	};
-	const access = makeAccessModal({
-		id: 'cred_1',
-		expiryValue: '2026-09-01',
-		providerMax: '2026-10-19',
-		iconDoc: {
-			getElementById: (id) =>
-				id === 'ran-booster-admin-icons' ? iconTemplate : null,
-		},
-	});
-	boot({
-		elements: { '#ran-booster-credential-editor': access.modal },
-		lists: { '[data-access-secret-tools]': [access.accessTools] },
-	});
-	const typeSecret = (value) => {
-		access.secret.value = value;
-		access.secret.fire('input');
-	};
-	assert.equal(access.visibility.disabled, true);
-	assert.equal(access.visibility.hidden, true);
-
-	typeSecret(sampleToken);
-	assert.equal(access.visibility.disabled, false);
-	assert.equal(access.visibility.hidden, false);
-	assert.equal(access.expiry.max, '');
-	assert.equal(access.expiry.value, '');
-
-	typeSecret('');
-	assert.equal(access.expiry.max, '2026-10-19');
-	assert.equal(access.expiry.value, '2026-09-01');
-
-	typeSecret(sampleToken);
-	access.visibility.click();
-	assert.equal(access.secret.type, 'text');
-	assert.equal(access.visibility.getAttribute('aria-pressed'), 'true');
-	assert.equal(access.visibility.getAttribute('aria-label'), 'Show token');
-	assert.equal(access.visibility.getAttribute('title'), 'Hide token');
-
-	access.visibility.click();
-	assert.equal(access.secret.type, 'password');
-	assert.equal(access.visibility.getAttribute('aria-pressed'), 'false');
-	assert.equal(access.icon.getAttribute('data-icon-state'), 'eye');
-});
-
-test('replace_credential deep-link auto-opens the Edit dialog with secret focus and cleans the URL', () => {
-	const deepLinkUrl =
-		'https://example.test/wp-admin/admin.php?page=ran-booster&tab=gh&view=credentials&replace_credential=cred_1#ran-booster-credential-editor';
-
-	const runScenario = (availableOnInit, availableOnLoad = true) => {
-		const access = makeAccessModal({
-			id: 'cred_1',
-			hidden: false,
-			expiryValue: '2027-01-01',
-		});
-		const button = makeTrigger(
-			{ 'data-id': 'cred_1' },
-			{ href: deepLinkUrl }
-		);
-		let opened = false;
-		let focusTarget = null;
-		let canOpen = availableOnInit;
-		const env = boot({
-			url: deepLinkUrl,
-			elements: { '#ran-booster-credential-editor': access.modal },
-			lists: {
-				'.ran-booster-open-credential-modal[data-modal="access"]': [
-					button,
-				],
-			},
-			openDialogImpl(trigger, content, options) {
-				if (!canOpen) {
-					return null;
-				}
-				assert.equal(trigger, button);
-				assert.equal(content, access.form);
-				assert.equal(options.footer, access.footer);
-				assert.equal(options.disablePointerDismissal, true);
-				focusTarget = options.initialFocus();
-				opened = true;
-				return {
-					close: () => {
-						opened = false;
-						options.onClose?.();
-					},
-				};
-			},
-		});
-		return {
-			secret: access.secret,
-			replacedUrls: env.replacedUrls,
-			state: () => ({ opened, hidden: access.modal.hidden, focusTarget }),
-			fireLoad: () => {
-				canOpen = availableOnLoad;
-				env.win.fire('load');
-			},
-		};
-	};
-
-	const immediate = runScenario(true);
-	assert.deepEqual(immediate.state(), {
-		opened: true,
-		hidden: true,
-		focusTarget: immediate.secret,
-	});
-	assert.deepEqual(immediate.replacedUrls, [
-		{
-			state: { keep: true },
-			title: '',
-			url: 'https://example.test/wp-admin/admin.php?page=ran-booster&tab=gh&view=credentials',
-		},
+	assert.deepEqual(hostEvents, [
+		'htmx:beforeCleanupElement',
+		'replaceChildren',
 	]);
 
-	const closedState = { opened: false, hidden: false, focusTarget: null };
-	const deferred = runScenario(false, true);
-	assert.deepEqual(deferred.state(), closedState);
-	deferred.fireLoad();
-	assert.deepEqual(deferred.state(), {
-		opened: true,
-		hidden: true,
-		focusTarget: deferred.secret,
+	// Mutation invalidates preload cache; cold declarative HTMX click passes through to HTMX,
+	// sets busy class only after 200ms, and opens Dialog on htmx:afterSwap.
+	env.doc.fire('ran-booster:admin-mutation-success', makeEvent());
+	const coldClick = makeEvent({ target: trigger, button: 0 });
+	env.doc.fire('click', coldClick);
+	assert.equal(coldClick.defaultPrevented, false);
+	env.doc.fire('htmx:beforeRequest', {
+		detail: { target: host, elt: trigger },
 	});
+	assert.equal(trigger.getAttribute('aria-busy'), 'true');
+	assert.equal(
+		trigger.classList.contains(
+			'ran-booster-enhanced-mutation__submitter--busy'
+		),
+		false
+	);
+	assert.equal(env.timers.at(-1)?.delay, 200);
+	env.flushTimers((t) => t.delay === 200);
+	assert.equal(
+		trigger.classList.contains(
+			'ran-booster-enhanced-mutation__submitter--busy'
+		),
+		true
+	);
+	env.doc.fire('htmx:afterSwap', {
+		detail: { target: host, requestConfig: { elt: trigger } },
+	});
+	assert.equal(
+		trigger.classList.contains(
+			'ran-booster-enhanced-mutation__submitter--busy'
+		),
+		false
+	);
+	assert.equal(trigger.getAttribute('aria-busy'), null);
+	assert.equal(env.openDialogCalls.length, 2);
 
-	const unavailable = runScenario(false, false);
-	unavailable.fireLoad();
-	assert.deepEqual(unavailable.state(), closedState);
-	assert.deepEqual(unavailable.replacedUrls, []);
+	// pagehide clears warmed preload entries.
+	env.doc.fire('focusin', makeEvent({ target: trigger }));
+	env.flushTimers((t) => t.delay === 65);
+	await new Promise((r) => setTimeout(r, 0));
+	assert.equal(fetchCalls.length, 2);
+	env.win.fire('pagehide', makeEvent());
+	env.doc.fire('pointerdown', makeEvent({ target: trigger, button: 0 }));
+	assert.equal(fetchCalls.length, 3);
 });
 
-test('delete credential alert modal locks concurrent triggers and opens dialog error region on HTMX failure', async () => {
-	const del = makeDeleteFragmentModal();
-	const host = makeEl({
-		hidden: true,
-		selectors: { '[data-provider-modal]': del.modal },
-		replaceChildren() {},
+test('modified clicks and missing ranBoosterOpenDialog preserve native href navigation without HTMX interception', () => {
+	const hxUrl = `${MODAL_ENDPOINT}&modal=access&id=cred_1`;
+	const trigger = makeModalTrigger(hxUrl, { 'data-modal': 'access' });
+	const env = boot();
+	for (const mod of [
+		{ ctrlKey: true },
+		{ metaKey: true },
+		{ shiftKey: true },
+		{ altKey: true },
+		{ button: 1 },
+	]) {
+		let stopped = false;
+		const ev = makeEvent({
+			target: trigger,
+			...mod,
+			stopImmediatePropagation: () => (stopped = true),
+		});
+		env.doc.fire('click', ev);
+		assert.equal(stopped, true);
+		assert.equal(ev.defaultPrevented, false);
+	}
+
+	// Missing dialog runtime also stops HTMX without preventing native link navigation.
+	const noDialogEnv = boot({ withDialog: false });
+	let stopped = false;
+	const ev = makeEvent({
+		target: trigger,
+		button: 0,
+		stopImmediatePropagation: () => (stopped = true),
 	});
-	const region = makeEl(
+	noDialogEnv.doc.fire('click', ev);
+	assert.equal(stopped, true);
+	assert.equal(ev.defaultPrevented, false);
+});
+
+test('syncFormValidity applies aria-invalid, summary aria-describedby, focus, and clears on input after 422 OOB swap', async () => {
+	let focused = 0;
+	const labelError = makeEl({
+		id: 'ran-booster-access-label-error',
+		hidden: false,
+		textContent: 'Enter a label.',
+	});
+	const secretError = makeEl({
+		id: 'ran-booster-access-secret-error',
+		hidden: true,
+		textContent: '',
+	});
+	const labelInput = makeEl(
 		{
-			id: 'ran-booster-provider-profile-region',
-			selectors: { '[data-ran-booster-provider-modal-host]': host },
+			id: 'ran-booster-access-label',
+			disabled: true,
+			focus: () => (focused += 1),
 		},
 		{
-			'data-ran-booster-provider-modal-url':
-				'https://example.test/wp-admin/admin-ajax.php?action=ran_booster_provider_modal&provider=gh&_wpnonce=read-nonce',
+			'data-error-target': 'ran-booster-access-label-error',
+			'data-ran-booster-busy-disabled': '1',
 		}
 	);
-	const makeDelTrigger = (id) => {
-		const t = makeTrigger(
-			{ 'data-id': id },
-			{
-				closest: (sel) => {
-					if (sel === '#ran-booster-provider-profile-region') {
-						return region;
-					}
-					return sel.includes(
-						'ran-booster-open-delete-credential-modal'
-					)
-						? t
-						: null;
-				},
-			}
-		);
-		t.classList.add('ran-booster-open-delete-credential-modal');
-		return t;
-	};
-	const triggerA = makeDelTrigger('cred-a');
-	const triggerB = makeDelTrigger('cred-b');
+	const secretInput = makeEl(
+		{ id: 'ran-booster-access-secret' },
+		{ 'data-error-target': 'ran-booster-access-secret-error' }
+	);
+	const summaryBox = makeEl({
+		id: 'ran-booster-access-profile-error',
+		hidden: false,
+		dataset: { ranBoosterValidationSummary: '1' },
+	});
+	const form = makeEl(
+		{
+			id: 'ran-booster-access-profile-form',
+			querySelectorAll: (sel) =>
+				sel === '[data-error-target]' ? [labelInput, secretInput] : [],
+		},
+		{ 'data-ran-booster-error-target': '#ran-booster-access-profile-error' }
+	);
+	form.closest = (sel) => (sel === 'form' ? form : null);
 	const env = boot({
-		byId: { 'ran-booster-provider-profile-region': region },
-		fetchImpl: async () => ({
-			ok: true,
-			text: async () =>
-				'<div id="ran-booster-delete-access-modal" data-provider-modal="delete-access"></div>',
-		}),
+		byId: {
+			'ran-booster-access-label-error': labelError,
+			'ran-booster-access-secret-error': secretError,
+			'ran-booster-access-profile-error': summaryBox,
+		},
 	});
 
-	env.doc.fire('click', makeEvent({ target: triggerA, button: 0 }));
-	await new Promise((r) => setTimeout(r, 0));
-	assert.equal(env.confirmCalls.length, 1);
-	env.confirmCalls[0].onConfirm();
-	assert.equal(del.submitCount, 1);
-	assert.equal(triggerA.getAttribute('aria-busy'), 'true');
-	assert.equal(triggerA.getAttribute('aria-disabled'), 'true');
-
-	// Second delete click is blocked while the first delete is pending.
-	const secondEv = makeEvent({ target: triggerB, button: 0 });
-	env.doc.fire('click', secondEv);
-	assert.equal(secondEv.defaultPrevented, true);
-	assert.equal(env.confirmCalls.length, 1);
-
-	del.form.fire('htmx:afterRequest', {
-		type: 'htmx:afterRequest',
-		detail: { successful: false, xhr: { status: 422 } },
+	env.doc.fire('htmx:afterSwap', {
+		detail: {
+			target: summaryBox,
+			requestConfig: { elt: form },
+			xhr: { status: 422 },
+		},
 	});
-	assert.equal(triggerA.getAttribute('aria-busy'), null);
-	assert.equal(triggerA.getAttribute('aria-disabled'), null);
-	assert.equal(env.openDialogCalls[0].trigger, triggerA);
-	assert.equal(del.errorRegion.hidden, false);
-	assert.equal(del.errorRegion.focusCount, 1);
-	assert.equal(env.announcements[0].politeness, 'assertive');
+	await Promise.resolve();
+	assert.equal(labelInput.getAttribute('aria-invalid'), 'true');
+	assert.equal(secretInput.getAttribute('aria-invalid'), null);
+	assert.equal(
+		form.getAttribute('aria-describedby'),
+		'ran-booster-access-profile-error'
+	);
+	assert.equal(focused, 1);
 });
 
-function bootManualSetup({ failGenerate = false } = {}) {
-	const options = [
-		{ value: 'saved:wh_1', dataset: {} },
+test('pendingDeleteAlert recovers visibly on 4xx/5xx and htmx:beforeSwap rejects redirected or non-modal HTML', () => {
+	const errorRegion = makeEl({ hidden: true, textContent: 'Delete failed.' });
+	const delForm = makeEl(
 		{
-			value: '__replace__',
-			dataset: { profileId: 'wh_1', profileLabel: 'owner/repo' },
+			requestSubmit() {},
+			selectors: {
+				'#ran-booster-delete-access-profile-error': errorRegion,
+				'#ran-booster-delete-access-modal-description': {
+					textContent: 'Delete?',
+				},
+				'[data-delete-credential-unused]': makeEl({
+					textContent: 'Unused.',
+				}),
+				'[data-delete-credential-public-default]': makeEl({
+					hidden: true,
+				}),
+				'[data-dialog-footer]': makeEl(),
+				'[data-delete-credential-cancel]': makeEl(),
+			},
 		},
-	];
-	const select = makeEl({
-		options,
-		value: 'saved:wh_1',
-		dataset: { initialValue: 'saved:wh_1' },
-	});
-	Object.defineProperty(select, 'selectedIndex', {
-		get: () =>
-			Math.max(
-				0,
-				options.findIndex((o) => o.value === select.value)
-			),
-	});
-	const secretInput = makeEl(
-		{ type: 'password', dataset: { copyValue: 'trim' } },
-		{ 'data-error-target': 'ran-booster-manual-secret-error' }
+		{
+			'data-ran-booster-error-target':
+				'#ran-booster-delete-access-profile-error',
+		}
 	);
-	const errorText = { textContent: '' };
-	const errorIndicator = makeEl({
-		id: 'ran-booster-manual-secret-error',
-		hidden: true,
-		selectors: { span: errorText },
-	});
-	const visibility = makeEl(
-		{ dataset: { showLabel: 'Show secret', hideLabel: 'Hide secret' } },
-		{ 'aria-label': 'Show secret' }
+	const delModal = makeEl(
+		{
+			dataset: { dialogMode: 'alert', publicLookupDefault: '0' },
+			selectors: {
+				form: delForm,
+				'.ran-booster-dialog__title': { textContent: 'Delete?' },
+			},
+		},
+		{ 'data-provider-modal': 'delete-access' }
 	);
+	const host = makeEl({
+		id: 'ran-booster-provider-modal-host',
+		selectors: { '[data-provider-modal]': delModal },
+		replaceChildren() {},
+	});
+	const hxUrl = `${MODAL_ENDPOINT}&modal=delete-access&id=cred_1`;
+	const trigger = makeModalTrigger(hxUrl, { 'data-id': 'cred_1' });
+	const env = boot({ byId: { 'ran-booster-provider-modal-host': host } });
+
+	// Declarative HTMX swap opens AlertDialog; 403/500 failure opens Dialog with visible error.
+	env.doc.fire('htmx:afterSwap', {
+		detail: { target: host, requestConfig: { elt: trigger } },
+	});
+	assert.equal(env.confirmCalls.length, 1);
+	env.confirmCalls[0].onConfirm();
+	assert.equal(trigger.getAttribute('aria-busy'), 'true');
+	delForm.fire('htmx:afterRequest', {
+		detail: { successful: false, xhr: { status: 403 } },
+	});
+	assert.equal(trigger.getAttribute('aria-busy'), null);
+	assert.equal(env.openDialogCalls.length, 1);
+	assert.equal(errorRegion.hidden, false);
+	assert.equal(env.announcements.at(-1)?.politeness, 'assertive');
+
+	// Redirected response cancels swap and falls back to trigger.href.
+	const beforeSwap = {
+		detail: {
+			target: host,
+			shouldSwap: true,
+			serverResponse: '<div data-provider-modal="delete-access"></div>',
+			requestConfig: { elt: trigger },
+			xhr: {
+				status: 200,
+				responseURL: 'https://example.test/wp-login.php',
+			},
+		},
+	};
+	env.doc.fire('htmx:beforeSwap', beforeSwap);
+	assert.equal(beforeSwap.detail.shouldSwap, false);
+	assert.equal(env.assignedUrls.length, 1);
+});
+
+test('button-only manual-setup modal error renders visible alert notice and opening modal removes visible same-type inline editor', () => {
+	let focused = 0;
+	let replacedNotice = null;
+	const errorSlot = makeEl({
+		id: 'repository-webhook-management-error',
+		replaceChildren(node) {
+			replacedNotice = node;
+		},
+	});
+	const section = makeEl({
+		selectors: { '#repository-webhook-management-error': errorSlot },
+	});
+	const manualBtn = makeEl(
+		{
+			closest: (sel) =>
+				sel === '.ran-booster-repository-webhook-section'
+					? section
+					: null,
+		},
+		{
+			'data-modal': 'manual-setup',
+			'hx-get': `${MODAL_ENDPOINT}&modal=manual-setup&repository_id=101`,
+			'hx-target': '#ran-booster-provider-modal-host',
+		}
+	);
+	let removedVisibleInline = 0;
+	const visibleInline = makeEl(
+		{ hidden: false, remove: () => (removedVisibleInline += 1) },
+		{ 'data-provider-modal': 'access' }
+	);
+	const access = makeAccessModal('cred_2');
+	const host = makeEl({
+		id: 'ran-booster-provider-modal-host',
+		selectors: { '[data-provider-modal]': access.modal },
+		contains: (el) => el === access.modal,
+		replaceChildren() {},
+	});
+	const env = boot({
+		byId: {
+			'ran-booster-provider-modal-host': host,
+			'repository-webhook-management-error': errorSlot,
+		},
+		lists: {
+			'#ran-booster-credential-editor,#ran-booster-webhook-editor,[data-provider-modal]':
+				[visibleInline],
+		},
+	});
+	env.doc.createElement = () =>
+		makeEl({
+			ownerDocument: env.doc,
+			focus: () => (focused += 1),
+			append() {},
+			replaceChildren() {},
+			querySelector: () => null,
+		});
+
+	// Failed manual-setup hx-get (no href) renders a visible, focused, announced alert notice.
+	env.doc.fire('htmx:responseError', {
+		detail: { target: host, elt: manualBtn, xhr: { status: 500 } },
+	});
+	assert.ok(replacedNotice);
+	assert.equal(replacedNotice.getAttribute('role'), 'alert');
+	assert.equal(
+		replacedNotice.getAttribute('data-ran-booster-manual-setup-load-error'),
+		''
+	);
+	assert.equal(focused, 1);
+	assert.equal(env.announcements.at(-1)?.politeness, 'assertive');
+
+	// Opening an access modal removes any visible same-type inline editor so IDs never duplicate.
+	const accessTrigger = makeModalTrigger(
+		`${MODAL_ENDPOINT}&modal=access&id=cred_2`,
+		{ 'data-modal': 'access' }
+	);
+	env.doc.fire('htmx:afterSwap', {
+		detail: { target: host, requestConfig: { elt: accessTrigger } },
+	});
+	assert.equal(removedVisibleInline, 1);
+	assert.equal(env.openDialogCalls.length, 1);
+});
+
+test('manual-setup HTMX modal discards unsaved secrets, removes hidden no-JS source, and replace_credential cleans URL', () => {
+	const access = makeAccessModal('cred_1');
+	let removedEditor = 0;
+	let removedSource = 0;
+	access.modal.remove = () => (removedEditor += 1);
+	const hiddenSource = makeEl({ remove: () => (removedSource += 1) });
+	const trigger = makeEl({}, { 'data-modal': 'access', 'data-id': 'cred_1' });
+	const secretInput = makeEl({
+		type: 'password',
+		value: 'stale-unsaved-secret',
+		disabled: true,
+	});
 	const status = makeEl({
-		dataset: {
-			generatedMessage: 'Secret generated.',
-			generationFailedMessage: 'Generation failed.',
-		},
+		dataset: { generationFailedMessage: 'Generation failed.' },
 	});
-	const toolRoot = makeEl({
+	const tools = makeEl({
+		hidden: true,
 		selectors: {
 			'[data-webhook-secret-input]': secretInput,
-			'[data-webhook-secret-visibility]': visibility,
+			'[data-webhook-secret-visibility]': makeEl({
+				dataset: { showLabel: 'Show', hideLabel: 'Hide' },
+			}),
 			'[data-webhook-secret-visibility-icon]': makeEl(),
-			'[data-copy-value-button]': makeEl(
-				{},
-				{ 'aria-label': 'Copy secret' }
-			),
+			'[data-copy-value-button]': makeEl(),
 			'[data-copy-value-status]': status,
 		},
 	});
-	const cancelButton = makeEl();
-	const form = makeEl();
-	const sourceWrap = makeEl();
+	const select = makeEl({
+		value: 'saved:wh_1',
+		dataset: { initialValue: 'saved:wh_1' },
+		options: [
+			makeEl({ value: 'saved:wh_1' }),
+			makeEl({ value: '__replace__', dataset: { profileId: 'wh_1' } }),
+		],
+		selectedIndex: 0,
+	});
+	const cancelBtn = makeEl();
+	const footer = makeEl({
+		selectors: {
+			'[data-ran-booster-manual-secret-cancel]': cancelBtn,
+			'[data-ran-booster-manual-secret-save]': makeEl(),
+		},
+	});
 	const content = makeEl({
-		closestMap: { '[data-ran-booster-manual-setup-source]': sourceWrap },
 		selectors: {
 			'[data-ran-booster-manual-secret-select]': select,
-			'[data-ran-booster-manual-setup-footer]': makeEl({
+			'[data-ran-booster-manual-setup-footer]': footer,
+			'[data-ran-booster-manual-secret-form]': makeEl({
 				selectors: {
-					'[data-ran-booster-manual-secret-cancel]': cancelButton,
+					'[data-ran-booster-manual-secret-cancel]': cancelBtn,
 				},
 			}),
-			'[data-ran-booster-manual-secret-form]': form,
-			'[data-webhook-secret-tools]': toolRoot,
+			'[data-webhook-secret-tools]': tools,
 		},
 		querySelectorAll: (sel) =>
-			sel === '[data-webhook-secret-tools]' ? [toolRoot] : [],
+			sel === '[data-webhook-secret-tools]' ? [tools] : [],
 	});
-	sourceWrap.querySelector = (sel) =>
-		sel === '[data-ran-booster-manual-setup-content]' ? content : null;
-	const openButton = makeEl({
-		closestMap: {
-			'.ran-booster-repository-webhook-section': makeEl({
-				selectors: {
-					'[data-ran-booster-manual-setup-source]': sourceWrap,
-				},
-			}),
-		},
-	});
-	const env = boot({
-		failGenerate,
-		byId: { [errorIndicator.id]: errorIndicator },
-		lists: {
-			'[data-ran-booster-manual-setup-content]': [content],
-			'[data-ran-booster-manual-setup-open]': [openButton],
-		},
-	});
-	secretInput.ownerDocument = env.doc;
-	return {
-		openButton,
-		select,
-		secretInput,
-		visibility,
-		status,
-		cancelButton,
-		form,
-		errorIndicator,
-		errorText,
-		closeDialog: env.closeLastDialog,
-	};
-}
-
-test('Manual setup discards unsaved generated secret on switch-back, Cancel, and dialog Close', () => {
-	const f = bootManualSetup();
-	f.openButton.fire('click');
-	const selectReplace = () => {
-		f.select.value = '__replace__';
-		f.select.fire('change');
-		assert.equal(f.secretInput.value.length, 64);
-	};
-
-	selectReplace();
-	f.visibility.fire('click');
-	assert.equal(f.secretInput.type, 'text');
-	f.select.value = 'saved:wh_1';
-	f.select.fire('change');
-	assert.equal(f.secretInput.value, '');
-	assert.equal(f.secretInput.type, 'password');
-	assert.equal(f.secretInput.disabled, true);
-
-	for (const dismiss of [
-		() => f.cancelButton.fire('click'),
-		() => f.closeDialog(),
-	]) {
-		selectReplace();
-		dismiss();
-		assert.equal(f.secretInput.value, '');
-		assert.equal(f.secretInput.type, 'password');
-		assert.equal(f.select.value, 'saved:wh_1');
-	}
-});
-
-test('Manual setup blocks empty, short, and overlong secrets via ranBoosterNotice and clears stale secret on generation failure', () => {
-	const f = bootManualSetup();
-	f.openButton.fire('click');
-	f.select.value = '__replace__';
-	f.select.fire('change');
-	const submitValue = (candidate) => {
-		f.secretInput.value = candidate;
-		return f.form.fire('submit', makeEvent()).defaultPrevented;
-	};
-
-	for (const [candidate, expectedPattern] of [
-		['', /Enter the webhook secret/],
-		['too-short', /32 and 512/],
-		['a'.repeat(513), /32 and 512/],
-	]) {
-		assert.equal(submitValue(candidate), true);
-		assert.equal(f.secretInput.getAttribute('aria-invalid'), 'true');
-		assert.equal(f.errorIndicator.hidden, false);
-		assert.match(f.errorText.textContent, expectedPattern);
-	}
-	assert.equal(submitValue('a'.repeat(32)), false);
-
-	const failing = bootManualSetup({ failGenerate: true });
-	failing.openButton.fire('click');
-	failing.secretInput.value = 'stale-unsaved-secret-value';
-	failing.select.value = '__replace__';
-	failing.select.fire('change');
-	assert.equal(failing.secretInput.value, '');
-	assert.equal(failing.visibility.hidden, true);
-	assert.equal(failing.visibility.disabled, true);
-	assert.equal(failing.status.textContent, 'Generation failed.');
-	assert.equal(
-		failing.status.textContent.includes('stale-unsaved-secret-value'),
-		false
-	);
-});
-
-test('concurrent provider modal clicks ignore stale responses and never hijack newer dialog', async () => {
-	const slowAccess = makeAccessModal({ id: 'cred_a', nonce: 'nonce-a' });
-	const fastAccess = makeAccessModal({ id: 'cred_b', nonce: 'nonce-b' });
-	const resolvers = new Map();
-	const host = makeEl({
-		hidden: true,
-		querySelector(sel) {
-			if (!sel.includes('data-provider-modal')) {
-				return null;
-			}
-			return host.innerHTML.includes('cred_b')
-				? fastAccess.modal
-				: slowAccess.modal;
-		},
-		replaceChildren: () => (host.innerHTML = ''),
-	});
-	const region = makeModalRegion(host);
-	const triggerA = makeModalTrigger(
-		region,
-		{ 'data-modal': 'access', 'data-id': 'cred_a' },
-		'https://example.test/wp-admin/admin.php?page=ran-booster&tab=gh&view=credentials&replace_credential=cred_a'
-	);
-	const triggerB = makeModalTrigger(
-		region,
-		{ 'data-modal': 'access', 'data-id': 'cred_b' },
-		'https://example.test/wp-admin/admin.php?page=ran-booster&tab=gh&view=credentials&replace_credential=cred_b'
-	);
-	const signals = [];
-	const env = boot({
-		byId: { 'ran-booster-provider-profile-region': region },
-		fetchImpl: (reqUrl, opts) => {
-			signals.push(opts.signal);
-			return new Promise((resolve) => resolvers.set(reqUrl, resolve));
-		},
-	});
-
-	env.doc.fire('click', makeEvent({ target: triggerA, button: 0 }));
-	env.doc.fire('click', makeEvent({ target: triggerB, button: 0 }));
-	assert.equal(signals[0]?.aborted, true);
-	assert.equal(signals[1]?.aborted, false);
-	const [[urlA, resolveA], [urlB, resolveB]] = Array.from(
-		resolvers.entries()
-	);
-	assert.match(urlA, /id=cred_a/);
-	assert.match(urlB, /id=cred_b/);
-
-	resolveB({
-		ok: true,
-		redirected: false,
-		text: async () =>
-			'<div data-provider-modal="access" data-id="cred_b"></div>',
-	});
-	await new Promise((r) => setTimeout(r, 0));
-	assert.equal(env.openDialogCalls.length, 1);
-	assert.equal(env.openDialogCalls[0].trigger, triggerB);
-
-	resolveA({
-		ok: true,
-		redirected: false,
-		text: async () =>
-			'<div data-provider-modal="access" data-id="cred_a"></div>',
-	});
-	await new Promise((r) => setTimeout(r, 0));
-	assert.equal(env.openDialogCalls.length, 1);
-	assert.equal(env.processedHosts.length, 1);
-	assert.deepEqual(env.assignedUrls, []);
-	assert.equal(host.innerHTML.includes('cred_b'), true);
-	assert.equal(triggerA.getAttribute('aria-busy'), null);
-});
-
-test('redirected or non-modal 200 OK HTML (wp-login) never mutates modal host or invokes htmx.process', async () => {
-	let innerHtmlWrites = 0;
-	const host = makeEl({ hidden: true, replaceChildren() {} });
-	Object.defineProperty(host, 'innerHTML', {
-		get: () => '',
-		set: () => (innerHtmlWrites += 1),
-	});
-	const region = makeModalRegion(host);
-	const fallbackUrl =
-		'https://example.test/wp-admin/admin.php?page=ran-booster&tab=gh&view=credentials&add_credential=1';
-	const trigger = makeModalTrigger(
-		region,
-		{ 'data-modal': 'access' },
-		fallbackUrl
-	);
-
-	for (const response of [
+	const manualNode = makeEl(
 		{
-			ok: true,
-			redirected: true,
-			text: async () =>
-				'<div data-provider-modal="access"><form></form></div>',
+			dataset: { dialogTitle: 'Manual setup' },
+			selectors: { '[data-ran-booster-manual-setup-content]': content },
 		},
-		{
-			ok: true,
-			redirected: false,
-			text: async () =>
-				'<html><body><form id="loginform"></form></body></html>',
-		},
-	]) {
-		innerHtmlWrites = 0;
-		const env = boot({
-			byId: { 'ran-booster-provider-profile-region': region },
-			fetchImpl: async () => response,
-		});
-		env.doc.fire('click', makeEvent({ target: trigger, button: 0 }));
-		await new Promise((r) => setTimeout(r, 0));
-		assert.equal(innerHtmlWrites, 0);
-		assert.deepEqual(env.processedHosts, []);
-		assert.equal(env.openDialogCalls.length, 0);
-		assert.deepEqual(env.assignedUrls, [fallbackUrl]);
-	}
-});
-
-test('deep-link replace_credential close and subsequent modal open remove stale inline editors to prevent duplicate form IDs', async () => {
-	const inlineEditor = makeAccessModal({ id: 'cred_1', nonce: 'old-nonce' });
-	let inlineRemoved = 0;
-	inlineEditor.modal.remove = () => (inlineRemoved += 1);
-	const freshAccess = makeAccessModal({ id: 'cred_1', nonce: 'fresh-nonce' });
+		{ 'data-provider-modal': 'manual-setup' }
+	);
 	const host = makeEl({
-		hidden: true,
-		selectors: { '[data-provider-modal="access"]': freshAccess.modal },
-		contains: () => false,
+		id: 'ran-booster-provider-modal-host',
+		selectors: { '[data-provider-modal]': manualNode },
 		replaceChildren() {},
 	});
-	const region = makeModalRegion(host);
-	const editTrigger = makeModalTrigger(
-		region,
-		{ 'data-modal': 'access', 'data-id': 'cred_1' },
-		'https://example.test/wp-admin/admin.php?page=ran-booster&tab=gh&view=credentials&replace_credential=cred_1'
+	const manualTrigger = makeModalTrigger(
+		`${MODAL_ENDPOINT}&modal=manual-setup&repository_id=101`
 	);
 	const env = boot({
-		url: 'https://example.test/wp-admin/admin.php?page=ran-booster&tab=gh&view=credentials&replace_credential=cred_1',
-		elements: { '#ran-booster-credential-editor': inlineEditor.modal },
-		byId: { 'ran-booster-provider-profile-region': region },
+		failGenerate: true,
+		url: 'https://example.test/wp-admin/admin.php?page=ran-booster&tab=gh&view=credentials&replace_credential=cred_1&return_page=ran-booster-plugins#ran-booster-credential-editor',
+		byId: { 'ran-booster-provider-modal-host': host },
+		elements: {
+			'#ran-booster-credential-editor': access.modal,
+			'[data-ran-booster-manual-setup-open][hx-get]': manualTrigger,
+		},
 		lists: {
 			'.ran-booster-open-credential-modal[data-modal="access"]': [
-				editTrigger,
+				trigger,
 			],
-			'#ran-booster-credential-editor,#ran-booster-webhook-editor,[data-provider-modal]':
-				[inlineEditor.modal],
+			'[data-ran-booster-manual-setup-source]': [hiddenSource],
 		},
-		fetchImpl: async () => ({
-			ok: true,
-			redirected: false,
-			text: async () =>
-				'<div id="ran-booster-credential-editor" data-provider-modal="access"></div>',
-		}),
 	});
-
+	assert.equal(removedSource, 1);
 	assert.equal(env.openDialogCalls.length, 1);
-	assert.equal(inlineEditor.modal.hidden, true);
+	assert.equal(
+		env.replacedUrls[0]?.url,
+		'https://example.test/wp-admin/admin.php?page=ran-booster&tab=gh&view=credentials'
+	);
 	env.closeLastDialog();
-	assert.equal(inlineRemoved, 1);
+	assert.equal(removedEditor, 1);
 
-	env.doc.fire('click', makeEvent({ target: editTrigger, button: 0 }));
-	await new Promise((r) => setTimeout(r, 0));
-	assert.equal(inlineRemoved, 2);
+	// Declarative HTMX swap of modal=manual-setup opens Dialog and discards unsaved secrets on error/Cancel.
+	env.doc.fire('htmx:afterSwap', {
+		detail: { target: host, requestConfig: { elt: manualTrigger } },
+	});
 	assert.equal(env.openDialogCalls.length, 2);
-	assert.equal(env.openDialogCalls[1].content, freshAccess.form);
+	assert.equal(env.processedNodes.includes(content), true);
+	select.value = '__replace__';
+	select.selectedIndex = 1;
+	select.fire('change');
+	assert.equal(secretInput.value, '');
+	assert.equal(status.textContent, 'Generation failed.');
+	assert.equal(status.textContent.includes('stale-unsaved-secret'), false);
+	cancelBtn.fire('click');
+	assert.equal(select.value, 'saved:wh_1');
 });
 
-test('provider modal click waits briefly for async UI overlay module readiness instead of falling back prematurely', async () => {
-	const access = makeAccessModal({ id: 'cred_1', nonce: 'fresh-nonce' });
-	const host = makeEl({
-		hidden: true,
-		selectors: { '[data-provider-modal="access"]': access.modal },
-		replaceChildren() {},
-	});
-	const region = makeModalRegion(host);
-	const trigger = makeModalTrigger(
-		region,
-		{ 'data-modal': 'access', 'data-id': 'cred_1' },
-		'https://example.test/wp-admin/admin.php?page=ran-booster&tab=gh&view=credentials&add_credential=1'
-	);
-	let overlayReady = false;
-	const env = boot({
-		byId: { 'ran-booster-provider-profile-region': region },
-		fetchImpl: async () => ({
-			ok: true,
-			redirected: false,
-			text: async () =>
-				'<div id="ran-booster-credential-editor" data-provider-modal="access"></div>',
-		}),
-	});
-	env.win.ranBoosterUiMount = {
-		resolve: (name) => (overlayReady && name === 'Dialog' ? {} : null),
-	};
-
-	env.doc.fire('click', makeEvent({ target: trigger, button: 0 }));
-	await new Promise((r) => setTimeout(r, 10));
-	assert.deepEqual(env.assignedUrls, []);
-	assert.equal(env.openDialogCalls.length, 0);
-
-	overlayReady = true;
-	env.doc.fire('ran-booster:ui-ready');
-	await new Promise((r) => setTimeout(r, 10));
-	assert.deepEqual(env.assignedUrls, []);
-	assert.equal(env.openDialogCalls.length, 1);
-	assert.equal(env.openDialogCalls[0].trigger, trigger);
-});
-
-test('unused delete AlertDialog omits Popover text, dialog close dispatches cleanup, and popover mounts on htmx:afterProcessNode', async () => {
-	const runDelete = async (dialogMode) => {
-		const events = [];
-		const del = makeDeleteFragmentModal({
-			dialogMode,
-			publicLookupDefault: dialogMode === 'alert' ? '1' : '0',
-			publicDefault: makeEl({
-				hidden: dialogMode !== 'alert',
-				textContent:
-					'Public lookup reverts to Anonymous. About public lookup fallback',
-				selectors: {
-					'[data-delete-credential-public-default-text]': makeEl({
-						textContent: 'Public lookup reverts to Anonymous.',
-					}),
-				},
-			}),
-		});
-		const host = makeEl({
-			hidden: true,
-			selectors: { '[data-provider-modal]': del.modal },
-			dispatchEvent: (ev) => events.push(ev.type),
-			replaceChildren: () => events.push('replaceChildren'),
-		});
-		const region = makeModalRegion(host);
-		const trigger = makeTrigger(
-			{ 'data-id': `cred-${dialogMode}` },
-			{
-				closest(sel) {
-					if (sel === '#ran-booster-provider-profile-region') {
-						return region;
-					}
-					return sel.includes('open-delete-credential-modal')
-						? trigger
-						: null;
-				},
-			}
-		);
-		trigger.classList.add('ran-booster-open-delete-credential-modal');
-		const env = boot({
-			byId: { 'ran-booster-provider-profile-region': region },
-			fetchImpl: async () => ({
-				ok: true,
-				text: async () =>
-					`<div id="ran-booster-delete-access-modal" data-provider-modal="delete-access" data-dialog-mode="${dialogMode}"></div>`,
-			}),
-		});
-		env.win.CustomEvent = class {
-			constructor(type, init) {
-				this.type = type;
-				this.detail = init?.detail;
-			}
-		};
-		env.doc.fire('click', makeEvent({ target: trigger, button: 0 }));
-		await new Promise((r) => setTimeout(r, 0));
-		return { env, events };
-	};
-
-	const alertRun = await runDelete('alert');
-	assert.deepEqual(
-		[...(alertRun.env.confirmCalls[0]?.opts.details || [])],
-		[
-			'No managed package uses this credential.',
-			'Public lookup reverts to Anonymous.',
-		]
-	);
-	alertRun.env.confirmCalls[0].onCancel();
-	assert.deepEqual(alertRun.events, [
-		'htmx:beforeCleanupElement',
-		'replaceChildren',
-	]);
-
-	const dialogRun = await runDelete('dialog');
-	assert.equal(dialogRun.env.openDialogCalls.length, 1);
-	dialogRun.env.closeLastDialog();
-	assert.deepEqual(dialogRun.events, [
-		'htmx:beforeCleanupElement',
-		'replaceChildren',
-	]);
-
-	// Popover runtime mounts <details data-ran-booster-popover> inside on-demand fragments on htmx:afterProcessNode.
-	const listeners = new Map();
-	let mounts = 0;
-	const doc = makeEl({
-		readyState: 'complete',
-		activeElement: null,
-		createElement: () => ((mounts += 1), makeEl({ remove() {} })),
-		querySelectorAll: () => [],
-		addEventListener: (t, fn) =>
-			listeners.set(t, [...(listeners.get(t) || []), fn]),
-	});
+test('applyFieldKindMeta syncs config label, popover content/visibility, lifecycle events, and aria-describedby across kind switches', () => {
+	const anchorEvents = [];
+	const labelSpan = makeEl({ textContent: 'Resource owner (required)' });
+	const paragraph = makeEl({ textContent: 'Initial help.' });
+	const content = makeEl({ selectors: { p: paragraph } });
+	const srText = makeEl({ textContent: 'About Resource owner' });
 	const details = makeEl(
 		{
-			ownerDocument: doc,
+			open: true,
+			hidden: false,
 			selectors: {
-				':scope > summary': makeEl({ textContent: 'About deleting' }),
-				':scope > [data-ran-booster-popover-content]': makeEl({
-					remove() {},
-				}),
-			},
-			after() {},
-			append() {},
-		},
-		{ 'data-ran-booster-popover-close-label': 'Close' }
-	);
-	const win = makeEl({
-		ranBoosterUI: {
-			version: '0.26.0',
-			Popover: { Root: 1, Trigger: 1, Popup: 1, Title: 1, Close: 1 },
-		},
-		wp: {
-			domReady: (fn) => fn(),
-			element: {
-				createElement: (t, p, ...c) => ({ t, p, c }),
-				createRoot: () => ({ render() {}, unmount() {} }),
-				flushSync: (fn) => fn(),
-				useState: (v) => [v, () => {}],
-				useEffect: () => {},
+				'[data-ran-booster-popover-content]': content,
+				'summary .screen-reader-text': srText,
 			},
 		},
-	});
-	const globals = { Map, queueMicrotask };
-	runAsset(readAsset('ran-booster-cards.js'), { doc, win, globals });
-	runAsset(readAsset('ran-booster-popover.js'), { doc, win, globals });
-	assert.equal(mounts, 0);
-	const elt = makeEl({
-		matches: () => false,
-		querySelectorAll: (s) =>
-			s === 'details[data-ran-booster-popover]' ? [details] : [],
-	});
-	(listeners.get('htmx:afterProcessNode') || []).forEach((fn) =>
-		fn({ detail: { elt } })
+		{ 'data-ran-booster-popover': '' }
 	);
-	assert.equal(mounts, 1);
+	const anchor = makeEl({
+		selectors: { 'details.ran-booster-popover': details },
+		dispatchEvent: (ev) => anchorEvents.push(ev.type),
+	});
+	const configInput = makeEl(
+		{
+			id: 'ran-booster-access-config-owner',
+			type: 'text',
+			placeholder: '',
+		},
+		{
+			'aria-describedby':
+				'ran-booster-access-config-owner-error ran-booster-access-config-owner-help',
+		}
+	);
+	const kindMeta = JSON.stringify({
+		'fine-grained': {
+			label: 'Resource owner (required)',
+			help_label: 'About Resource owner',
+			type: 'text',
+			required: true,
+			placeholder: 'octocat',
+			description: 'GitHub username or org.',
+		},
+		enterprise: {
+			label: 'Enterprise host (required)',
+			help_label: 'About Enterprise host',
+			type: 'url',
+			required: true,
+			placeholder: 'https://git.example',
+			description: 'Base URL for enterprise host.',
+		},
+		plain: {
+			label: 'Account scope',
+			help_label: 'About Account scope',
+			type: 'text',
+			required: false,
+			placeholder: '',
+			description: '',
+		},
+	});
+	const configField = makeEl(
+		{
+			selectors: {
+				input: configInput,
+				'[data-credential-config-label]': labelSpan,
+				'.ran-booster-popover-anchor': anchor,
+			},
+		},
+		{
+			'data-kinds': 'fine-grained,enterprise,plain',
+			'data-required': '1',
+			'data-kind-meta': kindMeta,
+		}
+	);
+	const options = [
+		makeEl(
+			{ value: 'fine-grained' },
+			{ 'data-secret-label': 'Fine-grained PAT' }
+		),
+		makeEl(
+			{ value: 'enterprise' },
+			{ 'data-secret-label': 'Enterprise PAT' }
+		),
+		makeEl({ value: 'plain' }, { 'data-secret-label': 'Classic PAT' }),
+	];
+	const kindSelect = makeEl({
+		value: 'fine-grained',
+		selectedIndex: 0,
+		options,
+	});
+	const form = makeEl({
+		elements: { 'ran_booster[expires_on]': null },
+		selectors: {
+			'.ran-booster-credential-kind': kindSelect,
+			'.ran-booster-secret-label': makeEl(),
+			'.ran-booster-secret-input': makeEl({ dataset: {} }),
+		},
+		querySelectorAll: (sel) =>
+			sel === '.ran-booster-credential-config-field' ? [configField] : [],
+	});
+	const editor = makeEl({
+		hidden: false,
+		dataset: {},
+		selectors: {
+			form,
+			'.ran-booster-credential-kind': kindSelect,
+			'.ran-booster-secret-label': makeEl(),
+			'.ran-booster-secret-input': makeEl({ dataset: {} }),
+		},
+		querySelectorAll: (sel) =>
+			sel === '.ran-booster-credential-config-field' ? [configField] : [],
+	});
+
+	boot({ elements: { '#ran-booster-credential-editor': editor } });
+
+	// Initial bind syncs active kind, strips stale -help pointer, and preserves -error.
+	assert.equal(labelSpan.textContent, 'Resource owner (required)');
+	assert.equal(paragraph.textContent, 'GitHub username or org.');
+	assert.equal(srText.textContent, 'About Resource owner');
+	assert.equal(details.hidden, false);
+	assert.equal(details.open, false);
+	assert.equal(details.hasAttribute('data-ran-booster-popover'), true);
+	assert.equal(
+		configInput.getAttribute('aria-describedby'),
+		'ran-booster-access-config-owner-error'
+	);
+	assert.deepEqual(anchorEvents, [
+		'htmx:beforeCleanupElement',
+		'htmx:afterProcessNode',
+	]);
+
+	// Switching to a kind with different copy updates label, popover title, body, and remounts.
+	anchorEvents.length = 0;
+	kindSelect.value = 'enterprise';
+	kindSelect.selectedIndex = 1;
+	kindSelect.fire('change');
+	assert.equal(labelSpan.textContent, 'Enterprise host (required)');
+	assert.equal(configInput.type, 'url');
+	assert.equal(paragraph.textContent, 'Base URL for enterprise host.');
+	assert.equal(srText.textContent, 'About Enterprise host');
+	assert.equal(details.hidden, false);
+	assert.equal(details.hasAttribute('data-ran-booster-popover'), true);
+	assert.deepEqual(anchorEvents, [
+		'htmx:beforeCleanupElement',
+		'htmx:afterProcessNode',
+	]);
+
+	// Switching to a kind with empty description tears down, hides details, and drops the mount attribute.
+	anchorEvents.length = 0;
+	kindSelect.value = 'plain';
+	kindSelect.selectedIndex = 2;
+	kindSelect.fire('change');
+	assert.equal(labelSpan.textContent, 'Account scope');
+	assert.equal(paragraph.textContent, '');
 	assert.equal(details.hidden, true);
+	assert.equal(details.hasAttribute('data-ran-booster-popover'), false);
+	assert.equal(
+		configInput.getAttribute('aria-describedby'),
+		'ran-booster-access-config-owner-error'
+	);
+	assert.deepEqual(anchorEvents, ['htmx:beforeCleanupElement']);
 });

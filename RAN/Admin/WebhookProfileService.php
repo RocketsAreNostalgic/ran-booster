@@ -32,31 +32,80 @@ final readonly class WebhookProfileService {
 	) {}
 
 	/**
+	 * Validate manual webhook-secret save input without persisting or echoing secrets.
+	 *
+	 * @return array<string, string> Map of field name to translated validation error message.
+	 */
+	public function validate_save_input( ProviderCode $provider, ?string $id, string $label, string $scope, string $target, #[\SensitiveParameter] string $secret, bool $manual_setup = false ): array {
+		try {
+			$errors = $this->validate_save_fields( $provider, $id, $label, $scope, $target, $secret )['errors'];
+		} catch ( \Throwable ) {
+			return array();
+		}
+		if ( ! $manual_setup ) {
+			return $errors;
+		}
+		if ( '' === $secret ) {
+			return array( 'secret' => __( 'Enter the webhook secret.', 'ran-booster' ) );
+		}
+
+		return isset( $errors['secret'] ) ? array( 'secret' => $errors['secret'] ) : array();
+	}
+
+	/**
+	 * Single source of validation for both validate_save_input() and save().
+	 *
+	 * @return array{
+	 *     errors: array<string, string>,
+	 *     admin: \RAN\RepositoryProvider\Admin\ProviderAdminMetadata,
+	 *     normalizer: WebhookNormalizer,
+	 *     scope_metadata: ?\RAN\RepositoryProvider\Admin\WebhookScopeMetadata
+	 * }
+	 */
+	private function validate_save_fields( ProviderCode $provider, ?string $id, string $label, string $scope, string $target, #[\SensitiveParameter] string $secret ): array {
+		$admin          = CredentialProfileService::require_provider_admin( $this->providers, $provider );
+		$normalizer     = $this->providers->require_capability( $provider, WebhookNormalizer::class );
+		$errors         = array();
+		$scope_metadata = $admin->get_webhook_scope( $scope );
+		if ( '' === trim( $label ) ) {
+			$errors['label'] = __( 'Enter a label for this credential.', 'ran-booster' );
+		}
+		if ( null === $scope_metadata ) {
+			$errors['scope'] = __( 'Choose a supported webhook secret scope.', 'ran-booster' );
+		} elseif ( $scope_metadata->requires_target && '' === trim( $target ) ) {
+			$errors['target'] = __( 'Enter the target for this webhook secret scope.', 'ran-booster' );
+		}
+		if ( null === $id && '' === $secret ) {
+			$errors['secret'] = __( 'Enter the webhook secret.', 'ran-booster' );
+		} elseif ( '' !== $secret && ( strlen( $secret ) < 32 || strlen( $secret ) > 512 || 1 === preg_match( '/[\x00-\x1F\x7F]/', $secret ) ) ) {
+			$errors['secret'] = __( 'Enter a webhook secret containing 32 to 512 bytes without control characters.', 'ran-booster' );
+		}
+
+		return array(
+			'errors'         => $errors,
+			'admin'          => $admin,
+			'normalizer'     => $normalizer,
+			'scope_metadata' => $scope_metadata,
+		);
+	}
+
+	/**
 	 * Validate, persist, and read-back verify a manual webhook signing-secret profile.
 	 *
 	 * @return array{message: string, rotated_webhook: ?string}
 	 * @throws CredentialRequestException When scope, target, secret, capacity, or read-back checks fail.
 	 */
 	public function save( ProviderCode $provider, ?string $id, string $label, string $scope, string $target, #[\SensitiveParameter] string $secret ): array {
-		$admin          = CredentialProfileService::require_provider_admin( $this->providers, $provider );
-		$normalizer     = $this->providers->require_capability( $provider, WebhookNormalizer::class );
-		$scope_metadata = $admin->get_webhook_scope( $scope );
-		if ( null === $scope_metadata ) {
+		$validated = $this->validate_save_fields( $provider, $id, $label, $scope, $target, $secret );
+		if ( array() !== $validated['errors'] ) {
+			$first_field = (string) array_key_first( $validated['errors'] );
 			// phpcs:ignore WordPress.Security.EscapeOutput.ExceptionNotEscaped -- Fixed translated failure text is escaped by the controller response boundary, not when thrown.
-			throw new CredentialRequestException( __( 'Choose a supported webhook secret scope.', 'ran-booster' ), field: 'scope' );
+			throw new CredentialRequestException( $validated['errors'][ $first_field ], field: $first_field );
 		}
-		if ( $scope_metadata->requires_target && '' === trim( $target ) ) {
-			// phpcs:ignore WordPress.Security.EscapeOutput.ExceptionNotEscaped -- Fixed translated failure text is escaped by the controller response boundary, not when thrown.
-			throw new CredentialRequestException( __( 'Enter the target for this webhook secret scope.', 'ran-booster' ), field: 'target' );
-		}
-		if ( null === $id && '' === $secret ) {
-			// phpcs:ignore WordPress.Security.EscapeOutput.ExceptionNotEscaped -- Fixed translated failure text is escaped by the controller response boundary, not when thrown.
-			throw new CredentialRequestException( __( 'Enter the webhook secret.', 'ran-booster' ), field: 'secret' );
-		}
-		if ( '' !== $secret && ( strlen( $secret ) < 32 || strlen( $secret ) > 512 || 1 === preg_match( '/[\x00-\x1F\x7F]/', $secret ) ) ) {
-			// phpcs:ignore WordPress.Security.EscapeOutput.ExceptionNotEscaped -- Fixed translated failure text is escaped by the controller response boundary, not when thrown.
-			throw new CredentialRequestException( __( 'Enter a webhook secret containing 32 to 512 bytes without control characters.', 'ran-booster' ), field: 'secret' );
-		}
+		$admin          = $validated['admin'];
+		$normalizer     = $validated['normalizer'];
+		$scope_metadata = $validated['scope_metadata'];
+		assert( null !== $scope_metadata );
 		$authority_id = '';
 		try {
 			if ( 'repository' === $scope ) {

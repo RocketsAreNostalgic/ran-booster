@@ -260,8 +260,8 @@ final class ProviderSettingsCredentialsViewTest extends TroubleshootingViewTestC
 		self::assert_xpath_count( 1, $xpath, '//tbody/tr[@class="ran-booster-provider-management-table__result"][not(@hidden)]//*[@id="ran-booster-credential-validation-error-profile_one"]' );
 		self::assert_xpath_count( 1, $xpath, '//tbody/tr[@class="ran-booster-provider-management-table__result"][@hidden]//*[@id="ran-booster-credential-validation-error-profile_two"]' );
 		self::assert_xpath_count( 1, $xpath, '//form[@data-ran-booster-credential-validation and @hx-target="#ran-booster-credential-validation-error-profile_one"]' );
-		self::assert_xpath_count( 1, $xpath, '//a[contains(@class,"ran-booster-open-delete-credential-modal") and @data-id="profile_one" and @data-usage-total="2" and @data-usage-template="ran-booster-delete-credential-usage-0" and @data-public-lookup-default="1"]' );
-		self::assert_xpath_count( 1, $xpath, '//template[@id="ran-booster-delete-credential-usage-0"]//a[normalize-space(.)="Private Plugin"]' );
+		self::assert_xpath_count( 1, $xpath, '//a[contains(@class,"ran-booster-open-delete-credential-modal") and @data-modal="delete-access" and @data-id="profile_one" and contains(@hx-get,"modal=delete-access") and contains(@hx-get,"id=profile_one") and @hx-target="#ran-booster-provider-modal-host"]' );
+		self::assert_xpath_count( 0, $xpath, '//template[@id="ran-booster-delete-credential-usage-0"]' );
 		self::assertSame( 'Expiry unknown', self::xpath_text( $xpath, '//*[@id="ran-booster-credential-health-profile_one"]' ) );
 		self::assertStringNotContainsString( 'Rejected', self::xpath_text( $xpath, '//*[@id="ran-booster-credential-validation-error-profile_two"]' ) );
 		self::assertSame( 1, substr_count( $html, 'Rejected &lt;unsafe&gt;' ) );

@@ -131,11 +131,6 @@
 			}
 			return true;
 		},
-		clearFieldErrors(scope) {
-			scope
-				?.querySelectorAll?.(`[${errAttr}]`)
-				?.forEach((el) => notice.clearFieldError(el, { scope }));
-		},
 		clearFieldErrorSummary(container) {
 			container
 				?.querySelectorAll?.(`[${sumAttr}]`)

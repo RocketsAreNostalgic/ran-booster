@@ -2110,6 +2110,9 @@
 			}
 			activeManagedMatchKey = key;
 			form.setAttribute?.('data-ran-booster-managed-match', '1');
+			form.querySelectorAll?.(
+				'[data-ran-booster-managed-match-link]'
+			)?.forEach((n) => n.remove());
 			for (const b of [primary, another]) {
 				if (b) {
 					b.disabled = true;
@@ -2141,12 +2144,39 @@
 				form,
 				'[data-ran-booster-repository-lookup-status]'
 			);
-			const existing = $(status, '.ran-booster-repository-lookup__match');
-			if (existing) {
+			let notice = $(status, '.ran-booster-repository-lookup__match');
+			if (!notice && status) {
+				const tpl = $(
+					form,
+					'template[data-ran-booster-managed-match-template]'
+				);
+				const src =
+					tpl?.content?.firstElementChild || tpl?.firstElementChild;
+				if (src) {
+					notice = doc.importNode
+						? doc.importNode(src, true)
+						: src.cloneNode(true);
+					if (!subdirectoryInput) {
+						$(notice, '[data-ran-booster-managed-match-subfolder]')
+							?.closest?.('p')
+							?.remove();
+					}
+					status.appendChild(notice);
+				}
+			}
+			if (notice) {
+				const manageA = $(
+					notice,
+					'[data-ran-booster-managed-match-notice-link]'
+				);
+				if (manageA) {
+					manageA.href = match.url;
+					manageA.textContent = manageLabel;
+				}
 				status.hidden = false;
 			}
 			window.ranBoosterAnnounce?.(
-				(existing?.textContent || '').trim() ||
+				(notice?.textContent || '').trim() ||
 					__('Already managed by Booster.', 'ran-booster') +
 						' ' +
 						manageLabel,

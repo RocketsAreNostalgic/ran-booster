@@ -956,16 +956,7 @@ final class RepositoryPickerControllerTest extends TestCase {
 			'public',
 			array( 'provider' => 'gh' )
 		);
-		self::assert_contains_all(
-			$browse_html,
-			array(
-				'id="ran-booster-repository-picker-status"',
-				'id="ran-booster-repository-picker-list"',
-				'hx-swap-oob="innerHTML"',
-				'1 repository',
-				'data-ran-booster-repo-locator="acme/widget"',
-			)
-		);
+		self::assert_contains_all( $browse_html, array( 'id="ran-booster-repository-picker-status"', 'id="ran-booster-repository-picker-list"', 'hx-swap-oob="innerHTML"', '1 repository', 'data-ran-booster-repo-locator="acme/widget"' ) );
 	}
 
 	public function test_render_provider_switch_response_uses_presenter_gates_trust_oob_and_preserves_403_mode(): void {
@@ -992,36 +983,17 @@ final class RepositoryPickerControllerTest extends TestCase {
 
 		$ok = $controller->render_provider_switch_response( 'gh', 'cred_a' );
 		self::assertSame( 200, $ok['status'] );
-		self::assert_contains_all(
-			$ok['html'],
-			array(
-				'data-ran-booster-picker-response="1"',
-				'data-ran-booster-picker-mode="provider_switch"',
-				'data-ran-booster-provider-code="gh"',
-				'id="ran-booster-credential-field"',
-				'hx-swap-oob="outerHTML"',
-				'id="ran-booster-repository-name-error"',
-				'id="ran-booster-repository-picker-list"',
-			)
-		);
+		self::assert_contains_all( $ok['html'], array( 'data-ran-booster-picker-response="1"', 'data-ran-booster-picker-mode="provider_switch"', 'data-ran-booster-provider-code="gh"', 'id="ran-booster-credential-field"', 'hx-swap-oob="outerHTML"', 'id="ran-booster-repository-name-error"', 'id="ran-booster-repository-picker-list"' ) );
 		self::assertStringNotContainsString( 'id="ran-booster-provider-trust-notice"', $ok['html'] );
 
 		// Non-bundled provider with a trust notice emits the OOB trust-notice fragment.
-		$ext_controller = $this->controller( new ExternalFixtureProvider( 'fixture' ), array( 'cred_a' ) );
-		$ext_ok         = $ext_controller->render_provider_switch_response( 'fixture', 'cred_a' );
+		$ext_ok = $this->controller( new ExternalFixtureProvider( 'fixture' ), array( 'cred_a' ) )->render_provider_switch_response( 'fixture', 'cred_a' );
 		self::assertSame( 200, $ext_ok['status'] );
 		self::assertStringContainsString( 'id="ran-booster-provider-trust-notice"', $ext_ok['html'] );
 
 		$missing = $controller->render_provider_switch_response( 'unknown-provider' );
 		self::assertSame( 400, $missing['status'] );
-		self::assert_contains_all(
-			$missing['html'],
-			array(
-				'data-ran-booster-picker-ok="0"',
-				'data-ran-booster-picker-mode="provider_switch"',
-				'The selected Git provider is not available.',
-			)
-		);
+		self::assert_contains_all( $missing['html'], array( 'data-ran-booster-picker-ok="0"', 'data-ran-booster-picker-mode="provider_switch"', 'The selected Git provider is not available.' ) );
 		self::assertStringNotContainsString( 'id="ran-booster-repository-name-error"', $missing['html'] );
 
 		// Invalid nonce on a provider_switch HTMX POST preserves provider_switch mode on 403.
@@ -1034,23 +1006,12 @@ final class RepositoryPickerControllerTest extends TestCase {
 		$GLOBALS['ran_booster_repository_admin_nonce_valid'] = false;
 		ob_start();
 		try {
-			self::assert_throws(
-				RuntimeException::class,
-				static fn () => $controller->handle(),
-				expected_message: 'ran_booster_test_wp_die'
-			);
+			self::assert_throws( RuntimeException::class, static fn () => $controller->handle(), expected_message: 'ran_booster_test_wp_die' );
 		} finally {
 			$htmx_html = (string) ob_get_clean();
 			unset( $_SERVER['HTTP_HX_REQUEST'], $GLOBALS['ran_booster_repository_admin_nonce_valid'] );
 		}
-		self::assert_contains_all(
-			$htmx_html,
-			array(
-				'data-ran-booster-picker-ok="0"',
-				'data-ran-booster-picker-mode="provider_switch"',
-				'Reload this page',
-			)
-		);
+		self::assert_contains_all( $htmx_html, array( 'data-ran-booster-picker-ok="0"', 'data-ran-booster-picker-mode="provider_switch"', 'Reload this page' ) );
 	}
 
 	/** @return iterable<string, array{string}> */

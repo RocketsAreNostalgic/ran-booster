@@ -36,15 +36,11 @@ const cleanCredentialReturnUrl = loadFunction(
 );
 
 test('findFormControl resolves form-associated controls outside the form subtree', () => {
-	const outside = {
-		matches: (sel) => sel === '.ran-booster-branch-input',
-	};
-	const inside = {
-		matches: (sel) => sel === '.ran-booster-repository-input',
-	};
+	const outside = { matches: (s) => s === '.ran-booster-branch-input' };
+	const inside = { matches: (s) => s === '.ran-booster-repository-input' };
 	const form = {
 		elements: [inside, outside],
-		querySelector: (sel) => (inside.matches(sel) ? inside : null),
+		querySelector: (s) => (inside.matches(s) ? inside : null),
 	};
 	assert.equal(
 		findFormControl(form, '.ran-booster-repository-input'),
@@ -61,14 +57,12 @@ test('filterRenderedRepositories filters rows locally in 0ms, preserves partial 
 		$,
 		__: (t) => t,
 		repositoryResultStatus,
-		window: {
-			ranBoosterAnnounce: (msg, pol) => spoken.push({ msg, pol }),
-		},
+		window: { ranBoosterAnnounce: (msg, pol) => spoken.push({ msg, pol }) },
 	});
-	const row = (filterText, label) =>
+	const row = (text, label) =>
 		Object.assign(new FakeElement('button'), {
 			className: 'ran-booster-repository-picker__repository',
-			dataset: { ranBoosterRepoFilterText: filterText },
+			dataset: { ranBoosterRepoFilterText: text },
 			textContent: label,
 		});
 	const rows = [
@@ -77,12 +71,7 @@ test('filterRenderedRepositories filters rows locally in 0ms, preserves partial 
 	];
 	let emptyEl = null;
 	const list = {
-		ownerDocument: {
-			createElement: (tag) => {
-				const el = new FakeElement(tag);
-				return el;
-			},
-		},
+		ownerDocument: { createElement: (t) => new FakeElement(t) },
 		querySelectorAll: () => rows,
 		querySelector: () => emptyEl,
 		appendChild(el) {
@@ -92,37 +81,38 @@ test('filterRenderedRepositories filters rows locally in 0ms, preserves partial 
 	const status = { textContent: '' };
 
 	filter(list, status, 'Partial warning.', 'alpha');
-	assert.equal(rows[0].hidden, false);
-	assert.equal(rows[1].hidden, true);
-	assert.equal(status.textContent, '1 repository. Partial warning.');
+	assert.deepEqual(
+		[rows[0].hidden, rows[1].hidden, status.textContent],
+		[false, true, '1 repository. Partial warning.']
+	);
 	assert.deepEqual(spoken.at(-1), {
 		msg: '1 repository. Partial warning.',
 		pol: 'polite',
 	});
 
 	filter(list, status, '', 'main');
-	assert.equal(rows[0].hidden, true);
-	assert.equal(rows[1].hidden, true);
-	assert.equal(emptyEl.hidden, false);
-	assert.equal(status.textContent, '0 repositories');
+	assert.deepEqual(
+		[rows[0].hidden, rows[1].hidden, emptyEl.hidden, status.textContent],
+		[true, true, false, '0 repositories']
+	);
 	assert.deepEqual(spoken.at(-1), {
 		msg: 'No repositories were found for that filter.',
 		pol: 'polite',
 	});
 
 	filter(list, status, '', '');
-	assert.equal(rows[0].hidden, false);
-	assert.equal(rows[1].hidden, false);
-	assert.equal(emptyEl.hidden, true);
-	assert.equal(status.textContent, '2 repositories');
+	assert.deepEqual(
+		[rows[0].hidden, rows[1].hidden, emptyEl.hidden, status.textContent],
+		[false, false, true, '2 repositories']
+	);
 });
 
 test('dispatchRepositoryContextChanged includes reason, found state, and optional repository payload', () => {
 	const dispatched = [];
-	const attributes = new Map([['data-ran-booster-repository-found', '1']]);
+	const attrs = new Map([['data-ran-booster-repository-found', '1']]);
 	const form = {
-		getAttribute: (name) => attributes.get(name) ?? null,
-		dispatchEvent: (event) => dispatched.push(event),
+		getAttribute: (n) => attrs.get(n) ?? null,
+		dispatchEvent: (e) => dispatched.push(e),
 	};
 	const dispatch = loadFunction(source, 'dispatchRepositoryContextChanged', {
 		attr,
@@ -140,7 +130,7 @@ test('dispatchRepositoryContextChanged includes reason, found state, and optiona
 		repository: { locator: 'acme/widget', default_branch: 'main' },
 	});
 
-	attributes.set('data-ran-booster-repository-found', '0');
+	attrs.set('data-ran-booster-repository-found', '0');
 	dispatch(form, 'repository');
 	assert.deepEqual(dispatched[1].detail, {
 		reason: 'repository',
@@ -154,57 +144,43 @@ test('credential-return normalization and URL cleanup preserve release-failure r
 		normalizeInstallReturnState({ version: 1, page: 'other' }),
 		null
 	);
-	assert.deepEqual(
-		normalizeInstallReturnState({
-			version: 1,
-			page: 'ran-booster-plugins-create',
-			provider: 'gh',
-			repository: 'acme/plugin',
-			credentialId: 'cred_1',
-			branch: 'main',
-			subdirectory: 'packages/app',
-			deploymentPolicy: 'automatic',
-			focusField: 'credential',
-			retryLookup: true,
-		}),
-		{
-			version: 1,
-			page: 'ran-booster-plugins-create',
-			provider: 'gh',
-			repository: 'acme/plugin',
-			credentialId: 'cred_1',
-			branch: 'main',
-			subdirectory: 'packages/app',
-			deploymentPolicy: 'automatic',
-			focusField: 'credential',
-			retryLookup: true,
-		}
-	);
-
+	const sample = {
+		version: 1,
+		page: 'ran-booster-plugins-create',
+		provider: 'gh',
+		repository: 'acme/plugin',
+		credentialId: 'cred_1',
+		branch: 'main',
+		subdirectory: 'packages/app',
+		deploymentPolicy: 'automatic',
+		focusField: 'credential',
+		retryLookup: true,
+	};
+	assert.deepEqual(normalizeInstallReturnState(sample), sample);
 	const runClean = (href) => {
 		const replaced = [];
 		cleanCredentialReturnUrl({
 			location: { href },
 			history: {
 				state: null,
-				replaceState: (_s, _t, next) => replaced.push(next),
+				replaceState: (_s, _t, n) => replaced.push(n),
 			},
 		});
 		return replaced;
 	};
+	const base =
+		'https://example.test/wp-admin/admin.php?page=ran-booster-plugins-create';
 	assert.deepEqual(
 		runClean(
-			'https://example.test/wp-admin/admin.php?page=ran-booster-plugins-create&provider=gh&return_repository=owner%2Fexample&ran_booster_release_result=release_unavailable&ran_booster_release_success=0'
+			`${base}&provider=gh&return_repository=owner%2Fexample&ran_booster_release_result=release_unavailable&ran_booster_release_success=0`
 		),
 		[]
 	);
 	assert.deepEqual(
 		runClean(
-			'https://example.test/wp-admin/admin.php?page=ran-booster-plugins-create&credential_saved=cred_1&return_repository=owner%2Fexample'
+			`${base}&credential_saved=cred_1&return_repository=owner%2Fexample`
 		),
-		[
-			'https://example.test/wp-admin/admin.php?page=ran-booster-plugins-create',
-		]
+		[base]
 	);
 });
 
@@ -213,6 +189,8 @@ function createPickerHarness({
 	initialProvider = 'gh',
 	settling = false,
 } = {}) {
+	const mk = (tag, props = {}, attrs = {}) =>
+		Object.assign(new FakeElement(tag, {}, attrs), props);
 	const spoken = [];
 	const triggers = [];
 	const processed = [];
@@ -224,50 +202,34 @@ function createPickerHarness({
 			JSON.stringify({ version: 3, lastProvider: savedLastProvider })
 		);
 	}
-	const settlingHost = settling
-		? Object.assign(new FakeElement('div'), { id: 'wpbody-content' })
-		: null;
-	const form = Object.assign(
-		new FakeElement(
-			'form',
-			{},
-			{
-				'data-ran-booster-package-create': '1',
-				'data-ran-booster-repository-found': '0',
-			}
-		),
-		{ isConnected: true }
+	const settlingHost = settling ? mk('div', { id: 'wpbody-content' }) : null;
+	const closestSettle = (s) =>
+		s.includes('htmx-settling') ? settlingHost : null;
+	const form = mk(
+		'form',
+		{ isConnected: true },
+		{
+			'data-ran-booster-package-create': '1',
+			'data-ran-booster-repository-found': '0',
+		}
 	);
-	const prov = Object.assign(new FakeElement('select'), {
+	const prov = mk('select', {
 		form,
 		value: initialProvider,
 		options: [{ value: 'gh' }, { value: 'bb' }, { value: 'bad' }],
-		closest: (sel) => (sel.includes('htmx-settling') ? settlingHost : null),
+		closest: closestSettle,
 	});
-	const cred = Object.assign(new FakeElement('select'), {
+	const cred = mk('select', {
 		form,
 		value: 'cred_old',
 		options: [{ value: '' }, { value: 'cred_old' }],
-		matches: (sel) => sel === '.ran-booster-credential-input',
+		matches: (s) => s === '.ran-booster-credential-input',
 	});
-	const repo = Object.assign(new FakeElement('input'), {
-		form,
-		value: 'acme/widget',
-		readOnly: false,
-	});
-	const subdir = Object.assign(new FakeElement('input'), {
-		form,
-		value: 'packages/sub',
-	});
-	const branch = Object.assign(new FakeElement('input'), {
-		form,
-		value: '',
-	});
-	const primary = Object.assign(new FakeElement('button'), {
-		disabled: false,
-		hidden: false,
-	});
-	const connectWrap = new FakeElement(
+	const repo = mk('input', { form, value: 'acme/widget', readOnly: false });
+	const subdir = mk('input', { form, value: 'packages/sub' });
+	const branch = mk('input', { form, value: '' });
+	const primary = mk('button', { disabled: false, hidden: false });
+	const connectWrap = mk(
 		'div',
 		{},
 		{
@@ -283,80 +245,116 @@ function createPickerHarness({
 			]),
 		}
 	);
-	const connectSelect = Object.assign(new FakeElement('select'), {
+	const connectSelect = mk('select', {
 		value: '',
 		selectedOptions: [{ value: '', getAttribute: () => '' }],
 		querySelectorAll: () => [],
 	});
-	const btn = Object.assign(
-		new FakeElement(
-			'button',
-			{},
-			{
-				'data-package-type': 'plugin',
-				'data-ran-booster-browse-available': '1',
-			}
-		),
+	const btn = mk(
+		'button',
+		{ form, closest: closestSettle },
 		{
-			form,
-			closest: (sel) =>
-				sel.includes('htmx-settling') ? settlingHost : null,
+			'data-package-type': 'plugin',
+			'data-ran-booster-browse-available': '1',
 		}
 	);
-	const repoErr = Object.assign(new FakeElement('p'), {
-		id: 'ran-booster-repository-name-error',
-		hidden: true,
-	});
-	const credErr = Object.assign(new FakeElement('p'), {
-		id: 'ran-booster-credential-id-error',
-		hidden: true,
-	});
-	const status = Object.assign(new FakeElement('div'), {
+	const makeManagedNotice = () => {
+		const manageA = mk('a', { href: '#', textContent: 'Manage ' });
+		const notice = mk('div', {
+			className: 'ran-booster-repository-lookup__match',
+			querySelector: (s) =>
+				s.includes('managed-match-notice-link') ? manageA : null,
+			cloneNode: () => makeManagedNotice(),
+			remove() {
+				const i = status.children.indexOf(this);
+				if (i >= 0) {
+					status.children.splice(i, 1);
+				}
+			},
+		});
+		Object.defineProperty(notice, 'textContent', {
+			get: () => `Already managed by Booster. ${manageA.textContent}`,
+		});
+		return notice;
+	};
+	let responseNode = null;
+	const status = mk('div', {
 		id: 'ran-booster-repository-lookup-status',
 		hidden: true,
+		querySelector(sel) {
+			if (sel.includes('picker-response')) {
+				return responseNode;
+			}
+			return sel === '.ran-booster-repository-lookup__match'
+				? this.children.find((c) =>
+						String(c.className || '').includes('lookup__match')
+					) || null
+				: null;
+		},
 	});
-	const panel = Object.assign(new FakeElement('div'), { hidden: true });
-	const panelStatus = new FakeElement('p');
-	const search = Object.assign(new FakeElement('input'), { disabled: true });
-	const close = Object.assign(new FakeElement('button'), { hidden: true });
-	const list = new FakeElement('div');
+	const close = mk('button', { hidden: true });
+	const list = mk('div', {
+		contains: (node) => list.children.includes(node),
+	});
 	const bySel = {
 		'.ran-booster-provider-input': prov,
 		'.ran-booster-repository-input': repo,
 		'.ran-booster-credential-input': cred,
 		'.ran-booster-branch-input': branch,
+		'.ran-booster-branch-input, [name="ran_booster[branch]"]': branch,
+		'.ran-booster-subdirectory-input, [name="ran_booster[subdirectory]"]':
+			subdir,
 		'.ran-booster-subdirectory-input, input[name="ran_booster[subdirectory]"]':
 			subdir,
 		'[data-ran-booster-repository-lookup]': btn,
 		'.ran-booster-open-repository-picker': btn,
-		'[data-ran-booster-field-error="repository"]': repoErr,
-		'[data-ran-booster-field-error="credential"]': credErr,
+		'[data-ran-booster-field-error="repository"]': mk('p', {
+			id: 'ran-booster-repository-name-error',
+			hidden: true,
+		}),
+		'[data-ran-booster-field-error="credential"]': mk('p', {
+			id: 'ran-booster-credential-id-error',
+			hidden: true,
+		}),
 		'[data-ran-booster-repository-lookup-status]': status,
-		'[data-ran-booster-repository-picker-panel]': panel,
-		'.ran-booster-repository-picker__status': panelStatus,
-		'.ran-booster-repository-picker__search': search,
+		'template[data-ran-booster-managed-match-template]': {
+			content: { firstElementChild: makeManagedNotice() },
+		},
+		'[data-ran-booster-repository-picker-panel]': mk('div', {
+			hidden: true,
+		}),
+		'.ran-booster-repository-picker__status': new FakeElement('p'),
+		'.ran-booster-repository-picker__search': mk('input', {
+			disabled: true,
+		}),
 		'.ran-booster-repository-picker__close': close,
 		'.ran-booster-repository-picker__list': list,
 		'[data-ran-booster-connect]': connectWrap,
 		'[data-ran-booster-connect-select]': connectSelect,
 		'[data-ran-booster-install-submit="primary"]': primary,
 	};
+	form.dispatchEvent = (ev) => {
+		form.events.push(ev);
+		form.fire(ev.type, ev);
+		return true;
+	};
 	form.querySelector = (sel) => bySel[sel] ?? null;
-	form.querySelectorAll = () => [];
+	form.querySelectorAll = (sel) =>
+		sel.includes('lookup__match')
+			? status.children.filter((c) =>
+					String(c.className || '').includes('lookup__match')
+				)
+			: [];
 	form.elements = [prov, cred, repo, subdir, branch, btn];
 
-	const doc = Object.assign(new FakeElement('document'), {
+	const doc = mk('document', {
 		readyState: 'complete',
 		createElement: (tag) => new FakeElement(tag),
-		querySelectorAll: (sel) => {
-			if (sel === '.ran-booster-provider-input') {
-				return [prov];
-			}
-			if (sel === '[data-ran-booster-repository-lookup]') {
-				return [btn];
-			}
-			return [];
-		},
+		querySelectorAll: (s) =>
+			({
+				'.ran-booster-provider-input': [prov],
+				'[data-ran-booster-repository-lookup]': [btn],
+			})[s] || [],
 		querySelector: () => null,
 	});
 	form.ownerDocument = doc;
@@ -411,9 +409,17 @@ function createPickerHarness({
 		el.fire('htmx:configRequest', ev);
 		return ev;
 	};
+	const swap = (xhr, serverResponse, dataset) => {
+		const ev = {
+			detail: { xhr, serverResponse, shouldSwap: false, isError: false },
+		};
+		status.fire('htmx:beforeSwap', ev);
+		assert.equal(ev.detail.shouldSwap, true);
+		responseNode = mk('div', { dataset });
+		status.fire('htmx:afterSwap', { detail: { xhr } });
+	};
 	return {
 		doc,
-		win,
 		form,
 		prov,
 		cred,
@@ -422,6 +428,7 @@ function createPickerHarness({
 		primary,
 		btn,
 		status,
+		list,
 		close,
 		settlingHost,
 		spoken,
@@ -429,6 +436,8 @@ function createPickerHarness({
 		processed,
 		notices,
 		fireConfig,
+		swap,
+		mk,
 	};
 }
 
@@ -439,40 +448,33 @@ test('S2 + S4 + S5: saved-provider restore binds first, queues lookups during sw
 	assert.equal(h.triggers[0]?.name, 'ran-booster:provider-switch');
 	const cfg = h.fireConfig(h.prov);
 	assert.equal(cfg.defaultPrevented, false);
-	assert.equal(cfg.detail.parameters.mode, 'provider_switch');
-	assert.equal(cfg.detail.parameters.provider, 'bb');
-	assert.equal(cfg.detail.parameters.nonce, 'nonce-123');
+	assert.deepEqual(
+		[
+			cfg.detail.parameters.mode,
+			cfg.detail.parameters.provider,
+			cfg.detail.parameters.nonce,
+		],
+		['provider_switch', 'bb', 'nonce-123']
+	);
 
 	// S4 + M3: provider switch sets aria-busy; direct Look up click during switch is blocked & queued.
 	const xhr1 = { id: 1 };
 	h.prov.fire('htmx:beforeRequest', { detail: { elt: h.prov, xhr: xhr1 } });
 	assert.equal(h.prov.getAttribute('aria-busy'), 'true');
 	assert.equal(h.btn.getAttribute('aria-busy'), 'true');
-	const blockedLookup = h.fireConfig(h.btn);
-	assert.equal(blockedLookup.defaultPrevented, true);
+	assert.equal(h.fireConfig(h.btn).defaultPrevented, true);
 
 	// Switch succeeds -> clears aria-busy and drains queued lookup.
-	const swap1 = {
-		detail: {
-			xhr: xhr1,
-			serverResponse:
-				'<div data-ran-booster-picker-response="1" data-ran-booster-picker-mode="provider_switch" data-ran-booster-picker-ok="1"></div>',
-			shouldSwap: false,
-			isError: false,
-		},
-	};
-	h.status.fire('htmx:beforeSwap', swap1);
-	assert.equal(swap1.detail.shouldSwap, true);
-	const okNode = Object.assign(new FakeElement('div'), {
-		dataset: {
+	h.swap(
+		xhr1,
+		'<div data-ran-booster-picker-response="1" data-ran-booster-picker-mode="provider_switch" data-ran-booster-picker-ok="1"></div>',
+		{
 			ranBoosterPickerResponse: '1',
 			ranBoosterPickerOk: '1',
 			ranBoosterProviderAvailable: '1',
 			ranBoosterProviderBrowse: '1',
-		},
-	});
-	h.status.querySelector = () => okNode;
-	h.status.fire('htmx:afterSwap', { detail: { xhr: xhr1 } });
+		}
+	);
 	assert.equal(h.prov.getAttribute('aria-busy'), null);
 	assert.equal(h.triggers.at(-1)?.name, 'ran-booster:repository-lookup');
 
@@ -481,27 +483,16 @@ test('S2 + S4 + S5: saved-provider restore binds first, queues lookups during sw
 	h.fireConfig(h.prov);
 	const xhr2 = { id: 2 };
 	h.prov.fire('htmx:beforeRequest', { detail: { elt: h.prov, xhr: xhr2 } });
-	const swap2 = {
-		detail: {
-			xhr: xhr2,
-			serverResponse:
-				'<div data-ran-booster-picker-response="1" data-ran-booster-picker-mode="provider_switch" data-ran-booster-picker-ok="0"></div>',
-			shouldSwap: false,
-			isError: false,
-		},
-	};
-	h.status.fire('htmx:beforeSwap', swap2);
-	assert.equal(swap2.detail.shouldSwap, true);
-	const errNode = Object.assign(new FakeElement('div'), {
-		dataset: {
+	h.swap(
+		xhr2,
+		'<div data-ran-booster-picker-response="1" data-ran-booster-picker-mode="provider_switch" data-ran-booster-picker-ok="0"></div>',
+		{
 			ranBoosterPickerResponse: '1',
 			ranBoosterPickerOk: '0',
 			ranBoosterPickerAnnouncement:
 				'The selected Git provider is not available.',
-		},
-	});
-	h.status.querySelector = () => errNode;
-	h.status.fire('htmx:afterSwap', { detail: { xhr: xhr2 } });
+		}
+	);
 	assert.equal(h.prov.value, 'bb');
 	assert.equal(h.status.hidden, false);
 	assert.deepEqual(h.spoken.at(-1), {
@@ -519,7 +510,7 @@ test('S2 + S4 + S5: saved-provider restore binds first, queues lookups during sw
 	assert.equal(h.spoken.at(-1)?.pol, 'assertive');
 });
 
-test('S1 + S3 + stale subdirectory: settles before trigger, stays silent on abort, and ignores stale managed match', () => {
+test('S1 + S3 + N1 + stale subdirectory: settles before trigger, stays silent on abort, ignores stale match, and restores managed notice', () => {
 	// S1: while host has .htmx-settling, trigger defers until htmx:afterSettle and calls htmx.process.
 	const h = createPickerHarness({ settling: true });
 	h.repo.fire('keydown', {
@@ -537,54 +528,80 @@ test('S1 + S3 + stale subdirectory: settles before trigger, stays silent on abor
 	assert.equal(h.processed.at(-1), h.btn);
 	assert.equal(h.triggers.at(-1)?.name, 'ran-booster:repository-lookup');
 
-	// S3: aborting lookup via typing or Close (afterRequest before sendAbort) emits ZERO error notices or announcements.
+	// S3: aborting lookup via Close (afterRequest before sendAbort) emits ZERO error notices or announcements.
 	const h2 = createPickerHarness();
 	h2.fireConfig(h2.btn);
 	const xhrA = { id: 10 };
 	h2.btn.fire('htmx:beforeRequest', { detail: { elt: h2.btn, xhr: xhrA } });
-	const spokenBeforeAbort = h2.spoken.length;
-	const noticesBeforeAbort = h2.notices.length;
+	const [spokenBefore, noticesBefore] = [h2.spoken.length, h2.notices.length];
 	h2.close.fire('click');
 	h2.btn.fire('htmx:afterRequest', { detail: { xhr: xhrA } });
 	h2.btn.fire('htmx:sendAbort', { detail: { xhr: xhrA } });
-	assert.equal(h2.spoken.length, spokenBeforeAbort);
-	assert.equal(h2.notices.length, noticesBeforeAbort);
+	assert.equal(h2.spoken.length, spokenBefore);
+	assert.equal(h2.notices.length, noticesBefore);
 	assert.equal(h2.btn.getAttribute('aria-busy'), null);
 
-	// Stale subdirectory: lookup started on packages/sub, user edited to packages/new before response arrived.
+	// Stale subdirectory: lookup started on packages/sub, edited to packages/new before response arrived.
 	h2.subdir.value = 'packages/sub';
 	h2.fireConfig(h2.btn);
 	const xhrB = { id: 11 };
 	h2.btn.fire('htmx:beforeRequest', { detail: { elt: h2.btn, xhr: xhrB } });
 	h2.subdir.value = 'packages/new';
-	const swapB = {
-		detail: {
-			xhr: xhrB,
-			serverResponse: '<div data-ran-booster-picker-response="1"></div>',
-			shouldSwap: false,
-			isError: false,
-		},
-	};
-	h2.status.fire('htmx:beforeSwap', swapB);
-	assert.equal(swapB.detail.shouldSwap, true);
-	const foundNode = Object.assign(new FakeElement('div'), {
+	h2.swap(xhrB, '<div data-ran-booster-picker-response="1"></div>', {
+		ranBoosterPickerResponse: '1',
+		ranBoosterPickerOk: '1',
+		ranBoosterPickerField: 'status',
+		ranBoosterPickerAnnouncement: 'Repository found.',
+		ranBoosterRepoLocator: 'acme/widget',
+		ranBoosterRepoId: '42',
+		ranBoosterRepoDefaultBranch: 'main',
+		ranBoosterMatchKind: 'managed',
+		ranBoosterMatchName: 'Managed',
+		ranBoosterMatchUrl: 'admin.php?page=ran-booster-plugins&package=m',
+		ranBoosterMatchSubdirectory: 'packages/sub',
+	});
+	assert.equal(h2.form.getAttribute('data-ran-booster-managed-match'), null);
+	assert.equal(h2.primary.disabled, false);
+
+	// N1: selecting an already-managed repo from browse list & toggling subdirectory away/back renders the notice visibly.
+	const h3 = createPickerHarness();
+	const rowBtn = h3.mk('button', {
 		dataset: {
-			ranBoosterPickerResponse: '1',
-			ranBoosterPickerOk: '1',
-			ranBoosterPickerField: 'status',
-			ranBoosterPickerAnnouncement: 'Repository found.',
 			ranBoosterRepoLocator: 'acme/widget',
 			ranBoosterRepoId: '42',
 			ranBoosterRepoDefaultBranch: 'main',
-			ranBoosterMatchKind: 'managed',
-			ranBoosterMatchName: 'Managed',
-			ranBoosterMatchUrl: 'admin.php?page=ran-booster-plugins&package=m',
-			ranBoosterMatchSubdirectory: 'packages/sub',
 		},
+		closest: (s) =>
+			s === '.ran-booster-repository-picker__repository' ? rowBtn : null,
 	});
-	h2.status.querySelector = (sel) =>
-		sel.includes('picker-response') ? foundNode : null;
-	h2.status.fire('htmx:afterSwap', { detail: { xhr: xhrB } });
-	assert.equal(h2.form.getAttribute('data-ran-booster-managed-match'), null);
-	assert.equal(h2.primary.disabled, false);
+	h3.list.appendChild(rowBtn);
+	h3.form.fire('click', { target: rowBtn, preventDefault() {} });
+	assert.equal(h3.form.getAttribute('data-ran-booster-managed-match'), '1');
+	assert.equal(h3.primary.hidden, true);
+	assert.equal(h3.status.hidden, false);
+	const getNotice = () =>
+		h3.status.querySelector('.ran-booster-repository-lookup__match');
+	assert.match(
+		getNotice()?.textContent || '',
+		/Already managed by Booster\. Manage Managed/
+	);
+	assert.equal(
+		getNotice().querySelector(
+			'[data-ran-booster-managed-match-notice-link]'
+		).href,
+		'admin.php?page=ran-booster-plugins&package=m'
+	);
+
+	h3.subdir.value = 'packages/other';
+	h3.subdir.fire('input');
+	assert.equal(getNotice(), null);
+	assert.equal(h3.primary.hidden, false);
+	h3.subdir.value = 'packages/sub';
+	h3.subdir.fire('input');
+	assert.equal(h3.primary.hidden, true);
+	assert.equal(h3.status.hidden, false);
+	assert.match(
+		getNotice()?.textContent || '',
+		/Already managed by Booster\. Manage Managed/
+	);
 });

@@ -137,6 +137,7 @@ $repository_autofocus    = $has_repository_error && ! ( 'repository_not_found_or
 					<?php } ?>
 				<?php } ?>
 			</div>
+			<template data-ran-booster-managed-match-template><?php echo \RAN\Admin\RepositoryPickerController::render_managed_match_notice_html( '', '#' ); // phpcs:ignore WordPress.Security.EscapeOutput.OutputNotEscaped -- RepositoryPickerController::render_managed_match_notice_html() escapes every label and URL. ?></template>
 			<div id="ran-booster-repository-picker-panel" class="ran-booster-repository-picker" data-ran-booster-repository-picker-panel<?php echo null !== $lookup_repositories ? '' : ' hidden'; ?>>
 				<div class="ran-booster-repository-picker__toolbar">
 					<p id="ran-booster-repository-picker-status" class="ran-booster-repository-picker__status">

@@ -269,7 +269,7 @@ final class RepositoryPickerController {
 	 */
 	public static function render_managed_match_notice_html( string $name, string $url ): string {
 		$body = '<p>' . esc_html__( 'Already managed by Booster.', 'ran-booster' )
-			. ' <a href="' . esc_url( $url ) . '">'
+			. ' <a href="' . esc_url( $url ) . '" data-ran-booster-managed-match-notice-link>'
 			. esc_html( sprintf( /* translators: %s: plugin or theme name. */ _x( 'Manage %s', 'package name', 'ran-booster' ), $name ) )
 			. '</a></p>'
 			. '<p>'

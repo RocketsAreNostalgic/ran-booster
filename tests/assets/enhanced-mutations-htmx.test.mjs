@@ -16,6 +16,10 @@ const MATCHERS = new Proxy(
 	{
 		'[type="submit"]:not([disabled])': (n) =>
 			n.getAttribute('type') === 'submit' && !n.disabled,
+		'.notice-error, .error, .notice-warning[data-feedback-key], .notice-info[data-feedback-key]':
+			(n) =>
+				n.hasAttribute('data-feedback-key') &&
+				n.classList.contains('notice-info'),
 	},
 	{
 		get: (t, s) =>
@@ -26,18 +30,13 @@ const MATCHERS = new Proxy(
 	}
 );
 
-function boot({
-	openDialog = null,
-	showFeedback = true,
-	withErrorNotice = true,
-} = {}) {
+function boot(opts = {}) {
 	const ids = new Map();
 	const out = { intents: [], snackbars: [], spoken: [], processed: [] };
 	const body = new FakeElement('body', { _matchers: MATCHERS });
 	const doc = new FakeElement('#document', {
 		body,
 		activeElement: body,
-		documentElement: { clientWidth: 1280 },
 		getElementById: (id) =>
 			ids.get(id)?.parentElement ? ids.get(id) : null,
 		createElement: (tag) => el(tag),
@@ -72,16 +71,7 @@ function boot({
 		{ id: 'ran-booster-dialog-host', 'data-ran-booster-dialog-host': '' },
 		{ hidden: true }
 	);
-	const btn = el(
-		'button',
-		{ type: 'submit', 'data-ran-booster-busy-label': 'Saving…' },
-		{
-			type: 'submit',
-			childNodes: [el('span', {}, { textContent: 'Save' })],
-			style: { minInlineSize: '' },
-			getBoundingClientRect: () => ({ width: 84 }),
-		}
-	);
+	const btn = el('button', { type: 'submit' }, { type: 'submit' });
 	const form = el(
 		'form',
 		{
@@ -93,21 +83,20 @@ function boot({
 		{ dataset: { ranBoosterErrorTarget: `#${ERR_ID}` }, elements: [btn] }
 	);
 	form.append(btn);
-	body.append(...(withErrorNotice ? [errBox] : []), dlgHost, form);
+	if (opts.withErrorNotice !== false) {
+		body.append(errBox);
+	}
+	body.append(dlgHost, form);
 	doc.append(body);
 
 	const setIntent = (n, i) => (
 		out.intents.push(i),
 		n.setAttribute('data-ran-booster-ui-notice-intent', i)
 	);
-	const noop = () => {};
 	runAsset(source, {
 		doc,
 		win: {
-			innerHeight: 900,
-			scrollY: 0,
-			scrollTo: noop,
-			addEventListener: noop,
+			addEventListener() {},
 			CustomEvent: TestCustomEvent,
 			htmx: { process: (n) => out.processed.push(n) },
 			wp: createWpStub({ doc }),
@@ -122,32 +111,26 @@ function boot({
 					return { host, content };
 				},
 				setIntent,
-				clearFieldErrors: noop,
-				setFieldError: noop,
 			},
 			ranBoosterAnnounce: (msg, pol) => out.spoken.push({ msg, pol }),
 			ranBoosterFeedback: {
 				show: (msg, o) => (
 					out.snackbars.push({ msg, opts: o }),
-					showFeedback
+					opts.showFeedback !== false
 				),
-				consume: noop,
-				cleanResultUrl: noop,
 			},
-			ranBoosterOpenDialog: openDialog,
+			ranBoosterOpenDialog: opts.openDialog ?? null,
 		},
-		globals: { CustomEvent: TestCustomEvent, queueMicrotask, URL },
+		globals: { CustomEvent: TestCustomEvent, queueMicrotask },
 	});
 	const fire = (type, detail, target = doc) =>
 		doc.fire(type, makeEvent({ target, detail }));
 	const stage = (withFooter) => {
 		const frag = el('div', { 'data-ran-booster-dialog-title': 'Confirm' });
-		const slots = [
-			el('div', { 'data-ran-booster-dialog-body': '' }),
-			...(withFooter
-				? [el('div', { 'data-ran-booster-dialog-footer': '' })]
-				: []),
-		];
+		const slots = [el('div', { 'data-ran-booster-dialog-body': '' })];
+		if (withFooter) {
+			slots.push(el('div', { 'data-ran-booster-dialog-footer': '' }));
+		}
 		frag.append(...slots);
 		dlgHost.append(frag);
 		return slots;
@@ -206,15 +189,39 @@ test('htmx:beforeSwap opts confirmed 4xx fragments in, clears stale lock notice,
 	);
 });
 
-test('error handler maps 409 stale-revision and preserves #954 warning on timeout and standalone dialog 500', () => {
+test('error handler maps 409 stale-revision, keeps active 409 info notice, and preserves #954 warning on timeout/dialog 500', () => {
 	const c = boot();
 	c.fire('htmx:responseError', { elt: c.form, xhr: { status: 409 } });
 	assert.match(c.errP.textContent, /changed before this request/i);
 	assert.equal(c.intents.at(-1), 'error');
-
 	c.fire('htmx:timeout', { elt: c.form, xhr: { status: 0 } });
 	assert.match(c.errP.textContent, /may have finished/i);
 	assert.equal(c.intents.at(-1), 'warning');
+
+	c.errBox.hidden = true;
+	const editBox = c.el('div', {
+		id: 'ran-booster-package-edit-region',
+		class: 'ran-booster-admin',
+	});
+	const info = c.el(
+		'div',
+		{
+			class: 'notice notice-info',
+			'data-feedback-key': 'package_edit_failed',
+			'data-ran-booster-ui-notice-intent': 'info',
+		},
+		{ textContent: 'Deployment running.' }
+	);
+	editBox.append(info);
+	c.body.append(editBox);
+	c.fire('htmx:afterSwap', {
+		elt: c.form,
+		target: editBox,
+		xhr: { status: 409 },
+	});
+	assert.equal(info.focusCount, 1);
+	assert.equal(c.errBox.hidden, true);
+	assert.equal(c.spoken.at(-1)?.pol, 'polite');
 
 	const solo = boot({ withErrorNotice: false });
 	const trigger = solo.el('button');
@@ -230,16 +237,14 @@ test('error handler maps 409 stale-revision and preserves #954 warning on timeou
 		fb.querySelector('[data-ran-booster-ui-notice-primary]').textContent,
 		/may have finished/i
 	);
-	assert.deepEqual(
-		[
-			fb.getAttribute('data-ran-booster-ui-notice-intent'),
-			solo.spoken.at(-1)?.pol,
-		],
-		['warning', 'polite']
+	assert.equal(
+		fb.getAttribute('data-ran-booster-ui-notice-intent'),
+		'warning'
 	);
+	assert.equal(solo.spoken.at(-1)?.pol, 'polite');
 });
 
-test('dialog host reprocesses moved portal nodes on mount and fails closed on null handle or 5xx', () => {
+test('dialog host reprocesses moved portal nodes, clears stale error on retry, and fails closed on null handle or 5xx', () => {
 	const m = boot({
 		openDialog: (_t, b, o) => (
 			b.remove(),
@@ -247,13 +252,14 @@ test('dialog host reprocesses moved portal nodes on mount and fails closed on nu
 			{ close() {} }
 		),
 	});
+	m.errBox.hidden = false;
 	const slots = m.stage(true);
 	m.fire('htmx:afterSwap', {
 		elt: m.form,
 		target: m.dlgHost,
 		xhr: { status: 200 },
 	});
-	assert.deepEqual(m.processed, slots);
+	assert.deepEqual([m.processed, m.errBox.hidden], [slots, true]);
 
 	const f = boot({ openDialog: () => null });
 	f.stage(false);

@@ -799,20 +799,23 @@
 		if (!has(region, 'tabindex')) {
 			region.setAttribute('tabindex', '-1');
 		}
-		const politeness =
-			attr(region, 'data-ran-booster-ui-notice-intent') === 'warning'
+		const regionIntent = attr(region, 'data-ran-booster-ui-notice-intent');
+		window.ranBoosterAnnounce(
+			msg,
+			regionIntent === 'warning' || regionIntent === 'info'
 				? 'polite'
-				: 'assertive';
-		window.ranBoosterAnnounce(msg, politeness, region);
+				: 'assertive',
+			region
+		);
 		focusEl(region);
 		if (has(region, 'data-feedback-key')) {
 			window.ranBoosterFeedback?.consume?.();
 		}
 	}
 
-	function focusRenderedFailure(form, scope, allowWarning) {
-		const sel = allowWarning
-			? '.notice-error, .error, .notice-warning[data-feedback-key]'
+	function focusRenderedFailure(form, scope, allowNonError) {
+		const sel = allowNonError
+			? '.notice-error, .error, .notice-warning[data-feedback-key], .notice-info[data-feedback-key]'
 			: '.notice-error, .error';
 		const notice = [
 			...(scope?.matches?.(sel) ? [scope] : []),
@@ -872,6 +875,20 @@
 		if (!handle) {
 			failClosed();
 			return;
+		}
+		const staleErr =
+			errorRegion(form) ||
+			errorRegion(trigger) ||
+			errorRegion(host) ||
+			query(
+				host?.parentElement || document.body,
+				'[data-ran-booster-dialog-error]'
+			);
+		if (
+			staleErr &&
+			has(staleErr, 'data-ran-booster-admin-mutation-error')
+		) {
+			staleErr.hidden = true;
 		}
 		// Reprocess moved portal nodes so HTMX binds controls inserted before settlement.
 		window.htmx?.process?.(body);

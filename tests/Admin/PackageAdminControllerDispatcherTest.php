@@ -760,7 +760,7 @@ final class PackageAdminControllerDispatcherTest extends TestCase {
 				fn (): bool|string => $this->edit_controller( $this->failing_provider( 429, new ProviderFailure( 'rate_limited', 429, retry_after: 60 ) ), self::fixture_package() )
 					->manage( $this->dashboard(), 'edit-plugin', $this->unchanged_edit_request( array( 'repository' => 'owner/replacement' ) ), true )
 			);
-			self::assertStringContainsString( '<time datetime="', $captured_rate->body );
+			self::assert_contains_all( $captured_rate->body, array( '<time datetime="', 'data-ran-booster-rate-limit="GitHub"' ) );
 
 			$captured_warn = HtmxResponseCapture::capture( fn (): bool|string => $perform_with( $make_perform_ctrl( new \RAN\Deployment\DeploymentCheckFailure( 'source_paused', 'Paused.' ) ), $this->dashboard() ) );
 			self::assert_contains_all( $captured_warn->body, array( 'notice-warning', 'role="status"', 'ran-booster-general-branch_sources' ) );

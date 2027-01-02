@@ -121,10 +121,7 @@ final class PackageAdminController {
 		$key      = is_string( $notice['feedback'] ?? null ) && 1 === preg_match( '/\A[a-z0-9_]{1,64}\z/', $notice['feedback'] ) ? $notice['feedback'] : 'package_edit_failed';
 		$raw      = null !== $notice ? (string) $notice['message'] : ( $fallback_message ?? __( 'We could not complete that request. Please try again.', 'ran-booster' ) );
 		$plain    = null !== $notice ? html_entity_decode( trim( wp_strip_all_tags( $raw ) ), ENT_QUOTES | ENT_HTML5, 'UTF-8' ) : $raw;
-		$allowed  = array(
-			'a'    => array( 'href' => true ),
-			'time' => array( 'datetime' => true ),
-		);
+		$allowed  = array( 'a' => array( 'href' => true ), 'time' => array( 'datetime' => true, 'data-ran-booster-rate-limit' => true ) ); // phpcs:ignore WordPress.Arrays.ArrayDeclarationSpacing.AssociativeArrayFound -- Compact KSES tag allowlist.
 		$override = null !== $notice && ( 'warning' === $notice['type'] || str_contains( $raw, '<time' ) )
 			? \RAN\Admin\Component\AdminNotice::markup(
 				(string) $notice['type'],

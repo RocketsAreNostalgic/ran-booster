@@ -50,9 +50,9 @@
         "ext-sodium": "*",
         "ext-zip": "*",
         "rocketsarenostalgic/booster-github": "1.0.0-beta.42",
-        "rocketsarenostalgic/updater-support": "1.0.0-beta.23",
-        "rocketsarenostalgic/wp-branch-updater": "1.0.0-beta.25",
-        "rocketsarenostalgic/wp-release-updater": "1.0.0-beta.40"
+        "rocketsarenostalgic/updater-support": "1.0.0-beta.24",
+        "rocketsarenostalgic/wp-branch-updater": "1.0.0-beta.26",
+        "rocketsarenostalgic/wp-release-updater": "1.0.0-beta.41"
     },
     "extra": {
         "ran-updater-runtime-protocol": 16

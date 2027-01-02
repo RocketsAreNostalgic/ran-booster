@@ -228,6 +228,11 @@ function createPickerHarness({
 	const repo = mk('input', { form, value: 'acme/widget', readOnly: false });
 	const subdir = mk('input', { form, value: 'packages/sub' });
 	const branch = mk('input', { form, value: '' });
+	branch.dispatchEvent = (ev) => {
+		branch.events.push(ev);
+		branch.fire(ev.type, ev);
+		return true;
+	};
 	const primary = mk('button', { disabled: false, hidden: false });
 	const connectWrap = mk(
 		'div',
@@ -260,10 +265,16 @@ function createPickerHarness({
 	);
 	const makeManagedNotice = () => {
 		const manageA = mk('a', { href: '#', textContent: 'Manage ' });
+		const p1 = mk('p');
+		const p2 = mk('p', { textContent: 'Installing from a subdirectory?' });
+		Object.defineProperty(p1, 'textContent', {
+			get: () => `Already managed by Booster. ${manageA.textContent}`,
+		});
 		const notice = mk('div', {
 			className: 'ran-booster-repository-lookup__match',
 			querySelector: (s) =>
 				s.includes('managed-match-notice-link') ? manageA : null,
+			querySelectorAll: (s) => (s === 'p' ? [p1, p2] : []),
 			cloneNode: () => makeManagedNotice(),
 			remove() {
 				const i = status.children.indexOf(this);
@@ -273,7 +284,7 @@ function createPickerHarness({
 			},
 		});
 		Object.defineProperty(notice, 'textContent', {
-			get: () => `Already managed by Booster. ${manageA.textContent}`,
+			get: () => `${p1.textContent}${p2.textContent}`,
 		});
 		return notice;
 	};
@@ -353,6 +364,7 @@ function createPickerHarness({
 		querySelectorAll: (s) =>
 			({
 				'.ran-booster-provider-input': [prov],
+				'.ran-booster-branch-input': [branch],
 				'[data-ran-booster-repository-lookup]': [btn],
 			})[s] || [],
 		querySelector: () => null,
@@ -398,15 +410,10 @@ function createPickerHarness({
 		win,
 		globals: { URL, Event, AbortController, setTimeout },
 	});
-	const fireConfig = (el) => {
-		const ev = {
-			defaultPrevented: false,
-			preventDefault() {
-				this.defaultPrevented = true;
-			},
-			detail: { elt: el, path: '', parameters: {} },
-		};
-		el.fire('htmx:configRequest', ev);
+	const fireConfirm = (el) => {
+		const ev = { defaultPrevented: false, detail: { elt: el } };
+		ev.preventDefault = () => (ev.defaultPrevented = true);
+		el.fire('htmx:confirm', ev);
 		return ev;
 	};
 	const swap = (xhr, serverResponse, dataset) => {
@@ -435,7 +442,16 @@ function createPickerHarness({
 		triggers,
 		processed,
 		notices,
-		fireConfig,
+		fireConfirm,
+		fireConfig: (el) => {
+			const ev = {
+				defaultPrevented: false,
+				detail: { elt: el, path: '', parameters: {} },
+			};
+			ev.preventDefault = () => (ev.defaultPrevented = true);
+			el.fire('htmx:configRequest', ev);
+			return ev;
+		},
 		swap,
 		mk,
 	};
@@ -541,12 +557,18 @@ test('S1 + S3 + N1 + stale subdirectory: settles before trigger, stays silent on
 	assert.equal(h2.notices.length, noticesBefore);
 	assert.equal(h2.btn.getAttribute('aria-busy'), null);
 
-	// Stale subdirectory: lookup started on packages/sub, edited to packages/new before response arrived.
+	// Stale subdirectory + single context event + in-flight dedupe before hx-sync abort.
 	h2.subdir.value = 'packages/sub';
 	h2.fireConfig(h2.btn);
 	const xhrB = { id: 11 };
 	h2.btn.fire('htmx:beforeRequest', { detail: { elt: h2.btn, xhr: xhrB } });
+	assert.equal(h2.fireConfirm(h2.btn).defaultPrevented, true);
 	h2.subdir.value = 'packages/new';
+	const countCtx = () =>
+		h2.form.events.filter(
+			(e) => e.type === 'ran-booster:repository-context-changed'
+		).length;
+	const ctxBefore = countCtx();
 	h2.swap(xhrB, '<div data-ran-booster-picker-response="1"></div>', {
 		ranBoosterPickerResponse: '1',
 		ranBoosterPickerOk: '1',
@@ -560,10 +582,11 @@ test('S1 + S3 + N1 + stale subdirectory: settles before trigger, stays silent on
 		ranBoosterMatchUrl: 'admin.php?page=ran-booster-plugins&package=m',
 		ranBoosterMatchSubdirectory: 'packages/sub',
 	});
+	assert.equal(countCtx() - ctxBefore, 1);
 	assert.equal(h2.form.getAttribute('data-ran-booster-managed-match'), null);
 	assert.equal(h2.primary.disabled, false);
 
-	// N1: selecting an already-managed repo from browse list & toggling subdirectory away/back renders the notice visibly.
+	// N1 + M7: selecting an already-managed repo from browse list & toggling subdirectory renders notice with spaced announcement.
 	const h3 = createPickerHarness();
 	const rowBtn = h3.mk('button', {
 		dataset: {
@@ -584,6 +607,10 @@ test('S1 + S3 + N1 + stale subdirectory: settles before trigger, stays silent on
 	assert.match(
 		getNotice()?.textContent || '',
 		/Already managed by Booster\. Manage Managed/
+	);
+	assert.equal(
+		h3.spoken.at(-1)?.msg,
+		'Already managed by Booster. Manage Managed. Installing from a subdirectory?'
 	);
 	assert.equal(
 		getNotice().querySelector(

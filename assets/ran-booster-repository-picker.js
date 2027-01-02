@@ -2175,8 +2175,14 @@
 				}
 				status.hidden = false;
 			}
+			const noticeText = Array.from(notice?.querySelectorAll?.('p') || [])
+				.map((p) => (p.textContent || '').trim())
+				.filter(Boolean)
+				.map((t) => (/[.!?]$/.test(t) ? t : `${t}.`))
+				.join(' ');
 			window.ranBoosterAnnounce?.(
-				(notice?.textContent || '').trim() ||
+				noticeText ||
+					(notice?.textContent || '').trim() ||
 					__('Already managed by Booster.', 'ran-booster') +
 						' ' +
 						manageLabel,
@@ -2484,15 +2490,25 @@
 		}
 	};
 
-	const notifyBranchAutoChange = (form, br) => {
+	const notifyBranchAutoChange = (form, br, suppressContext = false) => {
 		if (!br) {
 			return;
 		}
 		syncBranchChangePreview(br);
-		if (typeof br.dispatchEvent === 'function') {
-			br.dispatchEvent(new Event('change', { bubbles: true }));
-		} else {
-			dispatchRepositoryContextChanged(form, 'branch');
+		const st = suppressContext && form ? getPickerState(form) : null;
+		if (st) {
+			st.suppressBranchContext = true;
+		}
+		try {
+			if (typeof br.dispatchEvent === 'function') {
+				br.dispatchEvent(new Event('change', { bubbles: true }));
+			} else if (!suppressContext) {
+				dispatchRepositoryContextChanged(form, 'branch');
+			}
+		} finally {
+			if (st) {
+				st.suppressBranchContext = false;
+			}
 		}
 	};
 
@@ -2636,14 +2652,14 @@
 			} else {
 				br.value = '';
 				applyAutoFilledBranch(br, repo.default_branch || '', auto);
-				notifyBranchAutoChange(form, br);
+				notifyBranchAutoChange(form, br, true);
 			}
 			clearFieldValidityError(els.repo, els.repoErr);
 			clearFieldValidityError(els.cred, els.credErr);
 			st.lastLookupKey = `${repo.provider || ''}\0${els.repo.value.trim()}`;
 		} else {
 			if (applyAutoFilledBranch(br, repo.default_branch || '', auto)) {
-				notifyBranchAutoChange(form, br);
+				notifyBranchAutoChange(form, br, true);
 			}
 			clearBothValid(els);
 		}
@@ -3030,6 +3046,14 @@
 		});
 	}
 
+	const lookupReqKey = (form, els, code) =>
+		[
+			code,
+			els.repo?.value.trim() || '',
+			els.cred?.value || '',
+			findFormControl(form, SUBDIR_SEL)?.value?.trim() || '',
+		].join('\0');
+
 	function handleLookupConfigRequest(form, btn, ev, ctx) {
 		const st = getPickerState(form);
 		if (st.providerSwitch) {
@@ -3050,6 +3074,7 @@
 		}
 		const val = els.repo.value.trim();
 		const credId = els.cred?.value || '';
+		const subdir = findFormControl(form, SUBDIR_SEL)?.value?.trim() || '';
 		const trail = normalizeTrailingSlashOwner(val);
 		const canBrowse =
 			attr(btn, 'data-ran-booster-browse-available') === '1' ||
@@ -3075,8 +3100,7 @@
 					? '1'
 					: '0',
 			package_type: attr(btn, 'data-package-type'),
-			subdirectory:
-				findFormControl(form, SUBDIR_SEL)?.value?.trim() || '',
+			subdirectory: subdir,
 			connect: $(form, '[data-ran-booster-connect-select]')?.value || '',
 			...(isLookup ? { repository: val } : { owner: trail || val }),
 		};
@@ -3091,7 +3115,12 @@
 			// Ignore malformed URLs.
 		}
 		Object.assign(ev.detail.parameters, params);
-		st.plan = { mode, provider: code, rawValue: val };
+		st.plan = {
+			mode,
+			provider: code,
+			rawValue: val,
+			key: [code, val, credId, subdir].join('\0'),
+		};
 	}
 
 	function handleLookupBeforeRequest(form, btn, ev, ctx) {
@@ -3301,6 +3330,30 @@
 						st.providerSwitch,
 						ctx
 					);
+				}
+			},
+			sig
+		);
+		btn.addEventListener(
+			'htmx:confirm',
+			(ev) => {
+				if ((ev.detail?.elt || ev.target) !== btn) {
+					return;
+				}
+				const st = getPickerState(form);
+				if (st.providerSwitch) {
+					st.queuedLookup = { options: st.pendingLookupOpts || null };
+					st.pendingLookupOpts = null;
+					ev.preventDefault();
+				} else if (
+					st.lookup &&
+					!st.lookup.aborted &&
+					!st.lookup.handled &&
+					st.lookup.key ===
+						lookupReqKey(form, pickerEls(form), codeOf(form))
+				) {
+					st.pendingLookupOpts = null;
+					ev.preventDefault();
 				}
 			},
 			sig
@@ -3566,7 +3619,10 @@
 									'.ran-booster-branch-auto-filled-input'
 								)
 							);
-						} else {
+						} else if (
+							!el.form ||
+							!getPickerState(el.form).suppressBranchContext
+						) {
 							dispatchRepositoryContextChanged(el.form, 'branch');
 						}
 					},

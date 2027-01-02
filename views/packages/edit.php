@@ -390,5 +390,6 @@ if ( '' !== $source_summary ) {
 		</div>
 	</aside>
 </div>
+<div id="ran-booster-release-dialog-host" hidden data-ran-booster-dialog-host></div>
 </section>
 <?php // End of package template. ?>

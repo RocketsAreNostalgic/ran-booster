@@ -433,7 +433,8 @@ final class ReleaseManagementControlsTest extends TestCase {
 				'stable'
 			)
 		);
-		self::assert_contains_all( $managed_html, array( 'data-ran-booster-managed-release-results-fragment', 'data-ran-booster-review-enabled="1"' ) );
+		self::assert_contains_all( $managed_html, array( 'data-ran-booster-managed-release-results-fragment', 'id="ran-booster-managed-release-review-button"', 'aria-disabled="false"' ) );
+		self::assertStringNotContainsString( 'data-ran-booster-review-enabled', $managed_html );
 		self::assertStringNotContainsString( '<script>', $managed_html );
 	}
 
@@ -608,6 +609,158 @@ final class ReleaseManagementControlsTest extends TestCase {
 		);
 		$html        = ReleaseManagementTestHelpers::render_release_section( $controls, new PackageProjection( 'release_asset', 'plugin' ), 'release_asset' );
 		self::assert_contains_all( $html, array( 'data-ran-booster-release-update-outcome="failed"', 'Update to 2.5.0 failed.' ) );
+	}
+
+	public function test_managed_browser_results_emit_oob_review_inspect_status_and_go_back_slots(): void {
+		$display = new ReleaseManagementDisplay();
+		$status  = ReleaseManagementFixture::status( 'release_asset', 'plugin', channel: 'stable', deployment_policy: 'manual', installed_version: '1.3.0-beta.1' );
+		$html    = ReleaseManagementTestHelpers::capture_output(
+			static fn () => $display->render_managed_candidate_results(
+				array(
+					'successful' => true,
+					'code'       => 'release_candidates_available',
+					'data'       => array(
+						'installed_version' => '1.3.0-beta.1',
+						'candidates'        => array(
+							array(
+								'release_id'           => 'rel-2',
+								'tag'                  => 'v2.0.0',
+								'version'              => '2.0.0',
+								'prerelease'           => false,
+								'version_relationship' => 'newer',
+							),
+							array(
+								'release_id'           => 'rel-1',
+								'tag'                  => 'v1.2.0',
+								'version'              => '1.2.0',
+								'prerelease'           => false,
+								'version_relationship' => 'older',
+							),
+						),
+					),
+				),
+				$status,
+				'stable'
+			)
+		);
+		$xpath   = self::dom_xpath( $html );
+		self::assert_xpath_count( 1, $xpath, '//span[@id="ran-booster-managed-release-review-slot" and @hx-swap-oob="outerHTML"]//button[@type="submit" and @form="ran-booster-managed-release-inspect-form" and @aria-disabled="false" and normalize-space(.)="Review 2.0.0"]' );
+		self::assert_xpath_count( 1, $xpath, '//span[@id="ran-booster-managed-release-inspect-fields" and @hx-swap-oob="outerHTML"]/input[@name="release_id" and @value="rel-2"]' );
+		self::assert_xpath_count( 1, $xpath, '//div[@id="ran-booster-managed-release-status" and @hx-swap-oob="innerHTML"]' );
+		self::assert_xpath_count( 1, $xpath, '//p[@id="ran-booster-release-track-go-back" and @hx-swap-oob="outerHTML" and contains(., "To go back sooner, choose v1.2.0 below.")]' );
+	}
+
+	public function test_channel_ask_first_and_managed_inspect_htmx_emit_dialog_retarget_headers_and_in_dialog_errors(): void {
+		$status                   = ReleaseManagementFixture::status( 'release_asset', 'plugin', channel: 'prerelease', deployment_policy: 'automatic', installed_version: '1.3.0-beta.1' );
+		$tracking                 = new ReleaseTrackingFacadeDouble( $status );
+		$tracking->candidate_list = new RepositoryReleaseCandidateList(
+			array( new RepositoryReleaseCandidate( 'rel-1', 'v1.2.0', '1.2.0', false, '2026-01-01T00:00:00Z', array( 'one.zip' ), 'asset-1', str_repeat( 'a', 64 ) ) )
+		);
+		$controls                 = ReleaseManagementFixture::controls( $tracking );
+		$settings_html            = ReleaseManagementTestHelpers::render_release_section( $controls, new PackageProjection( 'release_asset', 'plugin' ), 'release_asset' );
+		$settings_xpath           = self::dom_xpath( $settings_html );
+		self::assert_xpath_count( 1, $settings_xpath, '//form[@id="ran-booster-managed-release-inspect-form" and not(@hidden) and contains(@class, "screen-reader-text")]//span[@role="status" and @data-ran-booster-submit-busy-status]' );
+		self::assert_omits_all( $settings_html, array( 'hx-request=', 'hx-history=', 'data-ran-booster-review-available', 'data-ran-booster-confirm-input' ) );
+
+		$change_nonce    = \RAN\Admin\ReleaseManagement\wp_create_nonce( $tracking->nonce_action( 'change_channel', 'plugin', 'example/example.php', 3 ) );
+		$channel_request = array(
+			'expected_type'            => 'plugin',
+			'expected_identifier'      => 'example/example.php',
+			'expected_source_revision' => '3',
+			'release_channel_switch'   => '1',
+			'_wpnonce'                 => $change_nonce,
+		);
+
+		$dialog = $controls->process_channel_change_confirm_htmx_request( $channel_request );
+		self::assertIsArray( $dialog );
+		self::assertSame( 200, $dialog['status'] );
+		self::assertSame(
+			array(
+				'HX-Retarget' => '#ran-booster-release-dialog-host',
+				'HX-Reselect' => 'unset',
+				'HX-Reswap'   => 'innerHTML',
+			),
+			$dialog['headers']
+		);
+		self::assert_contains_all(
+			$dialog['html'],
+			array(
+				'data-ran-booster-channel-confirm-dialog',
+				'data-ran-booster-dialog-title="Turn off preview releases?"',
+				'id="ran-booster-channel-confirm-dialog-error"',
+				'hx-target="#ran-booster-channel-confirm-dialog-error"',
+				'data-ran-booster-error-target="#ran-booster-channel-confirm-dialog-error"',
+				'id="ran-booster-channel-confirm-description"',
+				'name="confirm_channel_change" value="1"',
+				'Updates will change from Automatic to Manual.',
+				'v1.3.0-beta.1 is a preview.',
+				'To go back sooner, install v1.1.0 from Releases after saving.',
+			)
+		);
+		self::assert_omits_all( $dialog['html'], array( 'hx-request=', 'hx-history=', 'data-ran-booster-suppresses-leave-guard' ) );
+		self::assert_emitted_nonce_matches( $dialog['html'], $tracking->nonce_action( 'change_channel', 'plugin', 'example/example.php', 3 ), 'Channel confirm dialog must emit a real nonce.' );
+		self::assertNull( $controls->process_channel_change_confirm_htmx_request( array( 'confirm_channel_change' => '1' ) + $channel_request ) );
+		self::assertNull( $controls->process_channel_change_confirm_htmx_request( array( '_wpnonce' => 'bad' ) + $channel_request ) );
+
+		$inspect_nonce = \RAN\Admin\ReleaseManagement\wp_create_nonce( $tracking->nonce_action( 'inspect_candidate', 'plugin', 'example/example.php', 3, 'prerelease' ) );
+		$inspect       = $controls->process_managed_release_inspect_htmx_request(
+			array(
+				'expected_type'            => 'plugin',
+				'expected_identifier'      => 'example/example.php',
+				'expected_source_revision' => '3',
+				'release_channel'          => 'prerelease',
+				'release_id'               => 'rel-1',
+				'release_tag'              => 'v1.2.0',
+				'release_version'          => '1.2.0',
+				'_wpnonce'                 => $inspect_nonce,
+			)
+		);
+		self::assertSame( 200, $inspect['status'] );
+		self::assertSame(
+			array(
+				'HX-Retarget' => '#ran-booster-release-dialog-host',
+				'HX-Reselect' => 'unset',
+				'HX-Reswap'   => 'innerHTML',
+			),
+			$inspect['headers'] ?? array()
+		);
+		self::assertStringContainsString( 'data-ran-booster-dialog-class="ran-booster-switch-dialog"', $inspect['html'] );
+		self::assert_omits_all( $inspect['html'], array( 'hx-request=', 'hx-history=', 'data-ran-booster-suppresses-leave-guard' ) );
+
+		$review_html = ReleaseManagementTestHelpers::capture_output(
+			static fn () => ( new ReleaseManagementDisplay() )->render_managed_release_review_dialog(
+				array(
+					'code'       => 'release_ready',
+					'successful' => true,
+					'data'       => array(
+						'version'              => '2.0.0',
+						'version_relationship' => 'newer',
+						'installed_version'    => '1.0.0',
+						'chosen_install'       => array(
+							'_wpnonce'          => 'nonce-chosen',
+							'artifact_identity' => 'asset-2',
+							'artifact_sha256'   => str_repeat( 'a', 64 ),
+						),
+					),
+				),
+				'plugin',
+				'example/example.php',
+				3,
+				'stable',
+				'',
+				'manual',
+				'2.0.0'
+			)
+		);
+		self::assert_contains_all(
+			$review_html,
+			array(
+				'id="ran-booster-managed-release-dialog-error"',
+				'hx-target="#ran-booster-managed-release-dialog-error"',
+				'data-ran-booster-error-target="#ran-booster-managed-release-dialog-error"',
+			)
+		);
+		self::assert_omits_all( $review_html, array( 'hx-request=', 'hx-history=', 'data-ran-booster-suppresses-leave-guard' ) );
 	}
 
 	private static function assert_emitted_nonce_matches( string $html, string $expected_action, string $missing_message ): void {

@@ -19,7 +19,7 @@ function wp_style_is( string $handle, string $status = 'enqueued' ): bool {
 }
 
 /** @param list<string> $dependencies */
-function wp_register_style( string $handle, string $source, array $dependencies = array(), string|bool|null $version = false ): bool {
+function wp_register_style( string $handle, string|false $source, array $dependencies = array(), string|bool|null $version = false ): bool {
 	$GLOBALS['ran_booster_asset_test_registered_styles'][ $handle ] = array(
 		'source'       => $source,
 		'dependencies' => $dependencies,

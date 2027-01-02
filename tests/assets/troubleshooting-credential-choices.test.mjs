@@ -1,10 +1,10 @@
-// Non-E2E unit tests for assets/ran-booster.js troubleshooting credential
+// Non-E2E unit tests for assets/ran-booster-section-tabs.js troubleshooting credential
 // filtering and validation-error focus/announcement across HTMX swap & settle.
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import { makeEl, readAsset, runAsset } from './helpers.mjs';
 
-const source = readAsset('ran-booster.js');
+const source = readAsset('ran-booster-section-tabs.js');
 const REGION_ID = 'ran-booster-troubleshooting-diagnostics-region';
 
 function bootDiagnostics(getRegion, { ranBoosterAnnounce } = {}) {

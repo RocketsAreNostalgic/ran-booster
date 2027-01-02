@@ -2,6 +2,16 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import test from 'node:test';
 
+const adminPrimitivesCss = fs
+	.readFileSync(
+		new URL(
+			'../../assets/ran-booster/25-admin-primitives.css',
+			import.meta.url
+		),
+		'utf8'
+	)
+	.replace(/\/\*[\s\S]*?\*\//g, '');
+
 const packageSettingsCss = fs
 	.readFileSync(
 		new URL(
@@ -22,7 +32,7 @@ const forcedColorsBlocks = [
 
 test('enabled switch disclosures apply subtle fill callout in both mounted and fallback modes', () => {
 	assert.match(
-		packageSettingsCss,
+		adminPrimitivesCss,
 		/\.ran-booster-admin\s+\[data-ran-booster-ui-disclosure-heading\]\s*>\s*\.ran-booster-inline-label:not\(\[hidden\]\)\s*\{[^}]*display:\s*flex;/
 	);
 	assert.match(

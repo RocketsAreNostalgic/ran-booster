@@ -3,7 +3,7 @@ import { Buffer } from 'node:buffer';
 import test from 'node:test';
 import { loadFunction, makeEl, readAsset } from './helpers.mjs';
 
-const source = readAsset('ran-booster-secure-inputs.js');
+const source = readAsset('ran-booster-utilities.js');
 const btoa = (value) => Buffer.from(value, 'binary').toString('base64');
 const readCopyValue = loadFunction(source, 'readCopyValue');
 const loadGenerator = (name, getRandomValues) =>

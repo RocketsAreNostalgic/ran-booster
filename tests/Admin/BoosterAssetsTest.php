@@ -15,11 +15,12 @@ use PHPUnit\Framework\Attributes\DataProvider;
 use PHPUnit\Framework\Attributes\PreserveGlobalState;
 use PHPUnit\Framework\Attributes\RunInSeparateProcess;
 use PHPUnit\Framework\TestCase;
+use RAN\Admin\AdminAddOnRegistry;
+use RAN\Admin\AdminAddOnTab;
 use RAN\Admin\AdminRoutes;
 use RAN\Admin\DevelopmentSafetyNoticeController;
 use RAN\Admin\GitHubSupplierNotice;
 use RAN\Admin\NoticePreference;
-use RAN\Admin\PackageUpdateProgressController;
 use RAN\Admin\ProviderSettingsPresenter;
 use RAN\Booster;
 use RAN\Internal\CoreContainer;
@@ -139,10 +140,21 @@ final class BoosterAssetsTest extends TestCase {
 		self::assertSame( json_decode( '{"code":"gh","credentials_url":"","default_credential_id":"","public_lookup":null,"credential_profiles":[]}', true, 512, JSON_THROW_ON_ERROR ), $GLOBALS['ran_booster_asset_test_localized_scripts']['ran-booster-repository-picker']['ranBoosterRepoPicker']['providers']['gh'] );
 
 		$this->set_up();
+		$_GET['package'] = 'twentytwentyfive';
 		$this->booster( array() )->load_scripts( 'booster_page_ran-booster-themes' );
 		$picker = $GLOBALS['ran_booster_asset_test_localized_scripts']['ran-booster-repository-picker']['ranBoosterRepoPicker'];
 		self::assertSame( '', $picker['defaultProvider'] );
 		self::assertSame( array(), $picker['providers'] );
+
+		// Packages index and recovery do not enqueue or localize repository-picker or retired package-progress.
+		foreach ( array( array(), array( 'recovery' => '1' ) ) as $query ) {
+			$this->set_up();
+			$_GET = $query;
+			$this->booster( array( 'gh' => $provider ) )->load_scripts( 'booster_page_ran-booster-themes' );
+			self::assertNotContains( 'ran-booster-repository-picker', $GLOBALS['ran_booster_asset_test_enqueued_scripts'] );
+			self::assertArrayNotHasKey( 'ran-booster-repository-picker', $GLOBALS['ran_booster_asset_test_localized_scripts'] );
+			self::assertArrayNotHasKey( 'ran-booster-packages', $GLOBALS['ran_booster_asset_test_localized_scripts'] );
+		}
 	}
 
 	public function test_common_stylesheets_preserve_cascade_and_filemtime_versions(): void {
@@ -152,17 +164,17 @@ final class BoosterAssetsTest extends TestCase {
 		self::assertSame( array( 'wp-theme' ), $styles['ran-booster-wp-ui-static']['dependencies'] );
 		self::assertSame( array( 'ran-booster-admin-shell' ), $styles['ran-booster-admin-shell-transitions']['dependencies'] );
 		self::assertSame( (string) filemtime( dirname( __DIR__, 2 ) . '/assets/ran-admin-shell-transitions.css' ), $styles['ran-booster-admin-shell-transitions']['version'] );
-		unset( $styles['ran-booster-menu'], $styles['ran-booster-wp-ui-static'], $styles['ran-booster-admin-shell-transitions'] );
+		self::assertSame( array( 'ran-booster-80-responsive' ), $styles['ran-booster-60-packages']['dependencies'] );
+		self::assertSame( (string) filemtime( dirname( __DIR__, 2 ) . '/assets/ran-booster/60-packages.css' ), $styles['ran-booster-60-packages']['version'] );
+		self::assertFalse( $styles['ran-booster-styles']['source'] );
+		self::assertSame( array( 'ran-booster-60-packages' ), $styles['ran-booster-styles']['dependencies'] );
+		unset( $styles['ran-booster-menu'], $styles['ran-booster-wp-ui-static'], $styles['ran-booster-admin-shell-transitions'], $styles['ran-booster-60-packages'], $styles['ran-booster-styles'] );
 
-		$handles = array( 'ran-booster-admin-shell', 'ran-booster-00-foundations', 'ran-booster-10-buttons', 'ran-booster-15-enhanced-mutations', 'ran-booster-20-repository-picker', 'ran-booster-25-admin-primitives', 'ran-booster-40-tables-and-pills', 'ran-booster-30-provider-cards', 'ran-booster-50-troubleshooting-and-activity', 'ran-booster-55-extensions', 'ran-booster-60-packages', 'ran-booster-65-package-settings', 'ran-booster-styles' );
+		$handles = array( 'ran-booster-admin-shell', 'ran-booster-00-foundations', 'ran-booster-10-buttons', 'ran-booster-15-enhanced-mutations', 'ran-booster-25-admin-primitives', 'ran-booster-40-tables-and-pills', 'ran-booster-80-responsive' );
 		self::assertSame( $handles, array_keys( $styles ) );
 		$prev = null;
 		foreach ( $handles as $handle ) {
-			$file = match ( $handle ) {
-				'ran-booster-admin-shell' => 'ran-admin-shell.css',
-				'ran-booster-styles'      => 'ran-booster/80-responsive.css',
-				default                   => 'ran-booster/' . substr( $handle, 12 ) . '.css',
-			};
+			$file = 'ran-booster-admin-shell' === $handle ? 'ran-admin-shell.css' : 'ran-booster/' . substr( $handle, 12 ) . '.css';
 			self::assertSame( (string) filemtime( dirname( __DIR__, 2 ) . '/assets/' . $file ), $styles[ $handle ]['version'], $handle );
 			$deps = null === $prev ? array() : array( $prev );
 			if ( 'ran-booster-00-foundations' === $handle ) {
@@ -223,26 +235,55 @@ final class BoosterAssetsTest extends TestCase {
 		$events = array_map( static fn ( array $event ): string => $event['function'] . ':' . $event['handle'], $GLOBALS['ran_booster_asset_test_script_events'] );
 		foreach ( array_column( $GLOBALS['ran_booster_asset_test_script_translations'], 'handle' ) as $handle ) {
 			self::assertArrayHasKey( $handle, $reg );
-			if ( 'ran-booster-settings' !== $handle ) {
-				$reg_at = array_search( 'wp_register_script:' . $handle, $events, true );
-				$tr_at  = array_search( 'wp_set_script_translations:' . $handle, $events, true );
-				self::assertIsInt( $reg_at );
-				self::assertIsInt( $tr_at );
-				self::assertLessThan( $tr_at, $reg_at );
-			}
+			$reg_at = array_search( 'wp_register_script:' . $handle, $events, true );
+			$tr_at  = array_search( 'wp_set_script_translations:' . $handle, $events, true );
+			self::assertIsInt( $reg_at );
+			self::assertIsInt( $tr_at );
+			self::assertLessThan( $tr_at, $reg_at );
 		}
 
 		if ( 'booster_page_ran-booster-settings' === $hook ) {
 			self::assertContains( 'ran-booster-settings', $scripts );
+			self::assertContains( 'ran-booster-utilities', $scripts );
+			self::assertContains( 'ran-booster-65-package-settings', $styles );
+			self::assertNotContains( 'ran-booster-onboarding', $styles );
+			self::assertNotContains( 'ran-booster-secure-inputs', $scripts );
 			self::assertNotContains( 'ran-booster-portability', $scripts );
 			self::assertSame( array( 'wp-i18n', 'ran-booster-cards', 'ran-booster-announce' ), $reg['ran-booster-settings']['dependencies'] );
 		}
 		if ( 'booster_page_ran-booster-extensions' === $hook ) {
+			self::assertContains( 'ran-booster-55-extensions', $styles );
+			self::assertNotContains( 'ran-booster-60-packages', $styles );
 			self::assertSame( array( 'ran-booster-dialog', 'ran-booster-announce', 'ran-booster-feedback' ), $reg['ran-booster-extensions']['dependencies'] );
 			self::assertSame( array( 'wp-a11y', 'wp-dom-ready', 'wp-i18n' ), $reg['ran-booster-feedback']['dependencies'] );
 		} else {
 			self::assertContains( 'ran-booster-cards', $reg['ran-booster-js']['dependencies'] );
-			self::assertSame( array( 'ran-booster-js', 'ran-booster-announce', 'ran-booster-notice', 'wp-dom-ready', 'wp-i18n' ), $reg['ran-booster-secure-inputs']['dependencies'] );
+		}
+		if ( in_array( $tab, array( 'gh', 'bb' ), true ) && 'toplevel_page_ran-booster' === $hook ) {
+			$registered_styles = $GLOBALS['ran_booster_asset_test_registered_styles'];
+			self::assertContains( 'ran-booster-section-tabs', $scripts );
+			self::assertContains( 'ran-booster-secure-inputs', $scripts );
+			self::assertContains( 'ran-booster-30-provider-cards', $styles );
+			self::assertNotContains( 'ran-booster-onboarding', $styles );
+			// M1: ran-booster-styles alias depends on the chained provider and package-settings stylesheets so webhook-management CSS prints after both.
+			self::assertSame( array( 'ran-booster-30-provider-cards' ), $registered_styles['ran-booster-65-package-settings']['dependencies'] );
+			self::assertSame( array( 'ran-booster-65-package-settings' ), $registered_styles['ran-booster-styles']['dependencies'] );
+			self::assertSame( array( 'ran-booster-utilities', 'ran-booster-announce', 'ran-booster-notice', 'wp-dom-ready', 'wp-i18n' ), $reg['ran-booster-secure-inputs']['dependencies'] );
+		}
+		if ( 'troubleshooting' === $tab && 'toplevel_page_ran-booster' === $hook ) {
+			self::assertContains( 'ran-booster-section-tabs', $scripts );
+			self::assertContains( 'ran-booster-utilities', $scripts );
+			self::assertContains( 'ran-booster-50-troubleshooting-and-activity', $styles );
+			self::assertNotContains( 'ran-booster-secure-inputs', $scripts );
+			self::assertNotContains( 'ran-booster-onboarding', $styles );
+			self::assertNotContains( 'ran-booster-65-package-settings', $styles );
+		}
+		if ( 'toplevel_page_ran-booster' === $hook && ! in_array( $tab, array( 'gh', 'bb', 'troubleshooting', 'portability', 'documentation' ), true ) ) {
+			self::assertContains( 'ran-booster-onboarding', $styles );
+			self::assertNotContains( 'ran-booster-portability', $styles );
+			self::assertNotContains( 'ran-booster-utilities', $scripts );
+			self::assertNotContains( 'ran-booster-secure-inputs', $scripts );
+			self::assertNotContains( 'ran-booster-enhanced-mutations', $scripts );
 		}
 		if ( $overlay ) {
 			self::assertContains( 'ran-booster-cards', $reg['ran-booster-dialog']['dependencies'] );
@@ -251,15 +292,69 @@ final class BoosterAssetsTest extends TestCase {
 			self::assertContains( 'ran-booster-cards', $reg['ran-booster-popover']['dependencies'] );
 		}
 		if ( 'booster_page_ran-booster-transporter' === $hook || ( 'portability' === $tab && 'toplevel_page_ran-booster' === $hook ) ) {
+			$onboarding_alias = $GLOBALS['ran_booster_asset_test_registered_styles']['ran-booster-onboarding'] ?? null;
+			self::assertContains( 'ran-booster-portability', $styles );
+			self::assertNotContains( 'ran-booster-onboarding', $styles );
+			self::assertIsArray( $onboarding_alias );
+			self::assertFalse( $onboarding_alias['source'] );
+			self::assertSame( array( 'ran-booster-portability' ), $onboarding_alias['dependencies'] );
+			self::assertNotContains( 'ran-booster-secure-inputs', $scripts );
 			self::assertSame( 'https://example.test/wp-admin/admin-ajax.php', $GLOBALS['ran_booster_asset_test_localized_scripts']['ran-booster-portability']['ranBoosterPortability']['ajaxUrl'] );
 		}
 		if ( 'documentation' === $tab ) {
 			self::assertContains( 'ran-booster-documentation', $styles );
+			self::assertContains( 'ran-booster-documentation', $scripts );
+			self::assertNotContains( 'ran-booster-onboarding', $styles );
+			self::assertNotContains( 'ran-booster-enhanced-mutations', $scripts );
 		}
 		if ( str_ends_with( $hook, '-plugins' ) || str_ends_with( $hook, '-themes' ) ) {
-			$prog = $GLOBALS['ran_booster_asset_test_localized_scripts']['ran-booster-packages']['ranBoosterPackageProgress'];
-			self::assertSame( PackageUpdateProgressController::AJAX_ACTION, $prog['action'] );
-			self::assertSame( 'nonce-for-' . hash( 'sha256', PackageUpdateProgressController::NONCE_ACTION ), $prog['nonce'] );
+			self::assertContains( 'ran-booster-packages', $scripts );
+			self::assertNotContains( 'ran-booster-repository-picker', $scripts );
+			self::assertArrayNotHasKey( 'ran-booster-packages', $GLOBALS['ran_booster_asset_test_localized_scripts'] );
+		}
+		if ( str_ends_with( $hook, '-create' ) ) {
+			self::assertContains( 'ran-booster-repository-picker', $scripts );
+			self::assertContains( 'ran-booster-20-repository-picker', $styles );
+			self::assertNotContains( 'ran-booster-secure-inputs', $scripts );
+		}
+	}
+
+	public function test_package_edit_and_registered_addon_tabs_preserve_required_assets(): void {
+		$_GET = array( 'package' => 'sample/sample.php' );
+		$this->booster()->load_scripts( 'booster_page_ran-booster-plugins' );
+		$edit_styles            = $GLOBALS['ran_booster_asset_test_enqueued_styles'];
+		$edit_scripts           = $GLOBALS['ran_booster_asset_test_enqueued_scripts'];
+		$edit_registered_styles = $GLOBALS['ran_booster_asset_test_registered_styles'];
+		self::assertContains( 'ran-booster-20-repository-picker', $edit_styles );
+		self::assertContains( 'ran-booster-30-provider-cards', $edit_styles );
+		self::assertContains( 'ran-booster-60-packages', $edit_styles );
+		self::assertContains( 'ran-booster-65-package-settings', $edit_styles );
+		self::assertSame( array( 'ran-booster-20-repository-picker' ), $edit_registered_styles['ran-booster-30-provider-cards']['dependencies'] );
+		self::assertSame( array( 'ran-booster-30-provider-cards' ), $edit_registered_styles['ran-booster-60-packages']['dependencies'] );
+		self::assertSame( array( 'ran-booster-60-packages' ), $edit_registered_styles['ran-booster-65-package-settings']['dependencies'] );
+		self::assertSame( array( 'ran-booster-65-package-settings' ), $edit_registered_styles['ran-booster-styles']['dependencies'] );
+		self::assertContains( 'ran-booster-repository-picker', $edit_scripts );
+		self::assertContains( 'ran-booster-secure-inputs', $edit_scripts );
+		self::assertContains( 'ran-booster-dialog', $edit_scripts );
+
+		$this->set_up();
+		$registry = new AdminAddOnRegistry( AdminAddOnRegistry::API_VERSION );
+		$registry->register( new AdminAddOnTab( 'sample-addon', 'sample-tab', 'Sample Tab', static function (): void {} ) );
+		$registry->seal();
+		$_GET = array( 'tab' => 'sample-tab' );
+		$this->booster( add_ons: $registry )->load_scripts( 'toplevel_page_ran-booster' );
+		$addon_styles     = $GLOBALS['ran_booster_asset_test_enqueued_styles'];
+		$addon_scripts    = $GLOBALS['ran_booster_asset_test_enqueued_scripts'];
+		$onboarding_alias = $GLOBALS['ran_booster_asset_test_registered_styles']['ran-booster-onboarding'] ?? null;
+		foreach ( array( 'ran-booster-styles', 'ran-booster-30-provider-cards', 'ran-booster-65-package-settings', 'ran-booster-portability' ) as $handle ) {
+			self::assertContains( $handle, $addon_styles );
+		}
+		self::assertNotContains( 'ran-booster-onboarding', $addon_styles );
+		self::assertIsArray( $onboarding_alias );
+		self::assertFalse( $onboarding_alias['source'] );
+		self::assertSame( array( 'ran-booster-portability' ), $onboarding_alias['dependencies'] );
+		foreach ( array( 'ran-booster-htmx', 'ran-booster-dialog', 'ran-booster-popover', 'ran-booster-js', 'ran-booster-utilities', 'ran-booster-secure-inputs', 'ran-booster-enhanced-mutations' ) as $handle ) {
+			self::assertContains( $handle, $addon_scripts );
 		}
 	}
 
@@ -401,8 +496,11 @@ final class BoosterAssetsTest extends TestCase {
 	}
 
 	/** @param array<string, mixed> $package_providers */
-	private function booster( array $package_providers = array( 'gh' => array( 'label' => 'GitHub' ) ), ?ProviderSettingsPresenter $presenter_override = null ): Booster {
-		$container     = new CoreContainer();
+	private function booster( array $package_providers = array( 'gh' => array( 'label' => 'GitHub' ) ), ?ProviderSettingsPresenter $presenter_override = null, ?AdminAddOnRegistry $add_ons = null ): Booster {
+		$container = new CoreContainer();
+		if ( null !== $add_ons ) {
+			$container->bind( AdminAddOnRegistry::class, $add_ons );
+		}
 		$booster       = new class( $container ) extends Booster {
 			protected function is_provider_admin_tab( ?string $tab ): bool {
 				return in_array( $tab, array( 'gh', 'bb' ), true );

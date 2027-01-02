@@ -22,11 +22,15 @@ abstract class AdminAssetContractTestCase extends TestCase {
 			return $this->raw_asset( $file );
 		}
 
+		$all = glob( dirname( __DIR__, 2 ) . '/assets/ran-booster/*.css' );
+		self::assertIsArray( $all );
+		$ordered = array_values( array_unique( array_merge( $this->style_components(), array_map( 'basename', $all ) ) ) );
+
 		return implode(
 			"\n",
 			array_map(
 				fn ( string $component ): string => $this->raw_asset( 'ran-booster/' . $component ),
-				$this->style_components()
+				$ordered
 			)
 		);
 	}

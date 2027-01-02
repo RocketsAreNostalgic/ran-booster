@@ -14,13 +14,19 @@ import {
 const foundations = stripCssComments(
 	readAsset('ran-booster/00-foundations.css')
 );
+const primitives = stripCssComments(
+	readAsset('ran-booster/25-admin-primitives.css')
+);
 const settings = stripCssComments(
 	readAsset('ran-booster/65-package-settings.css')
 );
 const wpdsTokens = stripCssComments(
 	readAsset('lib/ran-booster-wpds-tokens.css')
 );
-const settingsRules = parseTopLevelCssRules(settings);
+const storageRules = [
+	...parseTopLevelCssRules(primitives),
+	...parseTopLevelCssRules(settings),
+];
 
 function mixSrgb(hexA, pctA, hexB) {
 	const channels = (hex) => {
@@ -65,7 +71,7 @@ test('storage notes, guidance rows, notices, and doc links align flush with logi
 		'.ran-booster-admin .ran-booster-settings__card--storage .ran-booster-onboarding__storage-delete-note',
 		'.ran-booster-admin .ran-booster-onboarding__storage-documentation, .ran-booster-admin .ran-booster-onboarding__storage-manual',
 	]) {
-		const body = findCssRule(settingsRules, selector);
+		const body = findCssRule(storageRules, selector);
 		assert.match(body, /\bmargin-inline:\s*0;/, selector);
 		assert.doesNotMatch(
 			body,
@@ -77,7 +83,7 @@ test('storage notes, guidance rows, notices, and doc links align flush with logi
 
 test('inline storage code blends into tinted notices, meets WCAG 2.2 AA contrast, and preserves forced-colors framing', () => {
 	const inlineBody = findCssRule(
-		settingsRules,
+		storageRules,
 		'.ran-booster-admin :is( .ran-booster-onboarding__storage, .ran-booster-settings__card--storage, .ran-booster-onboarding__storage-facts ) code.ran-booster-onboarding__storage-inline, .ran-booster-popover__popup code.ran-booster-onboarding__storage-inline'
 	);
 	for (const pattern of [
@@ -91,7 +97,7 @@ test('inline storage code blends into tinted notices, meets WCAG 2.2 AA contrast
 	}
 
 	const noticeCodeBody = findCssRule(
-		settingsRules,
+		storageRules,
 		'.ran-booster-admin :is(.ran-booster-onboarding__storage, .ran-booster-settings__card--storage) .ran-wp-ui-notice code.ran-booster-onboarding__storage-inline'
 	);
 	const bgMix = noticeCodeBody.match(
@@ -136,7 +142,7 @@ test('inline storage code blends into tinted notices, meets WCAG 2.2 AA contrast
 	}
 
 	assert.match(
-		settings,
+		primitives,
 		/@media\s*\(\s*forced-colors:\s*active\s*\)[\s\S]*code\.ran-booster-onboarding__storage-inline[\s\S]*border:\s*1px solid CanvasText;[\s\S]*background:\s*Canvas;[\s\S]*color:\s*CanvasText;/
 	);
 	assert.match(

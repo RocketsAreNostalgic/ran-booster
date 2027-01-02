@@ -161,6 +161,13 @@
 	}
 }
 
+@media screen and (max-width: 782px) {
+	.ran-booster-repository-picker__toolbar {
+		align-items: stretch;
+		flex-direction: column;
+	}
+}
+
 @media (max-width: 600px) {
 	.ran-booster-repository-picker__toolbar {
 		flex-wrap: wrap;

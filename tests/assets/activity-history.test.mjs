@@ -1,11 +1,11 @@
-// Behavioral and security tests for assets/ran-booster.js declarative HTMX
+// Behavioral and security tests for assets/ran-booster-section-tabs.js declarative HTMX
 // Activity "Load older" lifecycle (busy state, login/fragment veto, rate-limit
 // upgrade, accessible announcements, focus retention, and error alerts).
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import { makeEl, makeEvent, readAsset, runAsset } from './helpers.mjs';
 
-const source = readAsset('ran-booster.js');
+const source = readAsset('ran-booster-section-tabs.js');
 const WRAP_ID = 'ran-booster-activity-load-older-wrap';
 const ACTIVITY_URL =
 	'https://example.test/wp-admin/admin.php?page=ran-booster&tab=troubleshooting&panel=activity';

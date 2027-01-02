@@ -1,10 +1,10 @@
-// Non-E2E unit & filename-sanitization tests for assets/ran-booster-secure-inputs.js
+// Non-E2E unit & filename-sanitization tests for assets/ran-booster-utilities.js
 // support report JSON download (UTF-8 Blob, path-traversal allowlist, blob revocation).
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import { makeEl, readAsset, runAsset } from './helpers.mjs';
 
-const source = readAsset('ran-booster-secure-inputs.js');
+const source = readAsset('ran-booster-utilities.js');
 
 test('support report download uses UTF-8 JSON, rejects traversal or non-JSON filenames, and revokes its blob URL', async () => {
 	for (const [filename, expectedDownload] of [

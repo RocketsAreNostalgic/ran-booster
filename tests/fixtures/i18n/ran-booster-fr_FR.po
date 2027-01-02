@@ -49,7 +49,7 @@ msgstr[0] "%d dépôt"
 msgstr[1] "%d dépôts"
 
 #. translators: %d is the number of repositories shown.
-#: assets/ran-booster.js:283
+#: assets/ran-booster-section-tabs.js:1113
 msgctxt "Provider table repository count"
 msgid "%d repository shown"
 msgid_plural "%d repositories shown"
@@ -60,3 +60,7 @@ msgstr[1] "%d dépôts affichés"
 #. translators: %s is the item being added.
 msgid "Add %s"
 msgstr "Ajouter %s"
+
+#: assets/ran-booster-utilities.js:603
+msgid "Password is too short or too simple."
+msgstr "Le mot de passe est trop court ou trop simple."

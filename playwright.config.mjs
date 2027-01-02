@@ -4,7 +4,7 @@
  * Uses a single worker against one disposable WordPress + MySQL instance with
  * deterministic loopback provider stubbing. Supports four journey project tiers
  * (chromium-smoke, chromium-nojs-smoke, chromium-full, chromium-nojs) plus the
- * on-demand chromium-degraded-screens visual & accessibility suite.
+ * on-demand chromium-degraded-screens and chromium-visual-parity suites.
  */
 
 import path from 'node:path';
@@ -87,6 +87,16 @@ export default defineConfig({
 		{
 			name: 'chromium-degraded-screens',
 			testDir: './tests/e2e/degraded-screens',
+			testMatch: /.*\.spec\.mjs$/,
+			use: {
+				...devices['Desktop Chrome'],
+				viewport: { width: 1280, height: 800 },
+				javaScriptEnabled: true,
+			},
+		},
+		{
+			name: 'chromium-visual-parity',
+			testDir: './tests/e2e/visual-parity',
 			testMatch: /.*\.spec\.mjs$/,
 			use: {
 				...devices['Desktop Chrome'],

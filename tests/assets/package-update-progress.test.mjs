@@ -9,17 +9,18 @@ import {
 } from './helpers.mjs';
 
 const source = readAsset('ran-booster-packages.js');
-const initPackageUpdateProgress = loadFunction(
-	source,
-	'initPackageUpdateProgress',
-	{
-		__: (msg) => msg,
-		sprintf,
-		initPackageRowReinstallTooltips() {},
-	}
-);
 
-test('initPackageUpdateProgress gates HTMX polling on tab visibility, enforces maxPolls/error stops, and updates row controls without dead CustomEvents', () => {
+test('initPackageUpdateProgress enforces visibility/cap/3-strike guards, sends previous_state, restores focus on settle, and reduces summary', () => {
+	const tooltipSyncs = [];
+	const initPackageUpdateProgress = loadFunction(
+		source,
+		'initPackageUpdateProgress',
+		{
+			__: (msg) => msg,
+			sprintf,
+			syncReinstallTooltips: (scope) => tooltipSyncs.push(scope),
+		}
+	);
 	const summaryMessage = makeEl();
 	const summary = makeEl(
 		{
@@ -30,30 +31,17 @@ test('initPackageUpdateProgress gates HTMX polling on tab visibility, enforces m
 		{ 'data-skipped': '0', 'data-queued': '1' }
 	);
 	const updateMessage = makeEl();
-	const tooltip = makeEl({ id: 'ran-booster-reinstall-reason-1' });
-	const tooltipWrapper = makeEl({
-		selectors: { '[role="tooltip"]': tooltip },
+	const prevBtn = makeEl({
+		id: 'ran-booster-update-button-1',
+		matches: (s) => s === '[data-ran-booster-update-button]',
 	});
-	const button = makeEl(
-		{
-			disabled: true,
-			closest: (sel) =>
-				sel === '.ran-booster-reason-tooltip' ? tooltipWrapper : null,
-		},
-		{ 'data-update-can-run': '0', 'aria-busy': 'true' }
-	);
+	const nextBtn = makeEl({ id: 'ran-booster-update-button-1' });
 	const row = makeEl(
 		{
-			selectors: {
-				'[data-ran-booster-update-button]': button,
-				'[data-ran-booster-update-message]': updateMessage,
-			},
+			contains: (node) => node === prevBtn,
+			selectors: { '[data-ran-booster-update-message]': updateMessage },
 		},
-		{
-			'data-attempt-id': '42',
-			'data-attempt-state': 'queued',
-			'data-package-source': 'branch',
-		}
+		{ 'data-attempt-state': 'queued', 'data-package-source': 'branch' }
 	);
 	let pollerRemoved = false;
 	const poller = makeEl(
@@ -74,15 +62,12 @@ test('initPackageUpdateProgress gates HTMX polling on tab visibility, enforces m
 	const announced = [];
 	const intents = [];
 	const htmxTriggers = [];
-	let dispatchedEvents = 0;
-
-	globalThis.document = {
+	const doc = {
 		visibilityState: 'hidden',
+		activeElement: prevBtn,
+		getElementById: (id) => (id === nextBtn.id ? nextBtn : null),
 		addEventListener(type, fn) {
 			listeners.set(type, [...(listeners.get(type) || []), fn]);
-		},
-		dispatchEvent() {
-			++dispatchedEvents;
 		},
 		querySelector: (sel) =>
 			sel === '[data-ran-booster-update-summary]' ? summary : null,
@@ -96,29 +81,25 @@ test('initPackageUpdateProgress gates HTMX polling on tab visibility, enforces m
 			return [];
 		},
 	};
+	row.ownerDocument = doc;
+	globalThis.document = doc;
 	globalThis.window = {
 		htmx: {
-			trigger(elt, name) {
-				htmxTriggers.push({ elt, name });
-			},
+			trigger: (elt, name) => htmxTriggers.push({ elt, name }),
 		},
-		ranBoosterAnnounce(msg, politeness, host) {
-			announced.push({ msg, politeness, host });
-		},
+		ranBoosterAnnounce: (msg, politeness, host) =>
+			announced.push({ msg, politeness, host }),
 		ranBoosterNotice: {
-			setIntent(_el, intent) {
-				intents.push(intent);
-			},
+			setIntent: (_el, intent) => intents.push(intent),
 		},
 	};
-
 	const fire = (type, event) =>
 		(listeners.get(type) || []).forEach((fn) => fn(event));
 
 	try {
 		initPackageUpdateProgress();
 
-		// Hidden tab cancels the HTMX poll without eval expressions or decrementing remaining.
+		// Visibility gate cancels hidden polls without eval expressions or decrementing cap.
 		const hiddenReq = makeEvent({ detail: { elt: poller } });
 		fire('htmx:beforeRequest', hiddenReq);
 		assert.equal(hiddenReq.defaultPrevented, true);
@@ -127,13 +108,18 @@ test('initPackageUpdateProgress gates HTMX polling on tab visibility, enforces m
 			'2'
 		);
 
-		// Returning to visible triggers an immediate refresh and allows polling.
-		globalThis.document.visibilityState = 'visible';
+		// Returning to visible triggers refresh, attaches previous_state, and decrements cap.
+		doc.visibilityState = 'visible';
 		fire('visibilitychange', makeEvent());
 		assert.deepEqual(htmxTriggers, [
 			{ elt: poller, name: 'ran-booster:poll-refresh' },
 		]);
-
+		const params = {};
+		fire(
+			'htmx:configRequest',
+			makeEvent({ detail: { elt: poller, parameters: params } })
+		);
+		assert.equal(params.previous_state, 'queued');
 		const visibleReq = makeEvent({ detail: { elt: poller } });
 		fire('htmx:beforeRequest', visibleReq);
 		assert.equal(visibleReq.defaultPrevented, false);
@@ -142,23 +128,34 @@ test('initPackageUpdateProgress gates HTMX polling on tab visibility, enforces m
 			'1'
 		);
 
-		// Settling to succeeded enables button, announces once, flips summary intent, and removes poller.
+		// Unchanged ticks clear failure counts without modifying DOM or holding stale focus IDs.
+		poller.dataset.ranBoosterPollFailures = '2';
+		fire('htmx:beforeSwap', makeEvent({ detail: { elt: poller } }));
 		fire(
 			'ran-booster:package-progress',
 			makeEvent({
 				target: poller,
-				detail: {
-					state: 'succeeded',
-					settled: true,
-					hasEligibility: true,
-					canRun: true,
-					settledReason: '',
-				},
+				detail: { state: 'queued', settled: false, unchanged: true },
+			})
+		);
+		assert.equal(poller.dataset.ranBoosterPollFailures, undefined);
+		assert.equal(poller.dataset.ranBoosterRestoreFocusId, undefined);
+		assert.equal(pollerRemoved, false);
+
+		// Terminal settlement re-syncs tooltips, restores focus onto the swapped button, announces once, and flips summary intent.
+		fire('htmx:beforeSwap', makeEvent({ detail: { elt: poller } }));
+		doc.activeElement = null;
+		fire(
+			'ran-booster:package-progress',
+			makeEvent({
+				target: poller,
+				detail: { state: 'succeeded', settled: true },
 			})
 		);
 		assert.equal(row.getAttribute('data-attempt-state'), 'succeeded');
-		assert.equal(button.disabled, false);
-		assert.equal(button.getAttribute('aria-busy'), null);
+		assert.deepEqual(tooltipSyncs, [row]);
+		assert.equal(nextBtn.focusCount, 1);
+		assert.deepEqual(nextBtn.focusOptions, { preventScroll: true });
 		assert.equal(pollerRemoved, true);
 		assert.deepEqual(announced, [
 			{
@@ -168,26 +165,28 @@ test('initPackageUpdateProgress gates HTMX polling on tab visibility, enforces m
 			},
 		]);
 		assert.equal(intents[intents.length - 1], 'success');
-		assert.equal(dispatchedEvents, 0);
 		assert.doesNotMatch(source, /ran-booster:admin-mutation-success/);
-		// Poller sits outside the Reinstall form and never includes ran_booster[action].
-		assert.equal(poller.closest('form'), null);
 
-		// A 403 error stops polling immediately and displays the unavailable message.
+		// 3 consecutive transient 500s (or immediate 403) stop polling and render unavailable copy.
 		let errRemoved = false;
 		const errPoller = makeEl(
 			{
 				closest: (sel) =>
 					sel === '[data-ran-booster-package-progress]' ? row : null,
-				remove() {
-					errRemoved = true;
-				},
+				remove: () => (errRemoved = true),
 			},
 			{ 'data-ran-booster-poll': 'package-progress' }
 		);
+		for (let i = 1; i <= 2; i += 1) {
+			fire(
+				'htmx:responseError',
+				makeEvent({ detail: { elt: errPoller, xhr: { status: 503 } } })
+			);
+			assert.equal(errRemoved, false);
+		}
 		fire(
 			'htmx:responseError',
-			makeEvent({ detail: { elt: errPoller, xhr: { status: 403 } } })
+			makeEvent({ detail: { elt: errPoller, xhr: { status: 503 } } })
 		);
 		assert.equal(errRemoved, true);
 		assert.match(

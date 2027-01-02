@@ -79,6 +79,7 @@ final class PackageUpdateProgressControllerTest extends TestCase {
 		self::assertStringContainsString( 'data-ran-booster-progress-slot="state-1"', $result['html'] );
 		self::assertStringContainsString( 'id="ran-booster-update-label-1"', $result['html'] );
 		self::assertStringContainsString( 'Reinstall queued', $result['html'] );
+		self::assertStringNotContainsString( 'ran-booster-update-control-1', $result['html'] );
 		self::assertStringNotContainsString( 'ran-booster-update-message-1', $result['html'] );
 		self::assertSame(
 			array(
@@ -89,6 +90,23 @@ final class PackageUpdateProgressControllerTest extends TestCase {
 			$this->trigger_detail( $result )
 		);
 		self::assertCount( 1, $this->database->queries );
+
+		// Unchanged every-3s tick emits empty HTML (zero button/DOM replacement) and marks unchanged: true.
+		$unchanged = $this->poll( $attempt, post_overrides: array( 'previous_state' => 'queued' ) );
+		self::assertSame( 200, $unchanged['status'] );
+		self::assertSame( '', $unchanged['html'] );
+		self::assertTrue( $this->trigger_detail( $unchanged )['unchanged'] ?? false );
+
+		// In-progress transition (queued -> running) swaps badges and label only — never the button control.
+		foreach ( $this->database->rows as $index => $row ) {
+			if ( (int) $row['id'] === $attempt->get_id() ) {
+				$this->database->rows[ $index ]['state'] = 'running';
+			}
+		}
+		$running = $this->poll( $attempt, post_overrides: array( 'previous_state' => 'queued' ) );
+		self::assertSame( 200, $running['status'] );
+		self::assertStringContainsString( 'Reinstall in progress…', $running['html'] );
+		self::assertStringNotContainsString( 'ran-booster-update-control-1', $running['html'] );
 	}
 
 	public function test_a_failed_run_the_pause_refused_is_reported_as_skipped_with_286(): void {
@@ -119,6 +137,19 @@ final class PackageUpdateProgressControllerTest extends TestCase {
 		self::assertSame( 286, $result['status'] );
 		self::assertSame( self::NO_STORE, $result['headers']['Cache-Control'] ?? null );
 		self::assertSame( array( $state, true, true, $can_run, $reason ), array( $detail['state'], $detail['settled'], $detail['hasEligibility'], $detail['canRun'], $detail['settledReason'] ) );
+		self::assertStringContainsString( 'id="ran-booster-update-control-1"', $result['html'] );
+		self::assertStringContainsString( 'id="ran-booster-update-button-1"', $result['html'] );
+		self::assertStringContainsString( 'hx-swap-oob="outerHTML"', $result['html'] );
+		self::assertStringContainsString( 'data-update-can-run="' . ( $can_run ? '1' : '0' ) . '"', $result['html'] );
+		if ( $can_run ) {
+			self::assertStringContainsString( 'aria-disabled="false"', $result['html'] );
+			self::assertStringNotContainsString( 'data-ran-booster-reason-tooltip', $result['html'] );
+			self::assertStringContainsString( 'data-reinstall-confirm-title="Reinstall ', $result['html'] );
+		} else {
+			self::assertStringContainsString( 'data-ran-booster-reason-tooltip', $result['html'] );
+			self::assertStringContainsString( 'aria-describedby="ran-booster-reinstall-reason-1"', $result['html'] );
+			self::assertStringContainsString( esc_html( $reason ), $result['html'] );
+		}
 
 		if ( $can_run ) {
 			$stale_fields                               = PackagePagePresenter::expected_package_fields( $package );

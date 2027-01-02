@@ -838,11 +838,11 @@
 		);
 	}
 
-	// Compatibility bridge for external Wave B forms that still opt in without static hx-post.
+	// Compatibility bridge for package mutation forms missing static hx-post or data-ran-booster-error-target.
 	function syncUnmigratedMutationForms() {
 		qa(
 			document,
-			'.ran-booster-admin form[method="post"][data-ran-booster-package-mutation]:not([data-ran-booster-native-submit]):not([hx-post])'
+			'.ran-booster-admin form[method="post"][data-ran-booster-package-mutation]:not([data-ran-booster-native-submit]):not([hx-post][data-ran-booster-error-target])'
 		).forEach((form) => {
 			let hxPost = attr(form, 'action');
 			try {
@@ -875,7 +875,7 @@
 	}
 
 	function syncBulkForm(form) {
-		if (!form?.id) {
+		if (!form?.id || attr(form, 'aria-busy') === 'true') {
 			return null;
 		}
 		const selectAll = q(document, '[data-ran-booster-select-all]');
@@ -888,7 +888,11 @@
 		const checkboxes = qa(
 			document,
 			'[data-ran-booster-package-checkbox]'
-		).filter((cb) => attr(cb, 'form') === form.id && !cb.disabled);
+		).filter(
+			(cb) =>
+				attr(cb, 'form') === form.id &&
+				(!cb.disabled || has(cb, 'data-ran-booster-busy-disabled'))
+		);
 		const singular =
 			attr(form, 'data-package-type-singular') ||
 			__('package', 'ran-booster');
@@ -919,6 +923,7 @@
 			(cb) =>
 				attr(cb, 'data-ran-booster-branch-reinstall-eligible') !== '0'
 		).length;
+		selectAll.disabled = false;
 		selectAll.checked = selected === checkboxes.length;
 		selectAll.indeterminate = selected > 0 && selected < checkboxes.length;
 		const selectionMessage = sprintf(
@@ -1298,7 +1303,11 @@
 		true
 	);
 	document.addEventListener('ran-booster:enhanced-mutation-idle', (event) => {
-		syncSaveAndCheck(event.detail?.target);
+		const target = event.detail?.target;
+		syncSaveAndCheck(target);
+		if (target?.matches?.('[data-ran-booster-bulk-form]')) {
+			syncBulkForm(target);
+		}
 	});
 	document.addEventListener('ran-booster:package-settings-saved', (event) => {
 		const target = event.detail?.target;
@@ -1616,11 +1625,14 @@
 			}
 		}
 		const bulkForm = q(document, '[data-ran-booster-bulk-form]');
-		if (bulkForm) {
+		if (bulkForm && attr(bulkForm, 'aria-busy') !== 'true') {
 			if (el.matches?.('[data-ran-booster-select-all]')) {
 				qa(document, '[data-ran-booster-package-checkbox]')
 					.filter(
-						(cb) => attr(cb, 'form') === bulkForm.id && !cb.disabled
+						(cb) =>
+							attr(cb, 'form') === bulkForm.id &&
+							(!cb.disabled ||
+								has(cb, 'data-ran-booster-busy-disabled'))
 					)
 					.forEach((cb) => {
 						cb.checked = el.checked;

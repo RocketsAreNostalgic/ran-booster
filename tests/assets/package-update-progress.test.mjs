@@ -198,3 +198,84 @@ test('initPackageUpdateProgress enforces visibility/cap/3-strike guards, sends p
 		delete globalThis.window;
 	}
 });
+
+test('syncUnmigratedMutationForms adds missing error target onto hx-post forms and syncBulkForm keeps select-all intact across busy disables', () => {
+	const form = makeEl(
+		{},
+		{
+			action: '/wp-admin/admin-post.php',
+			'hx-post': '/wp-admin/admin-post.php',
+			'data-ran-booster-enhanced-mutation': '',
+		}
+	);
+	let processed = 0;
+	globalThis.document = {
+		querySelectorAll: (sel) =>
+			sel.includes(':not([hx-post][data-ran-booster-error-target])')
+				? [form]
+				: [],
+	};
+	globalThis.window = { htmx: { process: () => (processed += 1) } };
+	try {
+		const syncUnmigrated = loadFunction(
+			source,
+			'syncUnmigratedMutationForms',
+			{
+				qa: (r, s) => r.querySelectorAll(s),
+				attr: (el, n) => el.getAttribute(n) || '',
+				has: (el, n) => el.hasAttribute(n),
+			}
+		);
+		syncUnmigrated();
+		assert.equal(
+			form.getAttribute('data-ran-booster-error-target'),
+			'#ran-booster-package-mutation-error'
+		);
+		assert.equal(form.getAttribute('hx-post'), '/wp-admin/admin-post.php');
+		assert.equal(processed, 1);
+
+		const selectAll = makeEl({ disabled: false });
+		const status = makeEl();
+		const apply = makeEl({ disabled: false });
+		const action = makeEl({ value: 'policy-manual' });
+		const cb = makeEl(
+			{ disabled: true, checked: true },
+			{ form: 'bulk-1', 'data-ran-booster-busy-disabled': '1' }
+		);
+		const bulkForm = makeEl(
+			{
+				id: 'bulk-1',
+				selectors: {
+					'[data-ran-booster-selection-status]': status,
+					'[data-ran-booster-bulk-apply]': apply,
+					'select[name="ran_booster[bulk_action]"]': action,
+				},
+			},
+			{ 'aria-busy': 'true' }
+		);
+		globalThis.document = {
+			querySelector: (s) =>
+				s === '[data-ran-booster-select-all]' ? selectAll : null,
+			querySelectorAll: () => [cb],
+		};
+		const syncBulk = loadFunction(source, 'syncBulkForm', {
+			__: (m) => m,
+			_n: (s, p, n) => (n === 1 ? s : p),
+			sprintf,
+			q: (r, s) => r?.querySelector?.(s) || null,
+			qa: (r, s) => r?.querySelectorAll?.(s) || [],
+			attr: (el, n) => el?.getAttribute?.(n) || '',
+			has: (el, n) => Boolean(el?.hasAttribute?.(n)),
+		});
+		assert.equal(syncBulk(bulkForm), null);
+		assert.equal(selectAll.disabled, false);
+		bulkForm.removeAttribute('aria-busy');
+		syncBulk(bulkForm);
+		assert.equal(selectAll.disabled, false);
+		assert.equal(selectAll.checked, true);
+		assert.equal(apply.disabled, false);
+	} finally {
+		delete globalThis.document;
+		delete globalThis.window;
+	}
+});

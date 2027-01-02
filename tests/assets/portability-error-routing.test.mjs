@@ -9,7 +9,6 @@ const exportFieldErrorSelector = loadFunction(
 );
 const importFieldErrorTarget = loadFunction(source, 'importFieldErrorTarget');
 const orderRowsForApply = loadFunction(source, 'orderRowsForApply');
-const reviewStartForRequest = loadFunction(source, 'reviewStartForRequest');
 
 test('export password errors route strictly by stable code regardless of translated message text', () => {
 	for (const [detail, expected] of [
@@ -125,47 +124,90 @@ test('orderRowsForApply places parent themes before child themes and preserves i
 	);
 });
 
-test('reviewStartForRequest advances preview requests and repeats current window on credential refresh', () => {
-	const container = (values) => ({
-		querySelector: (selector) =>
-			selector in values ? { value: values[selector] } : null,
+test('setReviewBusy locks active controls, restores blurred lookup focus, and disables select-all without selectable checkboxes', () => {
+	assert.doesNotMatch(source, /\bnew Map\(/);
+	const rowCb = new FakeElement('input', { disabled: false });
+	const lLeave = new FakeElement('input', {
+		id: 'ran-booster-portability-credential-lookup-0-action-leave',
+		disabled: false,
 	});
-	const review = container({
-		'[data-portability-review-start]': '4',
-		'[data-portability-review-current-start]': '2',
+	const lOff = new FakeElement('input', { disabled: true });
+	const master = new FakeElement('input', { disabled: false });
+	const ctrls = [rowCb, lLeave, lOff];
+	const doc = new FakeElement('document', {
+		body: new FakeElement('body'),
+		activeElement: lLeave,
+		getElementById: (id) => (id === lLeave.id ? lLeave : null),
 	});
-	assert.equal(reviewStartForRequest(review, false), '4');
-	assert.equal(reviewStartForRequest(review, true), '2');
-	assert.equal(
-		reviewStartForRequest(
-			container({ '[data-portability-review-start]': '0' }),
-			false
-		),
-		null
+	const review = new FakeElement('div', {
+		ownerDocument: doc,
+		contains: (n) => n === lLeave,
+		querySelector: (s) =>
+			s === '[data-portability-select-all]' ? master : null,
+		querySelectorAll: (s) =>
+			s === '[data-portability-busy-disabled]'
+				? ctrls.filter((n) =>
+						n.hasAttribute('data-portability-busy-disabled')
+					)
+				: ctrls,
+	});
+	const badAdopt = new FakeElement(
+		'tr',
+		{ querySelector: () => null },
+		{ 'data-portability-row': '1', 'data-portability-action': 'adopt' }
 	);
-	assert.equal(
-		reviewStartForRequest(
-			container({ '[data-portability-review-current-start]': 'bad' }),
-			true
-		),
-		null
+	const q = (el, sel) => el?.querySelector?.(sel) ?? null;
+	const qa = (el, sel) => Array.from(el?.querySelectorAll?.(sel) ?? []);
+	const actionableRows = Function(
+		'review,q,qa',
+		`"use strict"; return (${source.slice(source.indexOf("() =>\n\t\t\tqa(\n\t\t\t\treview,\n\t\t\t\t'[data-portability-row]"), source.indexOf('\n\t\tconst selectedRows')).replace(/;\s*$/, '')});`
+	)({ querySelectorAll: () => [badAdopt] }, q, qa);
+	let synced = 0;
+	const setReviewBusy = Function(
+		'review,q,qa,syncReviewControls,actionableRows,updateSelectionControls,focusElement',
+		`"use strict"; let busyFocusedId = ''; let reviewConfirmed = true; return (${source.slice(source.indexOf('\t\tfunction setReviewBusy('), source.indexOf('\n\t\tfunction finishReview('))});`
+	)(
+		review,
+		q,
+		qa,
+		() => (synced += 1),
+		actionableRows,
+		() => {},
+		(el) => el?.focus?.()
 	);
-	assert.equal(reviewStartForRequest(null, false), null);
-});
 
-test('portability JS wires reviewStartForRequest into htmx:configRequest and orderRowsForApply into Apply', () => {
-	const configStart = source.indexOf("'htmx:configRequest'");
-	assert.notEqual(configStart, -1);
-	const configSlice = source.slice(configStart, configStart + 600);
-	assert.match(configSlice, /reviewStartForRequest\(review,\s*isRefresh\)/);
-	assert.match(configSlice, /params\.review_start\s*=\s*reviewStart;/);
-
-	const applyStart = source.indexOf("apply?.addEventListener('click'");
-	assert.notEqual(applyStart, -1);
-	assert.match(
-		source.slice(applyStart, applyStart + 200),
-		/const rows = orderRowsForApply\(selectedRows\(\)\);/
+	setReviewBusy(true);
+	assert.deepEqual(
+		[
+			...ctrls.map((c) => c.disabled),
+			lOff.hasAttribute('data-portability-busy-disabled'),
+			master.disabled,
+		],
+		[true, true, true, false, true]
 	);
+	doc.activeElement = doc.body;
+	setReviewBusy(false);
+	assert.deepEqual(
+		[
+			...ctrls.map((c) => c.disabled),
+			lLeave.focusCount,
+			master.disabled,
+			synced,
+		],
+		[false, false, true, 1, true, 1]
+	);
+
+	const events = [];
+	const cancelActiveReview = Function(
+		'showMessage,xhr,done',
+		`"use strict"; let reviewEpoch = 0, activeReviewXhr = xhr, activeReviewKind = 'preview', pendingPostApplyResolve = done; ${source.slice(source.indexOf('\t\tfunction settlePostApply('), source.indexOf('\n\t\tfunction setReviewBusy('))}; return cancelActiveReview;`
+	)(
+		(t, i) => events.push(['msg', t, i]),
+		{ abort: () => events.push(['abort']) },
+		() => events.push(['settled'])
+	);
+	cancelActiveReview();
+	assert.deepEqual(events, [['abort'], ['msg', '', 'info'], ['settled']]);
 });
 
 test('portability export password errors delegate to ranBoosterNotice.setFieldError while preserving aria-describedby hints', () => {

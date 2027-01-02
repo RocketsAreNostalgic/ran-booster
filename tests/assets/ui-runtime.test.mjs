@@ -56,8 +56,8 @@ test('manifest identifies two canonical assets and separate page budgets', () =>
 		gzipSync(foundation).length + gzipSync(adapter).length <= 27700,
 		'foundation and adapter gzip sum'
 	);
-	assert.ok(overlay.length <= 382000, 'overlay raw');
-	assert.ok(gzipSync(overlay).length <= 97000, 'overlay gzip');
+	assert.ok(overlay.length <= 360000, 'overlay raw');
+	assert.ok(gzipSync(overlay).length <= 95000, 'overlay gzip');
 	assert.ok(
 		overlay.toString('utf8').includes(`./${entries.foundation}`),
 		'overlay imports canonical foundation'
@@ -109,7 +109,7 @@ test('host React loads the foundation once and overlay extends the same object',
 		await loadAsset(entries.overlay);
 		assert.equal(globalThis.window.ranBoosterUI, ui);
 		assert.equal(ui.CardRoot, undefined);
-		assert.ok(ui.Input);
+		assert.equal(ui.Input, undefined);
 		for (const [obj, keys] of [
 			[ui.AlertDialog, ['Popup', 'Portal', 'Root']],
 			[

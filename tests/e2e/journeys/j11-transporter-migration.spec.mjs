@@ -721,6 +721,62 @@ async function sanitizeSecretInputs(page) {
 		.catch(() => {});
 }
 
+async function addSavedGitHubCredential(page, label) {
+	await navigateToBoosterSection(page, 'GitHub');
+	await page
+		.getByRole('link', { name: 'Add credential', exact: true })
+		.first()
+		.click();
+	const dialog = page.getByRole('dialog', {
+		name: 'Add GitHub repository credential',
+	});
+	await expect(dialog).toBeVisible();
+	await dialog.getByLabel('Label (required)').fill(label);
+	await dialog.getByLabel('Credential type').selectOption('fine-grained');
+	await dialog.getByLabel('Resource owner (required)').fill(CREDENTIAL_OWNER);
+	await fillSecretInput(
+		dialog.getByLabel('Personal access token'),
+		SYNTHETIC_PAT
+	);
+	await dialog
+		.getByRole('button', { name: 'Save credential', exact: true })
+		.click();
+	await expect(dialog).toHaveCount(0, { timeout: 20_000 });
+}
+
+function waitAjaxPost(page, status = 200) {
+	return page.waitForResponse(
+		(r) =>
+			r.request().method() === 'POST' &&
+			r.url().includes('admin-ajax.php') &&
+			r.status() === status
+	);
+}
+
+async function openBlueprintImport(page) {
+	const button = page.getByRole('button', { name: /Open a Blueprint/i });
+	await button.click();
+	const section = page.getByRole('region', { name: 'Open a Blueprint' });
+	return {
+		button,
+		section,
+		fileInput: section.getByLabel('Blueprint ZIP (required)', {
+			exact: true,
+		}),
+		passwordInput: section.getByLabel('ZIP password (optional)', {
+			exact: true,
+		}),
+		reviewButton: section.getByRole('button', {
+			name: 'Review Blueprint',
+			exact: true,
+		}),
+		applyButton: section.getByRole('button', {
+			name: 'Apply selected changes',
+			exact: true,
+		}),
+	};
+}
+
 // Secret-bearing journey: suppress failure screenshots/traces/video so revealed
 // synthetic passphrases or credentials can never be written to failure artifacts.
 test.use({ screenshot: 'off', trace: 'off', video: 'off' });
@@ -803,33 +859,7 @@ test.describe('J11: Transporter End-to-End Site-to-Site Migration', () => {
 
 			// 1. Login and provision Secure Storage + a saved GitHub credential via UI.
 			await loginAsAdmin(page, runtime);
-			await navigateToBoosterSection(page, 'GitHub');
-
-			await page
-				.getByRole('link', { name: 'Add credential', exact: true })
-				.first()
-				.click();
-			const credentialDialog = page.getByRole('dialog', {
-				name: 'Add GitHub repository credential',
-			});
-			await expect(credentialDialog).toBeVisible();
-			await credentialDialog
-				.getByLabel('Label (required)')
-				.fill(CREDENTIAL_LABEL);
-			await credentialDialog
-				.getByLabel('Credential type')
-				.selectOption('fine-grained');
-			await credentialDialog
-				.getByLabel('Resource owner (required)')
-				.fill(CREDENTIAL_OWNER);
-			await fillSecretInput(
-				credentialDialog.getByLabel('Personal access token'),
-				SYNTHETIC_PAT
-			);
-			await credentialDialog
-				.getByRole('button', { name: 'Save credential', exact: true })
-				.click();
-			await expect(credentialDialog).toHaveCount(0, { timeout: 20_000 });
+			await addSavedGitHubCredential(page, CREDENTIAL_LABEL);
 			await expect(
 				page.getByText(/Encrypted storage created\./).first()
 			).toBeVisible({ timeout: 15_000 });
@@ -1162,18 +1192,18 @@ test.describe('J11: Transporter End-to-End Site-to-Site Migration', () => {
 			await navigateToBoosterSection(page, 'Transporter');
 			await expect(chooserHeading).toBeVisible();
 
-			const openBlueprintButton = page.getByRole('button', {
-				name: /Open a Blueprint/i,
-			});
-			await openBlueprintButton.click();
+			const {
+				button: openBlueprintButton,
+				section: importSection,
+				fileInput,
+				passwordInput: importPasswordInput,
+				reviewButton,
+				applyButton,
+			} = await openBlueprintImport(page);
 			await expect(openBlueprintButton).toHaveAttribute(
 				'aria-expanded',
 				'true'
 			);
-
-			const importSection = page.getByRole('region', {
-				name: 'Open a Blueprint',
-			});
 			const importHeading = importSection.getByRole('heading', {
 				name: 'Open a Blueprint',
 				level: 3,
@@ -1181,47 +1211,13 @@ test.describe('J11: Transporter End-to-End Site-to-Site Migration', () => {
 			await expect(importHeading).toBeVisible();
 			await expect(importHeading).toBeFocused();
 
-			const fileInput = importSection.getByLabel(
-				'Blueprint ZIP (required)',
-				{ exact: true }
-			);
-			const importPasswordInput = importSection.getByLabel(
-				'ZIP password (optional)',
-				{ exact: true }
-			);
-			const reviewButton = importSection.getByRole('button', {
-				name: 'Review Blueprint',
-				exact: true,
-			});
-			const applyButton = importSection.getByRole('button', {
-				name: 'Apply selected changes',
-				exact: true,
-			});
-
 			// 4a. Wrong passphrase on sealed Blueprint -> clear accessible HTTP 400 error & Apply disabled.
 			errors.assertClean();
 			await fileInput.setInputFiles(sealedZipPath);
 			await fillSecretInput(importPasswordInput, WRONG_PASSPHRASE);
 			const wrongPassphraseMessage =
 				'Booster could not read this Blueprint. If it includes credentials, enter its ZIP password and try again.';
-			const expectedOrigin = new URL(page.url()).origin;
-			const wrongPassphraseResponsePromise = page.waitForResponse(
-				(response) => {
-					if (
-						response.request().method() !== 'POST' ||
-						response.status() !== 400
-					) {
-						return false;
-					}
-					try {
-						return (
-							new URL(response.url()).origin === expectedOrigin
-						);
-					} catch {
-						return false;
-					}
-				}
-			);
+			const wrongPassphraseResponsePromise = waitAjaxPost(page, 400);
 			await reviewButton.click();
 			const wrongPassphraseResponse =
 				await wrongPassphraseResponsePromise;
@@ -1600,6 +1596,284 @@ test.describe('J11: Transporter End-to-End Site-to-Site Migration', () => {
 			});
 			errors.assertClean();
 		} finally {
+			await sanitizeSecretInputs(page);
+			runTeardownSteps(teardownSteps);
+		}
+	});
+
+	test('paginated credential-decision refresh preserves unchecked rows (0 selected), lookup radios, and batch cursor while synchronously locking Apply during debounce and unset-target windows', async ({
+		page,
+	}) => {
+		const runtime = readRuntimeState();
+		test.skip(
+			!isHarnessOwnedSite(runtime),
+			'J11 paginated HTMX review parity requires a fresh harness-owned self-bootstrapped site.'
+		);
+		const blueprintPath = assertOwnedScratchFilePath(
+			runtime,
+			path.join(runtime.scratchDir, 'j11-paginated-sealed-blueprint.zip'),
+			'J11 paginated Blueprint write'
+		);
+		const teardownSteps = [];
+		const makeManifest = (delayMs) => ({
+			user: { login: 'e2e-bot', fixture: 'j11-github-user', status: 200 },
+			repositories: Object.fromEntries(
+				[
+					['a', '911201', false, delayMs],
+					['b', '911202', false, 0],
+					['c', '911203', true, 0],
+				].map(([ch, id, privateRepo, d]) => {
+					const slug = `e2e-j11-paginated-${ch}`;
+					const repo = `e2e-fixtures/${slug}`;
+					const spec = buildStubRepository({
+						id,
+						slug,
+						repo,
+						owner: CREDENTIAL_OWNER,
+						privateRepo,
+						branches: {
+							main: { sha: ch.repeat(40), directories: [] },
+						},
+					});
+					return [repo, d ? { ...spec, delay_ms: d } : spec];
+				})
+			),
+			raw_downloads: {},
+		});
+		const isHtmxPreview = (route) => {
+			const raw =
+				route.request().postDataBuffer()?.toString('latin1') || '';
+			return route.request().headers()['hx-request'] === 'true' &&
+				raw.includes('ran_booster_preview_blueprint')
+				? raw
+				: null;
+		};
+		const holdPreview = async () => {
+			let release;
+			const state = { count: 0, body: '' };
+			const gate = new Promise((r) => (release = r));
+			await page.route('**/admin-ajax.php', async (route) => {
+				const raw = isHtmxPreview(route);
+				if (raw) {
+					state.count += 1;
+					state.body = raw;
+					await gate;
+				}
+				await route.continue();
+			});
+			return { state, release };
+		};
+
+		try {
+			resetE2eLogs(runtime);
+			const { baseTeardownSteps } = snapshotOwnedJourneyBaselines(
+				runtime,
+				SNAPSHOTTED_OPTIONS
+			);
+			const storage = prepareCleanHarnessStorage(
+				runtime,
+				'j11-paginated'
+			);
+			teardownSteps.push(
+				[
+					'paginated-zip',
+					() => fs.rmSync(blueprintPath, { force: true }),
+				],
+				['storage', () => restoreHarnessStorage(storage)],
+				...[...baseTeardownSteps].reverse()
+			);
+
+			writeStubManifest(makeManifest(8200), runtime);
+			wpEval(
+				`$p = json_decode((string) file_get_contents('php://stdin'), true);
+				$pkgs = array_map(fn($x) => new RAN\\Portability\\BlueprintPackage('plugin', "e2e-j11-paginated-{$x[0]}/e2e-j11-paginated-{$x[0]}.php", "E2E J11 Paginated {$x[1]}", 'gh', $x[2], "e2e-fixtures/e2e-j11-paginated-{$x[0]}", 'main', null), array(array('a','Alpha','911201'), array('b','Bravo','911202'), array('c','Charlie','911203')));
+				$cred = new RAN\\Portability\\BlueprintCredential('gh', 'E2E J11 Dual-Use Credential', 'fine-grained', array('owner' => 'e2e-fixtures'), (string) $p['pat'], array(array('type' => 'plugin', 'identifier' => 'e2e-j11-paginated-c/e2e-j11-paginated-c.php')), true);
+				(new RAN\\Portability\\BlueprintArchive())->write_to((string) $p['zipPath'], new RAN\\Portability\\PackageBlueprint($pkgs, array($cred)), (string) $p['password']);`,
+				{},
+				{
+					runtime,
+					input: JSON.stringify({
+						zipPath: blueprintPath,
+						password: SYNTHETIC_PASSPHRASE,
+						pat: SYNTHETIC_PAT,
+					}),
+				}
+			);
+
+			const errors = trackBrowserErrors(page);
+			const phpLogOffset = capturePhpLogOffset(runtime);
+			await page.setViewportSize(VIEWPORTS.desktop);
+			await loginAsAdmin(page, runtime);
+			await addSavedGitHubCredential(
+				page,
+				'E2E J11 Target Saved Credential'
+			);
+			const targetCredId =
+				readSavedGitHubCredentialProfiles(runtime)[0].id;
+
+			await navigateToBoosterSection(page, 'Transporter');
+			const {
+				section: sec,
+				fileInput,
+				passwordInput,
+				reviewButton: reviewBtn,
+				applyButton: applyBtn,
+			} = await openBlueprintImport(page);
+			const countEl = sec.locator('[data-portability-selected-count]');
+			const curStart = sec.locator(
+				'input[data-portability-review-current-start]'
+			);
+			const rowCb = (i) =>
+				sec.locator(
+					`tr[data-portability-row="${i}"] input[data-portability-select]`
+				);
+
+			// Batch 1 hits 8.0s budget -> review_start=1. S4: uncheck Alpha before advancing to Batch 2.
+			await fileInput.setInputFiles(blueprintPath);
+			await fillSecretInput(passwordInput, SYNTHETIC_PASSPHRASE);
+			await reviewBtn.click();
+			await expect(sec.getByText('Blueprint reviewed.')).toBeVisible({
+				timeout: 30_000,
+			});
+			await expect(
+				sec.locator('input[data-portability-review-start]')
+			).toHaveValue('1');
+			await rowCb(0).uncheck();
+
+			writeStubManifest(makeManifest(0), runtime);
+			await reviewBtn.click();
+			await expect(curStart).toHaveValue('1', { timeout: 15_000 });
+			await expect(rowCb(0)).not.toBeChecked();
+			await expect(rowCb(1)).toBeChecked();
+			await rowCb(1).uncheck();
+			await expect(countEl).toHaveText('0 selected');
+			await expect(applyBtn).toBeDisabled();
+			const lookupImport = sec.locator(
+				'#ran-booster-portability-credential-lookup-0-action-import'
+			);
+			await lookupImport.check();
+			await expect(applyBtn).toBeEnabled();
+
+			// 1. Unset-target window synchronously locks Apply and focuses <select>.
+			const credGrp = sec.locator(
+				'[data-portability-credential-group][data-portability-credential-ordinal="0"]'
+			);
+			const targetSel = credGrp.locator(
+				'select[data-portability-credential-target]'
+			);
+			const credRadio = (v) =>
+				credGrp.locator(
+					`input[data-portability-credential-action][value="${v}"]`
+				);
+			await credRadio('target').check();
+			await expect(targetSel).toBeFocused();
+			await expect(applyBtn).toBeDisabled();
+
+			// 2. Debounce + in-flight refresh lock Apply, row checkboxes, and lookup controls (S1).
+			const hold1 = await holdPreview();
+			await targetSel.selectOption(targetCredId);
+			expect(hold1.state.count).toBe(0);
+			await expect
+				.poll(() => hold1.state.count, { timeout: 5_000 })
+				.toBe(1);
+			await expect(applyBtn).toBeDisabled();
+			await expect(lookupImport).toBeDisabled();
+			await expect(rowCb(0)).toBeDisabled();
+			const done1 = waitAjaxPost(page, 200);
+			hold1.release();
+			await done1;
+			await page.unroute('**/admin-ajax.php');
+			for (const f of [
+				'selected_rows_submitted',
+				'selected_rows_offered',
+				'review_current_start',
+				'lookup_decisions[0][action]',
+			]) {
+				expect(hold1.state.body).toContain(f);
+			}
+			expect(hold1.state.body).not.toContain('selected_rows[]');
+
+			// 3. Previously offered Alpha/Bravo stay unchecked; newly unblocked Charlie defaults checked;
+			// unchecking Charlie and switching target -> import preserves 0 selected + cursor=1.
+			await expect(curStart).toHaveValue('1');
+			await expect(rowCb(0)).not.toBeChecked();
+			await expect(rowCb(1)).not.toBeChecked();
+			await expect(rowCb(2)).toBeChecked();
+			await rowCb(2).uncheck();
+			const done2 = waitAjaxPost(page, 200);
+			await credRadio('import').check();
+			await done2;
+			await expect(countEl).toHaveText('0 selected');
+			await expect(lookupImport).toBeChecked();
+			await expect(applyBtn).toBeEnabled();
+
+			// 4. S2 + M1: Clearing target <select> while refresh is in flight aborts stale XHR cleanly.
+			const hold2 = await holdPreview();
+			await credRadio('target').check();
+			await expect
+				.poll(() => hold2.state.count, { timeout: 5_000 })
+				.toBe(1);
+			await targetSel.selectOption('');
+			hold2.release();
+			await page.evaluate(
+				() => new Promise((r) => window.setTimeout(r, 220))
+			);
+			await expect(applyBtn).toBeDisabled();
+			await expect(
+				sec.locator('[data-portability-review-error]')
+			).toBeHidden();
+			await page.unroute('**/admin-ajax.php');
+
+			// 5. S3: HTTP 403 rejected refresh keeps error notice intact (HX-Reselect: unset), clears aria-busy, unlocks checkboxes.
+			await page.route('**/admin-ajax.php', async (route) => {
+				const raw = isHtmxPreview(route);
+				await route.continue(
+					raw
+						? {
+								postData: Buffer.from(
+									raw.replace(
+										/(name="nonce"\r\n\r\n)([^\r\n]+)/,
+										'$1invalid-e2e-nonce'
+									),
+									'latin1'
+								),
+							}
+						: {}
+				);
+			});
+			const done403 = waitAjaxPost(page, 403);
+			await credRadio('leave').check();
+			await done403;
+			await page.unroute('**/admin-ajax.php');
+
+			await expect(
+				sec.locator('#ran-booster-portability-import-preview-message')
+			).toBeVisible();
+			await expect(
+				sec.locator('[data-portability-review]')
+			).not.toHaveAttribute('aria-busy', 'true');
+			await expect(rowCb(0)).toBeEnabled();
+			await expect(applyBtn).toBeDisabled();
+			expect(
+				errors.consoleErrors.filter(
+					(l) =>
+						!/^(Response Status Error Code 403|Failed to load resource: .*403|htmx:(?:afterRequest|sendAbort),)/.test(
+							l
+						)
+				)
+			).toEqual([]);
+			errors.consoleErrors.length = 0;
+
+			await scanBoosterAccessibility(page, {
+				journey: 'J11',
+				state: 'paginated-htmx-credential-refresh',
+				media: 'default',
+			});
+			assertZeroBlockedOutbound(runtime);
+			await assertNoPhpErrors(page, { logOffset: phpLogOffset, runtime });
+			errors.assertClean();
+		} finally {
+			await page.unroute('**/admin-ajax.php').catch(() => {});
 			await sanitizeSecretInputs(page);
 			runTeardownSteps(teardownSteps);
 		}

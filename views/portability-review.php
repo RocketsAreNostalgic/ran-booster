@@ -6,6 +6,7 @@
  * @var list<array<string, mixed>> $portability_review_rows
  * @var list<array<string, mixed>> $portability_credential_rows
  * @var list<int>|null             $portability_selected_rows
+ * @var list<int>|null             $portability_offered_rows
  * @var int|null                   $portability_next_review_start
  * @var int|null                   $portability_current_review_start
  * @var string|null                $portability_review_credentials_digest
@@ -116,8 +117,12 @@ $portability_review_count         = count( $portability_review_rows );
 $portability_selected_rows        = is_array( $portability_selected_rows ?? null )
 	? array_values( array_filter( $portability_selected_rows, 'is_int' ) )
 	: null;
+$portability_offered_rows         = is_array( $portability_offered_rows ?? null )
+	? array_values( array_filter( $portability_offered_rows, 'is_int' ) )
+	: null;
 $portability_row_is_selected      = static fn( int $row_index, array $row ): bool => $portability_row_selectable( $row )
 	&& ( null === $portability_selected_rows
+		|| ( null !== $portability_offered_rows && ! in_array( $row_index, $portability_offered_rows, true ) )
 		? 'adopt' !== $row['action']
 		: in_array( $row_index, $portability_selected_rows, true ) );
 $portability_review_selected      = count(
@@ -145,7 +150,20 @@ $portability_lookup_rows          = array_filter( $portability_credential_rows, 
 $portability_credential_rows      = array_diff_key( $portability_credential_rows, $portability_lookup_rows );
 $portability_trust_in_credentials = ( array() !== $portability_credential_rows || array() !== $portability_lookup_rows ) && $has_credential_decisions;
 // A narrow credential refresh also swaps the lookup cards, so their current setting and saved choices stay live.
-$portability_lookup_oob = implode( ',', array_map( static fn( array $lookup ): string => '#ran-booster-portability-credentials-lookup-' . max( 0, (int) ( $lookup['ordinal'] ?? 0 ) ), $portability_lookup_rows ) );
+$portability_lookup_oob            = implode( ',', array_map( static fn( array $lookup ): string => '#ran-booster-portability-credentials-lookup-' . max( 0, (int) ( $lookup['ordinal'] ?? 0 ) ), $portability_lookup_rows ) );
+$portability_ajax_url              = wp_make_link_relative( admin_url( 'admin-ajax.php' ) );
+$portability_refresh_include       = '[data-portability-preview], [data-portability-review] [data-portability-credential-action]:checked, [data-portability-review] [data-portability-credential-target]:not(:disabled), [data-portability-review] [data-portability-target-credential], [data-portability-review] [data-portability-lookup-action]:checked, [data-portability-review] [data-portability-lookup-target]:not(:disabled), [data-portability-review] [data-portability-select]:checked, [data-portability-review] [data-portability-review-state]';
+$portability_refresh_current_start = isset( $portability_current_review_start ) && is_int( $portability_current_review_start ) && $portability_current_review_start > 0 ? $portability_current_review_start : null;
+$portability_print_refresh_attrs   = static function () use ( $portability_ajax_url, $portability_refresh_include, $portability_lookup_oob, $portability_refresh_current_start ): void {
+	echo ' data-portability-credential-refresh hx-post="' . esc_url( $portability_ajax_url ) . '" hx-trigger="change delay:150ms" hx-include="' . esc_attr( $portability_refresh_include ) . '" hx-encoding="multipart/form-data" hx-target="#ran-booster-portability-package-review" hx-select="#ran-booster-portability-package-review"';
+	if ( '' !== $portability_lookup_oob ) {
+		echo ' hx-select-oob="' . esc_attr( $portability_lookup_oob ) . '"';
+	}
+	if ( null !== $portability_refresh_current_start ) {
+		echo ' hx-vals="' . esc_attr( (string) wp_json_encode( array( 'review_start' => (string) $portability_refresh_current_start ) ) ) . '"';
+	}
+	echo ' hx-swap="outerHTML show:none" hx-sync="[data-portability-preview]:replace" hx-indicator="#ran-booster-portability-review-progress"';
+};
 
 ?>
 <?php if ( ! empty( $portability_requirements_summary ) ) : ?>
@@ -278,7 +296,7 @@ $portability_lookup_oob = implode( ',', array_map( static fn( array $lookup ): s
 				<div class="ran-booster-portability__credential-actions">
 					<div class="ran-booster-portability__credential-action">
 						<label>
-							<input type="radio" name="credential_decisions[<?php echo esc_attr( (string) $ordinal ); ?>][action]" value="import" data-portability-credential-action data-portability-credential-refresh aria-describedby="<?php echo esc_attr( $description_id ); ?>" hx-trigger="change delay:150ms" hx-include="[data-portability-preview], [data-portability-credential-action]:checked, [data-portability-credential-target]:not(:disabled), [data-portability-target-credential]" hx-encoding="multipart/form-data" hx-target="#ran-booster-portability-package-review" hx-select="#ran-booster-portability-package-review" hx-select-oob="<?php echo esc_attr( $portability_lookup_oob ); ?>" hx-swap="outerHTML show:none" hx-sync="[data-portability-preview]:replace" hx-indicator="#ran-booster-portability-review-progress"<?php checked( 'import', $credential_action ); ?>>
+							<input type="radio" name="credential_decisions[<?php echo esc_attr( (string) $ordinal ); ?>][action]" value="import" data-portability-credential-action aria-describedby="<?php echo esc_attr( $description_id ); ?>"<?php $portability_print_refresh_attrs(); ?><?php checked( 'import', $credential_action ); ?>>
 							<span><strong><?php esc_html_e( 'Import this credential', 'ran-booster' ); ?></strong><span class="description"><?php esc_html_e( 'Adds the credential from this Blueprint. Already-managed packages keep their saved credential.', 'ran-booster' ); ?></span></span>
 						</label>
 					</div>
@@ -291,7 +309,7 @@ $portability_lookup_oob = implode( ',', array_map( static fn( array $lookup ): s
 						<?php if ( array() !== $target_choices ) : ?>
 							<div class="ran-booster-portability__credential-target">
 								<label for="<?php echo esc_attr( $target_id ); ?>"><?php esc_html_e( 'Saved credential', 'ran-booster' ); ?></label>
-								<select id="<?php echo esc_attr( $target_id ); ?>" name="credential_decisions[<?php echo esc_attr( (string) $ordinal ); ?>][target_id]" data-portability-credential-target data-portability-credential-refresh hx-trigger="change delay:150ms" hx-include="[data-portability-preview], [data-portability-credential-action]:checked, [data-portability-credential-target]:not(:disabled), [data-portability-target-credential]" hx-encoding="multipart/form-data" hx-target="#ran-booster-portability-package-review" hx-select="#ran-booster-portability-package-review" hx-select-oob="<?php echo esc_attr( $portability_lookup_oob ); ?>" hx-swap="outerHTML show:none" hx-sync="[data-portability-preview]:replace" hx-indicator="#ran-booster-portability-review-progress">
+								<select id="<?php echo esc_attr( $target_id ); ?>" name="credential_decisions[<?php echo esc_attr( (string) $ordinal ); ?>][target_id]" data-portability-credential-target<?php $portability_print_refresh_attrs(); ?>>
 									<option value=""><?php esc_html_e( 'Choose a saved credential', 'ran-booster' ); ?></option>
 									<?php foreach ( $target_choices as $choice ) : ?>
 										<?php if ( is_array( $choice ) ) : ?>
@@ -307,7 +325,7 @@ $portability_lookup_oob = implode( ',', array_map( static fn( array $lookup ): s
 					<?php endif; ?>
 					<div class="ran-booster-portability__credential-action">
 						<label>
-							<input type="radio" name="credential_decisions[<?php echo esc_attr( (string) $ordinal ); ?>][action]" value="leave" data-portability-credential-action data-portability-credential-refresh aria-describedby="<?php echo esc_attr( $description_id ); ?>" hx-trigger="change delay:150ms" hx-include="[data-portability-preview], [data-portability-credential-action]:checked, [data-portability-credential-target]:not(:disabled), [data-portability-target-credential]" hx-encoding="multipart/form-data" hx-target="#ran-booster-portability-package-review" hx-select="#ran-booster-portability-package-review" hx-select-oob="<?php echo esc_attr( $portability_lookup_oob ); ?>" hx-swap="outerHTML show:none" hx-sync="[data-portability-preview]:replace" hx-indicator="#ran-booster-portability-review-progress"<?php checked( 'leave', $credential_action ); ?>>
+							<input type="radio" name="credential_decisions[<?php echo esc_attr( (string) $ordinal ); ?>][action]" value="leave" data-portability-credential-action aria-describedby="<?php echo esc_attr( $description_id ); ?>"<?php $portability_print_refresh_attrs(); ?><?php checked( 'leave', $credential_action ); ?>>
 							<span><strong><?php esc_html_e( 'Leave these packages unchanged', 'ran-booster' ); ?></strong><span class="description"><?php esc_html_e( 'Do not install, connect or import.', 'ran-booster' ); ?></span></span>
 						</label>
 					</div>
@@ -339,9 +357,13 @@ $portability_lookup_oob = implode( ',', array_map( static fn( array $lookup ): s
 		}
 		$selected_lookup_target_id = (string) ( $lookup['target_id'] ?? '' );
 		$target_choices            = is_array( $lookup['target_choices'] ?? null ) ? $lookup['target_choices'] : array();
-		$target_id                 = 'ran-booster-portability-credential-lookup-target-' . $ordinal;
-		$import_unavailable_id     = 'ran-booster-portability-credential-lookup-storage-' . $ordinal;
-		$ajax_lookup_review_nonce  = ! empty( $lookup['decision_required'] ) && is_string( $lookup['lookup_review_nonce'] ?? null )
+		if ( 'target' === $selected_lookup_action && ! in_array( $selected_lookup_target_id, array_column( $target_choices, 'id' ), true ) ) {
+			$selected_lookup_action    = 'leave';
+			$selected_lookup_target_id = '';
+		}
+		$target_id                = 'ran-booster-portability-credential-lookup-target-' . $ordinal;
+		$import_unavailable_id    = 'ran-booster-portability-credential-lookup-storage-' . $ordinal;
+		$ajax_lookup_review_nonce = ! empty( $lookup['decision_required'] ) && is_string( $lookup['lookup_review_nonce'] ?? null )
 			? $lookup['lookup_review_nonce']
 			: '';
 		// The target keeps its lookup setting unless the reviewer chooses otherwise.
@@ -396,7 +418,7 @@ $portability_lookup_oob = implode( ',', array_map( static fn( array $lookup ): s
 						?>
 					<div class="ran-booster-portability__credential-action<?php echo 'target' === $lookup_action ? ' ran-booster-portability__credential-action--target' : ''; ?>">
 						<label>
-							<input type="radio" name="lookup_decisions[<?php echo esc_attr( (string) $ordinal ); ?>][action]" value="<?php echo esc_attr( $lookup_action ); ?>" data-portability-lookup-action<?php checked( $selected_lookup_action, $lookup_action ); ?><?php disabled( $action_disabled ); ?>
+							<input id="ran-booster-portability-credential-lookup-<?php echo esc_attr( (string) $ordinal ); ?>-action-<?php echo esc_attr( $lookup_action ); ?>" type="radio" name="lookup_decisions[<?php echo esc_attr( (string) $ordinal ); ?>][action]" value="<?php echo esc_attr( $lookup_action ); ?>" data-portability-lookup-action<?php checked( $selected_lookup_action, $lookup_action ); ?><?php disabled( $action_disabled ); ?>
 							<?php
 							if ( $import_action_unavailable ) :
 								?>
@@ -450,6 +472,17 @@ $portability_lookup_oob = implode( ',', array_map( static fn( array $lookup ): s
 <?php endif; ?>
 <div id="ran-booster-portability-package-review" class="ran-booster-collection">
 	<?php
+	$portability_opted_out                = null === $portability_selected_rows ? array() : array_diff( $portability_offered_rows ?? array(), $portability_selected_rows );
+	$portability_preserve_empty_selection = ! $has_actionable_rows && ( array() === $portability_selected_rows || array() !== $portability_opted_out );
+	$portability_emitted_offered_rows     = array_values( array_unique( array_merge( $portability_opted_out, array_keys( $portability_actionable_rows ) ) ) );
+	?>
+	<?php if ( $has_actionable_rows || $portability_preserve_empty_selection ) : ?>
+		<input type="hidden" name="selected_rows_submitted" value="1" data-portability-review-state>
+		<?php if ( array() !== $portability_emitted_offered_rows ) : ?>
+			<input type="hidden" name="selected_rows_offered" value="<?php echo esc_attr( implode( ',', $portability_emitted_offered_rows ) ); ?>" data-portability-review-state>
+		<?php endif; ?>
+	<?php endif; ?>
+	<?php
 	$portability_has_next_review_start    = isset( $portability_next_review_start ) && is_int( $portability_next_review_start ) && $portability_next_review_start > 0;
 	$portability_has_current_review_start = isset( $portability_current_review_start ) && is_int( $portability_current_review_start ) && ( $portability_current_review_start > 0 || $portability_has_next_review_start );
 	?>
@@ -457,9 +490,9 @@ $portability_lookup_oob = implode( ',', array_map( static fn( array $lookup ): s
 		<input type="hidden" name="review_start" value="<?php echo esc_attr( (string) $portability_next_review_start ); ?>" data-portability-review-start>
 	<?php endif; ?>
 	<?php if ( $portability_has_current_review_start ) : ?>
-		<input type="hidden" name="review_current_start" value="<?php echo esc_attr( (string) $portability_current_review_start ); ?>" data-portability-review-current-start>
+		<input type="hidden" name="review_current_start" value="<?php echo esc_attr( (string) $portability_current_review_start ); ?>" data-portability-review-current-start data-portability-review-state>
 		<?php if ( isset( $portability_review_credentials_digest ) && is_string( $portability_review_credentials_digest ) && '' !== $portability_review_credentials_digest ) : ?>
-			<input type="hidden" name="review_credentials_digest" value="<?php echo esc_attr( $portability_review_credentials_digest ); ?>">
+			<input type="hidden" name="review_credentials_digest" value="<?php echo esc_attr( $portability_review_credentials_digest ); ?>" data-portability-review-state>
 		<?php endif; ?>
 	<?php endif; ?>
 	<div class="ran-booster-collection__toolbar ran-booster-portability__toolbar">
@@ -666,7 +699,7 @@ $portability_lookup_oob = implode( ',', array_map( static fn( array $lookup ): s
 						<div class="ran-booster-portability__credential-target">
 							<label for="<?php echo esc_attr( $target_credential_id ); ?>"><?php esc_html_e( 'Saved credential', 'ran-booster' ); ?></label>
 							<?php if ( array() !== $target_choices || '' !== $selected_target_id ) : ?>
-								<select id="<?php echo esc_attr( $target_credential_id ); ?>" name="target_credentials[<?php echo esc_attr( (string) $row_index ); ?>]" data-portability-target-credential data-portability-row="<?php echo esc_attr( (string) $row_index ); ?>" data-portability-credential-refresh hx-trigger="change delay:150ms" hx-include="[data-portability-preview], [data-portability-credential-action]:checked, [data-portability-credential-target]:not(:disabled), [data-portability-target-credential]" hx-encoding="multipart/form-data" hx-target="#ran-booster-portability-package-review" hx-select="#ran-booster-portability-package-review" hx-select-oob="<?php echo esc_attr( $portability_lookup_oob ); ?>" hx-swap="outerHTML show:none" hx-sync="[data-portability-preview]:replace" hx-indicator="#ran-booster-portability-review-progress">
+								<select id="<?php echo esc_attr( $target_credential_id ); ?>" name="target_credentials[<?php echo esc_attr( (string) $row_index ); ?>]" data-portability-target-credential data-portability-row="<?php echo esc_attr( (string) $row_index ); ?>"<?php $portability_print_refresh_attrs(); ?>>
 									<option value=""><?php esc_html_e( 'Choose a saved credential', 'ran-booster' ); ?></option>
 									<?php if ( '' !== $selected_target_id && ! in_array( $selected_target_id, array_column( $target_choices, 'id' ), true ) ) : ?>
 										<option value="<?php echo esc_attr( $selected_target_id ); ?>" selected><?php esc_html_e( 'Previously selected credential is unavailable. Choose another credential.', 'ran-booster' ); ?></option>

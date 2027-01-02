@@ -166,8 +166,8 @@ const [foundationBytes, foundationGzip] = size(foundation),
 ensure(
 	foundationBytes + adapter.length <= 116000 &&
 		foundationGzip + gzipSync(adapter).length <= 27700 &&
-		overlayBytes <= 382000 &&
-		overlayGzip <= 97000,
+		overlayBytes <= 360000 &&
+		overlayGzip <= 95000,
 	`UI runtime exceeds reserved size: foundation+adapter ${foundationBytes + adapter.length}/${foundationGzip + gzipSync(adapter).length}, overlay ${overlayBytes}/${overlayGzip}`
 );
 const dir = 'assets/lib',

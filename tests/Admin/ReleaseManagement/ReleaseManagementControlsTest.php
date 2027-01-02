@@ -18,7 +18,7 @@ use RAN\AddOn\ReleaseTracking\ReleaseTrackingEligibility;
 use RAN\Admin\ReleaseManagement\ReleaseManagementDisplay;
 use RAN\RepositoryProvider\{RepositoryReleaseCandidate, RepositoryReleaseCandidateList};
 use RAN\Tests\Admin\ReleaseManagement\Support\{PackageProjection, ProspectiveReleaseFacadeDouble, ReleaseManagementFixture, ReleaseTrackingFacadeDouble};
-use RAN\Tests\Support\{AssertsMarkupStrings, DomXPathTrait};
+use RAN\Tests\Support\{AssertsMarkupStrings, DomXPathTrait, HtmxResponseCapture};
 use SplFileObject;
 use RAN\WPReleaseUpdater\V1\Contract\ReleaseVersion;
 
@@ -659,7 +659,7 @@ final class ReleaseManagementControlsTest extends TestCase {
 		$controls                 = ReleaseManagementFixture::controls( $tracking );
 		$settings_html            = ReleaseManagementTestHelpers::render_release_section( $controls, new PackageProjection( 'release_asset', 'plugin' ), 'release_asset' );
 		$settings_xpath           = self::dom_xpath( $settings_html );
-		self::assert_xpath_count( 1, $settings_xpath, '//form[@id="ran-booster-managed-release-inspect-form" and not(@hidden) and contains(@class, "screen-reader-text")]//span[@role="status" and @data-ran-booster-submit-busy-status]' );
+		self::assert_xpath_count( 1, $settings_xpath, '//form[@id="ran-booster-managed-release-inspect-form" and not(@hidden) and not(@data-ran-booster-enhanced-mutation) and @hx-target="#ran-booster-package-mutation-error" and @hx-swap="none" and contains(@class, "screen-reader-text")]//span[@role="status" and @data-ran-booster-submit-busy-status]' );
 		self::assert_omits_all( $settings_html, array( 'hx-request=', 'hx-history=', 'data-ran-booster-review-available', 'data-ran-booster-confirm-input' ) );
 
 		$change_nonce    = \RAN\Admin\ReleaseManagement\wp_create_nonce( $tracking->nonce_action( 'change_channel', 'plugin', 'example/example.php', 3 ) );
@@ -761,6 +761,164 @@ final class ReleaseManagementControlsTest extends TestCase {
 			)
 		);
 		self::assert_omits_all( $review_html, array( 'hx-request=', 'hx-history=', 'data-ran-booster-suppresses-leave-guard' ) );
+	}
+
+	public function test_switch_and_return_htmx_wizards_emit_declarative_dialog_contracts_without_templates(): void {
+		ReleaseManagementTestHelpers::load_release_version();
+
+		$switch_tracking                 = new ReleaseTrackingFacadeDouble( ReleaseManagementFixture::status( 'branch', 'plugin' ) );
+		$switch_tracking->candidate_list = new RepositoryReleaseCandidateList(
+			array(
+				new RepositoryReleaseCandidate( 'rel-2.0.0', 'v2.0.0', '2.0.0', false, '2026-07-20T00:00:00Z', array( 'example-2.0.0.zip' ), 'asset-2.0.0', str_repeat( 'a', 64 ) ),
+			)
+		);
+		$switch_controls                 = ReleaseManagementFixture::controls( $switch_tracking );
+		$switch_response                 = $switch_controls->process_switch_preflight_htmx_request(
+			array(
+				'expected_type'            => 'plugin',
+				'expected_identifier'      => 'example/example.php',
+				'expected_source_revision' => '3',
+				'release_channel'          => 'stable',
+				'_wpnonce'                 => \RAN\Admin\ReleaseManagement\wp_create_nonce(
+					$switch_tracking->nonce_action( 'preflight', 'plugin', 'example/example.php', 3, 'stable' )
+				),
+			)
+		);
+		self::assertSame( 200, $switch_response['status'] );
+		self::assertSame(
+			array(
+				'HX-Retarget' => '#ran-booster-release-dialog-host',
+				'HX-Reselect' => 'unset',
+				'HX-Reswap'   => 'innerHTML',
+			),
+			$switch_response['headers'] ?? array()
+		);
+		self::assert_contains_all(
+			$switch_response['html'],
+			array(
+				'data-ran-booster-dialog-class="ran-booster-switch-dialog"',
+				'id="ran-booster-switch-dialog-error"',
+				'hx-target="#ran-booster-switch-dialog-error"',
+				'data-ran-booster-error-target="#ran-booster-switch-dialog-error"',
+				'data-ran-booster-enhanced-mutation',
+			)
+		);
+		self::assert_omits_all( $switch_response['html'], array( '<template', 'hx-request=', 'hx-history=', 'data-ran-booster-suppresses-leave-guard' ) );
+
+		$return_tracking = new ReleaseTrackingFacadeDouble( ReleaseManagementFixture::status( 'release_asset', 'plugin' ) );
+		$return_controls = ReleaseManagementFixture::controls( $return_tracking );
+		$return_nonce    = \RAN\Admin\ReleaseManagement\wp_create_nonce(
+			$return_tracking->nonce_action( 'return_preflight', 'plugin', 'example/example.php', 3 )
+		);
+		$return_ok       = $return_controls->process_return_preflight_htmx_request(
+			array(
+				'expected_type'            => 'plugin',
+				'expected_identifier'      => 'example/example.php',
+				'expected_source_revision' => '3',
+				'target_branch'            => 'develop',
+				'_wpnonce'                 => $return_nonce,
+			)
+		);
+		self::assertSame( 200, $return_ok['status'] );
+		self::assert_contains_all(
+			$return_ok['html'],
+			array(
+				'data-ran-booster-return-dialog-source',
+				'id="ran-booster-return-dialog-error"',
+				'hx-target="#ran-booster-return-dialog-error"',
+				'data-ran-booster-error-target="#ran-booster-return-dialog-error"',
+				'data-ran-booster-enhanced-mutation',
+			)
+		);
+		self::assert_omits_all( $return_ok['html'], array( '<template', 'hx-request=', 'hx-history=', 'data-ran-booster-suppresses-leave-guard' ) );
+
+		$return_fail = $return_controls->process_return_preflight_htmx_request(
+			array(
+				'expected_type'            => 'plugin',
+				'expected_identifier'      => 'example/example.php',
+				'expected_source_revision' => '3',
+				'target_branch'            => 'bad..branch',
+				'_wpnonce'                 => $return_nonce,
+			)
+		);
+		self::assertSame( 200, $return_fail['status'] );
+		self::assertSame(
+			array(
+				'HX-Retarget' => '#ran-booster-return-lookup-stage',
+				'HX-Reselect' => 'unset',
+				'HX-Reswap'   => 'innerHTML',
+			),
+			$return_fail['headers'] ?? array()
+		);
+	}
+
+	/** @return iterable<string, array{0: string, 1: array<string, string>, 2: string}> */
+	public static function provide_htmx_failed_nonce_error_targets(): iterable {
+		$base = array(
+			'expected_type'            => 'plugin',
+			'expected_identifier'      => 'example/example.php',
+			'expected_source_revision' => '3',
+			'_wpnonce'                 => 'expired-nonce',
+		);
+
+		yield 'confirmed channel change routes to channel dialog error' => array(
+			'change_channel',
+			$base + array(
+				'release_channel'        => 'stable',
+				'confirm_channel_change' => '1',
+			),
+			'#ran-booster-channel-confirm-dialog-error',
+		);
+		yield 'unconfirmed channel change routes to page error' => array(
+			'change_channel',
+			$base + array(
+				'release_channel' => 'stable',
+			),
+			'#ran-booster-package-mutation-error',
+		);
+		yield 'confirmed switch-to-releases routes to switch dialog error' => array(
+			'enable',
+			$base + array(
+				'release_channel' => 'stable',
+				'confirm_switch'  => '1',
+			),
+			'#ran-booster-switch-dialog-error',
+		);
+		yield 'confirmed switch-to-branch routes to return dialog error' => array(
+			'return_to_branch',
+			$base + array(
+				'confirm_return' => '1',
+			),
+			'#ran-booster-return-dialog-error',
+		);
+	}
+
+	/** @param array<string, string> $request */
+	#[DataProvider( 'provide_htmx_failed_nonce_error_targets' )]
+	public function test_htmx_failed_nonce_returns_422_routed_to_active_dialog_or_page_error_target(
+		string $operation,
+		array $request,
+		string $expected_retarget
+	): void {
+		$source   = 'enable' === $operation ? 'branch' : 'release_asset';
+		$controls = ReleaseManagementFixture::controls(
+			new ReleaseTrackingFacadeDouble( ReleaseManagementFixture::status( $source, 'plugin' ) )
+		);
+
+		$_SERVER['HTTP_HX_REQUEST'] = 'true';
+		try {
+			$captured = HtmxResponseCapture::capture(
+				static fn () => $controls->process_admin_post_request( $operation, $request )
+			);
+		} finally {
+			unset( $_SERVER['HTTP_HX_REQUEST'] );
+		}
+
+		self::assertSame(
+			array( true, 422, $expected_retarget ),
+			array( $captured->terminated, $captured->status, $captured->header( 'HX-Retarget' ) )
+		);
+		self::assertStringContainsString( 'Your session expired. Reload the page and try again.', $captured->body );
 	}
 
 	private static function assert_emitted_nonce_matches( string $html, string $expected_action, string $missing_message ): void {

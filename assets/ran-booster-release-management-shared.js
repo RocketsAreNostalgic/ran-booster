@@ -6,23 +6,15 @@
 (() => {
 	'use strict';
 
-	const getTranslator = () =>
+	const t = () =>
 		(typeof wp !== 'undefined' && wp?.i18n?.__) || ((text) => text);
 
-	/**
-	 * Map an HTMX fragment HTTP status to a localized release/branch error message.
-	 *
-	 * @param {number}               status     HTTP status code.
-	 * @param {string}               [fallback] Fallback message for non-400/403/409 statuses.
-	 * @param {{ branch?: boolean }} [options]  Whether to use branch-switch wording.
-	 * @return {string} Localized error message.
-	 */
 	const htmxFragmentError = (
 		status,
 		fallback = '',
 		{ branch = false } = {}
 	) => {
-		const __ = getTranslator();
+		const __ = t();
 		if (status === 400) {
 			return branch
 				? __(
@@ -60,20 +52,14 @@
 		);
 	};
 
-	/**
-	 * Normalize a same-origin HTTP(S) POST target URL; returns empty string otherwise.
-	 *
-	 * @param {string} rawUrl Candidate relative or absolute URL.
-	 * @return {string} Normalized same-origin URL or empty string.
-	 */
 	const sameOriginPostUrl = (rawUrl) => {
 		const trimmed = typeof rawUrl === 'string' ? rawUrl.trim() : '';
-		const baseHref = trimmed ? window.location?.href : '';
-		if (!baseHref) {
+		const base = trimmed ? window.location?.href : '';
+		if (!base) {
 			return '';
 		}
 		try {
-			const parsed = new URL(trimmed, baseHref);
+			const parsed = new URL(trimmed, base);
 			return (parsed.protocol === 'http:' ||
 				parsed.protocol === 'https:') &&
 				parsed.origin === window.location?.origin
@@ -84,8 +70,8 @@
 		}
 	};
 
-	const normalizeHtmxValues = (body) => {
-		if (!body) {
+	const normalizeValues = (body) => {
+		if (!body || typeof body !== 'object') {
 			return {};
 		}
 		if (typeof FormData !== 'undefined' && body instanceof FormData) {
@@ -97,28 +83,13 @@
 		) {
 			return Object.fromEntries(body.entries());
 		}
-		if (typeof body === 'object') {
-			const values = {};
-			for (const [key, value] of Object.entries(body)) {
-				if (value !== undefined && value !== null) {
-					values[key] = String(value);
-				}
-			}
-			return values;
-		}
-		return {};
+		return Object.fromEntries(
+			Object.entries(body)
+				.filter(([, v]) => v !== undefined && v !== null)
+				.map(([k, v]) => [k, String(v)])
+		);
 	};
 
-	/**
-	 * Send a same-origin HTMX POST via `window.htmx.ajax`, validating the expected
-	 * fragment marker inside `htmx:beforeSwap` before swapping into a staging host.
-	 *
-	 * @param {string}                                           url      Endpoint URL.
-	 * @param {FormData|URLSearchParams|Record<string, unknown>} body     Form payload.
-	 * @param {string}                                           selector Expected fragment selector.
-	 * @param {string}                                           [marker] Optional substring guard.
-	 * @return {Promise<{ ok: boolean, status: number, fragment: Element|null }>} Swapped fragment outcome.
-	 */
 	const postHtmxFragment = async (url, body, selector, marker = '') => {
 		const targetUrl = sameOriginPostUrl(url);
 		if (
@@ -128,6 +99,7 @@
 		) {
 			return { ok: false, status: 0, fragment: null };
 		}
+		const values = normalizeValues(body);
 		const stage = document.createElement('div');
 		stage.hidden = true;
 		stage.setAttribute?.('data-ran-booster-htmx-stage', '');
@@ -137,21 +109,20 @@
 		const onBeforeSwap = (event) => {
 			status = Number(event.detail?.xhr?.status || 0);
 			const html = String(event.detail?.serverResponse || '');
-			const allow =
+			swapped =
 				status >= 200 &&
 				status < 300 &&
 				Boolean(html) &&
 				(!marker || html.includes(marker));
-			event.detail.shouldSwap = allow;
+			event.detail.shouldSwap = swapped;
 			event.detail.isError = false;
-			swapped = allow;
 		};
 		stage.addEventListener?.('htmx:beforeSwap', onBeforeSwap);
 		try {
 			await window.htmx.ajax('POST', targetUrl, {
 				target: stage,
 				swap: 'innerHTML',
-				values: normalizeHtmxValues(body),
+				values,
 				source: stage,
 			});
 			const fragment = swapped
@@ -174,13 +145,6 @@
 		}
 	};
 
-	/**
-	 * Replace `target` children with nodes from `content`, or a fallback text node.
-	 *
-	 * @param {Element|null}               target     Host element to update.
-	 * @param {Node|string|null|undefined} content    Source node or text.
-	 * @param {string}                     [fallback] Fallback text when content is empty.
-	 */
 	const replaceWithFragmentChildren = (target, content, fallback = '') => {
 		if (!target) {
 			return;
@@ -199,39 +163,29 @@
 		}
 	};
 
-	/**
-	 * Mount a server-rendered dialog fragment inside `host` via `window.ranBoosterOpenDialog`.
-	 *
-	 * @param {Element|null}            trigger   Trigger element receiving focus on close.
-	 * @param {Element|null}            host      Dedicated dialog staging host.
-	 * @param {Element|null}            fragment  Swapped fragment containing dialog body/footer.
-	 * @param {Record<string, unknown>} [options] Dialog overrides passed to `ranBoosterOpenDialog`.
-	 * @return {{ handle: object, body: Element, footer: Element|null }|null} Mounted dialog handle and slots, or null.
-	 */
 	const openFragmentDialog = (trigger, host, fragment, options = {}) => {
-		if (!fragment || typeof window.ranBoosterOpenDialog !== 'function') {
-			return null;
-		}
-		const body = fragment.querySelector?.('[data-ran-booster-dialog-body]');
-		const footer = fragment.querySelector?.(
-			'[data-ran-booster-dialog-footer]'
+		const body = fragment?.querySelector?.(
+			'[data-ran-booster-dialog-body]'
 		);
 		if (
 			!body ||
 			!host ||
 			host === document.body ||
 			host.tagName?.toUpperCase?.() === 'FORM' ||
-			typeof host.replaceChildren !== 'function'
+			typeof host.replaceChildren !== 'function' ||
+			typeof window.ranBoosterOpenDialog !== 'function'
 		) {
 			return null;
 		}
+		const footer = fragment.querySelector?.(
+			'[data-ran-booster-dialog-footer]'
+		);
 		host.replaceChildren(body, ...(footer ? [footer] : []));
 		const canClose =
 			typeof options.canClose === 'function'
 				? () => options.canClose(body)
 				: undefined;
 		const attr = (name) => fragment.getAttribute?.(name) || '';
-		const __ = getTranslator();
 		const handle = window.ranBoosterOpenDialog(trigger, body, {
 			title: options.title || attr('data-ran-booster-dialog-title'),
 			description:
@@ -242,7 +196,7 @@
 			footer: footer || undefined,
 			size: options.size || 'medium',
 			className: options.className || 'ran-booster-switch-dialog',
-			closeLabel: options.closeLabel || __('Close', 'ran-booster'),
+			closeLabel: options.closeLabel || t()('Close', 'ran-booster'),
 			disablePointerDismissal: options.disablePointerDismissal ?? true,
 			canClose,
 			onClose() {
@@ -268,46 +222,33 @@
 		return { handle, body, footer };
 	};
 
-	const syncMountedPreviewSwitch = (input) => {
+	const syncPreviewToggleBadge = (input, checked, saving = false) => {
 		const host = input?.closest?.('[data-ran-booster-ui-switch]');
 		if (
-			!host?.hasAttribute?.('data-ran-booster-ui-mounted') ||
-			typeof CustomEvent !== 'function'
+			host?.hasAttribute?.('data-ran-booster-ui-mounted') &&
+			typeof CustomEvent === 'function'
 		) {
-			return;
+			const btn = host.querySelector?.('button[role="switch"]');
+			if (
+				!btn ||
+				btn.getAttribute?.('aria-checked') !==
+					String(Boolean(input.checked)) ||
+				Boolean(btn.disabled) !== Boolean(input.disabled)
+			) {
+				input.dispatchEvent?.(
+					new CustomEvent('ran-booster:ui-switch-update', {
+						bubbles: true,
+					})
+				);
+			}
 		}
-		const button = host.querySelector?.('button[role="switch"]');
-		if (
-			!button ||
-			button.getAttribute?.('aria-checked') !==
-				String(Boolean(input.checked)) ||
-			Boolean(button.disabled) !== Boolean(input.disabled)
-		) {
-			input.dispatchEvent?.(
-				new CustomEvent('ran-booster:ui-switch-update', {
-					bubbles: true,
-				})
-			);
-		}
-	};
-
-	/**
-	 * Update the Active/Inactive/Saving status badge paired with a preview toggle
-	 * switch and synchronize any mounted `@wordpress/ui` Switch that drifted.
-	 *
-	 * @param {Element|null} input    Switch checkbox input.
-	 * @param {boolean}      checked  Whether preview releases are active.
-	 * @param {boolean}      [saving] Whether a save request is in flight.
-	 */
-	const syncPreviewToggleBadge = (input, checked, saving = false) => {
-		syncMountedPreviewSwitch(input);
 		const badge = input
 			?.closest?.('.ran-booster-settings__switch-row')
 			?.querySelector?.('[data-ran-booster-toggle-status]');
 		if (!badge) {
 			return;
 		}
-		const __ = getTranslator();
+		const __ = t();
 		let label = checked
 			? __('Active', 'ran-booster')
 			: __('Inactive', 'ran-booster');
@@ -327,12 +268,6 @@
 		}
 	};
 
-	/**
-	 * Read or update a Booster disclosure host via `window.ranBoosterDisclosure` with native fallback.
-	 *
-	 * @param {Element|null} host Disclosure host element.
-	 * @return {boolean} Whether the disclosure is currently open.
-	 */
 	const isDisclosureOpen = (host) => {
 		if (!host) {
 			return false;
@@ -348,17 +283,8 @@
 		return Boolean(details?.open || details?.hasAttribute?.('open'));
 	};
 
-	/**
-	 * Open or close a Booster disclosure host via `window.ranBoosterDisclosure` with native fallback.
-	 *
-	 * @param {Element|null} host Disclosure host element.
-	 * @param {boolean}      open Desired open state.
-	 */
 	const setDisclosureOpen = (host, open) => {
-		if (!host) {
-			return;
-		}
-		if (window.ranBoosterDisclosure?.setOpen?.(host, open)) {
+		if (!host || window.ranBoosterDisclosure?.setOpen?.(host, open)) {
 			return;
 		}
 		const trigger = host.querySelector?.(
@@ -376,14 +302,6 @@
 		}
 	};
 
-	/**
-	 * Add or remove an ID token on an element's `aria-describedby` attribute.
-	 *
-	 * @param {Element|null} el              Target element.
-	 * @param {string}       id              Token ID.
-	 * @param {boolean}      present         Whether the token should be present.
-	 * @param {boolean}      [prepend=false] Insert at start when adding.
-	 */
 	const updateDescribedBy = (el, id, present, prepend = false) => {
 		if (!el || !id) {
 			return;

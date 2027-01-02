@@ -1387,9 +1387,12 @@ final class ReleaseManagementControls {
 					if ( '' === $nonce_action ) {
 						$outcome = ReleaseSwitchWorkflowController::package_outcome( $type, $identifier, 'service_unavailable', false );
 					} else {
-						$error_target = 'change_channel' === $operation && '1' === ReleaseSwitchWorkflowController::string_field( $request, 'confirm_channel_change' )
-							? 'ran-booster-channel-confirm-dialog-error'
-							: 'ran-booster-package-mutation-error';
+						$error_target = match ( true ) {
+							'change_channel' === $operation && '1' === ReleaseSwitchWorkflowController::string_field( $request, 'confirm_channel_change' ) => 'ran-booster-channel-confirm-dialog-error',
+							'enable' === $operation && '1' === ReleaseSwitchWorkflowController::string_field( $request, 'confirm_switch' ) => 'ran-booster-switch-dialog-error',
+							'return_to_branch' === $operation && '1' === ReleaseSwitchWorkflowController::string_field( $request, 'confirm_return' ) => 'ran-booster-return-dialog-error',
+							default => 'ran-booster-package-mutation-error',
+						};
 						\RAN\Admin\Component\NonceField::assert_htmx_nonce(
 							$nonce_action,
 							'_wpnonce',
@@ -1472,10 +1475,10 @@ final class ReleaseManagementControls {
 	}
 
 	/**
-	 * Process an HTMX Switch to releases preflight POST and return the Dialog or error fragment (#1605).
+	 * Process an HTMX Switch to releases preflight POST and return the Dialog or error fragment (#1605, #2891).
 	 *
 	 * @param array<string, mixed> $request
-	 * @return array{status:int,html:string}
+	 * @return array{status:int,html:string,headers?:array<string,string>}
 	 */
 	public function process_switch_preflight_htmx_request( array $request ): array {
 		$result = $this->switch_workflow->process_switch_preflight_request( $request );
@@ -1489,6 +1492,12 @@ final class ReleaseManagementControls {
 					$result['data'],
 					__( 'Published releases could not be checked. No package was installed and no package settings were changed.', 'ran-booster' )
 				)
+			) + array(
+				'headers' => array(
+					'HX-Retarget' => '#ran-booster-package-mutation-error',
+					'HX-Reselect' => 'unset',
+					'HX-Reswap'   => 'outerHTML',
+				),
 			);
 		}
 
@@ -1509,7 +1518,8 @@ final class ReleaseManagementControls {
 		);
 		$is_latest     = '0' !== (string) ( $request['is_latest_eligible'] ?? '1' );
 
-		return self::htmx_html( fn () => $this->display->render_switch_confirmation_dialog( $package, $result['data'], $enable, $is_latest ) );
+		return self::htmx_html( fn () => $this->display->render_switch_confirmation_dialog( $package, $result['data'], $enable, $is_latest ) )
+			+ array( 'headers' => self::DIALOG_HOST_HEADERS );
 	}
 
 	public function handle_switch_check_post(): never {
@@ -1665,10 +1675,10 @@ final class ReleaseManagementControls {
 	}
 
 	/**
-	 * Process an HTMX Switch to branch preflight POST and return Step 2 readiness + Dialog template or error fragment (#1605).
+	 * Process an HTMX Switch to branch preflight POST and return Step 2 readiness + Dialog source or retargeted error fragment (#1605, #2891).
 	 *
 	 * @param array<string, mixed> $request
-	 * @return array{status:int,html:string}
+	 * @return array{status:int,html:string,headers?:array<string,string>}
 	 */
 	public function process_return_preflight_htmx_request( array $request ): array {
 		$result = $this->process_return_preflight_request( $request );
@@ -1682,6 +1692,12 @@ final class ReleaseManagementControls {
 					$result,
 					__( 'The target branch could not be checked. No package was installed and no package settings were changed.', 'ran-booster' )
 				)
+			) + array(
+				'headers' => array(
+					'HX-Retarget' => '#ran-booster-return-lookup-stage',
+					'HX-Reselect' => 'unset',
+					'HX-Reswap'   => 'innerHTML',
+				),
 			);
 		}
 

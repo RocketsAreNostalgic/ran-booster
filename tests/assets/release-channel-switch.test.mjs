@@ -290,6 +290,9 @@ test('reverts Switch and restores focus when server-rendered HTMX ask-first dial
 	env.doc.fire('htmx:afterSwap', {
 		detail: { target: env.dialogHost },
 	});
+	env.doc.fire('htmx:afterSettle', {
+		detail: { target: env.dialogHost },
+	});
 	assert.equal(env.popup.getAttribute('role'), 'alertdialog');
 	assert.equal(
 		env.popup.getAttribute('aria-describedby'),
@@ -676,4 +679,221 @@ test('in-dialog confirmation mutations focus their in-dialog error region rather
 		assert.deepEqual(intents, [[errorId, 'warning']], formId);
 		assert.equal(announced.length, 1, formId);
 	}
+});
+
+test('M5 & M6: real script order applies alertdialog after mount and keeps read-only Review error copy single-writer', () => {
+	const enhancedSource = readAsset('ran-booster-enhanced-mutations.js');
+	const matchers = {
+		...MATCHERS,
+		'[data-ran-booster-enhanced-mutation]': (el) =>
+			el.hasAttribute('data-ran-booster-enhanced-mutation'),
+		'[data-ran-booster-dialog-title]': (el) =>
+			el.hasAttribute('data-ran-booster-dialog-title'),
+		'[data-ran-booster-dialog-body]': (el) =>
+			el.hasAttribute('data-ran-booster-dialog-body'),
+		'[data-ran-booster-dialog-footer]': (el) =>
+			el.hasAttribute('data-ran-booster-dialog-footer'),
+		'[data-ran-booster-dialog-cancel], [data-ran-booster-switch-dialog-cancel], [data-ran-booster-branch-switch-dialog-cancel]':
+			(el) => el.hasAttribute('data-ran-booster-dialog-cancel'),
+		'[data-ran-booster-admin-mutation-error]': (el) =>
+			el.hasAttribute('data-ran-booster-admin-mutation-error'),
+	};
+	const mk = (tag, props = {}, attrs = {}) =>
+		new FakeElement(
+			tag,
+			{
+				matchers,
+				focused: false,
+				focus() {
+					this.focused = true;
+				},
+				...props,
+			},
+			attrs
+		);
+
+	const body = mk('body');
+	const dialogHost = body.appendChild(
+		mk(
+			'div',
+			{ id: 'ran-booster-release-dialog-host' },
+			{ 'data-ran-booster-dialog-host': '' }
+		)
+	);
+	const pageErr = body.appendChild(
+		mk(
+			'div',
+			{ id: 'ran-booster-package-mutation-error', hidden: true },
+			{
+				'data-ran-booster-admin-mutation-error': '',
+				'data-ran-booster-ui-notice': '',
+			}
+		)
+	);
+	const errPrimary = pageErr.appendChild(
+		mk('p', {}, { 'data-ran-booster-ui-notice-primary': '' })
+	);
+	const inspectForm = body.appendChild(
+		mk(
+			'form',
+			{
+				id: 'ran-booster-managed-release-inspect-form',
+				dataset: {
+					ranBoosterErrorTarget:
+						'#ran-booster-package-mutation-error',
+				},
+			},
+			{
+				'data-ran-booster-managed-release-inspect-form': '',
+				'data-ran-booster-error-target':
+					'#ran-booster-package-mutation-error',
+			}
+		)
+	);
+
+	// M5: simulate real-page DOMContentLoaded ordering where release-management.js
+	// binds immediately while enhanced-mutations.js defers via wp.domReady.
+	let domReadyCallback = null;
+	let mountedPopup = null;
+	let mountedCancel = null;
+	let mountedDesc = null;
+	const doc = mk('document', {
+		body,
+		getElementById: (id) =>
+			({
+				'ran-booster-release-dialog-host': dialogHost,
+				'ran-booster-package-mutation-error': pageErr,
+				'ran-booster-managed-release-inspect-form': inspectForm,
+				'ran-booster-channel-confirm-description': mountedDesc,
+			})[id] || null,
+		querySelector: (sel) => body.querySelector(sel),
+		querySelectorAll: (sel) => body.querySelectorAll(sel),
+	});
+	const intents = [];
+	const announced = [];
+	const win = {
+		addEventListener() {},
+		ranBoosterNotice: {
+			setIntent: (el, intent) => intents.push([el.id, intent]),
+		},
+		ranBoosterAnnounce: (msg, politeness) =>
+			announced.push([msg, politeness]),
+		ranBoosterOpenDialog: (_trigger, dialogBody, opts) => {
+			const portal = body.appendChild(
+				mk('div', { className: 'ran-booster-ui-dialog-portal' })
+			);
+			mountedPopup = portal.appendChild(
+				mk(
+					'div',
+					{
+						className:
+							opts.className || 'ran-booster-confirm-dialog',
+					},
+					{ role: 'dialog' }
+				)
+			);
+			mountedPopup.appendChild(dialogBody);
+			if (opts.footer) {
+				mountedPopup.appendChild(opts.footer);
+			}
+			return { close() {}, teardown() {} };
+		},
+	};
+	const wpStub = {
+		domReady(cb) {
+			domReadyCallback = cb;
+		},
+		i18n: {
+			__: (text) => text,
+			sprintf: (tpl, ...args) => {
+				let i = 0;
+				return String(tpl).replace(/%s/g, () =>
+					String(args[i++] ?? '')
+				);
+			},
+		},
+	};
+	win.wp = wpStub;
+
+	// Load enhanced-mutations.js first (defers via wp.domReady), then shared + release-management.js (binds immediately).
+	runAsset(`${enhancedSource}\n${source}`, {
+		doc,
+		win,
+		globals: {
+			wp: wpStub,
+			CustomEvent: TestCustomEvent,
+			WeakMap,
+			WeakSet,
+			Set,
+			JSON,
+		},
+	});
+	// Now fire wp.domReady so enhanced-mutations.js registers its htmx:afterSwap listener AFTER release-management.js.
+	domReadyCallback?.();
+
+	// Swap channel ask-first dialog fragment into #ran-booster-release-dialog-host.
+	const frag = dialogHost.appendChild(
+		mk(
+			'div',
+			{},
+			{
+				'data-ran-booster-channel-confirm-dialog': '',
+				'data-ran-booster-dialog-title': 'Turn off preview releases?',
+				'data-ran-booster-dialog-class': 'ran-booster-confirm-dialog',
+			}
+		)
+	);
+	const dlgBody = frag.appendChild(
+		mk('div', {}, { 'data-ran-booster-dialog-body': '' })
+	);
+	mountedDesc = dlgBody.appendChild(
+		mk('div', { id: 'ran-booster-channel-confirm-description' })
+	);
+	const dlgFooter = frag.appendChild(
+		mk('div', {}, { 'data-ran-booster-dialog-footer': '' })
+	);
+	mountedCancel = dlgFooter.appendChild(
+		mk(
+			'button',
+			{ type: 'button', textContent: 'Cancel' },
+			{ 'data-ran-booster-dialog-cancel': '' }
+		)
+	);
+
+	doc.fire('htmx:afterSwap', {
+		detail: { target: dialogHost, xhr: { status: 200 } },
+	});
+	assert.ok(
+		mountedPopup,
+		'enhanced-mutations.js mounted the dialog on htmx:afterSwap'
+	);
+	doc.fire('htmx:afterSettle', {
+		detail: { target: dialogHost, xhr: { status: 200 } },
+	});
+	assert.equal(mountedPopup.getAttribute('role'), 'alertdialog');
+	assert.equal(
+		mountedPopup.getAttribute('aria-describedby'),
+		'ran-booster-channel-confirm-description'
+	);
+	assert.equal(mountedCancel.focused, true);
+
+	// M6: transport error on read-only Review inspect form must NOT be overwritten by enhanced-mutations.js
+	// and must announce strictly once with error intent.
+	doc.fire('htmx:sendError', {
+		detail: { elt: inspectForm, target: pageErr, xhr: { status: 0 } },
+	});
+	assert.equal(pageErr.hidden, false);
+	assert.equal(
+		errPrimary.textContent,
+		'Booster could not check the selected release. Use Check now and try again.'
+	);
+	assert.deepEqual(intents, [
+		['ran-booster-package-mutation-error', 'error'],
+	]);
+	assert.deepEqual(announced, [
+		[
+			'Booster could not check the selected release. Use Check now and try again.',
+			'assertive',
+		],
+	]);
 });

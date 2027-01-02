@@ -394,8 +394,7 @@ test('source-choice card elevates popover triggers above stretched card overlay 
 	assert.equal(
 		packageSettingsRules.some(
 			(rule) =>
-				(rule.selector.includes('.ran-booster-source-choices') ||
-					rule.selector.includes('.ran-booster-source-choice')) &&
+				rule.selector.includes('.ran-booster-source-choice') &&
 				/\bopacity:/.test(rule.body)
 		),
 		false,

@@ -78,7 +78,7 @@
 	display: none;
 }
 
-/* Mute disabled source-choice cards via surface, border, and token colors rather than opacity so all copy and Popover triggers stay >= 4.5:1. */
+/* Mute disabled source-choice cards via surface and token colors rather than opacity so all copy and Popover triggers stay >= 4.5:1. */
 .ran-booster-admin
 	.ran-booster-package-source-shell:is(:disabled, .is-disabled)
 	.ran-booster-source-choice,
@@ -91,7 +91,7 @@
 		:has(.ran-booster-source-choice__input:disabled),
 		:has(.ran-booster-source-choice__input[aria-disabled="true"])
 	) {
-	--_cc-border: var(--ran-booster-border);
+	--_cc-border: var(--ran-booster-control-border);
 	--_cc-bg: var(--ran-booster-surface-subtle);
 	--_sc-heading: var(--ran-booster-text-muted);
 	--_sc-copy: var(--ran-booster-text-subtle);
@@ -1505,6 +1505,9 @@
 	.ran-booster-admin
 		.ran-booster-package-source-shell:is(:disabled, .is-disabled)
 		.ran-booster-source-choice,
+	.ran-booster-admin
+		.ran-booster-package-source-shell:is(:disabled, .is-disabled)
+		.ran-booster-source-choice:is(:hover, :focus, :focus-within),
 	.ran-booster-admin
 		.ran-booster-source-choice:is(
 			.is-disabled,

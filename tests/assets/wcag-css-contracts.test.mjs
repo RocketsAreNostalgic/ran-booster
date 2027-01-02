@@ -1247,17 +1247,11 @@ test('disabled source-choice cards maintain >= 4.5:1 copy contrast without opaci
 		`Disabled source-choice description/meta (${subtleText}) must meet 4.5:1 on subtle surface (${subtleSurface})`
 	);
 
-	assert.doesNotMatch(
-		settings,
-		/\.ran-booster-package-source-shell[^{]*\.ran-booster-source-choice[^{]*\{[^}]*\bopacity\s*:/,
-		'Disabled source-choice cards must not crush text contrast with opacity dimming.'
-	);
-
 	matchAll(settings, [
-		/\.ran-booster-admin\s+\.ran-booster-package-source-shell:is\(:disabled,\s*\.is-disabled\)\s+\.ran-booster-source-choice,[\s\S]*?\.ran-booster-source-choice:is\(\s*\.is-disabled,\s*:has\(\.ran-booster-source-choice__input:disabled\),\s*:has\(\.ran-booster-source-choice__input\[aria-disabled="true"\]\)\s*\)\s*\{[^}]*--_cc-border:\s*var\(--ran-booster-border\);[^}]*--_cc-bg:\s*var\(--ran-booster-surface-subtle\);[^}]*--_sc-heading:\s*var\(--ran-booster-text-muted\);[^}]*--_sc-copy:\s*var\(--ran-booster-text-subtle\);[^}]*color:\s*var\(--ran-booster-text-subtle\);[^}]*cursor:\s*not-allowed;/,
+		/\.ran-booster-admin\s+\.ran-booster-package-source-shell:is\(:disabled,\s*\.is-disabled\)\s+\.ran-booster-source-choice,[\s\S]*?\.ran-booster-source-choice:is\(\s*\.is-disabled,\s*:has\(\.ran-booster-source-choice__input:disabled\),\s*:has\(\.ran-booster-source-choice__input\[aria-disabled="true"\]\)\s*\)\s*\{[^}]*--_cc-border:\s*var\(--ran-booster-control-border\);[^}]*--_cc-bg:\s*var\(--ran-booster-surface-subtle\);[^}]*--_sc-heading:\s*var\(--ran-booster-text-muted\);[^}]*--_sc-copy:\s*var\(--ran-booster-text-subtle\);[^}]*color:\s*var\(--ran-booster-text-subtle\);[^}]*cursor:\s*not-allowed;/,
 		/\.ran-booster-source-choice\s+strong\s*\{[^}]*color:\s*var\(--_sc-heading,\s*var\(--ran-booster-text\)\);/,
 		/\.ran-booster-source-choice\s+small\s*\{[^}]*color:\s*var\(--_sc-copy,\s*var\(--ran-booster-text\)\);/,
 		/\.ran-booster-source-choice__meta\s*\{[^}]*color:\s*var\(--_sc-meta,\s*var\(--ran-booster-text-subtle\)\);/,
-		/@media\s*\(forced-colors:\s*active\)[\s\S]*\.ran-booster-package-source-shell:is\(:disabled,\s*\.is-disabled\)\s+\.ran-booster-source-choice,[\s\S]*?--_sc-heading:\s*GrayText;[\s\S]*?--_sc-copy:\s*GrayText;[\s\S]*?--_sc-meta:\s*GrayText;[\s\S]*?border-color:\s*GrayText;[\s\S]*?color:\s*GrayText;/,
+		/@media\s*\(forced-colors:\s*active\)[\s\S]*\.ran-booster-package-source-shell:is\(:disabled,\s*\.is-disabled\)\s+\.ran-booster-source-choice,\s*\.ran-booster-admin\s+\.ran-booster-package-source-shell:is\(:disabled,\s*\.is-disabled\)\s+\.ran-booster-source-choice:is\(:hover,\s*:focus,\s*:focus-within\),[\s\S]*?--_sc-heading:\s*GrayText;[\s\S]*?--_sc-copy:\s*GrayText;[\s\S]*?--_sc-meta:\s*GrayText;[\s\S]*?border-color:\s*GrayText;[\s\S]*?color:\s*GrayText;/,
 	]);
 });

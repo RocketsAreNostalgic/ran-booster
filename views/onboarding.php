@@ -507,11 +507,12 @@ $render_storage_site_origin_warning    = static function () use ( $overview_stor
 					'open'         => true,
 					'heading_tag'  => 'h3',
 					'heading_id'   => 'ran-booster-overview-attention',
-					'label_html'   => '<span class="ran-booster-inline-label">' . \RAN\Admin\Component\NoticeIcon::status_markup( $attention_has_critical ? 'error' : 'warning' ) . '<span>' . esc_html__( 'Needs attention', 'ran-booster' ) . '</span></span>',
-					'classes'      => $attention_has_critical ? array( 'ran-booster-overview-attention' ) : array( 'ran-booster-overview-attention', 'ran-booster-overview-attention--warning' ),
+					'icon'         => 'alert',
+					'icon_class'   => $attention_has_critical ? 'ran-booster-icon--danger' : 'ran-booster-icon--warning',
+					'classes'      => array( 'ran-booster-overview-attention' ),
 					'meta_html'    => \RAN\Admin\Component\StatusBadge::for_intent( (string) $attention_count_label, $attention_has_critical ? 'high' : 'medium' ),
 					'body_classes' => array( 'ran-booster-overview-attention__body' ),
-					'tone'         => $attention_has_critical ? 'danger' : '',
+					'tone'         => $attention_has_critical ? 'danger' : 'warning',
 				)
 			);
 			?>

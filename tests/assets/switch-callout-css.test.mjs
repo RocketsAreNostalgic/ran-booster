@@ -35,10 +35,10 @@ test('enabled switch disclosures apply subtle fill callout in both mounted and f
 	);
 });
 
-test('disabled switch states and danger icon retain distinct forced-colors and contrast rules', () => {
-	assert.match(
+test('disabled switch states retain distinct forced-colors rules and package settings omits duplicate danger-zone border/icon overrides', () => {
+	assert.doesNotMatch(
 		packageSettingsCss,
-		/\.ran-booster-admin\s+\.ran-booster-package-danger-zone\s+\.ran-booster-icon--danger\s*\{[^}]*color:\s*var\(--ran-booster-text-danger\);/
+		/\.ran-booster-package-danger-zone\s+(?:\.ran-booster-ui-disclosure|>\s*details\[data-ran-booster-ui-disclosure-fallback\]|\.ran-booster-icon--danger)\b/
 	);
 	assert.match(
 		forcedColorsBlocks,
@@ -47,9 +47,5 @@ test('disabled switch states and danger icon retain distinct forced-colors and c
 	assert.match(
 		forcedColorsBlocks,
 		/\.ran-booster-switch-disclosure__disabled-trigger\s+\.ran-booster-icon,[^{]*\[data-ran-booster-disclosure-disabled="true"\]\s+\.ran-booster-icon\s*\{[^}]*color:\s*GrayText;/
-	);
-	assert.match(
-		forcedColorsBlocks,
-		/\.ran-booster-package-danger-zone\s+\.ran-booster-icon--danger\s*\{[^}]*color:\s*CanvasText;/
 	);
 });

@@ -175,10 +175,15 @@ final class OnboardingViewTest extends TestCase {
 			)
 		);
 		$release_xpath          = self::dom_xpath( $release_attention_html );
+		self::assertSame( 1.0, $release_xpath->evaluate( 'count(//div[@data-ran-booster-ui-disclosure="overview-attention" and @data-ran-booster-ui-disclosure-tone="danger" and @class="ran-booster-overview-attention"])' ) );
+		self::assertSame( 1.0, $release_xpath->evaluate( 'count(//span[@id="ran-booster-overview-attention"]/*[@class="ran-booster-inline-label"]/*[local-name()="svg" and contains(@class,"ran-booster-icon--danger") and @width="16" and @height="16"])' ) );
+		self::assertSame( 0.0, $release_xpath->evaluate( 'count(//span[@id="ran-booster-overview-attention"]//*[contains(@class,"ran-booster-status-icon")])' ) );
+		self::assertSame( 1.0, $release_xpath->evaluate( 'count(//li[@data-ran-booster-attention-severity="critical"]//*[contains(@class,"ran-booster-status-icon") and contains(@class,"is-error")])' ) );
 		self::assertSame( 1.0, $release_xpath->evaluate( 'count(//li[@data-ran-booster-attention-severity="critical"]//time[@datetime="2026-12-05T12:15:00Z"])' ) );
 		self::assertSame( 1.0, $release_xpath->evaluate( 'count(//li[@data-ran-booster-attention-severity="critical"]//a[@aria-describedby="ran-booster-overview-attention-item-0-title ran-booster-overview-attention-item-0-condition" and contains(@href,"page=ran-booster-plugins&package=demo/demo.php")])' ) );
 		self::assertStringContainsString( 'Release &lt;Demo&gt;', $release_attention_html );
 		self::assertStringNotContainsString( 'Release <Demo>', $release_attention_html );
+		self::assertStringNotContainsString( 'ran-booster-overview-attention--warning', $release_attention_html );
 	}
 
 	public function test_presentations_enforce_manage_options_nonces_omit_inline_storage_mutations_and_gate_completion(): void {
@@ -337,6 +342,11 @@ final class OnboardingViewTest extends TestCase {
 
 			$rendered = $this->render_view( null, $single );
 			$xpath    = self::dom_xpath( $rendered );
+			self::assertSame( 1.0, $xpath->evaluate( 'count(//div[@data-ran-booster-ui-disclosure="overview-attention" and @data-ran-booster-ui-disclosure-tone="warning" and @class="ran-booster-overview-attention"])' ) );
+			self::assertSame( 1.0, $xpath->evaluate( 'count(//span[@id="ran-booster-overview-attention"]/*[@class="ran-booster-inline-label"]/*[local-name()="svg" and contains(@class,"ran-booster-icon--warning") and @width="16" and @height="16"])' ) );
+			self::assertSame( 0.0, $xpath->evaluate( 'count(//span[@id="ran-booster-overview-attention"]//*[contains(@class,"ran-booster-status-icon")])' ) );
+			self::assertSame( 1.0, $xpath->evaluate( 'count(//li[@data-ran-booster-attention-severity="warning"]//*[contains(@class,"ran-booster-status-icon") and contains(@class,"is-warning")])' ) );
+			self::assertStringNotContainsString( 'ran-booster-overview-attention--warning', $rendered );
 			self::assertSame( 1.0, $xpath->evaluate( 'count(//li[@data-ran-booster-attention-severity="warning"]//a[@aria-describedby="ran-booster-overview-attention-item-0-title ran-booster-overview-attention-item-0-condition" and contains(@href,"page=ran-booster-plugins&package=broken-plugin%2Fbroken-plugin.php")])' ) );
 			self::assert_contains_all( $rendered, array( '1 managed plugin', 'Missing or unreadable' ) );
 

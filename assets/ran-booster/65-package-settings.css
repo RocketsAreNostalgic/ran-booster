@@ -877,18 +877,6 @@
 	margin-block: var(--ran-booster-space-16) 0;
 }
 
-.ran-booster-admin .ran-booster-package-danger-zone .ran-booster-ui-disclosure,
-.ran-booster-admin
-	.ran-booster-package-danger-zone
-	> details[data-ran-booster-ui-disclosure-fallback] {
-	border-color: var(--ran-booster-status-error-border);
-	border-width: var(--ran-booster-space-2);
-}
-
-.ran-booster-admin .ran-booster-package-danger-zone .ran-booster-icon--danger {
-	color: var(--ran-booster-text-danger);
-}
-
 .ran-booster-admin .ran-booster-package-danger-zone__actions {
 	display: grid;
 	grid-template-columns: repeat(auto-fit, minmax(min(100%, 18rem), 1fr));
@@ -1594,12 +1582,6 @@
 		[data-ran-booster-disclosure-disabled="true"]
 		.ran-booster-icon {
 		color: GrayText;
-	}
-
-	.ran-booster-admin
-		.ran-booster-package-danger-zone
-		.ran-booster-icon--danger {
-		color: CanvasText;
 	}
 
 	.ran-booster-admin

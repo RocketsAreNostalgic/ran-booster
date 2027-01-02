@@ -1097,3 +1097,95 @@ test('onboarding and overview presentation toggle buttons share coordinate token
 		'Presentation toggle buttons must use min-inline-size (never fixed inline-size/width) so longer translations expand cleanly.'
 	);
 });
+
+test('toned warning and danger disclosures unify 2px/1.5px borders, global semantic icons, and cascade-ordered forced-colors overrides', () => {
+	const warningBorderRule =
+		'.ran-booster-admin [data-ran-booster-ui-disclosure-tone="warning"] {';
+	const dangerBorderRule =
+		'.ran-booster-admin [data-ran-booster-ui-disclosure-tone="danger"] {';
+	const warningIconRule = '.ran-booster-icon--warning {';
+	const dangerIconRule = '.ran-booster-icon--danger {';
+	const hidpiBlock =
+		'@media (-webkit-min-device-pixel-ratio: 2), (min-resolution: 192dpi)';
+	const forcedColorsIndex = primitives.lastIndexOf(
+		'@media (forced-colors: active)'
+	);
+
+	assert.ok(forcedColorsIndex >= 0, 'Missing forced-colors block');
+	for (const needle of [
+		warningBorderRule,
+		dangerBorderRule,
+		warningIconRule,
+		dangerIconRule,
+	]) {
+		const idx = primitives.indexOf(needle);
+		assert.ok(idx >= 0, `Missing base rule: ${needle}`);
+		assert.ok(
+			forcedColorsIndex > idx,
+			`@media (forced-colors: active) must appear after ${needle}`
+		);
+	}
+	assert.ok(
+		primitives.indexOf(hidpiBlock) > primitives.indexOf(dangerBorderRule),
+		'HiDPI border-width media query must appear after toned disclosure base rules.'
+	);
+
+	assert.ok(
+		outranks(
+			specificity(
+				'.ran-booster-admin [data-ran-booster-ui-disclosure]:is([data-ran-booster-ui-disclosure-tone="warning"], [data-ran-booster-ui-disclosure-tone="danger"]):not([data-ran-booster-ui-disclosure="documentation"]) > details[data-ran-booster-ui-disclosure-fallback]'
+			),
+			specificity(
+				'.ran-booster-admin [data-ran-booster-ui-disclosure]:not([data-ran-booster-ui-disclosure="documentation"]) > details[data-ran-booster-ui-disclosure-fallback]'
+			)
+		),
+		'Toned fallback disclosure selector must outrank the neutral fallback frame selector.'
+	);
+
+	const forcedColorsSlice = primitives.slice(forcedColorsIndex);
+	matchPairs([
+		[
+			primitives,
+			/\.ran-booster-admin\s+\[data-ran-booster-ui-disclosure-tone="warning"\]\s*\{\s*--_disclosure-tone-border:\s*var\(--ran-booster-status-warning-border\);\s*\}/,
+		],
+		[
+			primitives,
+			/\.ran-booster-admin\s+\[data-ran-booster-ui-disclosure-tone="danger"\]\s*\{\s*--_disclosure-tone-border:\s*var\(--ran-booster-status-error-border\);\s*\}/,
+		],
+		[
+			primitives,
+			/\.ran-booster-admin\s+:is\(\s*\[data-ran-booster-ui-disclosure-tone="warning"\],\s*\[data-ran-booster-ui-disclosure-tone="danger"\]\s*\)\s*>\s*\*\s*>\s*\.ran-booster-ui-disclosure,\s*\.ran-booster-admin\s+\[data-ran-booster-ui-disclosure\]:is\(\s*\[data-ran-booster-ui-disclosure-tone="warning"\],\s*\[data-ran-booster-ui-disclosure-tone="danger"\]\s*\):not\(\[data-ran-booster-ui-disclosure="documentation"\]\)\s*>\s*details\[data-ran-booster-ui-disclosure-fallback\]\s*\{\s*border-width:\s*var\(--_disclosure-tone-width,\s*var\(--wpds-border-width-sm\)\);\s*border-color:\s*var\(--_disclosure-tone-border\);\s*\}/,
+		],
+		[
+			primitives,
+			/@media\s*\(-webkit-min-device-pixel-ratio:\s*2\),\s*\(min-resolution:\s*192dpi\)\s*\{\s*\.ran-booster-admin\s+:is\(\s*\[data-ran-booster-ui-disclosure-tone="warning"\],\s*\[data-ran-booster-ui-disclosure-tone="danger"\]\s*\)\s*\{\s*--_disclosure-tone-width:\s*1\.5px;\s*\}\s*\}/,
+		],
+		[
+			primitives,
+			/\.ran-booster-icon--warning\s*\{\s*color:\s*var\(--ran-booster-status-warning\);\s*\}/,
+		],
+		[
+			primitives,
+			/\.ran-booster-icon--danger\s*\{\s*color:\s*var\(--ran-booster-text-danger\);\s*\}/,
+		],
+		[
+			forcedColorsSlice,
+			/\.ran-booster-admin\s+:is\(\s*\[data-ran-booster-ui-disclosure-tone="warning"\],\s*\[data-ran-booster-ui-disclosure-tone="danger"\]\s*\)\s*\{\s*--_disclosure-tone-border:\s*CanvasText;\s*\}/,
+		],
+		[
+			forcedColorsSlice,
+			/\.ran-booster-icon--branded,\s*\.ran-booster-icon--danger,\s*\.ran-booster-icon--muted,\s*\.ran-booster-icon--warning\s*\{\s*color:\s*CanvasText;\s*\}/,
+		],
+	]);
+
+	assert.doesNotMatch(
+		onboarding,
+		/\.ran-booster-overview-attention--warning\b/,
+		'Bespoke .ran-booster-overview-attention--warning border override must stay retired.'
+	);
+	assert.doesNotMatch(
+		settings,
+		/\.ran-booster-package-danger-zone\s+(?:\.ran-booster-ui-disclosure|>\s*details\[data-ran-booster-ui-disclosure-fallback\]|\.ran-booster-icon--danger)\b/,
+		'Bespoke .ran-booster-package-danger-zone border/icon overrides must stay retired.'
+	);
+});

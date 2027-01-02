@@ -1164,13 +1164,80 @@ test.describe('J05: Provider Credentials & First-Run Secure Storage', () => {
 			}
 		};
 
-		const validateBtn = backupRow.locator(
-			'[data-ran-booster-credential-validation] button[type="submit"]'
-		);
-		await expect(validateBtn).toHaveAccessibleName('Validate');
-		const idle3 = await measureActions(backupRow);
+		const assertValidateNoShift = async (rowLocator, expectedRowCount) => {
+			const validateBtn = rowLocator.locator(
+				'[data-ran-booster-credential-validation] button[type="submit"]'
+			);
+			await expect(validateBtn).toHaveAccessibleName('Validate');
+			const idle = await measureActions(rowLocator);
+			expect(idle.rows).toHaveLength(expectedRowCount);
+
+			let releaseValidate;
+			const validatePaused = new Promise((resolve) => {
+				releaseValidate = resolve;
+			});
+			let markIntercepted;
+			const validateIntercepted = new Promise((resolve) => {
+				markIntercepted = resolve;
+			});
+			const interceptValidate = async (route) => {
+				const req = route.request();
+				if (
+					req.method() === 'POST' &&
+					(req.postData() || '').includes('validate-access-profile')
+				) {
+					markIntercepted();
+					await validatePaused;
+				}
+				await route.continue().catch(() => {});
+			};
+			await page.route('**/wp-admin/admin.php**', interceptValidate);
+			try {
+				await validateBtn.click();
+				await validateIntercepted;
+				await expect(validateBtn).toHaveClass(
+					/ran-booster-update-is-active/
+				);
+				await expect(validateBtn).toHaveAccessibleName('Validating…');
+
+				const busy = await measureActions(rowLocator);
+				expect(busy.rows).toHaveLength(expectedRowCount);
+				expect(busy.items).toHaveLength(idle.items.length);
+				for (let idx = 0; idx < idle.items.length; idx += 1) {
+					expect(
+						Math.abs(busy.items[idx].width - idle.items[idx].width)
+					).toBeLessThanOrEqual(0.05);
+				}
+				expect(
+					Math.abs(busy.rowHeight - idle.rowHeight)
+				).toBeLessThanOrEqual(0.05);
+				expect(busy.items[0].beforeContent).not.toBe('none');
+			} finally {
+				releaseValidate();
+				await page.unroute(
+					'**/wp-admin/admin.php**',
+					interceptValidate
+				);
+			}
+			await expect(validateBtn).not.toHaveClass(
+				/ran-booster-update-is-active/,
+				{ timeout: 15_000 }
+			);
+			await expect(validateBtn).toHaveAccessibleName('Validate');
+			const restored = await measureActions(rowLocator);
+			for (let idx = 0; idx < idle.items.length; idx += 1) {
+				expect(
+					Math.abs(restored.items[idx].width - idle.items[idx].width)
+				).toBeLessThanOrEqual(0.05);
+			}
+			expect(
+				Math.abs(restored.rowHeight - idle.rowHeight)
+			).toBeLessThanOrEqual(0.05);
+			return idle;
+		};
+
+		const idle3 = await assertValidateNoShift(backupRow, 1);
 		expect(idle3.items).toHaveLength(3);
-		expect(idle3.rows).toHaveLength(1);
 		expect(
 			Math.abs(idle3.items[0].height - idle3.items[1].height)
 		).toBeLessThanOrEqual(0.5);
@@ -1185,63 +1252,8 @@ test.describe('J05: Provider Credentials & First-Run Secure Storage', () => {
 			Math.abs(idle3.groupRect.right - idle3.cellInnerRight)
 		).toBeLessThanOrEqual(1.5);
 
-		// Intercept Validate POST to inspect live Validating… + ran-booster-update-is-active state.
-		let releaseValidate;
-		const validatePaused = new Promise((resolve) => {
-			releaseValidate = resolve;
-		});
-		let markIntercepted;
-		const validateIntercepted = new Promise((resolve) => {
-			markIntercepted = resolve;
-		});
-		const interceptValidate = async (route) => {
-			const req = route.request();
-			if (
-				req.method() === 'POST' &&
-				(req.postData() || '').includes('validate-access-profile')
-			) {
-				markIntercepted();
-				await validatePaused;
-			}
-			await route.continue().catch(() => {});
-		};
-		await page.route('**/wp-admin/admin.php**', interceptValidate);
-		try {
-			await validateBtn.click();
-			await validateIntercepted;
-			await expect(validateBtn).toHaveClass(
-				/ran-booster-update-is-active/
-			);
-			await expect(validateBtn).toHaveAccessibleName('Validating…');
-
-			const busy3 = await measureActions(backupRow);
-			expect(busy3.rows).toHaveLength(1);
-			expect(
-				Math.abs(busy3.items[0].width - idle3.items[0].width)
-			).toBeLessThanOrEqual(0.05);
-			expect(
-				Math.abs(busy3.rowHeight - idle3.rowHeight)
-			).toBeLessThanOrEqual(0.05);
-			expect(busy3.items[0].beforeContent).not.toBe('none');
-		} finally {
-			releaseValidate();
-			await page.unroute('**/wp-admin/admin.php**', interceptValidate);
-		}
-		await expect(validateBtn).not.toHaveClass(
-			/ran-booster-update-is-active/,
-			{ timeout: 15_000 }
-		);
-		await expect(validateBtn).toHaveAccessibleName('Validate');
-		const restored3 = await measureActions(backupRow);
-		expect(
-			Math.abs(restored3.items[0].width - idle3.items[0].width)
-		).toBeLessThanOrEqual(0.05);
-		expect(
-			Math.abs(restored3.rowHeight - idle3.rowHeight)
-		).toBeLessThanOrEqual(0.05);
-
-		// 4-action desktop row (with Swap consumers) wraps cleanly into balanced full-width rows.
-		const desktop4 = await measureActions(primaryRow);
+		// 4-action desktop row (with Swap consumers) wraps cleanly and holds 0px shift during Validate.
+		const desktop4 = await assertValidateNoShift(primaryRow, 2);
 		expect(desktop4.items).toHaveLength(4);
 		assertBalancedWrappedRows(desktop4, 'desktop 4-action');
 		await assertNoHorizontalOverflow(

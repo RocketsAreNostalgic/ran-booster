@@ -88,3 +88,36 @@ test('initSubmitBusy cancels a second native submit while the form is already bu
 	assert.equal(form.getAttribute('aria-busy'), 'true');
 	assert.equal(submit().defaultPrevented, true);
 });
+
+test('showBusyLabel skips inline minInlineSize pinning on CSS-sized credential validation forms', () => {
+	const loadShowBusyLabel = () => {
+		const doc = makeEl({ createElement: () => makeEl() });
+		const fns = ['showBusyLabel', 'busyStatus']
+			.map((name) => extractFunctionSource(source, name))
+			.join('\n');
+		return Function(
+			'document',
+			`"use strict";\n${fns}\nreturn showBusyLabel;`
+		)(doc);
+	};
+	const showBusyLabel = loadShowBusyLabel();
+	const runCase = (formAttrs) => {
+		const submitter = makeEl(
+			{
+				style: { minInlineSize: '' },
+				childNodes: [{ textContent: 'Validate' }],
+				getBoundingClientRect: () => ({ width: 157.5 }),
+			},
+			{ 'data-ran-booster-busy-label': 'Validating…' }
+		);
+		const form = makeEl({ querySelector: () => null }, formAttrs);
+		showBusyLabel(form, submitter);
+		return submitter.style.minInlineSize;
+	};
+
+	assert.equal(runCase({ 'data-ran-booster-credential-validation': '' }), '');
+	assert.equal(
+		runCase({ 'data-ran-booster-enhanced-mutation': '' }),
+		'157.5px'
+	);
+});

@@ -805,6 +805,14 @@
 			inline-size: 100%;
 		}
 	}
+
+	& > .ran-booster-inline-form:has(+ .description) {
+		flex-grow: 0;
+	}
+
+	& > .description {
+		flex: 1 0 100%;
+	}
 }
 
 /*
@@ -820,6 +828,10 @@
 		.ran-booster-provider-management-table__actions
 		> .ran-booster-actions {
 		margin-inline-start: auto;
+
+		& > .description {
+			text-align: end;
+		}
 	}
 
 	.ran-booster-admin

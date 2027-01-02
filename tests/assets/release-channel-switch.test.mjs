@@ -1,5 +1,6 @@
 // Non-E2E unit tests for assets/ran-booster-release-management.js managed release
-// channel switch (confirmation matrix, window.confirm fallback, Saving… pill, HX-Location).
+// channel switch (#2871 Switch sync, Saving… pill, HX-Location/HX-Retarget) and
+// 0ms managed release Review button label + consent sync.
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import {
@@ -23,8 +24,42 @@ const MATCHERS = {
 		el.hasAttribute('data-ran-booster-toggle-status'),
 	'[data-ran-booster-toggle-save]': (el) =>
 		el.hasAttribute('data-ran-booster-toggle-save'),
-	'input[name="confirm_channel_change"]': (el) =>
-		el.tagName === 'INPUT' && el.name === 'confirm_channel_change',
+	'[data-ran-booster-ui-switch]': (el) =>
+		el.hasAttribute('data-ran-booster-ui-switch'),
+	'[data-ran-booster-ui-switch="release-channel"] button[role="switch"]': (
+		el
+	) =>
+		el.tagName === 'BUTTON' &&
+		el.getAttribute('role') === 'switch' &&
+		Boolean(el.closest('[data-ran-booster-ui-switch]')),
+	'button[role="switch"]': (el) =>
+		el.tagName === 'BUTTON' && el.getAttribute('role') === 'switch',
+	'[data-ran-booster-channel-confirm-dialog]': (el) =>
+		el.hasAttribute('data-ran-booster-channel-confirm-dialog'),
+	'[data-ran-booster-managed-release-browser]': (el) =>
+		el.hasAttribute('data-ran-booster-managed-release-browser'),
+	'[data-ran-booster-managed-release-list-form]': (el) =>
+		el.hasAttribute('data-ran-booster-managed-release-list-form'),
+	'[data-ran-booster-managed-release-review]': (el) =>
+		el.hasAttribute('data-ran-booster-managed-release-review'),
+	'input[name="ran_booster_managed_release_candidate"]': (el) =>
+		el.tagName === 'INPUT' &&
+		el.name === 'ran_booster_managed_release_candidate',
+	'input[name="release_id"]': (el) =>
+		el.tagName === 'INPUT' && el.name === 'release_id',
+	'input[name="release_tag"]': (el) =>
+		el.tagName === 'INPUT' && el.name === 'release_tag',
+	'input[name="release_version"]': (el) =>
+		el.tagName === 'INPUT' && el.name === 'release_version',
+	'#ran-booster-managed-release-form [data-ran-booster-switch-consent]': (
+		el
+	) =>
+		el.hasAttribute('data-ran-booster-switch-consent') &&
+		el.parentNode?.id === 'ran-booster-managed-release-form',
+	'button[type="submit"][form="ran-booster-managed-release-form"]': (el) =>
+		el.tagName === 'BUTTON' &&
+		el.type === 'submit' &&
+		el.getAttribute('form') === 'ran-booster-managed-release-form',
 };
 
 const makeNode = (tag, props = {}, attrs = {}) =>
@@ -34,6 +69,10 @@ const makeNode = (tag, props = {}, attrs = {}) =>
 			matchers: MATCHERS,
 			submissions: 0,
 			submitters: [],
+			focused: false,
+			focus() {
+				this.focused = true;
+			},
 			requestSubmit(submitter = null) {
 				this.submissions += 1;
 				this.submitters.push(submitter);
@@ -44,13 +83,8 @@ const makeNode = (tag, props = {}, attrs = {}) =>
 	);
 
 function bootChannel(
-	{
-		current = 'stable',
-		policy = 'manual',
-		installedPreview = '',
-		goBackVersion = '',
-	} = {},
-	{ ranBoosterBadge, openDialog, nativeConfirm } = {}
+	{ current = 'stable' } = {},
+	{ ranBoosterBadge, MutationObserver } = {}
 ) {
 	const add = (parent, tag, props, attrs) =>
 		parent.appendChild(makeNode(tag, props, attrs));
@@ -58,27 +92,19 @@ function bootChannel(
 	const form = add(body, 'form', {
 		id: 'ran-booster-release-track-form',
 		className: 'ran-booster-release-channel-form',
-		dataset: {
-			ranBoosterReleaseChannelCurrent: current,
-			ranBoosterReleaseChannelPolicy: policy,
-			...(installedPreview
-				? { ranBoosterReleaseChannelInstalledPreview: installedPreview }
-				: {}),
-			...(goBackVersion
-				? { ranBoosterGoBackVersion: goBackVersion }
-				: {}),
-		},
-	});
-	const confirmInput = add(form, 'input', {
-		type: 'hidden',
-		name: 'confirm_channel_change',
-		value: '0',
+		dataset: { ranBoosterReleaseChannelCurrent: current },
 	});
 	const row = add(form, 'div', {
 		className: 'ran-booster-settings__switch-row',
 	});
-	const input = add(
+	const switchHost = add(
 		row,
+		'span',
+		{},
+		{ 'data-ran-booster-ui-switch': 'release-channel' }
+	);
+	const input = add(
+		switchHost,
 		'input',
 		{
 			type: 'checkbox',
@@ -87,6 +113,12 @@ function bootChannel(
 			checked: current === 'prerelease',
 		},
 		{ 'data-ran-booster-managed-release-channel': '' }
+	);
+	const switchBtn = add(
+		switchHost,
+		'button',
+		{ type: 'button' },
+		{ role: 'switch', 'aria-checked': String(current === 'prerelease') }
 	);
 	const initialIntent = current === 'prerelease' ? 'stable' : 'draft';
 	const toggleStatus = add(
@@ -109,41 +141,33 @@ function bootChannel(
 		{ type: 'submit', form },
 		{ 'data-ran-booster-toggle-save': '' }
 	);
+	const dialogHost = add(
+		body,
+		'div',
+		{ id: 'ran-booster-release-dialog-host' },
+		{ 'data-ran-booster-dialog-host': '' }
+	);
 	const doc = makeNode('document', {
 		body,
+		getElementById: (id) =>
+			id === 'ran-booster-release-dialog-host' ? dialogHost : null,
 		querySelector: (sel) => body.querySelector(sel),
 		querySelectorAll: (sel) => body.querySelectorAll(sel),
 	});
-	const win = {
-		ranBoosterBadge,
-		ranBoosterOpenDialog: openDialog,
-		confirm: nativeConfirm,
-	};
+	const win = { ranBoosterBadge, MutationObserver };
 	runAsset(source, {
 		doc,
 		win,
 		globals: { CustomEvent: TestCustomEvent, WeakSet, JSON },
 	});
-	return { doc, form, input, toggleStatus, confirmInput, saveButton, win };
-}
-
-function createDialogSpy() {
-	const calls = [];
 	return {
-		calls,
-		openDialog: {
-			confirm(trigger, title, description, onConfirm, onCancel, options) {
-				calls.push({
-					trigger,
-					title,
-					description,
-					onConfirm,
-					onCancel,
-					options,
-				});
-				return true;
-			},
-		},
+		doc,
+		form,
+		input,
+		switchBtn,
+		toggleStatus,
+		saveButton,
+		dialogHost,
 	};
 }
 
@@ -166,24 +190,14 @@ function assertPill(env, text, intent, checkClass = false) {
 	}
 }
 
-const hxLocationXhr = {
+const hxHeaderXhr = (header, value) => ({
 	status: 200,
-	getResponseHeader: (name) =>
-		name === 'HX-Location'
-			? JSON.stringify({
-					path: '/wp-admin/admin.php?page=ran-booster-plugins&package=acme/plugin.php',
-					target: '#wpbody-content',
-				})
-			: null,
-};
+	getResponseHeader: (name) => (name === header ? value : null),
+});
 
-test('hides Save setting on mount, syncs controlled Switch, submits with Save setting as submitter, and reveals on error', () => {
-	const dialog = createDialogSpy();
+test('hides Save setting on mount, syncs controlled Switch before submit, and reveals Save setting on error', () => {
 	const observed = [];
-	const env = bootChannel(
-		{ current: 'stable', policy: 'manual' },
-		{ openDialog: dialog.openDialog }
-	);
+	const env = bootChannel({ current: 'stable' });
 	let mountedChecked = env.input.checked;
 	const origDispatch = env.input.dispatchEvent.bind(env.input);
 	env.input.dispatchEvent = (event) => {
@@ -201,14 +215,13 @@ test('hides Save setting on mount, syncs controlled Switch, submits with Save se
 
 	assert.equal(env.saveButton.hidden, true);
 	toggle(env, true);
-	assert.equal(dialog.calls.length, 0);
-	assert.equal(env.confirmInput.value, '0');
 	assert.equal(env.form.submissions, 1);
 	assert.equal(env.form.submitters[0], env.saveButton);
 	assert.deepEqual(observed, ['update:true', 'submit:true']);
 
 	env.doc.fire('htmx:responseError', { detail: { elt: env.form } });
 	assert.equal(env.saveButton.hidden, false);
+	assert.equal(env.form.dataset.ranBoosterChannelFailed, '1');
 	assert.equal(mountedChecked, true);
 
 	toggle(env, false);
@@ -216,168 +229,60 @@ test('hides Save setting on mount, syncs controlled Switch, submits with Save se
 	assert.equal(env.form.submissions, 1);
 });
 
-test('asks first across policy/preview combinations, reverts on Cancel, and submits on Confirm', () => {
-	const preview =
-		'v1.3.0-beta.1 is a preview. It stays installed until a Stable release newer than it is published.';
-	const goBack =
-		'To go back sooner, install v1.2.0 from Releases after saving.';
-	const leaving = {
-		current: 'prerelease',
-		installedPreview: '1.3.0-beta.1',
-		goBackVersion: '1.2.0',
-	};
-	const turnOff = {
-		checked: false,
-		title: 'Turn off preview releases?',
-		confirmButtonText: 'Turn off preview releases',
-	};
-	const switchUpdates = (env) =>
+test('reverts Switch and restores focus when server-rendered HTMX ask-first dialog opens and cancels', () => {
+	let onHostMutate = null;
+	class FakeObserver {
+		constructor(cb) {
+			onHostMutate = cb;
+		}
+		observe() {}
+		disconnect() {}
+	}
+	const env = bootChannel(
+		{ current: 'prerelease' },
+		{ MutationObserver: FakeObserver }
+	);
+	const switchUpdates = () =>
 		env.input.events.filter(
 			(e) => e.type === 'ran-booster:ui-switch-update'
 		).length;
 
-	for (const spec of [
-		{
-			dom: { current: 'stable', policy: 'automatic' },
-			checked: true,
-			title: 'Include preview releases?',
-			description: 'Updates will change from Automatic to Manual.',
-			details: [],
-			confirmButtonText: 'Include preview releases',
-			verifyCancelAndConfirm: true,
-		},
-		{
-			...turnOff,
-			dom: { ...leaving, policy: 'automatic' },
-			description: 'Updates will change from Automatic to Manual.',
-			details: [preview, goBack],
-		},
-		{
-			...turnOff,
-			dom: { ...leaving, policy: 'manual' },
-			description: preview,
-			details: [goBack],
-		},
-		{
-			...turnOff,
-			dom: { ...leaving, policy: 'disabled' },
-			description: preview,
-			details: [],
-		},
-	]) {
-		const dialog = createDialogSpy();
-		const env = bootChannel(spec.dom, { openDialog: dialog.openDialog });
-		toggle(env, spec.checked);
-		assert.equal(dialog.calls.length, 1);
-		assert.equal(env.form.submissions, 0);
-		assert.equal(dialog.calls[0].title, spec.title);
-		assert.equal(dialog.calls[0].description, spec.description);
-		assert.deepEqual([...dialog.calls[0].options.details], spec.details);
-		assert.equal(
-			dialog.calls[0].options.confirmButtonText,
-			spec.confirmButtonText
-		);
-		assert.equal(dialog.calls[0].options.cancelButtonText, 'Cancel');
-
-		if (spec.verifyCancelAndConfirm) {
-			const before = switchUpdates(env);
-			assert.ok(before >= 1);
-			dialog.calls[0].onCancel();
-			assert.equal(env.input.checked, false);
-			assert.equal(env.confirmInput.value, '0');
-			assert.equal(env.form.submissions, 0);
-			assert.equal(switchUpdates(env), before + 1);
-
-			toggle(env, true);
-			dialog.calls[1].onConfirm();
-			assert.equal(env.confirmInput.value, '1');
-			assert.equal(env.form.submissions, 1);
-			assert.equal(env.form.submitters[0], env.saveButton);
-		}
-	}
-});
-
-test('falls back to window.confirm when AlertDialog runtime is unavailable and reveals Save setting on failed save', () => {
-	const messages = [];
-	let answer = false;
-	const env = bootChannel(
-		{
-			current: 'prerelease',
-			policy: 'manual',
-			installedPreview: '1.3.0-beta.1',
-		},
-		{ nativeConfirm: (msg) => (messages.push(msg), answer) }
-	);
-
 	toggle(env, false);
-	assert.equal(messages.length, 1);
-	assert.match(messages[0], /Turn off preview releases\?/);
-	assert.match(messages[0], /v1\.3\.0-beta\.1 is a preview\./);
+	assertPill(env, 'Saving…', 'informational', true);
+	const updatesBefore = switchUpdates();
+
+	env.dialogHost.appendChild(
+		makeNode('div', {}, { 'data-ran-booster-channel-confirm-dialog': '' })
+	);
+	env.doc.fire('htmx:afterSwap', {
+		detail: { target: env.dialogHost },
+	});
+	env.doc.fire('htmx:afterRequest', {
+		detail: {
+			elt: env.form,
+			xhr: hxHeaderXhr('HX-Retarget', '#ran-booster-release-dialog-host'),
+		},
+	});
 	assert.equal(env.input.checked, true);
-	assert.equal(env.form.submissions, 0);
+	assert.equal(switchUpdates(), updatesBefore + 1);
+	assertPill(env, 'Active', 'stable', true);
+	assert.equal(env.saveButton.hidden, true);
 
-	answer = true;
-	toggle(env, false);
-	assert.equal(env.confirmInput.value, '1');
-	assert.equal(env.form.submissions, 1);
-
-	env.doc.fire('htmx:responseError', { detail: { elt: env.form } });
-	assert.equal(env.saveButton.hidden, false);
-	assert.equal(env.form.dataset.ranBoosterChannelFailed, '1');
-});
-
-test('updates the Active/Inactive status pill through Saving, failure restore, retry, and dialog cancel', () => {
-	const badgeCalls = [];
-	const withHelper = bootChannel(
-		{ current: 'stable', policy: 'manual' },
-		{
-			ranBoosterBadge: {
-				update(badge, label, intent) {
-					badgeCalls.push({ badge, label, intent });
-					badge.className = `ran-wp-ui-text is-body-sm ran-wp-ui-badge is-${intent}-intent`;
-					badge.setAttribute('data-ran-booster-badge-intent', intent);
-					badge.textContent = label;
-				},
-			},
-		}
-	);
-	toggle(withHelper, true);
-	assertPill(withHelper, 'Saving…', 'informational');
-	assert.equal(badgeCalls.length, 1);
-	withHelper.doc.fire('htmx:responseError', {
-		detail: { elt: withHelper.form },
-	});
-	assertPill(withHelper, 'Inactive', 'draft');
-	withHelper.doc.fire('submit', makeEvent({ target: withHelper.form }));
-	assertPill(withHelper, 'Saving…', 'informational');
-	withHelper.doc.fire('htmx:afterRequest', {
-		detail: { elt: withHelper.form },
-	});
-	assertPill(withHelper, 'Inactive', 'draft');
-
-	const dialog = createDialogSpy();
-	const leaving = bootChannel(
-		{
-			current: 'prerelease',
-			policy: 'manual',
-			installedPreview: '1.3.0-beta.1',
-			goBackVersion: '1.2.0',
-		},
-		{ openDialog: dialog.openDialog }
-	);
-	toggle(leaving, false);
-	assertPill(leaving, 'Active', 'stable');
-	dialog.calls[0].onCancel();
-	assert.equal(leaving.input.checked, true);
-	assertPill(leaving, 'Active', 'stable', true);
-	toggle(leaving, false);
-	dialog.calls[1].onConfirm();
-	assertPill(leaving, 'Saving…', 'informational', true);
+	env.dialogHost.children.length = 0;
+	onHostMutate?.();
+	assert.equal(env.switchBtn.focused, true);
 });
 
 test('holds Saving… across 2xx HX-Location redirect until follow-up GET finishes or fails', () => {
+	const hxLocationXhr = hxHeaderXhr(
+		'HX-Location',
+		JSON.stringify({
+			path: '/wp-admin/admin.php?page=ran-booster-plugins&package=acme/plugin.php',
+			target: '#wpbody-content',
+		})
+	);
 	const bootRedirect = (current = 'stable') => {
-		const env = bootChannel({ current, policy: 'manual' });
+		const env = bootChannel({ current });
 		toggle(env, current !== 'prerelease');
 		assertPill(env, 'Saving…', 'informational');
 		env.doc.fire('htmx:afterRequest', {
@@ -424,15 +329,7 @@ test('holds Saving… across 2xx HX-Location redirect until follow-up GET finish
 });
 
 test('syncPreviewToggleBadge dispatches ran-booster:ui-switch-update only when a mounted Switch drifts', () => {
-	const matchers = {
-		...MATCHERS,
-		'[data-ran-booster-ui-switch]': (el) =>
-			el.hasAttribute('data-ran-booster-ui-switch'),
-		'button[role="switch"]': (el) =>
-			el.tagName === 'BUTTON' && el.getAttribute('role') === 'switch',
-	};
-	const mk = (tag, props = {}, attrs = {}) =>
-		new FakeElement(tag, { matchers, ...props }, attrs);
+	const mk = (tag, props = {}, attrs = {}) => makeNode(tag, props, attrs);
 	const row = mk('div', { className: 'ran-booster-settings__switch-row' });
 	const host = row.appendChild(
 		mk(
@@ -492,4 +389,106 @@ test('syncPreviewToggleBadge dispatches ran-booster:ui-switch-update only when a
 	input.disabled = true;
 	syncPreviewToggleBadge(input, true);
 	assert.deepEqual(state(), [2, 'Active']);
+});
+
+test('managed release radio syncs Review button label and inspect fields at 0ms and gates older consent', () => {
+	const body = makeNode('body');
+	const browser = body.appendChild(
+		makeNode(
+			'div',
+			{ dataset: { ranBoosterManagedReleaseBrowserDisabled: 'false' } },
+			{ 'data-ran-booster-managed-release-browser': '' }
+		)
+	);
+	browser.appendChild(
+		makeNode(
+			'form',
+			{},
+			{
+				'data-ran-booster-managed-release-list-form': '',
+				'hx-trigger': 'load once',
+			}
+		)
+	);
+	const inspectForm = browser.appendChild(
+		makeNode('form', { id: 'ran-booster-managed-release-inspect-form' })
+	);
+	const idInput = inspectForm.appendChild(
+		makeNode('input', { type: 'hidden', name: 'release_id', value: '' })
+	);
+	const tagInput = inspectForm.appendChild(
+		makeNode('input', { type: 'hidden', name: 'release_tag', value: '' })
+	);
+	const verInput = inspectForm.appendChild(
+		makeNode('input', {
+			type: 'hidden',
+			name: 'release_version',
+			value: '',
+		})
+	);
+	const radio = browser.appendChild(
+		makeNode(
+			'input',
+			{ type: 'radio', name: 'ran_booster_managed_release_candidate' },
+			{
+				'data-release-id': 'rel-2',
+				'data-release-tag': 'v2.1.0',
+				'data-release-version': '2.1.0',
+				'data-release-relationship': 'newer',
+			}
+		)
+	);
+	const reviewBtn = body.appendChild(
+		makeNode(
+			'button',
+			{ type: 'submit', className: 'is-outline', textContent: 'Review' },
+			{ 'data-ran-booster-managed-release-review': '' }
+		)
+	);
+	const confirmForm = body.appendChild(
+		makeNode('form', { id: 'ran-booster-managed-release-form' })
+	);
+	const consent = confirmForm.appendChild(
+		makeNode(
+			'input',
+			{ type: 'checkbox', checked: false },
+			{ 'data-ran-booster-switch-consent': '' }
+		)
+	);
+	const confirmSubmit = body.appendChild(
+		makeNode(
+			'button',
+			{ type: 'submit', disabled: true },
+			{ form: 'ran-booster-managed-release-form' }
+		)
+	);
+	const doc = makeNode('document', {
+		body,
+		getElementById: (id) =>
+			id === 'ran-booster-managed-release-inspect-form'
+				? inspectForm
+				: null,
+		querySelector: (sel) => body.querySelector(sel),
+		querySelectorAll: (sel) => body.querySelectorAll(sel),
+	});
+	runAsset(source, {
+		doc,
+		win: {},
+		globals: { CustomEvent: TestCustomEvent, WeakSet, JSON },
+	});
+
+	doc.fire('change', makeEvent({ target: radio }));
+	assert.equal(idInput.value, 'rel-2');
+	assert.equal(tagInput.value, 'v2.1.0');
+	assert.equal(verInput.value, '2.1.0');
+	assert.equal(reviewBtn.textContent, 'Review 2.1.0');
+	assert.equal(reviewBtn.classList.contains('is-solid'), true);
+	assert.equal(reviewBtn.classList.contains('is-outline'), false);
+
+	consent.checked = true;
+	doc.fire('change', makeEvent({ target: consent }));
+	assert.equal(confirmSubmit.disabled, false);
+	consent.checked = false;
+	doc.fire('change', makeEvent({ target: consent }));
+	assert.equal(confirmSubmit.disabled, true);
 });

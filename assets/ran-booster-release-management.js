@@ -28,8 +28,6 @@ const releaseSetupGuideDocuments = new WeakSet();
 const reviewReleaseShortcutDocuments = new WeakSet();
 const switchLockedControls = new WeakMap();
 const directBranchPreflightSeq = new WeakMap();
-const reviewButtonStates = new WeakMap();
-const reviewButtonReappliers = new WeakMap();
 
 const switchToBranchLockReason = () => {
 	const __ = (typeof wp !== 'undefined' && wp?.i18n?.__) || ((text) => text);
@@ -40,9 +38,6 @@ const switchToReleasesLockReason = () => {
 	const __ = (typeof wp !== 'undefined' && wp?.i18n?.__) || ((text) => text);
 	return __('Close Switch to releases to use this action.', 'ran-booster');
 };
-
-const DIALOG_CANCEL_BUTTON_CLASS =
-	'ran-wp-ui-reset-button ran-wp-ui-box-sizing ran-wp-ui-outset-ring--focus-except-active ran-wp-ui-button is-neutral is-outline';
 
 const hasExpectedFragment = (html, _selector, marker) =>
 	Boolean(html && (!marker || html.includes(marker)));
@@ -311,17 +306,6 @@ const releaseSwitchToBranchOpenLocks = (scope = document) => {
 	if (!scope) {
 		return;
 	}
-	const review = scope.querySelector?.(
-		'[data-ran-booster-managed-release-review]'
-	);
-	if (review) {
-		const reapply = reviewButtonReappliers.get(review);
-		if (typeof reapply === 'function' && reviewButtonStates.has(review)) {
-			reapply(reviewButtonStates.get(review), {
-				ignorePanelLock: true,
-			});
-		}
-	}
 	const lockedControls = Array.from(
 		scope.querySelectorAll?.('[data-ran-booster-switch-locked="1"]') || []
 	);
@@ -350,19 +334,11 @@ const syncSwitchToBranchOpenLocks = (scope = document) => {
 		return;
 	}
 	const open = isSwitchToBranchPanelOpen(scope);
-	const review = scope.querySelector?.(
-		'[data-ran-booster-managed-release-review]'
+	setSwitchLock(
+		scope.querySelector?.('[data-ran-booster-managed-release-review]'),
+		open,
+		'[data-ran-booster-managed-release-review-reason]'
 	);
-	const reapply = review ? reviewButtonReappliers.get(review) : null;
-	if (typeof reapply === 'function' && reviewButtonStates.has(review)) {
-		reapply(reviewButtonStates.get(review));
-	} else {
-		setSwitchLock(
-			review,
-			open,
-			'[data-ran-booster-managed-release-review-reason]'
-		);
-	}
 	setSwitchLock(
 		scope.querySelector?.(
 			'[data-ran-booster-managed-release-native-update]'
@@ -519,36 +495,159 @@ const initializeReadinessSessionHold = (scope = document) => {
 	});
 };
 
-const managedBrowserControllers = new WeakMap();
+const managedListFocusHeld = new WeakSet();
+
+const showManagedListError = (browser, status) => {
+	if (!browser) {
+		return;
+	}
+	const { __ } = wp.i18n;
+	browser.setAttribute('aria-busy', 'false');
+	managedListFocusHeld.delete(browser);
+	const resultsHost = browser.querySelector?.(
+		'[data-ran-booster-managed-release-results]'
+	);
+	if (!resultsHost) {
+		return;
+	}
+	const message = htmxFragmentError(
+		status,
+		__(
+			'Booster did not receive a usable response from this site. Refresh the page and try again.',
+			'ran-booster'
+		)
+	);
+	resultsHost
+		.querySelector?.('[data-ran-booster-managed-release-placeholder]')
+		?.setAttribute('hidden', '');
+	resultsHost
+		.querySelector?.('[data-ran-booster-managed-release-error]')
+		?.remove();
+	const notice = createInlineAlertNotice(
+		message,
+		'data-ran-booster-managed-release-error'
+	);
+	resultsHost.prepend(notice);
+	const review = document.querySelector?.(
+		'[data-ran-booster-managed-release-review]'
+	);
+	if (review && !review.disabled) {
+		const reason = __(
+			'Releases could not be loaded. Use Check now and try again.',
+			'ran-booster'
+		);
+		review.type = 'button';
+		review.removeAttribute('form');
+		review.setAttribute('aria-disabled', 'true');
+		review.classList?.remove?.('is-solid');
+		review.classList?.add?.('is-outline');
+		const wrapper = review.closest?.('.ran-booster-reason-tooltip');
+		const reasonEl = wrapper?.querySelector?.(
+			'[data-ran-booster-managed-release-review-reason]'
+		);
+		if (reasonEl) {
+			reasonEl.textContent = reason;
+			reasonEl.hidden = true;
+			review.setAttribute('aria-describedby', reasonEl.id);
+		}
+		wrapper?.setAttribute?.('data-ran-booster-reason-tooltip', '');
+		review.setAttribute('title', reason);
+	}
+	window.ranBoosterAnnounce?.(message, 'assertive', notice);
+};
 
 const registerManagedReleaseHtmxHandlers = () => {
 	if (!document || managedReleaseDocuments.has(document)) {
 		return;
 	}
 	managedReleaseDocuments.add(document);
+	document.addEventListener('change', (event) => {
+		const consent = event.target?.closest?.(
+			'#ran-booster-managed-release-form [data-ran-booster-switch-consent]'
+		);
+		if (consent) {
+			const submit = document.querySelector?.(
+				'button[type="submit"][form="ran-booster-managed-release-form"]'
+			);
+			if (submit) {
+				submit.disabled = !consent.checked;
+			}
+			return;
+		}
+		const radio = event.target?.closest?.(
+			'input[name="ran_booster_managed_release_candidate"]'
+		);
+		if (!radio || radio.disabled) {
+			return;
+		}
+		const id = radio.getAttribute('data-release-id') || '';
+		const tag = radio.getAttribute('data-release-tag') || '';
+		const version = radio.getAttribute('data-release-version') || '';
+		const relationship =
+			radio.getAttribute('data-release-relationship') || '';
+		if (!id || !tag) {
+			return;
+		}
+		const inspectForm = document.getElementById?.(
+			'ran-booster-managed-release-inspect-form'
+		);
+		for (const [name, value] of [
+			['release_id', id],
+			['release_tag', tag],
+			['release_version', version],
+		]) {
+			const field = inspectForm?.querySelector?.(`input[name="${name}"]`);
+			if (field) {
+				field.value = value;
+			}
+		}
+		const review = document.querySelector?.(
+			'[data-ran-booster-managed-release-review]'
+		);
+		if (
+			!review ||
+			review.disabled ||
+			review.getAttribute('data-ran-booster-repository-changed') ===
+				'1' ||
+			review.getAttribute('data-ran-booster-working-copy') === '1'
+		) {
+			return;
+		}
+		const { __, sprintf } = wp.i18n;
+		review.textContent = sprintf(
+			/* translators: %s: selected release version. */
+			__('Review %s', 'ran-booster'),
+			version
+		);
+		if (review.getAttribute('data-ran-booster-switch-locked') !== '1') {
+			const isPrimary = relationship === 'newer';
+			review.classList?.toggle?.('is-solid', isPrimary);
+			review.classList?.toggle?.('is-outline', !isPrimary);
+		}
+	});
 	document.addEventListener('htmx:beforeRequest', (event) => {
 		const form = event.detail?.elt;
-		if (form?.matches?.('[data-ran-booster-managed-release-list-form]')) {
-			const browser = form.closest?.(
-				'[data-ran-booster-managed-release-browser]'
-			);
-			managedBrowserControllers.get(browser)?.onListBeforeRequest?.();
+		if (!form?.matches?.('[data-ran-booster-managed-release-list-form]')) {
+			return;
+		}
+		const browser = form.closest?.(
+			'[data-ran-booster-managed-release-browser]'
+		);
+		browser?.setAttribute('aria-busy', 'true');
+		const fieldset = browser?.querySelector?.(
+			'[data-ran-booster-managed-release-candidates]'
+		);
+		if (fieldset) {
+			fieldset.disabled = true;
 		}
 	});
 	document.addEventListener('htmx:beforeSwap', (event) => {
 		const target =
 			event.detail?.target || event.detail?.elt || event.target;
-		const isList = target?.matches?.(
-			'[data-ran-booster-managed-release-results]'
-		);
-		const isReview = target?.matches?.(
-			'#ran-booster-managed-release-review-stage'
-		);
-		if (!isList && !isReview) {
+		if (!target?.matches?.('[data-ran-booster-managed-release-results]')) {
 			return;
 		}
-		const xhr = event.detail?.xhr;
-		const status = Number(xhr?.status || 0);
+		const status = Number(event.detail?.xhr?.status || 0);
 		if (
 			event.detail?.shouldSwap === false ||
 			status < 200 ||
@@ -559,46 +658,47 @@ const registerManagedReleaseHtmxHandlers = () => {
 		const browser = target.closest?.(
 			'[data-ran-booster-managed-release-browser]'
 		);
-		const controller = managedBrowserControllers.get(browser);
 		const body = String(event.detail?.serverResponse || '');
-		const valid = isList
-			? hasExpectedFragment(
-					body,
-					'[data-ran-booster-managed-release-results-fragment]',
-					'data-ran-booster-managed-release-results-fragment'
-				)
-			: hasExpectedFragment(
-					body,
-					'[data-ran-booster-managed-review-fragment]',
-					'data-ran-booster-managed-review-fragment'
-				);
-		if (!valid) {
+		if (
+			!hasExpectedFragment(
+				body,
+				'[data-ran-booster-managed-release-results-fragment]',
+				'data-ran-booster-managed-release-results-fragment'
+			)
+		) {
 			event.detail.shouldSwap = false;
-			if (isList) {
-				controller?.onListError?.(0);
-			} else {
-				controller?.onReviewError?.(0);
-			}
+			showManagedListError(browser, 0);
 			return;
 		}
-		if (isList) {
-			controller?.onListBeforeSwap?.();
+		const doc = browser?.ownerDocument || document;
+		if (
+			browser &&
+			doc?.activeElement &&
+			browser.contains?.(doc.activeElement)
+		) {
+			managedListFocusHeld.add(browser);
 		}
 	});
 	document.addEventListener('htmx:afterSettle', (event) => {
 		const elt = event.detail?.elt || event.target;
-		if (elt?.matches?.('[data-ran-booster-managed-release-results]')) {
-			const browser = elt.closest?.(
-				'[data-ran-booster-managed-release-browser]'
-			);
-			managedBrowserControllers.get(browser)?.onListSettled?.();
+		if (!elt?.matches?.('[data-ran-booster-managed-release-results]')) {
 			return;
 		}
-		if (elt?.matches?.('#ran-booster-managed-release-review-stage')) {
-			const browser = elt.closest?.(
-				'[data-ran-booster-managed-release-browser]'
+		const browser = elt.closest?.(
+			'[data-ran-booster-managed-release-browser]'
+		);
+		browser?.setAttribute('aria-busy', 'false');
+		syncSwitchToBranchOpenLocks(document);
+		if (browser && managedListFocusHeld.delete(browser)) {
+			restoreSwappedPanelFocus(
+				browser,
+				() =>
+					elt.querySelector?.(
+						'input[name="ran_booster_managed_release_candidate"]:checked, input[name="ran_booster_managed_release_candidate"]:not(:disabled)'
+					),
+				true,
+				true
 			);
-			managedBrowserControllers.get(browser)?.onReviewSettled?.();
 		}
 	});
 	[
@@ -611,41 +711,36 @@ const registerManagedReleaseHtmxHandlers = () => {
 		document.addEventListener(eventName, (event) => {
 			const elt = event.detail?.elt || event.target;
 			const target = event.detail?.target;
-			const isList =
-				elt?.matches?.(
+			if (
+				!elt?.matches?.(
 					'[data-ran-booster-managed-release-list-form]'
-				) ||
-				target?.matches?.('[data-ran-booster-managed-release-results]');
-			const isReview =
-				elt?.matches?.(
-					'[data-ran-booster-managed-release-inspect-form]'
-				) ||
-				target?.matches?.('#ran-booster-managed-release-review-stage');
-			if (!isList && !isReview) {
+				) &&
+				!target?.matches?.('[data-ran-booster-managed-release-results]')
+			) {
 				return;
 			}
 			const browser =
 				elt?.closest?.('[data-ran-booster-managed-release-browser]') ||
 				target?.closest?.('[data-ran-booster-managed-release-browser]');
-			const controller = managedBrowserControllers.get(browser);
 			if (eventName === 'htmx:sendAbort') {
-				if (isList) {
-					controller?.setBusy?.(false);
+				browser?.setAttribute('aria-busy', 'false');
+				const fieldset = browser?.querySelector?.(
+					'[data-ran-booster-managed-release-candidates]'
+				);
+				if (fieldset) {
+					fieldset.disabled = false;
 				}
 				return;
 			}
-			const status = Number(event.detail?.xhr?.status || 0);
-			if (isList) {
-				controller?.onListError?.(status);
-			} else {
-				controller?.onReviewError?.(status);
-			}
+			showManagedListError(
+				browser,
+				Number(event.detail?.xhr?.status || 0)
+			);
 		});
 	});
 };
 
 const initializeManagedReleaseBrowser = (managedBrowser) => {
-	const { __, sprintf } = wp.i18n;
 	if (
 		managedBrowser.dataset.ranBoosterManagedReleaseBrowserDisabled ===
 		'true'
@@ -655,595 +750,33 @@ const initializeManagedReleaseBrowser = (managedBrowser) => {
 	const listForm = managedBrowser.querySelector(
 		'[data-ran-booster-managed-release-list-form]'
 	);
-	const inspectForm = managedBrowser.querySelector(
-		'[data-ran-booster-managed-release-inspect-form]'
-	);
-	const resultsHost = managedBrowser.querySelector(
-		'[data-ran-booster-managed-release-results]'
-	);
-	const reviewStage = managedBrowser.querySelector(
-		'#ran-booster-managed-release-review-stage'
-	);
-	if (!listForm || !inspectForm || !resultsHost || !reviewStage) {
-		return;
-	}
-	if (managedReleaseBrowsers.has(managedBrowser)) {
+	if (!listForm || managedReleaseBrowsers.has(managedBrowser)) {
 		return;
 	}
 	managedReleaseBrowsers.add(managedBrowser);
 	registerManagedReleaseHtmxHandlers();
-
-	const review =
-		managedBrowser.querySelector(
-			'[data-ran-booster-managed-release-review]'
-		) ||
-		managedBrowser
-			.closest?.('#ran-booster-advanced-source-settings')
-			?.querySelector?.('[data-ran-booster-managed-release-review]') ||
-		document.querySelector?.('[data-ran-booster-managed-release-review]') ||
-		null;
-	const reviewWrapper =
-		review?.closest?.('.ran-booster-reason-tooltip') || null;
-	const reviewReason =
-		reviewWrapper?.querySelector?.(
-			'[data-ran-booster-managed-release-review-reason]'
-		) ||
-		reviewWrapper?.querySelector?.('[role="tooltip"]') ||
-		document.querySelector?.(
-			'[data-ran-booster-managed-release-review-reason]'
-		) ||
-		null;
-
-	let selected = null;
-	let loadedOnce = false;
-	let loadScheduled = false;
-	let focusWasInBrowser = false;
-	let activeDialog = null;
-
-	const defaultReviewLabel = () => __('Review release', 'ran-booster');
-
-	const applyReviewButtonState = (
-		{
-			enabled = false,
-			label = defaultReviewLabel(),
-			primary = false,
-			reason = '',
-		} = {},
-		{ ignorePanelLock = false } = {}
-	) => {
-		if (!review) {
-			return;
-		}
-		const panelOpen =
-			!ignorePanelLock && isSwitchToBranchPanelOpen(document);
-		if (
-			review.getAttribute('data-ran-booster-repository-changed') ===
-				'1' ||
-			review.getAttribute('data-ran-booster-working-copy') === '1'
-		) {
-			review.disabled = true;
-			review.setAttribute('aria-disabled', 'true');
-			return;
-		}
-		const lockedByPanel = panelOpen && enabled;
-		const effectiveEnabled = enabled && !panelOpen;
-		review.hidden = false;
-		review.textContent = label;
-		review.setAttribute(
-			'aria-disabled',
-			effectiveEnabled ? 'false' : 'true'
-		);
-		review.classList?.toggle?.('is-solid', effectiveEnabled && primary);
-		review.classList?.toggle?.('is-outline', !effectiveEnabled || !primary);
-		if (lockedByPanel) {
-			review.setAttribute('data-ran-booster-switch-locked', '1');
-		} else {
-			review.removeAttribute('data-ran-booster-switch-locked');
-		}
-		if (effectiveEnabled) {
-			reviewWrapper?.removeAttribute?.('data-ran-booster-reason-tooltip');
-			review.removeAttribute('aria-describedby');
-			review.removeAttribute('title');
-			if (reviewReason) {
-				reviewReason.hidden = true;
-			}
-			return;
-		}
-		const reasonText = lockedByPanel
-			? switchToBranchLockReason()
-			: reason ||
-				__(
-					'Select a release from the list above to review it.',
-					'ran-booster'
-				);
-		if (reviewReason) {
-			reviewReason.textContent = reasonText;
-			reviewReason.hidden = true;
-		}
-		reviewWrapper?.setAttribute?.('data-ran-booster-reason-tooltip', '');
-		if (reviewReason?.id) {
-			review.setAttribute('aria-describedby', reviewReason.id);
-		}
-		if (window.ranBoosterReasonTooltipInitialized === true) {
-			review.removeAttribute('title');
-		} else {
-			review.setAttribute('title', reasonText);
-		}
-	};
-
-	const syncReviewButton = (state = {}) => {
-		if (!review) {
-			return;
-		}
-		reviewButtonStates.set(review, state);
-		reviewButtonReappliers.set(review, applyReviewButtonState);
-		applyReviewButtonState(state);
-	};
-
-	const setBusy = (busy) => {
-		managedBrowser.setAttribute('aria-busy', busy ? 'true' : 'false');
-		const fieldset = resultsHost.querySelector(
-			'[data-ran-booster-managed-release-candidates]'
-		);
-		if (fieldset) {
-			fieldset.disabled = busy;
-		}
-		if (busy) {
-			syncReviewButton({
-				enabled: false,
-				reason: __('Loading releases…', 'ran-booster'),
-			});
-		}
-	};
-
-	const syncGoBackVersion = (version) => {
-		const trackForm =
-			managedBrowser
-				.closest?.('#ran-booster-advanced-source-settings')
-				?.querySelector?.('form.ran-booster-release-channel-form') ||
-			document.querySelector?.('form.ran-booster-release-channel-form');
-		if (trackForm) {
-			if (version) {
-				trackForm.dataset.ranBoosterGoBackVersion = version;
-			} else {
-				delete trackForm.dataset.ranBoosterGoBackVersion;
-			}
-			const waiting = trackForm.querySelector?.(
-				'[data-ran-booster-release-track-go-back]'
-			);
-			if (waiting) {
-				if (version) {
-					waiting.textContent = sprintf(
-						/* translators: %s: available stable release version without leading v. */
-						__(
-							'To go back sooner, choose v%s below.',
-							'ran-booster'
-						),
-						version
-					);
-					waiting.hidden = false;
-				} else {
-					waiting.textContent = '';
-					waiting.hidden = true;
-				}
-			}
-		}
-	};
-
-	const applyListFragment = (fragment) => {
-		setBusy(false);
-		const enabled =
-			fragment.getAttribute('data-ran-booster-review-enabled') === '1';
-		const label =
-			fragment.getAttribute('data-ran-booster-review-label') ||
-			defaultReviewLabel();
-		const primary =
-			fragment.getAttribute('data-ran-booster-review-primary') === '1';
-		const reason =
-			fragment.getAttribute('data-ran-booster-review-reason') || '';
-		const selectedId =
-			fragment.getAttribute('data-ran-booster-selected-release-id') || '';
-		const selectedTag =
-			fragment.getAttribute('data-ran-booster-selected-release-tag') ||
-			'';
-		const selectedVersion =
-			fragment.getAttribute(
-				'data-ran-booster-selected-release-version'
-			) || '';
-		selected =
-			enabled && selectedId && selectedTag
-				? {
-						id: selectedId,
-						tag: selectedTag,
-						version: selectedVersion,
-					}
-				: null;
-		syncReviewButton({ enabled, label, primary, reason });
-		syncGoBackVersion(
-			fragment.getAttribute('data-ran-booster-go-back-version') || ''
-		);
-		const announce =
-			fragment.getAttribute('data-ran-booster-managed-announce') || '';
-		if (announce) {
-			window.ranBoosterAnnounce?.(announce, 'polite');
-		}
-		restoreSwappedPanelFocus(
-			managedBrowser,
-			() =>
-				resultsHost.querySelector(
-					'input[name="ran_booster_managed_release_candidate"]:checked, input[name="ran_booster_managed_release_candidate"]:not(:disabled)'
-				),
-			focusWasInBrowser,
-			true
-		);
-		focusWasInBrowser = false;
-	};
-
-	const showListError = (status) => {
-		setBusy(false);
-		focusWasInBrowser = false;
-		selected = null;
-		const message = htmxFragmentError(
-			status,
-			__(
-				'Booster did not receive a usable response from this site. Refresh the page and try again.',
-				'ran-booster'
-			)
-		);
-		resultsHost
-			.querySelector('[data-ran-booster-managed-release-placeholder]')
-			?.setAttribute('hidden', '');
-		resultsHost
-			.querySelector('[data-ran-booster-managed-release-error]')
-			?.remove();
-		const notice = createInlineAlertNotice(
-			message,
-			'data-ran-booster-managed-release-error'
-		);
-		resultsHost.prepend(notice);
-		syncReviewButton({
-			enabled: false,
-			reason: __(
-				'Releases could not be loaded. Use Check now and try again.',
-				'ran-booster'
-			),
-		});
-		window.ranBoosterAnnounce?.(message, 'assertive', notice);
-	};
-
-	const closeActiveDialog = (force = false) => {
-		const current = activeDialog;
-		activeDialog = null;
-		if (force && typeof current?.handle?.teardown === 'function') {
-			current.handle.teardown();
-			return;
-		}
-		current?.handle?.close?.();
-	};
-
-	const focusActiveDialog = () => {
-		if (!activeDialog) {
-			return;
-		}
-		const selector =
-			'a[href], button:not(:disabled), input:not([type="hidden"]):not(:disabled), select:not(:disabled), textarea:not(:disabled), [tabindex]:not([tabindex="-1"])';
-		const isVisibleStop = (node) =>
-			node &&
-			!node.disabled &&
-			node.getAttribute?.('aria-hidden') !== 'true' &&
-			!node.closest?.('[hidden], [inert]');
-		const findStop = (container) =>
-			Array.from(container?.querySelectorAll?.(selector) || []).find(
-				isVisibleStop
-			);
-		const target =
-			findStop(activeDialog.body) ||
-			findStop(activeDialog.footer) ||
-			activeDialog.body.closest?.('[role="dialog"]') ||
-			null;
-		target?.focus?.({ preventScroll: true });
-	};
-
-	const applyReviewFragment = (fragment) => {
-		if (!activeDialog) {
-			return;
-		}
-		const body = fragment.querySelector('[data-ran-booster-dialog-body]');
-		if (!body) {
-			showReviewError(0);
-			return;
-		}
-		const footer = fragment.querySelector(
-			'[data-ran-booster-dialog-footer]'
-		);
-		const title =
-			fragment.getAttribute('data-ran-booster-dialog-title') || '';
-		activeDialog.body.replaceChildren(body);
-		if (footer) {
-			activeDialog.footer.replaceChildren(footer);
-		}
-		if (title) {
-			activeDialog.handle.setTitle?.(title);
-		}
-		const cancelButton = activeDialog.footer.querySelector(
-			'[data-ran-booster-switch-dialog-cancel]'
-		);
-		const canCloseDialog = () =>
-			!activeDialog || activeDialog.canClose?.() !== false;
-		cancelButton?.addEventListener('click', () => {
-			if (!cancelButton.disabled && canCloseDialog()) {
-				closeActiveDialog();
-			}
-		});
-		const form = activeDialog.body.querySelector(
-			'form.ran-booster-switch-confirmation__form'
-		);
-		const submitButton = activeDialog.footer.querySelector(
-			'button[type="submit"]'
-		);
-		const consent = form?.querySelector(
-			'[data-ran-booster-switch-consent]'
-		);
-		if (consent && submitButton) {
-			const sync = () => {
-				submitButton.disabled = !consent.checked;
-			};
-			sync();
-			consent.addEventListener('change', sync);
-		}
-		if (form && submitButton) {
-			form.addEventListener('submit', (submitEvent) => {
-				if (submitEvent.defaultPrevented) {
-					return;
-				}
-				form.setAttribute('aria-busy', 'true');
-				if (cancelButton) {
-					cancelButton.disabled = true;
-				}
-				if (consent) {
-					consent.setAttribute('aria-disabled', 'true');
-				}
-				submitButton.setAttribute('aria-busy', 'true');
-				const busyLabel = submitButton.getAttribute(
-					'data-ran-booster-busy-label'
-				);
-				if (busyLabel) {
-					submitButton.textContent = busyLabel;
-				}
-			});
-			const releaseOnFailure = (event) => {
-				if (
-					event.type === 'htmx:afterRequest' &&
-					event.detail?.successful
-				) {
-					return;
-				}
-				form.removeAttribute('aria-busy');
-				closeActiveDialog(true);
-			};
-			form.addEventListener('htmx:afterRequest', releaseOnFailure);
-			form.addEventListener('htmx:onLoadError', releaseOnFailure);
-		}
-		focusActiveDialog();
-	};
-
-	const showReviewError = (status) => {
-		if (!activeDialog) {
-			return;
-		}
-		const message = htmxFragmentError(
-			status,
-			__(
-				'Booster could not check the selected release. Use Check now and try again.',
-				'ran-booster'
-			)
-		);
-		const notice = createInlineAlertNotice(message);
-		activeDialog.body.replaceChildren(notice);
-		window.ranBoosterAnnounce?.(message, 'assertive', notice);
-		const active = activeDialog.body.ownerDocument?.activeElement;
-		if (
-			!activeDialog.body.contains(active) &&
-			!activeDialog.footer.contains(active)
-		) {
-			focusActiveDialog();
-		}
-	};
-
-	managedBrowserControllers.set(managedBrowser, {
-		setBusy,
-		onListBeforeRequest() {
-			setBusy(true);
-		},
-		onListBeforeSwap() {
-			const doc = managedBrowser.ownerDocument || document;
-			focusWasInBrowser = Boolean(
-				doc?.activeElement &&
-				managedBrowser.contains?.(doc.activeElement)
-			);
-		},
-		onListSettled() {
-			const fragment = resultsHost.querySelector(
-				'[data-ran-booster-managed-release-results-fragment]'
-			);
-			if (fragment) {
-				applyListFragment(fragment);
-			} else {
-				showListError(0);
-			}
-		},
-		onListError: showListError,
-		onReviewSettled() {
-			const fragment = reviewStage.querySelector(
-				'[data-ran-booster-managed-review-fragment]'
-			);
-			if (fragment) {
-				applyReviewFragment(fragment);
-			} else {
-				showReviewError(0);
-			}
-		},
-		onReviewError: showReviewError,
-	});
-
 	const triggerList = () => {
 		if (
-			loadedOnce ||
 			!listForm.isConnected ||
 			typeof window.htmx?.trigger !== 'function'
 		) {
 			return;
 		}
-		if (document.readyState === 'loading') {
-			if (!loadScheduled) {
-				loadScheduled = true;
-				document.addEventListener(
-					'DOMContentLoaded',
-					() => {
-						loadScheduled = false;
-						triggerList();
-					},
-					{ once: true }
-				);
-			}
-			return;
-		}
 		window.htmx.process?.(listForm);
-		loadedOnce = true;
-		window.htmx.trigger(listForm, 'submit');
+		window.htmx.trigger(listForm, 'ran-booster:load-managed-releases');
 	};
-
-	resultsHost.addEventListener('change', (event) => {
-		const input = event.target?.closest?.(
-			'input[name="ran_booster_managed_release_candidate"]'
-		);
-		if (!input || input.disabled) {
-			return;
-		}
-		const id = input.getAttribute('data-release-id') || '';
-		const tag = input.getAttribute('data-release-tag') || '';
-		const version = input.getAttribute('data-release-version') || '';
-		const relationship =
-			input.getAttribute('data-release-relationship') || '';
-		if (!id || !tag) {
-			return;
-		}
-		selected = { id, tag, version };
-		syncReviewButton({
-			enabled: true,
-			label: sprintf(
-				/* translators: %s: selected release version. */
-				__('Review %s', 'ran-booster'),
-				version
-			),
-			primary: relationship === 'newer',
-		});
-	});
-
-	review?.addEventListener('click', async () => {
-		if (
-			!selected ||
-			review.disabled ||
-			review.getAttribute('aria-disabled') === 'true' ||
-			review.getAttribute('data-ran-booster-switch-locked') === '1' ||
-			typeof window.ranBoosterOpenDialog !== 'function'
-		) {
-			return;
-		}
-		closeActiveDialog();
-		let dialogHost = managedBrowser.querySelector(
-			'[data-ran-booster-managed-review-dialog-host]'
-		);
-		if (!dialogHost) {
-			dialogHost = document.createElement('div');
-			dialogHost.hidden = true;
-			dialogHost.setAttribute(
-				'data-ran-booster-managed-review-dialog-host',
-				''
-			);
-			managedBrowser.append(dialogHost);
-		}
-		const body = document.createElement('div');
-		const statusLine = document.createElement('p');
-		statusLine.setAttribute('role', 'status');
-		statusLine.textContent = __('Checking release…', 'ran-booster');
-		body.append(statusLine);
-		const footer = document.createElement('div');
-		footer.className = 'ran-booster-switch-dialog__actions';
-		const cancel = document.createElement('button');
-		cancel.type = 'button';
-		cancel.className = DIALOG_CANCEL_BUTTON_CLASS;
-		cancel.textContent = __('Cancel', 'ran-booster');
-		footer.append(cancel);
-		dialogHost.replaceChildren(body, footer);
-		const canClose = () =>
-			Array.from(body.querySelectorAll('form')).every(
-				(dialogForm) => dialogForm.getAttribute('aria-busy') !== 'true'
-			);
-		let handle = null;
-		handle = window.ranBoosterOpenDialog(review, body, {
-			title: sprintf(
-				/* translators: %s: selected release version. */
-				__('Review %s', 'ran-booster'),
-				selected.version
-			),
-			footer,
-			size: 'medium',
-			className: 'ran-booster-switch-dialog',
-			closeLabel: __('Close', 'ran-booster'),
-			disablePointerDismissal: true,
-			canClose,
-			onClose() {
-				if (handle && activeDialog?.handle === handle) {
-					activeDialog = null;
-				}
-				dialogHost.replaceChildren();
-			},
-		});
-		if (!handle) {
-			return;
-		}
-		activeDialog = { handle, body, footer, canClose };
-		cancel.addEventListener('click', () => {
-			if (canClose()) {
-				closeActiveDialog();
-			}
-		});
-
-		const setField = (name, value) => {
-			const input = inspectForm.querySelector(`input[name="${name}"]`);
-			if (input) {
-				input.value = value;
-			}
-		};
-		setField('release_id', selected.id);
-		setField('release_tag', selected.tag);
-		setField('release_version', selected.version);
-
-		if (typeof window.htmx?.trigger === 'function') {
-			window.htmx.process?.(inspectForm);
-			window.htmx.trigger(inspectForm, 'submit');
-		} else {
-			showReviewError(0);
-		}
-	});
-
+	const autoLoads = (listForm.getAttribute('hx-trigger') || '').includes(
+		'load '
+	);
+	if (autoLoads) {
+		return;
+	}
 	const host = managedBrowser.closest('[data-ran-booster-ui-disclosure]');
 	if (host && window.MutationObserver) {
 		const loadWhenOpen = () => {
 			if (isDisclosureOpen?.(host)) {
 				observer.disconnect();
-				if (!loadedOnce) {
-					triggerList();
-				}
-			} else if (!loadedOnce) {
-				syncReviewButton({
-					enabled: false,
-					reason: __(
-						'Open Release track to load releases.',
-						'ran-booster'
-					),
-				});
+				triggerList();
 			}
 		};
 		const observer = new window.MutationObserver(loadWhenOpen);
@@ -1254,9 +787,7 @@ const initializeManagedReleaseBrowser = (managedBrowser) => {
 			subtree: true,
 		});
 		loadWhenOpen();
-		return;
 	}
-	triggerList();
 };
 (() => {
 	'use strict';
@@ -1357,157 +888,38 @@ const initializeManagedReleaseBrowser = (managedBrowser) => {
 		syncUseReleasesState();
 	};
 
-	const channelAskFirstSpec = (form, targetChannel) => {
-		const currentChannel =
-			form.dataset?.ranBoosterReleaseChannelCurrent || '';
-		if (!currentChannel || targetChannel === currentChannel) {
-			return null;
+	const restoreChannelFormState = (
+		form,
+		{ failed = false, revertSwitch = false } = {}
+	) => {
+		if (!form) {
+			return;
 		}
-		const policy = form.dataset?.ranBoosterReleaseChannelPolicy || '';
-		const isAutomatic = policy === 'automatic';
-		const isDisabled = policy === 'disabled';
-		const installedPreview =
-			form.dataset?.ranBoosterReleaseChannelInstalledPreview || '';
-		const leavingPreview =
-			targetChannel === 'stable' &&
-			currentChannel === 'prerelease' &&
-			installedPreview !== '';
-		if (!isAutomatic && !leavingPreview) {
-			return null;
-		}
-		const { __, sprintf } = wp.i18n;
-		const paragraphs = [];
-		if (isAutomatic) {
-			paragraphs.push(
-				__(
-					'Updates will change from Automatic to Manual.',
-					'ran-booster'
-				)
+		delete form.dataset.ranBoosterChannelSubmitting;
+		if (failed) {
+			form.dataset.ranBoosterChannelFailed = '1';
+			const saveButton = form.querySelector?.(
+				'[data-ran-booster-toggle-save]'
 			);
-		}
-		if (leavingPreview) {
-			paragraphs.push(
-				sprintf(
-					/* translators: %s: currently installed preview version without leading v. */
-					__(
-						'v%s is a preview. It stays installed until a Stable release newer than it is published.',
-						'ran-booster'
-					),
-					installedPreview
-				)
-			);
-			const goBackVersion = isDisabled
-				? ''
-				: form.dataset?.ranBoosterGoBackVersion || '';
-			if (goBackVersion) {
-				paragraphs.push(
-					sprintf(
-						/* translators: %s: available stable release version without leading v. */
-						__(
-							'To go back sooner, install v%s from Releases after saving.',
-							'ran-booster'
-						),
-						goBackVersion
-					)
-				);
+			if (saveButton) {
+				saveButton.hidden = false;
 			}
 		}
-		return {
-			title:
-				targetChannel === 'stable'
-					? __('Turn off preview releases?', 'ran-booster')
-					: __('Include preview releases?', 'ran-booster'),
-			confirmButtonText:
-				targetChannel === 'stable'
-					? __('Turn off preview releases', 'ran-booster')
-					: __('Include preview releases', 'ran-booster'),
-			description: paragraphs[0],
-			details: paragraphs.slice(1),
-			paragraphs,
-		};
-	};
-
-	const submitManagedChannelForm = (form, confirmed) => {
-		const confirmInput = form.querySelector?.(
-			'input[name="confirm_channel_change"]'
-		);
-		if (confirmInput) {
-			confirmInput.value = confirmed ? '1' : '0';
-		}
-		form.dataset.ranBoosterChannelSubmitting = '1';
 		const input = form.querySelector?.(
 			'[data-ran-booster-managed-release-channel]'
 		);
 		if (input) {
-			syncPreviewToggleBadge(input, Boolean(input.checked), true);
-		}
-		const saveButton = form.querySelector?.(
-			'[data-ran-booster-toggle-save]'
-		);
-		if (typeof form.requestSubmit === 'function') {
-			if (saveButton && !saveButton.disabled) {
-				form.requestSubmit(saveButton);
-			} else {
-				form.requestSubmit();
+			const currentPreview =
+				form.dataset?.ranBoosterReleaseChannelCurrent === 'prerelease';
+			if (revertSwitch) {
+				input.checked = currentPreview;
+				input.dispatchEvent?.(
+					new CustomEvent('ran-booster:ui-switch-update', {
+						bubbles: true,
+					})
+				);
 			}
-			return;
-		}
-		form.submit();
-	};
-
-	const revertManagedChannelSwitch = (form, input) => {
-		const confirmedPreview =
-			form.dataset?.ranBoosterReleaseChannelCurrent === 'prerelease';
-		input.checked = confirmedPreview;
-		const confirmInput = form.querySelector?.(
-			'input[name="confirm_channel_change"]'
-		);
-		if (confirmInput) {
-			confirmInput.value = '0';
-		}
-		syncPreviewToggleBadge(input, confirmedPreview, false);
-		input.dispatchEvent?.(
-			new CustomEvent('ran-booster:ui-switch-update', { bubbles: true })
-		);
-	};
-
-	const confirmAndSubmitManagedChannel = (form, input, targetChannel) => {
-		const prompt = channelAskFirstSpec(form, targetChannel);
-		if (!prompt) {
-			submitManagedChannelForm(form, false);
-			return;
-		}
-		const trigger =
-			form.querySelector?.(
-				'[data-ran-booster-ui-switch="release-channel"] button[role="switch"]'
-			) || input;
-		const { __ } = wp.i18n;
-		const opened =
-			typeof window.ranBoosterOpenDialog?.confirm === 'function' &&
-			window.ranBoosterOpenDialog.confirm(
-				trigger,
-				prompt.title,
-				prompt.description,
-				() => submitManagedChannelForm(form, true),
-				() => revertManagedChannelSwitch(form, input),
-				{
-					confirmButtonText: prompt.confirmButtonText,
-					cancelButtonText: __('Cancel', 'ran-booster'),
-					details: prompt.details,
-				}
-			);
-		if (opened) {
-			return;
-		}
-		const nativeMessage = [prompt.title, ...prompt.paragraphs].join('\n\n');
-		const confirmed =
-			typeof window.confirm === 'function' &&
-			// eslint-disable-next-line no-alert -- Native fallback when AlertDialog runtime is unavailable.
-			window.confirm(nativeMessage);
-		if (confirmed) {
-			submitManagedChannelForm(form, true);
-		} else {
-			revertManagedChannelSwitch(form, input);
+			syncPreviewToggleBadge(input, currentPreview, false);
 		}
 	};
 
@@ -1535,6 +947,15 @@ const initializeManagedReleaseBrowser = (managedBrowser) => {
 			return;
 		}
 		releaseChannelDocuments.add(document);
+		let redirectingChannelForm = null;
+		const formFromElt = (elt) =>
+			elt?.matches?.('form.ran-booster-release-channel-form')
+				? elt
+				: elt?.closest?.('form.ran-booster-release-channel-form') ||
+					null;
+		const isBodyEventElement = (elt) =>
+			!elt || elt === document.body || elt.tagName === 'BODY';
+
 		document.addEventListener('change', (event) => {
 			if (
 				!event.target?.matches?.(
@@ -1543,9 +964,7 @@ const initializeManagedReleaseBrowser = (managedBrowser) => {
 			) {
 				return;
 			}
-			const form = event.target.closest?.(
-				'form.ran-booster-release-channel-form'
-			);
+			const form = formFromElt(event.target);
 			if (
 				!form ||
 				event.target.disabled ||
@@ -1571,7 +990,24 @@ const initializeManagedReleaseBrowser = (managedBrowser) => {
 				);
 				return;
 			}
-			confirmAndSubmitManagedChannel(form, event.target, targetChannel);
+			form.dataset.ranBoosterChannelSubmitting = '1';
+			syncPreviewToggleBadge(
+				event.target,
+				Boolean(event.target.checked),
+				true
+			);
+			const saveButton = form.querySelector?.(
+				'[data-ran-booster-toggle-save]'
+			);
+			if (typeof form.requestSubmit === 'function') {
+				if (saveButton && !saveButton.disabled) {
+					form.requestSubmit(saveButton);
+				} else {
+					form.requestSubmit();
+				}
+			} else {
+				form.submit();
+			}
 		});
 		document.addEventListener(
 			'submit',
@@ -1589,85 +1025,63 @@ const initializeManagedReleaseBrowser = (managedBrowser) => {
 				const input = form.querySelector?.(
 					'[data-ran-booster-managed-release-channel]'
 				);
-				if (!input) {
-					return;
-				}
-				const confirmInput = form.querySelector?.(
-					'input[name="confirm_channel_change"]'
-				);
-				if (confirmInput?.value === '1') {
+				if (input) {
+					form.dataset.ranBoosterChannelSubmitting = '1';
 					syncPreviewToggleBadge(input, Boolean(input.checked), true);
-					return;
 				}
-				const targetChannel = input.checked ? 'prerelease' : 'stable';
-				if (channelAskFirstSpec(form, targetChannel)) {
-					event.preventDefault();
-					confirmAndSubmitManagedChannel(form, input, targetChannel);
-					return;
-				}
-				syncPreviewToggleBadge(input, Boolean(input.checked), true);
 			},
 			true
 		);
-		let redirectingChannelForm = null;
-		const restoreChannelFormState = (form, failed = false) => {
-			if (!form) {
+		document.addEventListener('htmx:afterSwap', (event) => {
+			const target = event.detail?.target || event.target;
+			if (
+				target?.id !== 'ran-booster-release-dialog-host' ||
+				!target.querySelector?.(
+					'[data-ran-booster-channel-confirm-dialog]'
+				) ||
+				typeof window.MutationObserver !== 'function'
+			) {
 				return;
 			}
-			if (redirectingChannelForm === form) {
-				redirectingChannelForm = null;
-			}
-			delete form.dataset.ranBoosterChannelSubmitting;
-			if (failed) {
-				form.dataset.ranBoosterChannelFailed = '1';
-				const saveButton = form.querySelector?.(
-					'[data-ran-booster-toggle-save]'
-				);
-				if (saveButton) {
-					saveButton.hidden = false;
-				}
-			}
-			const input = form.querySelector?.(
-				'[data-ran-booster-managed-release-channel]'
+			const form = document.querySelector?.(
+				'form.ran-booster-release-channel-form'
 			);
-			if (input) {
-				syncPreviewToggleBadge(
-					input,
-					form.dataset?.ranBoosterReleaseChannelCurrent ===
-						'prerelease',
-					false
-				);
-			}
-		};
-		const isHxLocationRedirect = (event) => {
-			const xhr = event.detail?.xhr;
-			if (
-				!xhr ||
-				typeof xhr.status !== 'number' ||
-				xhr.status < 200 ||
-				xhr.status >= 300
-			) {
-				return false;
-			}
-			const location = xhr.getResponseHeader?.('HX-Location');
-			return typeof location === 'string' && location.trim() !== '';
-		};
-		const isBodyEventElement = (elt) =>
-			!elt || elt === document.body || elt.tagName === 'BODY';
-		const revealChannelSaveOnFailure = (event) => {
+			const observer = new window.MutationObserver(() => {
+				if (target.children?.length) {
+					return;
+				}
+				observer.disconnect();
+				if (
+					form?.isConnected &&
+					form.dataset?.ranBoosterChannelSubmitting !== '1'
+				) {
+					const control =
+						form.querySelector?.(
+							'[data-ran-booster-ui-switch="release-channel"] button[role="switch"]'
+						) ||
+						form.querySelector?.(
+							'[data-ran-booster-managed-release-channel]'
+						);
+					control?.focus?.({ preventScroll: true });
+				}
+			});
+			observer.observe(target, { childList: true });
+		});
+		const failChannel = (event) => {
 			const elt = event.detail?.elt || event.target;
-			const form = elt?.matches?.('form.ran-booster-release-channel-form')
-				? elt
-				: elt?.closest?.('form.ran-booster-release-channel-form');
+			const form = formFromElt(elt);
 			if (form) {
-				restoreChannelFormState(form, true);
+				if (redirectingChannelForm === form) {
+					redirectingChannelForm = null;
+				}
+				restoreChannelFormState(form, { failed: true });
 				return;
 			}
 			if (redirectingChannelForm && isBodyEventElement(elt)) {
 				const pendingForm = redirectingChannelForm;
 				redirectingChannelForm = null;
 				if (pendingForm.isConnected) {
-					restoreChannelFormState(pendingForm, true);
+					restoreChannelFormState(pendingForm, { failed: true });
 				}
 			}
 		};
@@ -1677,23 +1091,35 @@ const initializeManagedReleaseBrowser = (managedBrowser) => {
 			'htmx:timeout',
 			'htmx:swapError',
 			'htmx:sendAbort',
-		].forEach((type) =>
-			document.addEventListener(type, revealChannelSaveOnFailure)
-		);
+		].forEach((type) => document.addEventListener(type, failChannel));
 		document.addEventListener('htmx:afterRequest', (event) => {
 			const elt = event.detail?.elt || event.target;
-			const form = elt?.matches?.('form.ran-booster-release-channel-form')
-				? elt
-				: elt?.closest?.('form.ran-booster-release-channel-form');
+			const form = formFromElt(elt);
 			if (form) {
-				if (isHxLocationRedirect(event)) {
+				const xhr = event.detail?.xhr;
+				const ok =
+					xhr &&
+					typeof xhr.status === 'number' &&
+					xhr.status >= 200 &&
+					xhr.status < 300;
+				const location = ok
+					? xhr.getResponseHeader?.('HX-Location')
+					: '';
+				if (typeof location === 'string' && location.trim() !== '') {
 					redirectingChannelForm = form.isConnected ? form : null;
 					return;
 				}
-				if (form.isConnected) {
-					restoreChannelFormState(form, false);
-				} else if (redirectingChannelForm === form) {
+				if (redirectingChannelForm === form) {
 					redirectingChannelForm = null;
+				}
+				if (form.isConnected) {
+					const retarget = ok
+						? xhr.getResponseHeader?.('HX-Retarget') || ''
+						: '';
+					restoreChannelFormState(form, {
+						revertSwitch:
+							retarget === '#ran-booster-release-dialog-host',
+					});
 				}
 				return;
 			}
@@ -1707,12 +1133,13 @@ const initializeManagedReleaseBrowser = (managedBrowser) => {
 						event.detail?.failed === true ||
 						(typeof xhrStatus === 'number' &&
 							(xhrStatus < 200 || xhrStatus >= 400));
-					restoreChannelFormState(pendingForm, followUpFailed);
+					restoreChannelFormState(pendingForm, {
+						failed: followUpFailed,
+					});
 				}
 			}
 		});
 	};
-
 	document.addEventListener('change', updateReleaseTrackSummary);
 	syncUseReleasesState();
 

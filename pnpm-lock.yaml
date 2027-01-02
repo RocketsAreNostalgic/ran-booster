@@ -22,7 +22,7 @@ importers:
         version: 1.66.1
       '@rocketsarenostalgic/quality-config':
         specifier: github:RocketsAreNostalgic/ran-quality-config#7faebe578c509e9265769314fd41bb1485b868b0
-        version: https://codeload.github.com/RocketsAreNostalgic/ran-quality-config/tar.gz/7faebe578c509e9265769314fd41bb1485b868b0(2c29e27a8c1db498d404557bacfa4648)
+        version: https://codeload.github.com/RocketsAreNostalgic/ran-quality-config/tar.gz/7faebe578c509e9265769314fd41bb1485b868b0(deb40a227154c932eeeccff67401d2fb)
       '@rocketsarenostalgic/wp-ui-static':
         specifier: github:RocketsAreNostalgic/ran-wp-ui-static#8c2f072e7b236015c1ae990aaa892db2ef757aba
         version: https://codeload.github.com/RocketsAreNostalgic/ran-wp-ui-static/tar.gz/8c2f072e7b236015c1ae990aaa892db2ef757aba(@wordpress/ui@0.26.0(@date-fns/tz@1.5.0)(@types/react-dom@18.3.7(@types/react@18.3.31))(@types/react@18.3.31)(react-dom@18.3.1(react@18.3.1))(react@18.3.1))
@@ -40,7 +40,7 @@ importers:
         version: 4.51.0(prettier@3.10.3)
       '@wordpress/stylelint-config':
         specifier: 26.1.0
-        version: 26.1.0(@types/react-dom@18.3.7(@types/react@18.3.31))(@types/react@18.3.31)(esbuild@0.25.12)(postcss@8.5.35)(react-dom@18.3.1(react@18.3.1))(react@18.3.1)(stylelint-scss@7.5.0(stylelint@17.16.0(typescript@6.0.3)))(stylelint@17.16.0(typescript@6.0.3))
+        version: 26.1.0(@types/react-dom@18.3.7(@types/react@18.3.31))(@types/react@18.3.31)(esbuild@0.25.12)(postcss@8.5.35)(react-dom@18.3.1(react@18.3.1))(react@18.3.1)(stylelint-scss@7.6.1(stylelint@17.16.0(typescript@6.0.3)))(stylelint@17.16.0(typescript@6.0.3))
       '@wordpress/ui':
         specifier: 0.26.0
         version: 0.26.0(@date-fns/tz@1.5.0)(@types/react-dom@18.3.7(@types/react@18.3.31))(@types/react@18.3.31)(react-dom@18.3.1(react@18.3.1))(react@18.3.1)
@@ -72,8 +72,8 @@ importers:
         specifier: 17.16.0
         version: 17.16.0(typescript@6.0.3)
       stylelint-scss:
-        specifier: 7.5.0
-        version: 7.5.0(stylelint@17.16.0(typescript@6.0.3))
+        specifier: 7.6.1
+        version: 7.6.1(stylelint@17.16.0(typescript@6.0.3))
       typescript:
         specifier: 6.0.3
         version: 6.0.3
@@ -1002,8 +1002,8 @@ packages:
     resolution: {integrity: sha512-bV0Tgo9K4hfPCek+aMAn81RppFKv2ySDQeMoSZuvTASywNTnVJCArCZE2FWqpvIatKu7VMRLWlR1EazvVhDyhQ==}
     engines: {node: '>=18.18'}
 
-  '@isaacs/nonrecursive-glob-match@1.1.9':
-    resolution: {integrity: sha512-uXuV6TxU6czn7KUFnzIMwFCv4WJjOQWFViuBHIagewb5IVG4wvziEE6PIecZ68onEFrvfIRFoI1CqsQrKnC3tA==}
+  '@isaacs/nonrecursive-glob-match@1.1.14':
+    resolution: {integrity: sha512-eqjzNmPw1AyLqUOgS+CPLPCYk05vmZ1yXZeUg+Mv0Fg2YTCtPWVT87/Mf9Ybmhdvp4MSpUQofsme45w6pj+p9Q==}
 
   '@jridgewell/gen-mapping@0.3.13':
     resolution: {integrity: sha512-2kkt/7niJ6MgEPxF0bYdQ6etZaA+fQvDcLKckhy1yIQOzaoKjBBjSj63/aLVjYE3qhRt5dvM+uUyfCg6UKCBbA==}
@@ -2958,8 +2958,8 @@ packages:
     resolution: {integrity: sha512-PXwfBhYu0hBCPw8Dn0E+WDYb7af3dSLVWKi3HGv84IdF4TyFoC0ysxFd0Goxw7nSv4T/PzEJQxsYsEiFCKo2BA==}
     engines: {node: '>=8.6'}
 
-  minimatch@11.0.19:
-    resolution: {integrity: sha512-k74Kq8GIMPEh/ygepGxIYNv/AMT1lf98ckFRB9HnSAkGdEjyXih2Y+kb/jGLU8myZtadZa2ldDunKROH4rEn6Q==}
+  minimatch@11.0.31:
+    resolution: {integrity: sha512-0VVQGntbs5RFfnaw6ANgBB/l2Vxwxah4TK+yhXnTkpSpnQiBksd+msHqiZj3qhn3iTwZpFWTXZPfnOQCMTtcfA==}
     engines: {node: 20 || >=22}
 
   minimatch@3.1.5:
@@ -3435,8 +3435,8 @@ packages:
     peerDependencies:
       stylelint: ^17.0.0
 
-  stylelint-scss@7.5.0:
-    resolution: {integrity: sha512-oRbhTDu8ocyWbgRfp7nWCvIX1DP50qnD9zPrtOxkIasJSiGZaMWKP0gcdl0HzNU1PRe5ZTfpHtvBIurtDjvilw==}
+  stylelint-scss@7.6.1:
+    resolution: {integrity: sha512-UfBVsV1/ZlkNN6aIVI57CdYwGJdLV6YKW3Yh5vaWzeB4p+fJADvjWeNQaN/p5dvRC/ofaf0u3Icz/C1ldH2prA==}
     engines: {node: '>=20.19.0'}
     peerDependencies:
       stylelint: ^16.8.2 || ^17.0.0 || ^18.0.0
@@ -3487,8 +3487,8 @@ packages:
     resolution: {integrity: sha512-65P7iz6X5yEr1cwcgvQxbbIw7Uk3gOy5dIdtZ4rDveLqhrdJP+Li/Hx6tyK0NEb+2GCyneCMJiGqrADCSNk8sQ==}
     engines: {node: '>=8.0'}
 
-  ts-api-utils@2.5.0:
-    resolution: {integrity: sha512-OJ/ibxhPlqrMM0UiNHJ/0CKQkoKF243/AEmplt3qpRgkW8VG7IfOS41h7V8TjITqdByHzrjcS/2si+y4lIh8NA==}
+  ts-api-utils@2.5.1:
+    resolution: {integrity: sha512-wscL7l0oyUINhMEGswuaB2APas0nnSyUDSNvesxqTYr4LApo+6f3Q7dMsDKfvKrvBb0SqBqugccb+uJYvnBESA==}
     engines: {node: '>=18.12'}
     peerDependencies:
       typescript: '>=4.8.4'
@@ -4662,7 +4662,7 @@ snapshots:
 
   '@humanwhocodes/retry@0.4.3': {}
 
-  '@isaacs/nonrecursive-glob-match@1.1.9': {}
+  '@isaacs/nonrecursive-glob-match@1.1.14': {}
 
   '@jridgewell/gen-mapping@0.3.13':
     dependencies:
@@ -4722,18 +4722,18 @@ snapshots:
     dependencies:
       playwright: 1.66.1
 
-  '@rocketsarenostalgic/quality-config@https://codeload.github.com/RocketsAreNostalgic/ran-quality-config/tar.gz/7faebe578c509e9265769314fd41bb1485b868b0(2c29e27a8c1db498d404557bacfa4648)':
+  '@rocketsarenostalgic/quality-config@https://codeload.github.com/RocketsAreNostalgic/ran-quality-config/tar.gz/7faebe578c509e9265769314fd41bb1485b868b0(deb40a227154c932eeeccff67401d2fb)':
     optionalDependencies:
       '@babel/core': 7.29.21
       '@wordpress/eslint-plugin': 25.7.0(@babel/core@7.29.21)(@types/react-dom@18.3.7(@types/react@18.3.31))(@types/react@18.3.31)(@typescript-eslint/eslint-plugin@8.64.0(@typescript-eslint/parser@8.64.0(eslint@9.39.5)(typescript@6.0.3))(eslint@9.39.5)(typescript@6.0.3))(@typescript-eslint/parser@8.64.0(eslint@9.39.5)(typescript@6.0.3))(esbuild@0.25.12)(eslint@9.39.5)(postcss@8.5.35)(prettier@3.10.3)(react-dom@18.3.1(react@18.3.1))(react@18.3.1)(stylelint@17.16.0(typescript@6.0.3))(typescript@6.0.3)
       '@wordpress/prettier-config': 4.51.0(prettier@3.10.3)
-      '@wordpress/stylelint-config': 26.1.0(@types/react-dom@18.3.7(@types/react@18.3.31))(@types/react@18.3.31)(esbuild@0.25.12)(postcss@8.5.35)(react-dom@18.3.1(react@18.3.1))(react@18.3.1)(stylelint-scss@7.5.0(stylelint@17.16.0(typescript@6.0.3)))(stylelint@17.16.0(typescript@6.0.3))
+      '@wordpress/stylelint-config': 26.1.0(@types/react-dom@18.3.7(@types/react@18.3.31))(@types/react@18.3.31)(esbuild@0.25.12)(postcss@8.5.35)(react-dom@18.3.1(react@18.3.1))(react@18.3.1)(stylelint-scss@7.6.1(stylelint@17.16.0(typescript@6.0.3)))(stylelint@17.16.0(typescript@6.0.3))
       eslint: 9.39.5
       prettier: 3.10.3
       react: 18.3.1
       react-dom: 18.3.1(react@18.3.1)
       stylelint: 17.16.0(typescript@6.0.3)
-      stylelint-scss: 7.5.0(stylelint@17.16.0(typescript@6.0.3))
+      stylelint-scss: 7.6.1(stylelint@17.16.0(typescript@6.0.3))
       typescript: 6.0.3
 
   '@rocketsarenostalgic/wp-ui-static@https://codeload.github.com/RocketsAreNostalgic/ran-wp-ui-static/tar.gz/8c2f072e7b236015c1ae990aaa892db2ef757aba(@wordpress/ui@0.26.0(@date-fns/tz@1.5.0)(@types/react-dom@18.3.7(@types/react@18.3.31))(@types/react@18.3.31)(react-dom@18.3.1(react@18.3.1))(react@18.3.1))':
@@ -4924,7 +4924,7 @@ snapshots:
       eslint: 9.39.5
       ignore: 7.0.18
       natural-compare: 1.4.0
-      ts-api-utils: 2.5.0(typescript@6.0.3)
+      ts-api-utils: 2.5.1(typescript@6.0.3)
       typescript: 6.0.3
     transitivePeerDependencies:
       - supports-color
@@ -4966,7 +4966,7 @@ snapshots:
       '@typescript-eslint/utils': 8.64.0(eslint@9.39.5)(typescript@6.0.3)
       debug: 4.4.3
       eslint: 9.39.5
-      ts-api-utils: 2.5.0(typescript@6.0.3)
+      ts-api-utils: 2.5.1(typescript@6.0.3)
       typescript: 6.0.3
     transitivePeerDependencies:
       - supports-color
@@ -4980,10 +4980,10 @@ snapshots:
       '@typescript-eslint/types': 8.64.0
       '@typescript-eslint/visitor-keys': 8.64.0
       debug: 4.4.3
-      minimatch: 11.0.19
+      minimatch: 11.0.31
       semver: 7.8.6
       tinyglobby: 0.2.17
-      ts-api-utils: 2.5.0(typescript@6.0.3)
+      ts-api-utils: 2.5.1(typescript@6.0.3)
       typescript: 6.0.3
     transitivePeerDependencies:
       - supports-color
@@ -5319,14 +5319,14 @@ snapshots:
 
   '@wordpress/style-runtime@0.9.0': {}
 
-  '@wordpress/stylelint-config@26.1.0(@types/react-dom@18.3.7(@types/react@18.3.31))(@types/react@18.3.31)(esbuild@0.25.12)(postcss@8.5.35)(react-dom@18.3.1(react@18.3.1))(react@18.3.1)(stylelint-scss@7.5.0(stylelint@17.16.0(typescript@6.0.3)))(stylelint@17.16.0(typescript@6.0.3))':
+  '@wordpress/stylelint-config@26.1.0(@types/react-dom@18.3.7(@types/react@18.3.31))(@types/react@18.3.31)(esbuild@0.25.12)(postcss@8.5.35)(react-dom@18.3.1(react@18.3.1))(react@18.3.1)(stylelint-scss@7.6.1(stylelint@17.16.0(typescript@6.0.3)))(stylelint@17.16.0(typescript@6.0.3))':
     dependencies:
       '@stylistic/stylelint-plugin': 5.3.1(stylelint@17.16.0(typescript@6.0.3))
       '@wordpress/theme': 2.3.0(@types/react-dom@18.3.7(@types/react@18.3.31))(@types/react@18.3.31)(esbuild@0.25.12)(postcss@8.5.35)(react-dom@18.3.1(react@18.3.1))(react@18.3.1)(stylelint@17.16.0(typescript@6.0.3))
       stylelint: 17.16.0(typescript@6.0.3)
       stylelint-config-recommended: 18.0.0(stylelint@17.16.0(typescript@6.0.3))
       stylelint-config-recommended-scss: 17.0.1(postcss@8.5.35)(stylelint@17.16.0(typescript@6.0.3))
-      stylelint-scss: 7.5.0(stylelint@17.16.0(typescript@6.0.3))
+      stylelint-scss: 7.6.1(stylelint@17.16.0(typescript@6.0.3))
     transitivePeerDependencies:
       - '@types/react'
       - '@types/react-dom'
@@ -6705,9 +6705,9 @@ snapshots:
       braces: 3.0.3
       picomatch: 2.3.2
 
-  minimatch@11.0.19:
+  minimatch@11.0.31:
     dependencies:
-      '@isaacs/nonrecursive-glob-match': 1.1.9
+      '@isaacs/nonrecursive-glob-match': 1.1.14
       brace-expansion: 5.1.6
 
   minimatch@3.1.5:
@@ -7243,7 +7243,7 @@ snapshots:
       postcss-scss: 4.0.9(postcss@8.5.35)
       stylelint: 17.16.0(typescript@6.0.3)
       stylelint-config-recommended: 18.0.0(stylelint@17.16.0(typescript@6.0.3))
-      stylelint-scss: 7.5.0(stylelint@17.16.0(typescript@6.0.3))
+      stylelint-scss: 7.6.1(stylelint@17.16.0(typescript@6.0.3))
     optionalDependencies:
       postcss: 8.5.35
 
@@ -7251,7 +7251,7 @@ snapshots:
     dependencies:
       stylelint: 17.16.0(typescript@6.0.3)
 
-  stylelint-scss@7.5.0(stylelint@17.16.0(typescript@6.0.3)):
+  stylelint-scss@7.6.1(stylelint@17.16.0(typescript@6.0.3)):
     dependencies:
       '@csstools/css-calc': 3.4.4(@csstools/css-parser-algorithms@4.0.3(@csstools/css-tokenizer@4.0.3))(@csstools/css-tokenizer@4.0.3)
       '@csstools/css-parser-algorithms': 4.0.3(@csstools/css-tokenizer@4.0.3)
@@ -7348,7 +7348,7 @@ snapshots:
     dependencies:
       is-number: 7.0.0
 
-  ts-api-utils@2.5.0(typescript@6.0.3):
+  ts-api-utils@2.5.1(typescript@6.0.3):
     dependencies:
       typescript: 6.0.3
 

@@ -815,13 +815,19 @@
 
 	function focusRenderedFailure(form, scope, allowNonError) {
 		const sel = allowNonError
-			? '.notice-error, .error, .notice-warning[data-feedback-key], .notice-info[data-feedback-key]'
+			? '.notice-error, .error, .notice-warning[data-feedback-key], .notice-info'
 			: '.notice-error, .error';
 		const notice = [
 			...(scope?.matches?.(sel) ? [scope] : []),
 			...queryAll(scope, sel),
 		].find(
 			(el) =>
+				(!el.classList?.contains?.('notice-info') ||
+					has(el, 'data-feedback-key') ||
+					el.parentElement === scope ||
+					el.parentElement?.classList?.contains?.(
+						'ran-booster-admin'
+					)) &&
 				(has(el, 'data-ran-booster-repository-branch-check') ||
 					has(el, 'data-ran-booster-admin-mutation-error') ||
 					el.closest?.('.ran-booster-admin')) &&
@@ -880,6 +886,7 @@
 			errorRegion(form) ||
 			errorRegion(trigger) ||
 			errorRegion(host) ||
+			byId(ERR_ID) ||
 			query(
 				host?.parentElement || document.body,
 				'[data-ran-booster-dialog-error]'

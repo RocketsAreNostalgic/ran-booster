@@ -765,12 +765,16 @@ final class PackageAdminControllerDispatcherTest extends TestCase {
 			$captured_warn = HtmxResponseCapture::capture( fn (): bool|string => $perform_with( $make_perform_ctrl( new \RAN\Deployment\DeploymentCheckFailure( 'source_paused', 'Paused.' ) ), $this->dashboard() ) );
 			self::assert_contains_all( $captured_warn->body, array( 'notice-warning', 'role="status"', 'ran-booster-general-branch_sources' ) );
 
-			// 4. Active-deployment DeploymentStorageFailure preserves 409 + info notice on #ran-booster-package-edit-region.
+			// 4. Active-deployment DeploymentStorageFailure preserves 409 + rendered info notice (no data-feedback-key) on #ran-booster-package-edit-region.
 			$active_dash = $this->dashboard();
 			$active_ex   = \RAN\Deployment\DeploymentStorageFailure::contention( array( 'id' => 42, 'correlation_id' => str_repeat( 'a', 32 ), 'state' => 'running', 'package_type' => 'plugin', 'package_slug' => 'fixture' ) ); // phpcs:ignore WordPress.Arrays.ArrayDeclarationSpacing.AssociativeArrayFound -- Compact fixture payload.
 			self::assertFalse( $perform_with( $make_perform_ctrl( $active_ex ), $active_dash ) );
-			self::assertSame( 'info', $active_dash->messages[0]['type'] ?? null );
-			self::assertStringContainsString( 'Review this deployment activity record', (string) ( $active_dash->messages[0]['message'] ?? '' ) );
+			$messages = $active_dash->messages;
+			ob_start();
+			require dirname( __DIR__, 2 ) . '/views/notices.php';
+			$rendered_active = (string) ob_get_clean();
+			self::assert_contains_all( $rendered_active, array( 'notice-info', 'data-ran-booster-ui-notice-intent="info"', 'Review this deployment activity record' ) );
+			self::assertStringNotContainsString( 'data-feedback-key', $rendered_active );
 
 			// 5. 409 unavailable stored provider, 400 field validation, and branch-switch refusal return false (keep full edit-region swap).
 			$ctrl_409 = $this->edit_controller( new ProviderRegistry( array( new ExternalFixtureProvider( 'gh' ) ) ), self::make_package( 'fixture/fixture.php', 'offline-provider' ) );

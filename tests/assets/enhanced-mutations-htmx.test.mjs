@@ -16,10 +16,8 @@ const MATCHERS = new Proxy(
 	{
 		'[type="submit"]:not([disabled])': (n) =>
 			n.getAttribute('type') === 'submit' && !n.disabled,
-		'.notice-error, .error, .notice-warning[data-feedback-key], .notice-info[data-feedback-key]':
-			(n) =>
-				n.hasAttribute('data-feedback-key') &&
-				n.classList.contains('notice-info'),
+		'.notice-error, .error, .notice-warning[data-feedback-key], .notice-info':
+			(n) => n.classList.contains('notice-info'),
 	},
 	{
 		get: (t, s) =>
@@ -206,11 +204,14 @@ test('error handler maps 409 stale-revision, keeps active 409 info notice, and p
 	const info = c.el(
 		'div',
 		{
-			class: 'notice notice-info',
-			'data-feedback-key': 'package_edit_failed',
+			class: 'notice notice-info inline ran-wp-ui-notice is-info',
+			'data-ran-booster-ui-notice': '',
 			'data-ran-booster-ui-notice-intent': 'info',
 		},
-		{ textContent: 'Deployment running.' }
+		{
+			textContent:
+				'Booster is already tracking the plugin fixture in state running.',
+		}
 	);
 	editBox.append(info);
 	c.body.append(editBox);
@@ -255,7 +256,7 @@ test('dialog host reprocesses moved portal nodes, clears stale error on retry, a
 	m.errBox.hidden = false;
 	const slots = m.stage(true);
 	m.fire('htmx:afterSwap', {
-		elt: m.form,
+		elt: m.el('button'),
 		target: m.dlgHost,
 		xhr: { status: 200 },
 	});

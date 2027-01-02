@@ -99,6 +99,78 @@ final class PackageAdminController {
 		);
 	}
 
+	/** Whether this request is an HTMX package-edit save targeting `#ran-booster-package-edit-region`. */
+	private static function is_scoped_edit_htmx_request( string $action ): bool {
+		return in_array( $action, array( 'edit-plugin', 'edit-theme' ), true )
+			&& AdminHttpTransport::is_htmx_request()
+			&& 'ran-booster-package-edit-region' === ( $_SERVER['HTTP_HX_TARGET'] ?? null );
+	}
+
+	/** Emit a retargeted HTMX error + lock-owner OOB fragment for non-409/non-field-validation edit failures; otherwise return false. */
+	private function fail_scoped_edit_htmx(
+		Dashboard $dashboard,
+		string $action,
+		int $status,
+		?string $lock_holder = null,
+		?string $fallback_message = null
+	): bool {
+		if ( ! self::is_scoped_edit_htmx_request( $action ) ) {
+			return false;
+		}
+		$notice       = self::latest_dashboard_failure_notice( $dashboard );
+		$raw          = $notice['message'] ?? $fallback_message ?? __( 'We could not complete that request. Please try again.', 'ran-booster' );
+		$message_html = str_contains( $raw, '<a ' ) ? $raw : null;
+		$plain        = null !== $message_html || str_contains( $raw, '<time ' ) ? trim( wp_strip_all_tags( $raw ) ) : $raw;
+		$lock_oob     = self::lock_owner_oob_markup( $lock_holder );
+
+		ob_start();
+		\RAN\Admin\Component\NonceField::respond_htmx_error(
+			$status,
+			$plain,
+			'ran-booster-package-mutation-error',
+			terminate: static function () use ( $lock_oob ): never {
+				echo (string) ob_get_clean() . $lock_oob; // phpcs:ignore WordPress.Security.EscapeOutput.OutputNotEscaped -- NonceField and views/updater-lock-owner.php escape every dynamic value.
+				exit;
+			},
+			feedback_key: $notice['feedback'] ?? 'package_edit_failed',
+			message_html: $message_html
+		);
+	}
+
+	/** @return array{message: string, feedback: ?string}|null */
+	private static function latest_dashboard_failure_notice( Dashboard $dashboard ): ?array {
+		foreach ( array_reverse( is_array( $dashboard->messages ) ? $dashboard->messages : array() ) as $entry ) {
+			if ( is_array( $entry ) && in_array( $entry['type'] ?? null, array( 'error', 'warning' ), true ) && is_string( $entry['message'] ?? null ) && '' !== trim( $entry['message'] ) ) {
+				return array(
+					'message'  => $entry['message'],
+					'feedback' => is_string( $entry['feedback'] ?? null ) && '' !== $entry['feedback'] ? $entry['feedback'] : null,
+				);
+			}
+		}
+		return null;
+	}
+
+	/** Build HTMX OOB markup clearing any stale lock-owner notice and appending the current refusing owner if still held. */
+	private static function lock_owner_oob_markup( ?string $lock_holder ): string {
+		$oob = '<div id="ran-booster-updater-lock-owner" hx-swap-oob="delete"></div>';
+		if ( null === $lock_holder || 1 !== preg_match( WordPressUpdaterLock::OWNER_TOKEN, $lock_holder ) ) {
+			return $oob;
+		}
+		try {
+			$updater_lock_owner = ( new WordPressUpdaterLock() )->recorded_owner();
+		} catch ( Throwable ) {
+			return $oob;
+		}
+		if ( null === $updater_lock_owner || ! hash_equals( $lock_holder, $updater_lock_owner['token'] ) ) {
+			return $oob;
+		}
+		ob_start();
+		require dirname( __DIR__, 2 ) . '/views/updater-lock-owner.php';
+		$markup = (string) ob_get_clean();
+
+		return '' === $markup ? $oob : $oob . '<div hx-swap-oob="afterend:#ran-booster-package-mutation-error">' . $markup . '</div>';
+	}
+
 	/**
 	 * Build the target-bound WordPress nonce action for an existing-package admin mutation.
 	 *
@@ -206,7 +278,7 @@ final class PackageAdminController {
 					'step'      => 'package_mutation_guard',
 				)
 			);
-			return false;
+			return $this->fail_scoped_edit_htmx( $dashboard, $action, 403, fallback_message: $failure->getMessage() );
 		}
 		$stored_package = null;
 		if ( in_array( $action, array( 'edit-plugin', 'edit-theme' ), true ) ) {
@@ -231,12 +303,15 @@ final class PackageAdminController {
 			if ( PackageRepositoryRequestResolver::chooses_credential( $request, $stored_package )
 				&& ! CredentialAuthority::held() ) {
 				status_header( 403 );
-				$dashboard->add_message( new WP_Error( 'ran_booster_credential_authority_missing', __( 'You do not have permission to choose a repository credential. Nothing was saved.', 'ran-booster' ), self::failure_feedback( $action ) ) );
-				return false;
+				$credential_error = __( 'You do not have permission to choose a repository credential. Nothing was saved.', 'ran-booster' );
+				$dashboard->add_message( new WP_Error( 'ran_booster_credential_authority_missing', $credential_error, self::failure_feedback( $action ) ) );
+				return $this->fail_scoped_edit_htmx( $dashboard, $action, 403, fallback_message: $credential_error );
 			}
 			$request = $this->resolve( $dashboard, $action, $request, $stored_package );
 			if ( null === $request ) {
-				return false;
+				return isset( self::$form_field_errors[ 'edit:' . ( 'edit-plugin' === $action ? 'plugin' : 'theme' ) ] )
+					? false
+					: $this->fail_scoped_edit_htmx( $dashboard, $action, 400 );
 			}
 		}
 		if ( in_array( $action, array( 'edit-plugin', 'edit-theme' ), true )
@@ -436,7 +511,9 @@ final class PackageAdminController {
 		array $list_arguments,
 		\Closure $add_context_message
 	): bool|string {
-		$operation = null;
+		$operation        = null;
+		$scoped_edit_htmx = self::is_scoped_edit_htmx_request( $action );
+		$captured_lock    = null;
 		try {
 			if ( null === $this->operations ) {
 				throw new LogicException( 'Package operations are not configured.' );
@@ -454,22 +531,32 @@ final class PackageAdminController {
 				: null;
 			$reinstall        = 'edit' === $operation->operation
 				&& $this->enabled( $request, 'reinstall_after_save' );
-			$result           = null === $connect
-				? $this->operations->execute( $operation )
-				: $this->operations->connect( $operation, $connect, $this->connect_ready( $operation, $connect ) );
-			if ( $reinstall && 'edited' === ( $result['status'] ?? null ) && ( $result['package'] ?? null ) instanceof Package ) {
-				$dashboard->mark_package_edit_saved();
-				$dashboard->add_message(
-					array(
-						'type'     => 'info',
-						'feedback' => 'package_saved_before_reinstall',
-						'message'  => __( 'Package settings were saved before the reinstall.', 'ran-booster' ),
-					)
-				);
-				// The reinstall owns any failure from here, including a saved package it cannot reinstall.
-				$action    = 'update-' . $operation->package_type;
-				$operation = PackageOperation::update_from_saved_package( $operation, $result['package'] );
-				$result    = $this->operations->execute( $operation );
+			try {
+				$result = null === $connect
+					? $this->operations->execute( $operation )
+					: $this->operations->connect( $operation, $connect, $this->connect_ready( $operation, $connect ) );
+				if ( $reinstall && 'edited' === ( $result['status'] ?? null ) && ( $result['package'] ?? null ) instanceof Package ) {
+					$dashboard->mark_package_edit_saved();
+					$dashboard->add_message(
+						array(
+							'type'     => 'info',
+							'feedback' => 'package_saved_before_reinstall',
+							'message'  => __( 'Package settings were saved before the reinstall.', 'ran-booster' ),
+						)
+					);
+					// The reinstall owns any failure from here, including a saved package it cannot reinstall.
+					$action           = 'update-' . $operation->package_type;
+					$scoped_edit_htmx = false;
+					$operation        = PackageOperation::update_from_saved_package( $operation, $result['package'] );
+					$result           = $this->operations->execute( $operation );
+				}
+			} finally {
+				if ( $scoped_edit_htmx ) {
+					$captured_lock = WordPressUpdaterLock::take_refusal();
+					if ( null !== $captured_lock ) {
+						$dashboard->name_refusing_lock_owner( $captured_lock );
+					}
+				}
 			}
 		} catch ( PackageStorageFailure $failure ) {
 			status_header( 400 );
@@ -481,12 +568,12 @@ final class PackageAdminController {
 					'step'      => 'package_storage',
 				)
 			);
-			return false;
+			return $this->fail_scoped_edit_htmx( $dashboard, $action, 400, $captured_lock );
 		} catch ( DeploymentStorageFailure $failure ) {
-			return null !== $failure->get_active_correlation_id()
+			null !== $failure->get_active_correlation_id()
 				? $this->active_deployment( $dashboard, $failure, $action )
-
 				: $this->manual_failure( $dashboard, $add_context_message, $failure, $action );
+			return $this->fail_scoped_edit_htmx( $dashboard, $action, 400, $captured_lock );
 		} catch ( PackageRepositoryChangeRejected ) {
 			status_header( 409 );
 			$add_context_message(
@@ -498,15 +585,18 @@ final class PackageAdminController {
 			);
 			return false;
 		} catch ( PackageFolderMismatch $failure ) {
-			return $this->folder_mismatch( $action, $failure, $add_context_message );
+			$this->folder_mismatch( $action, $failure, $add_context_message );
+			return $this->fail_scoped_edit_htmx( $dashboard, $action, 400, $captured_lock );
 		} catch ( UnsupportedRuntimeException ) {
-			return $this->coded_refusal( $action, DeploymentOutcome::CODE_DEPLOYMENT_MULTISITE_UNSUPPORTED, $add_context_message );
+			$this->coded_refusal( $action, DeploymentOutcome::CODE_DEPLOYMENT_MULTISITE_UNSUPPORTED, $add_context_message );
+			return $this->fail_scoped_edit_htmx( $dashboard, $action, 400, $captured_lock );
 		} catch ( DeploymentCheckFailure $failure ) {
 			// Refused before admission with a closed code whose copy exists; nothing was recorded.
-			return $this->coded_refusal( $action, $failure->outcome_code, $add_context_message, $operation );
+			$this->coded_refusal( $action, $failure->outcome_code, $add_context_message, $operation );
+			return $this->fail_scoped_edit_htmx( $dashboard, $action, 400, $captured_lock );
 		} catch ( Throwable $failure ) {
-
-			return $this->manual_failure( $dashboard, $add_context_message, $failure, $action );
+			$this->manual_failure( $dashboard, $add_context_message, $failure, $action );
+			return $this->fail_scoped_edit_htmx( $dashboard, $action, 400, $captured_lock );
 		}
 
 		$install_another  = 'install' === $operation->operation && $this->enabled( $request, 'install_another' );
@@ -610,7 +700,8 @@ final class PackageAdminController {
 		if ( 'failed' === $status && array_key_exists( 'correlation_id', $result ) ) {
 			$deployment_action = 'edit' === $operation->operation ? 'update-' . $operation->package_type : $action;
 
-			return $this->terminal_deployment_failure( $dashboard, $add_context_message, $result, $deployment_action, $operation );
+			$this->terminal_deployment_failure( $dashboard, $add_context_message, $result, $deployment_action, $operation );
+			return $this->fail_scoped_edit_htmx( $dashboard, $action, 400, $captured_lock );
 		}
 		if ( 'failed' === $status && is_string( $result['outcome_code'] ?? null ) ) {
 			if ( 'install' === $operation->operation ) {
@@ -618,10 +709,11 @@ final class PackageAdminController {
 			}
 
 			$this->removal_failure( $operation, $result['outcome_code'], $add_context_message );
-			return false;
+			return $this->fail_scoped_edit_htmx( $dashboard, $action, 400, $captured_lock );
 		}
 
-		return $this->manual_failure( $dashboard, $add_context_message, null, $action );
+		$this->manual_failure( $dashboard, $add_context_message, null, $action );
+		return $this->fail_scoped_edit_htmx( $dashboard, $action, 400, $captured_lock );
 	}
 
 	/** @return array{operation: string, identifier: string}|null */

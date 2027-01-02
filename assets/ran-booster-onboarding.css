@@ -998,16 +998,6 @@
 	margin-block-start: var(--ran-booster-card-gap);
 }
 
-/* Named static addition (issue 966): amber border when every attention item is a warning. */
-.ran-booster-admin
-	[data-ran-booster-ui-disclosure="overview-attention"].ran-booster-overview-attention--warning
-	.ran-booster-ui-disclosure,
-.ran-booster-admin
-	[data-ran-booster-ui-disclosure="overview-attention"].ran-booster-overview-attention--warning
-	> details.ran-booster-disclosure[data-ran-booster-ui-disclosure-fallback] {
-	border-color: var(--ran-booster-status-warning-border);
-}
-
 .ran-booster-admin .ran-booster-overview-attention__body {
 	padding-block: var(--ran-booster-space-16) var(--ran-booster-space-20);
 }

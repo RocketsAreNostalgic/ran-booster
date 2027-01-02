@@ -1159,21 +1159,46 @@
 }
 
 /*
- * Danger-toned disclosures keep their destructive border in both the mounted
- * CollapsibleCard and the native <details> fallback. The fallback selector
- * carries the disclosure attribute so it outranks the neutral fallback frame
- * above.
+ * Toned disclosures (warning and danger) keep their semantic border color and
+ * shared frame width (2px on 1x displays where CSS floors 1.5px to 1px; 1.5px
+ * on 2x/HiDPI displays) in both mounted CollapsibleCard and native <details>
+ * fallback states. The fallback selector carries the disclosure attribute so
+ * it outranks the neutral fallback frame above.
  */
 
+.ran-booster-admin [data-ran-booster-ui-disclosure-tone="warning"] {
+	--_disclosure-tone-border: var(--ran-booster-status-warning-border);
+}
+
+.ran-booster-admin [data-ran-booster-ui-disclosure-tone="danger"] {
+	--_disclosure-tone-border: var(--ran-booster-status-error-border);
+}
+
 .ran-booster-admin
-	[data-ran-booster-ui-disclosure-tone="danger"]
-	.ran-booster-ui-disclosure,
-.ran-booster-admin
-	[data-ran-booster-ui-disclosure][data-ran-booster-ui-disclosure-tone="danger"]:not(
-		[data-ran-booster-ui-disclosure="documentation"]
+	:is(
+		[data-ran-booster-ui-disclosure-tone="warning"],
+		[data-ran-booster-ui-disclosure-tone="danger"]
 	)
+	> *
+	> .ran-booster-ui-disclosure,
+.ran-booster-admin
+	[data-ran-booster-ui-disclosure]:is(
+		[data-ran-booster-ui-disclosure-tone="warning"],
+		[data-ran-booster-ui-disclosure-tone="danger"]
+	):not([data-ran-booster-ui-disclosure="documentation"])
 	> details[data-ran-booster-ui-disclosure-fallback] {
-	border-color: var(--ran-booster-status-error-border);
+	border-width: var(--_disclosure-tone-width, var(--wpds-border-width-sm));
+	border-color: var(--_disclosure-tone-border);
+}
+
+@media (-webkit-min-device-pixel-ratio: 2), (min-resolution: 192dpi) {
+	.ran-booster-admin
+		:is(
+			[data-ran-booster-ui-disclosure-tone="warning"],
+			[data-ran-booster-ui-disclosure-tone="danger"]
+		) {
+		--_disclosure-tone-width: 1.5px;
+	}
 }
 
 .ran-booster-admin
@@ -1939,6 +1964,14 @@ label + .ran-booster-secret-field {
 
 .ran-booster-icon--muted {
 	color: var(--ran-booster-text-muted);
+}
+
+.ran-booster-icon--warning {
+	color: var(--ran-booster-status-warning);
+}
+
+.ran-booster-icon--danger {
+	color: var(--ran-booster-text-danger);
 }
 
 /* Declared after muted so contrast-verified brand marks win over fallback grey. */
@@ -2798,8 +2831,18 @@ label + .ran-booster-secret-field {
 		border-color: Highlight;
 	}
 
+	.ran-booster-admin
+		:is(
+			[data-ran-booster-ui-disclosure-tone="warning"],
+			[data-ran-booster-ui-disclosure-tone="danger"]
+		) {
+		--_disclosure-tone-border: CanvasText;
+	}
+
 	.ran-booster-icon--branded,
-	.ran-booster-icon--muted {
+	.ran-booster-icon--danger,
+	.ran-booster-icon--muted,
+	.ran-booster-icon--warning {
 		color: CanvasText;
 	}
 

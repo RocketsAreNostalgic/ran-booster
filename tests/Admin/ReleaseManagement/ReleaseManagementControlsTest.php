@@ -769,7 +769,8 @@ final class ReleaseManagementControlsTest extends TestCase {
 		$switch_tracking                 = new ReleaseTrackingFacadeDouble( ReleaseManagementFixture::status( 'branch', 'plugin' ) );
 		$switch_tracking->candidate_list = new RepositoryReleaseCandidateList(
 			array(
-				new RepositoryReleaseCandidate( 'rel-2.0.0', 'v2.0.0', '2.0.0', false, '2026-07-20T00:00:00Z', array( 'example-2.0.0.zip' ), 'asset-2.0.0', str_repeat( 'a', 64 ) ),
+				new RepositoryReleaseCandidate( 'rel&#65;id', 'v2.0.0', '2.0.0', false, '2026-07-20T00:00:00Z', array( 'example-2.0.0.zip' ), 'asset&amp;name', str_repeat( 'a', 64 ) ),
+				new RepositoryReleaseCandidate( 'rel-1.0.0', 'v1.0.0', '1.0.0', false, '2026-07-10T00:00:00Z', array( 'example-1.0.0.zip' ), 'asset-1.0.0', str_repeat( 'b', 64 ) ),
 			)
 		);
 		$switch_controls                 = ReleaseManagementFixture::controls( $switch_tracking );
@@ -801,9 +802,20 @@ final class ReleaseManagementControlsTest extends TestCase {
 				'hx-target="#ran-booster-switch-dialog-error"',
 				'data-ran-booster-error-target="#ran-booster-switch-dialog-error"',
 				'data-ran-booster-enhanced-mutation',
+				'form="ran-booster-switch-dialog-form"',
+				'\\u0026#65;id',
+				'asset\\u0026amp;name',
 			)
 		);
 		self::assert_omits_all( $switch_response['html'], array( '<template', 'hx-request=', 'hx-history=', 'data-ran-booster-suppresses-leave-guard' ) );
+		if ( 1 === preg_match( '/data-choice-fields="([^"]+)"/', $switch_response['html'], $choice_match ) ) {
+			$decoded_fields = json_decode( html_entity_decode( $choice_match[1], ENT_QUOTES | ENT_HTML5, 'UTF-8' ), true );
+			self::assertIsArray( $decoded_fields );
+			self::assertSame( 'rel&#65;id', $decoded_fields['confirmed_release_identity'] ?? null );
+			self::assertSame( 'asset&amp;name', $decoded_fields['artifact_identity'] ?? null );
+		} else {
+			self::fail( 'Expected data-choice-fields attribute on multi-choice switch dialog.' );
+		}
 
 		$return_tracking = new ReleaseTrackingFacadeDouble( ReleaseManagementFixture::status( 'release_asset', 'plugin' ) );
 		$return_controls = ReleaseManagementFixture::controls( $return_tracking );
@@ -820,6 +832,7 @@ final class ReleaseManagementControlsTest extends TestCase {
 			)
 		);
 		self::assertSame( 200, $return_ok['status'] );
+		self::assertSame( array( 'HX-Reselect' => 'unset' ), $return_ok['headers'] ?? array() );
 		self::assert_contains_all(
 			$return_ok['html'],
 			array(

@@ -285,9 +285,9 @@ function plugin_basename( string $path ): string {
 	return basename( dirname( $path ) ) . '/' . basename( $path );
 }
 
-function wp_json_encode( mixed $value ): string|false {
+function wp_json_encode( mixed $value, int $flags = 0, int $depth = 512 ): string|false {
 	// phpcs:ignore WordPress.WP.AlternativeFunctions.json_encode_json_encode -- WordPress encoder fixture.
-	return json_encode( $value );
+	return json_encode( $value, $flags, max( 1, $depth ) );
 }
 
 function get_current_user_id(): int {

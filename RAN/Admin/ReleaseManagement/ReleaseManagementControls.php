@@ -1643,7 +1643,7 @@ final class ReleaseManagementControls {
 	 * Process an HTMX Switch to branch lookup POST and return the lookup/error fragment (#1605).
 	 *
 	 * @param array<string, mixed> $request
-	 * @return array{status:int,html:string}
+	 * @return array{status:int,html:string,headers?:array<string,string>}
 	 */
 	public function process_return_branch_lookup_htmx_request( array $request ): array {
 		$result = $this->process_return_branch_lookup_request( $request );
@@ -1656,14 +1656,14 @@ final class ReleaseManagementControls {
 				$result,
 				__( 'The target branch could not be checked. No package was installed and no package settings were changed.', 'ran-booster' )
 			)
-		);
+		) + array( 'headers' => array( 'HX-Reselect' => 'unset' ) );
 	}
 
 	/**
 	 * Process an HTMX Switch to branch list-branches POST and return the branch picker fragment (#1605).
 	 *
 	 * @param array<string, mixed> $request
-	 * @return array{status:int,html:string}
+	 * @return array{status:int,html:string,headers?:array<string,string>}
 	 */
 	public function process_return_branch_list_htmx_request( array $request ): array {
 		$result = $this->process_return_branch_list_request( $request );
@@ -1671,7 +1671,8 @@ final class ReleaseManagementControls {
 		if ( null !== $error ) {
 			return $error;
 		}
-		return self::htmx_html( fn () => $this->display->render_return_branch_picker_fragment( $result ) );
+		return self::htmx_html( fn () => $this->display->render_return_branch_picker_fragment( $result ) )
+			+ array( 'headers' => array( 'HX-Reselect' => 'unset' ) );
 	}
 
 	/**
@@ -1720,7 +1721,8 @@ final class ReleaseManagementControls {
 			$subdirectory
 		);
 
-		return self::htmx_html( fn () => $this->display->render_return_readiness_step_fragment( $package, $result['data'], $return_act, $settings_url, $subdirectory ) );
+		return self::htmx_html( fn () => $this->display->render_return_readiness_step_fragment( $package, $result['data'], $return_act, $settings_url, $subdirectory ) )
+			+ array( 'headers' => array( 'HX-Reselect' => 'unset' ) );
 	}
 
 	/**

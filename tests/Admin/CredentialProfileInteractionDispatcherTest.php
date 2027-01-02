@@ -19,11 +19,12 @@ require_once dirname( __DIR__ ) . '/Support/WordPressTestStubs.php';
 
 use PHPUnit\Framework\Attributes\{After, Before, DataProvider, TestWith};
 use PHPUnit\Framework\TestCase;
-use RAN\{Booster, Dashboard, Dispatcher, PackageRepositoryRequestResolver};
+use RAN\{Booster, Dashboard, Dispatcher, ManagedRepository, Package, PackageRepositoryRequestResolver, PackageSource};
 use RAN\Activity\ActivityStore;
 use RAN\Admin\{AdminTabRegistry, CredentialProfileService, CredentialRequestException, ManagedPackageWebhookAuthorityResolver, PackageAdminController, PackageStatusProjection, ProviderProfileAdminController, ProviderSettingsPresenter};
 use RAN\Admin\Interaction\{CoreAdminInteractionFacade, SignedAdminInteractionFlow};
-use RAN\Deployment\RepositoryBranchCheckEvidenceStore;
+use RAN\Admin\WebhookManagement\WebhookReadiness;
+use RAN\Deployment\{DeploymentPolicy, RepositoryBranchCheckEvidenceStore};
 use RAN\RepositoryProvider\{CredentialExpiryReport, CredentialValidationResult, CredentialValidator, InvalidCredentialInput, ProviderCode, ProviderCredentialPolicySupplier, ProviderFailure, ProviderMetadata, ProviderRegistry, ProviderSecretPolicyCatalog, ProviderWebhookPolicy, RepositoryProvider, WebhookNormalizer};
 use RAN\RepositoryProvider\Admin\{CredentialFieldMetadata, CredentialKindMetadata, ProviderAdminMetadata, WebhookScopeMetadata};
 use RAN\Secrets\{SecretsFile, SecretsStorageProvisioner, SecretsStorageProvisioningResult, SecretsStorageUnavailable};
@@ -1414,21 +1415,120 @@ final class CredentialProfileInteractionDispatcherTest extends TestCase {
 		self::assertStringNotContainsString( $canary, $capture->body );
 	}
 
-	public function test_modal_fragment_manual_setup_is_read_only_without_credential_authority(): void {
-		$secrets                                  = $this->secrets();
-		$controller                               = $this->controller( $this->createStub( Dashboard::class ), $secrets );
-		$nonce                                    = wp_create_nonce( ProviderProfileAdminController::modal_nonce_action( 'fixture' ) );
-		$GLOBALS['ran_booster_test_capabilities'] = array(
+	public function test_modal_fragment_manual_setup_resolves_target_and_is_read_only_without_credential_authority(): void {
+		$secrets = $this->secrets();
+		$secrets->save_webhook(
+			ProviderCode::parse( 'fixture' ),
+			null,
+			array(
+				'label'        => 'Repo hook',
+				'scope'        => 'repository',
+				'target'       => 'acme/repo',
+				'authority_id' => '101',
+				'origin'       => 'manual',
+			),
+			str_repeat( 'r', 40 )
+		);
+		$secrets->save_webhook(
+			ProviderCode::parse( 'fixture' ),
+			null,
+			array(
+				'label'        => 'Owner hook',
+				'scope'        => 'owner',
+				'target'       => 'acme',
+				'authority_id' => '',
+				'origin'       => 'manual',
+			),
+			str_repeat( 'o', 40 )
+		);
+		$package = $this->createStub( Package::class );
+		$package->method( 'get_provider_code' )->willReturn( 'fixture' );
+		$package->method( 'get_provider_repository_id' )->willReturn( '101' );
+		$package->method( 'get_repository' )->willReturn( new ManagedRepository( 'fixture', 'acme/repo', '101', 'main' ) );
+		$package->method( 'get_source' )->willReturn( PackageSource::BRANCH );
+		$package->method( 'get_deployment_policy' )->willReturn( DeploymentPolicy::AUTOMATIC );
+		$package->method( 'get_branch' )->willReturn( 'main' );
+		$package->method( 'get_credential_id' )->willReturn( '' );
+		$package->method( 'get_identifier' )->willReturn( 'acme-repo/acme-repo.php' );
+		$plugins = $this->createStub( PluginRepository::class );
+		$plugins->method( 'all_deployment_plugins' )->willReturn( array( $package ) );
+		$themes = $this->createStub( ThemeRepository::class );
+		$themes->method( 'all_deployment_themes' )->willReturn( array() );
+		$readiness      = new WebhookReadiness(
+			$plugins,
+			$themes,
+			$secrets,
+			$this->createStub( Database::class ),
+			can_manage: static fn (): bool => \current_user_can( 'manage_options' ),
+			endpoint: static fn (): string => 'https://site.example/wp-json/ran-booster/v1/webhook',
+			state: $this->webhook_state,
+			secrets_storage: $this->provisioner
+		);
+		$code           = ProviderCode::parse( 'fixture' );
+		$webhook_policy = $this->createStub( ProviderWebhookPolicy::class );
+		$webhook_policy->method( 'get_provider' )->willReturn( $code );
+		$webhook_policy->method( 'repository_target_matches' )->willReturnCallback( static fn ( string $left, string $right ): bool => strtolower( $left ) === strtolower( $right ) );
+		$manual_provider = $this->createStubForIntersectionOfInterfaces( array( RepositoryProvider::class, ProviderCredentialPolicySupplier::class, WebhookNormalizer::class ) );
+		$manual_provider->method( 'get_metadata' )->willReturn( new ProviderMetadata( $code, 'Fixture', 'https://example.test/', 'Owner', new ProviderAdminMetadata( array(), array( new WebhookScopeMetadata( 'owner', 'Owner', true, 'Owner' ), new WebhookScopeMetadata( 'repository', 'Repository', true, 'Repository' ) ) ) ) );
+		$manual_provider->method( 'get_credential_policy' )->willReturn( new ExternalFixtureCredentialPolicy( $code ) );
+		$manual_provider->method( 'get_webhook_policy' )->willReturn( $webhook_policy );
+		self::assertInstanceOf( RepositoryProvider::class, $manual_provider );
+		$controller = $this->controller( $this->createStub( Dashboard::class ), $secrets, webhook_readiness: $readiness, providers: new ProviderRegistry( array( $manual_provider ) ) );
+		$nonce      = wp_create_nonce( ProviderProfileAdminController::modal_nonce_action( 'fixture' ) );
+
+		$prev_file_mods = $GLOBALS['ran_booster_package_mutation_guard_file_mods'] ?? null;
+
+		$GLOBALS['ran_booster_package_mutation_guard_file_mods'] = true;
+		$GLOBALS['ran_booster_test_capabilities']                = array(
 			'manage_options'   => true,
-			'activate_plugins' => false,
+			'activate_plugins' => true,
 		);
 		try {
+			// Unresolved repository_id returns 404.
+			self::assertSame(
+				404,
+				$controller->modal_fragment_response(
+					array(
+						'provider'      => 'fixture',
+						'_wpnonce'      => $nonce,
+						'modal'         => 'manual-setup',
+						'repository_id' => '999',
+					),
+					'GET',
+					true
+				)['status']
+			);
+
+			// With CredentialAuthority: resolves repository_id -> locator and matches both repo-scoped and owner-scoped secrets.
+			$rw = $controller->modal_fragment_response(
+				array(
+					'provider'      => 'fixture',
+					'_wpnonce'      => $nonce,
+					'modal'         => 'manual-setup',
+					'repository_id' => '101',
+				),
+				'GET',
+				true
+			);
+			self::assertSame( 200, $rw['status'] );
+			self::assertStringContainsString( 'id="ran-booster-manual-webhook-secret-form"', $rw['html'] );
+			self::assertStringContainsString( 'hx-history="false"', $rw['html'] );
+			self::assertStringContainsString( 'Repo hook (Repository)', $rw['html'] );
+			self::assertStringContainsString( 'Owner hook (Owner)', $rw['html'] );
+			self::assertStringContainsString( 'value="acme/repo"', $rw['html'] );
+
+			// Without CredentialAuthority: read-only 200 with NO_STORE_HEADERS, zero <form>, and zero saved secret labels.
+			$GLOBALS['ran_booster_test_capabilities'] = array(
+				'manage_options'   => true,
+				'activate_plugins' => false,
+			);
+
 			$ro = $controller->modal_fragment_response(
 				array(
 					'provider'      => 'fixture',
 					'_wpnonce'      => $nonce,
 					'modal'         => 'manual-setup',
-					'repository_id' => 'acme/repo',
+					'repository_id' => '101',
 				),
 				'GET',
 				true
@@ -1438,8 +1538,10 @@ final class CredentialProfileInteractionDispatcherTest extends TestCase {
 			self::assertSame( 'no-cache', $ro['headers']['Pragma'] ?? null );
 			self::assertStringContainsString( 'data-provider-modal="manual-setup"', $ro['html'] );
 			self::assertStringContainsString( 'hx-history="false"', $ro['html'] );
+			self::assertStringContainsString( 'https://site.example/wp-json/ran-booster/v1/webhook', $ro['html'] );
 			self::assertStringNotContainsString( '<form', $ro['html'] );
-			self::assertStringNotContainsString( 'Existing webhook', $ro['html'] );
+			self::assertStringNotContainsString( 'Repo hook', $ro['html'] );
+			self::assertStringNotContainsString( 'Owner hook', $ro['html'] );
 
 			self::assertSame(
 				400,
@@ -1467,11 +1569,16 @@ final class CredentialProfileInteractionDispatcherTest extends TestCase {
 			);
 		} finally {
 			unset( $GLOBALS['ran_booster_test_capabilities'] );
+			if ( null === $prev_file_mods ) {
+				unset( $GLOBALS['ran_booster_package_mutation_guard_file_mods'] );
+			} else {
+				$GLOBALS['ran_booster_package_mutation_guard_file_mods'] = $prev_file_mods;
+			}
 		}
 	}
 
-	private function controller( Dashboard $dashboard, SecretsFile $secrets, ?CoreAdminInteractionFacade $interaction = null, ?ManagedPackageWebhookAuthorityResolver $webhook_authority = null, ?CredentialUsageReader $usage = null ): ProviderProfileAdminController {
-		return new class( $dashboard, $this->providers, $secrets, $webhook_authority ?? new ManagedPackageWebhookAuthorityResolver( $this->createStub( PluginRepository::class ), $this->createStub( ThemeRepository::class ) ), $this->updater_lock, $usage ?? new CredentialUsageReader( $this->usage_db ?? new CredentialUsageDatabase(), 'wp_ran_booster_packages', $this->createStub( Database::class ) ), $this->lookup ?? new InMemoryPublicRepositoryLookupProfileStore(), $this->expiry ?? new InMemoryCredentialExpiryObservationStore(), $interaction, $this->evidence ?? $this->createStub( RepositoryBranchCheckEvidenceStore::class ), $this->activity, $this->provisioner, $this->webhook_state ) extends ProviderProfileAdminController {
+	private function controller( Dashboard $dashboard, SecretsFile $secrets, ?CoreAdminInteractionFacade $interaction = null, ?ManagedPackageWebhookAuthorityResolver $webhook_authority = null, ?CredentialUsageReader $usage = null, ?WebhookReadiness $webhook_readiness = null, ?ProviderRegistry $providers = null ): ProviderProfileAdminController {
+		return new class( $dashboard, $providers ?? $this->providers, $secrets, $webhook_authority ?? new ManagedPackageWebhookAuthorityResolver( $this->createStub( PluginRepository::class ), $this->createStub( ThemeRepository::class ) ), $this->updater_lock, $usage ?? new CredentialUsageReader( $this->usage_db ?? new CredentialUsageDatabase(), 'wp_ran_booster_packages', $this->createStub( Database::class ) ), $this->lookup ?? new InMemoryPublicRepositoryLookupProfileStore(), $this->expiry ?? new InMemoryCredentialExpiryObservationStore(), $interaction, $this->evidence ?? $this->createStub( RepositoryBranchCheckEvidenceStore::class ), $this->activity, $this->provisioner, $this->webhook_state, $webhook_readiness ) extends ProviderProfileAdminController {
 			protected function emit_htmx_status( int $status ): void {
 				HtmxResponseCapture::active()?->record_status( $status );
 			}

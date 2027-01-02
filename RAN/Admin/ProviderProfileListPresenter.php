@@ -785,9 +785,7 @@ final readonly class ProviderProfileListPresenter {
 			$label                = is_string( $profile['label'] ?? null ) ? $profile['label'] : '';
 			$rows[]               = $profile + array(
 				'profile_index'       => $profile_index,
-				'configuration_json'  => (string) wp_json_encode( $configuration ),
 				'provider_expires_on' => is_string( $profile['expiry']['provider_expires_at'] ?? null ) ? substr( $profile['expiry']['provider_expires_at'], 0, 10 ) : '',
-				'usage_listed'        => count( $usage['packages'] ),
 				'kind_label'          => $kind_labels[ $kind ] ?? $kind,
 				'configuration_label' => implode( ' · ', $summary ),
 				'scope_key'           => $scope_key,

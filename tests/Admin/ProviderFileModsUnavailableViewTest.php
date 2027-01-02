@@ -640,7 +640,7 @@ final class ProviderFileModsUnavailableViewTest extends TroubleshootingViewTestC
 			array(
 				'<span>1 of 16 secrets</span>',
 				'data-modal="webhook" hx-get="',
-				'&amp;modal=webhook" hx-target="#ran-booster-provider-modal-host" hx-swap="innerHTML" hx-sync="#ran-booster-provider-modal-host:replace">Add webhook secret</a>',
+				'&amp;modal=webhook" hx-target="#ran-booster-provider-modal-host" hx-select="unset" hx-swap="innerHTML" hx-sync="#ran-booster-provider-modal-host:replace" hx-push-url="false">Add webhook secret</a>',
 			)
 		);
 		self::assert_omits_all( $below_html, array( 'ran-booster-secret-page-size', self::CAPACITY_NOTE ) );
@@ -730,7 +730,7 @@ final class ProviderFileModsUnavailableViewTest extends TroubleshootingViewTestC
 				'<label for="ran-booster-secret-page-size">Rows</label>',
 				'Page 1 of 2',
 				'data-modal="webhook" hx-get="',
-				'&amp;modal=webhook" hx-target="#ran-booster-provider-modal-host" hx-swap="innerHTML" hx-sync="#ran-booster-provider-modal-host:replace">Add webhook secret</a>',
+				'&amp;modal=webhook" hx-target="#ran-booster-provider-modal-host" hx-select="unset" hx-swap="innerHTML" hx-sync="#ran-booster-provider-modal-host:replace" hx-push-url="false">Add webhook secret</a>',
 			)
 		);
 	}

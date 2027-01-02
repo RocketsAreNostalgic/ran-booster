@@ -145,10 +145,8 @@ $render_push_repositories    = static function ( array $repositories, ?string $l
 	<ul<?php echo null !== $list_class ? ' class="' . esc_attr( $list_class ) . '"' : ''; ?>>
 		<?php foreach ( $repositories as $push_repository ) { ?>
 			<li>
-				<?php if ( null !== $push_repository['url'] && null !== $list_class ) { ?>
-					<a class="ran-booster-usage-list__locator" href="<?php echo esc_url( $push_repository['url'] ); ?>"><?php $render_repository_locator( $push_repository['repository'] ); ?></a>
-				<?php } elseif ( null !== $push_repository['url'] ) { ?>
-					<a href="<?php echo esc_url( $push_repository['url'] ); ?>"><?php echo esc_html( $push_repository['repository'] ); ?></a>
+				<?php if ( null !== $push_repository['url'] ) { ?>
+					<a<?php echo null !== $list_class ? ' class="ran-booster-usage-list__locator"' : ''; ?> href="<?php echo esc_url( $push_repository['url'] ); ?>"><?php $render_repository_locator( $push_repository['repository'] ); ?></a>
 				<?php } elseif ( null !== $list_class ) { ?>
 					<span class="ran-booster-usage-list__locator"><?php $render_repository_locator( $push_repository['repository'] ); ?></span>
 				<?php } else { ?>
@@ -200,7 +198,7 @@ if ( $provider_can_open_modals && is_string( $provider['code'] ?? null ) && '' !
 		\RAN\Admin\AdminRoutes::admin_url( 'admin-ajax.php' )
 	);
 }
-$provider_modal_attrs      = static function ( string $modal, string $id = '' ) use ( $provider_modal_endpoint_url ): string {
+$provider_modal_url        = static function ( string $modal, string $id = '', array $extra = array() ) use ( $provider_modal_endpoint_url ): string {
 	if ( '' === $provider_modal_endpoint_url ) {
 		return '';
 	}
@@ -208,9 +206,20 @@ $provider_modal_attrs      = static function ( string $modal, string $id = '' ) 
 	if ( '' !== $id ) {
 		$args['id'] = rawurlencode( $id );
 	}
-	$url = add_query_arg( $args, $provider_modal_endpoint_url );
+	foreach ( $extra as $extra_key => $extra_value ) {
+		if ( is_string( $extra_key ) && '' !== $extra_key && is_string( $extra_value ) && '' !== $extra_value ) {
+			$args[ $extra_key ] = rawurlencode( $extra_value );
+		}
+	}
 
-	return ' hx-get="' . esc_url( $url ) . '" hx-target="#ran-booster-provider-modal-host" hx-swap="innerHTML" hx-sync="#ran-booster-provider-modal-host:replace"';
+	return add_query_arg( $args, $provider_modal_endpoint_url );
+};
+$provider_modal_attrs      = static function ( string $modal, string $id = '', array $extra = array() ) use ( $provider_modal_url ): string {
+	$url = $provider_modal_url( $modal, $id, $extra );
+
+	return '' === $url
+		? ''
+		: ' hx-get="' . esc_url( $url ) . '" hx-target="#ran-booster-provider-modal-host" hx-select="unset" hx-swap="innerHTML" hx-sync="#ran-booster-provider-modal-host:replace" hx-push-url="false"';
 };
 $render_add_profile_action = static function ( string $modal, bool $is_primary, bool $at_capacity = false ) use ( $add_credential_url, $add_webhook_url, $credentials_read_only, $file_mods_notice_id, $provider_modal_attrs ): void {
 	$is_webhook = 'webhook' === $modal;

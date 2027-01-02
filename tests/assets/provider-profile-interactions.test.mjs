@@ -1,7 +1,8 @@
 // Unit tests for assets/ran-booster-secure-inputs.js:
-// declarative hx-get modals + preload-on-intent (65ms hover/focus, 0ms pointerdown, 15s TTL, invalidation),
-// 200ms delayed busy indicator, same-origin & redirect guards, 422 OOB validity sync,
-// pendingDeleteAlert 4xx/5xx recovery, manual setup discard/read-only, and replace_credential URL cleanup.
+// declarative HTMX modals (hx-get + htmx:beforeRequest/beforeSwap/afterSwap),
+// preload-on-intent (65ms hover/focus, 0ms pointerdown, 15s TTL, invalidation),
+// 200ms delayed busy indicator, modified-click & missing-dialog native href fallback,
+// 422 OOB validity sync, pendingDeleteAlert 4xx/5xx recovery, manual-setup modal, and replace_credential cleanup.
 import assert from 'node:assert/strict';
 import { Buffer } from 'node:buffer';
 import test from 'node:test';
@@ -11,6 +12,7 @@ const noticeSource = readAsset('ran-booster-notice.js');
 const source = readAsset('ran-booster-secure-inputs.js');
 const MODAL_ENDPOINT =
 	'https://example.test/wp-admin/admin-ajax.php?action=ran_booster_provider_modal&provider=gh&_wpnonce=read-nonce';
+const TRIGGER_SEL = '[hx-target="#ran-booster-provider-modal-host"][hx-get]';
 
 function boot({
 	elements = {},
@@ -19,13 +21,14 @@ function boot({
 	url = 'https://example.test/wp-admin/admin.php?page=ran-booster&tab=gh',
 	failGenerate = false,
 	fetchImpl = null,
+	withDialog = true,
 } = {}) {
 	const announcements = [];
 	const openDialogCalls = [];
 	const confirmCalls = [];
 	const replacedUrls = [];
 	const assignedUrls = [];
-	const processedHosts = [];
+	const processedNodes = [];
 	const timers = [];
 	let nextTimerId = 1;
 	let lastClose = null;
@@ -38,6 +41,12 @@ function boot({
 	const win = makeEl({
 		document: doc,
 		AbortController: globalThis.AbortController,
+		CustomEvent: class {
+			constructor(type, init) {
+				this.type = type;
+				this.detail = init?.detail;
+			}
+		},
 		setTimeout(fn, delay) {
 			const id = nextTimerId++;
 			timers.push({ id, fn, delay, cleared: false });
@@ -71,29 +80,31 @@ function boot({
 				win.location.href = nextUrl;
 			},
 		},
-		htmx: { process: (node) => processedHosts.push(node) },
+		htmx: { process: (node) => processedNodes.push(node) },
 		fetch: fetchImpl ?? undefined,
 		ranBoosterAnnounce: (text, politeness, region) =>
 			announcements.push({ text, politeness, region }),
 	});
-	const openDialog = (trigger, content, options) => {
-		openDialogCalls.push({ trigger, content, options });
-		lastClose = () => options.onClose?.();
-		return { close: lastClose };
-	};
-	win.ranBoosterOpenDialog = Object.assign(openDialog, {
-		confirm(trigger, title, desc, onConfirm, onCancel, opts) {
-			confirmCalls.push({
-				trigger,
-				title,
-				desc,
-				onConfirm,
-				onCancel,
-				opts,
-			});
-			return { close() {} };
-		},
-	});
+	if (withDialog) {
+		const openDialog = (trigger, content, options) => {
+			openDialogCalls.push({ trigger, content, options });
+			lastClose = () => options.onClose?.();
+			return { close: lastClose };
+		};
+		win.ranBoosterOpenDialog = Object.assign(openDialog, {
+			confirm(trigger, title, desc, onConfirm, onCancel, opts) {
+				confirmCalls.push({
+					trigger,
+					title,
+					desc,
+					onConfirm,
+					onCancel,
+					opts,
+				});
+				return { close() {} };
+			},
+		});
+	}
 	runAsset(noticeSource, { doc, win });
 	runAsset(source, {
 		doc,
@@ -109,7 +120,7 @@ function boot({
 		confirmCalls,
 		replacedUrls,
 		assignedUrls,
-		processedHosts,
+		processedNodes,
 		closeLastDialog: () => lastClose?.(),
 		flushTimers(predicate = () => true) {
 			for (const t of [...timers]) {
@@ -151,68 +162,44 @@ function makeAccessModal(id = 'cred_1') {
 	return { modal, form };
 }
 
-function makeRegionAndTrigger(
-	host,
-	attrs = {},
-	cls = 'ran-booster-open-credential-modal'
-) {
-	const region = makeEl(
-		{
-			id: 'ran-booster-provider-profile-region',
-			selectors: { '[data-ran-booster-provider-modal-host]': host },
-		},
-		{ 'data-ran-booster-provider-modal-url': MODAL_ENDPOINT }
-	);
+function makeModalTrigger(hxGet, extra = {}) {
 	const trigger = makeEl(
 		{
 			href: 'https://example.test/wp-admin/admin.php?page=ran-booster&tab=gh&view=credentials',
-			closest(sel) {
-				if (sel === '#ran-booster-provider-profile-region') {
-					return region;
-				}
-				return sel.includes(cls) ? trigger : null;
-			},
+			closest: (sel) => (sel === TRIGGER_SEL ? trigger : null),
 		},
-		attrs
+		{
+			'hx-get': hxGet,
+			'hx-target': '#ran-booster-provider-modal-host',
+			...extra,
+		}
 	);
-	trigger.classList.add(cls);
-	return { region, trigger };
+	return trigger;
 }
 
-test('preload-on-intent debounces hover/focus at 65ms, warms immediately on pointerdown, respects 200ms busy delay, invalidates on mutations/pagehide, and rejects cross-origin', async () => {
+test('declarative HTMX modal lifecycle supports preload-on-intent, 200ms busy delay, invalidation, and cross-origin rejection', async () => {
 	const access = makeAccessModal();
 	const fetchCalls = [];
 	const hostEvents = [];
 	const host = makeEl({
-		hidden: true,
-		selectors: { '[data-provider-modal="access"]': access.modal },
+		id: 'ran-booster-provider-modal-host',
+		selectors: { '[data-provider-modal]': access.modal },
 		dispatchEvent: (e) => hostEvents.push(e.type),
 		replaceChildren: () => hostEvents.push('replaceChildren'),
 	});
 	const hxUrl = `${MODAL_ENDPOINT}&modal=access&id=cred_1`;
-	const { region, trigger } = makeRegionAndTrigger(host, {
+	const trigger = makeModalTrigger(hxUrl, {
 		'data-modal': 'access',
 		'data-id': 'cred_1',
-		'hx-get': hxUrl,
 	});
-	const crossOrigin = makeEl(
-		{
-			closest: (sel) =>
-				sel.includes('open-credential-modal') ? crossOrigin : null,
-		},
-		{
-			'data-modal': 'access',
-			'hx-get': 'https://evil.example/wp-admin/admin-ajax.php',
-		}
+	const crossOrigin = makeModalTrigger(
+		'https://evil.example/wp-admin/admin-ajax.php',
+		{ 'data-modal': 'access' }
 	);
-	let resolveSlowFetch = null;
 	const env = boot({
-		byId: { 'ran-booster-provider-profile-region': region },
+		byId: { 'ran-booster-provider-modal-host': host },
 		fetchImpl(reqUrl, opts) {
 			fetchCalls.push({ reqUrl, opts });
-			if (fetchCalls.length === 2) {
-				return new Promise((r) => (resolveSlowFetch = r));
-			}
 			return Promise.resolve({
 				ok: true,
 				redirected: false,
@@ -220,14 +207,8 @@ test('preload-on-intent debounces hover/focus at 65ms, warms immediately on poin
 			});
 		},
 	});
-	env.win.CustomEvent = class {
-		constructor(type, init) {
-			this.type = type;
-			this.detail = init?.detail;
-		}
-	};
 
-	// Cross-origin trigger is ignored on hover and click.
+	// Cross-origin trigger is ignored on hover.
 	env.doc.fire(
 		'pointerenter',
 		makeEvent({ target: crossOrigin, pointerType: 'mouse' })
@@ -245,24 +226,32 @@ test('preload-on-intent debounces hover/focus at 65ms, warms immediately on poin
 	env.flushTimers();
 	assert.equal(fetchCalls.length, 0);
 
-	// pointerdown warms cache immediately; click reuses it without duplicate fetch.
+	// pointerdown warms cache immediately; click consumes cache in 0ms without HTMX network request.
 	env.doc.fire('pointerdown', makeEvent({ target: trigger, button: 0 }));
+	await new Promise((r) => setTimeout(r, 0));
 	assert.equal(fetchCalls.length, 1);
 	assert.equal(fetchCalls[0].reqUrl, hxUrl);
 	assert.equal(fetchCalls[0].opts.headers['HX-Request'], 'true');
-	env.doc.fire('click', makeEvent({ target: trigger, button: 0 }));
-	await new Promise((r) => setTimeout(r, 0));
-	assert.equal(fetchCalls.length, 1);
+	const warmClick = makeEvent({ target: trigger, button: 0 });
+	env.doc.fire('click', warmClick);
+	assert.equal(warmClick.defaultPrevented, true);
 	assert.equal(env.openDialogCalls.length, 1);
+	assert.equal(env.processedNodes.includes(access.form), true);
 	env.closeLastDialog();
 	assert.deepEqual(hostEvents, [
 		'htmx:beforeCleanupElement',
 		'replaceChildren',
 	]);
 
-	// Mutation invalidates preload cache; slow click applies busy class only after 200ms.
+	// Mutation invalidates preload cache; cold declarative HTMX click passes through to HTMX,
+	// sets busy class only after 200ms, and opens Dialog on htmx:afterSwap.
 	env.doc.fire('ran-booster:admin-mutation-success', makeEvent());
-	env.doc.fire('click', makeEvent({ target: trigger, button: 0 }));
+	const coldClick = makeEvent({ target: trigger, button: 0 });
+	env.doc.fire('click', coldClick);
+	assert.equal(coldClick.defaultPrevented, false);
+	env.doc.fire('htmx:beforeRequest', {
+		detail: { target: host, elt: trigger },
+	});
 	assert.equal(trigger.getAttribute('aria-busy'), 'true');
 	assert.equal(
 		trigger.classList.contains(
@@ -278,12 +267,9 @@ test('preload-on-intent debounces hover/focus at 65ms, warms immediately on poin
 		),
 		true
 	);
-	resolveSlowFetch({
-		ok: true,
-		redirected: false,
-		text: async () => '<div data-provider-modal="access"></div>',
+	env.doc.fire('htmx:afterSwap', {
+		detail: { target: host, requestConfig: { elt: trigger } },
 	});
-	await new Promise((r) => setTimeout(r, 0));
 	assert.equal(
 		trigger.classList.contains(
 			'ran-booster-enhanced-mutation__submitter--busy'
@@ -291,14 +277,51 @@ test('preload-on-intent debounces hover/focus at 65ms, warms immediately on poin
 		false
 	);
 	assert.equal(trigger.getAttribute('aria-busy'), null);
+	assert.equal(env.openDialogCalls.length, 2);
 
-	// pagehide clears cached preload entries.
+	// pagehide clears warmed preload entries.
 	env.doc.fire('focusin', makeEvent({ target: trigger }));
 	env.flushTimers((t) => t.delay === 65);
-	assert.equal(fetchCalls.length, 3);
+	await new Promise((r) => setTimeout(r, 0));
+	assert.equal(fetchCalls.length, 2);
 	env.win.fire('pagehide', makeEvent());
 	env.doc.fire('pointerdown', makeEvent({ target: trigger, button: 0 }));
-	assert.equal(fetchCalls.length, 4);
+	assert.equal(fetchCalls.length, 3);
+});
+
+test('modified clicks and missing ranBoosterOpenDialog preserve native href navigation without HTMX interception', () => {
+	const hxUrl = `${MODAL_ENDPOINT}&modal=access&id=cred_1`;
+	const trigger = makeModalTrigger(hxUrl, { 'data-modal': 'access' });
+	const env = boot();
+	for (const mod of [
+		{ ctrlKey: true },
+		{ metaKey: true },
+		{ shiftKey: true },
+		{ altKey: true },
+		{ button: 1 },
+	]) {
+		let stopped = false;
+		const ev = makeEvent({
+			target: trigger,
+			...mod,
+			stopImmediatePropagation: () => (stopped = true),
+		});
+		env.doc.fire('click', ev);
+		assert.equal(stopped, true);
+		assert.equal(ev.defaultPrevented, false);
+	}
+
+	// Missing dialog runtime also stops HTMX without preventing native link navigation.
+	const noDialogEnv = boot({ withDialog: false });
+	let stopped = false;
+	const ev = makeEvent({
+		target: trigger,
+		button: 0,
+		stopImmediatePropagation: () => (stopped = true),
+	});
+	noDialogEnv.doc.fire('click', ev);
+	assert.equal(stopped, true);
+	assert.equal(ev.defaultPrevented, false);
 });
 
 test('syncFormValidity applies aria-invalid, summary aria-describedby, focus, and clears on input after 422 OOB swap', async () => {
@@ -367,7 +390,7 @@ test('syncFormValidity applies aria-invalid, summary aria-describedby, focus, an
 	assert.equal(focused, 1);
 });
 
-test('pendingDeleteAlert opens dialog with visible error recovery on 4xx/5xx and ignores redirected/non-modal HTML', async () => {
+test('pendingDeleteAlert recovers visibly on 4xx/5xx and htmx:beforeSwap rejects redirected or non-modal HTML', () => {
 	const errorRegion = makeEl({ hidden: true, textContent: 'Delete failed.' });
 	const delForm = makeEl(
 		{
@@ -403,36 +426,18 @@ test('pendingDeleteAlert opens dialog with visible error recovery on 4xx/5xx and
 		{ 'data-provider-modal': 'delete-access' }
 	);
 	const host = makeEl({
-		hidden: true,
-		selectors: { '[data-provider-modal="delete-access"]': delModal },
+		id: 'ran-booster-provider-modal-host',
+		selectors: { '[data-provider-modal]': delModal },
 		replaceChildren() {},
 	});
-	const { region, trigger } = makeRegionAndTrigger(
-		host,
-		{ 'data-id': 'cred_1' },
-		'ran-booster-open-delete-credential-modal'
-	);
-	let mode = 'alert';
-	const env = boot({
-		byId: { 'ran-booster-provider-profile-region': region },
-		fetchImpl: async () =>
-			mode === 'redirect'
-				? {
-						ok: true,
-						redirected: true,
-						text: async () =>
-							'<div data-provider-modal="delete-access"></div>',
-					}
-				: {
-						ok: true,
-						redirected: false,
-						text: async () =>
-							'<div data-provider-modal="delete-access" data-dialog-mode="alert"></div>',
-					},
-	});
+	const hxUrl = `${MODAL_ENDPOINT}&modal=delete-access&id=cred_1`;
+	const trigger = makeModalTrigger(hxUrl, { 'data-id': 'cred_1' });
+	const env = boot({ byId: { 'ran-booster-provider-modal-host': host } });
 
-	env.doc.fire('click', makeEvent({ target: trigger, button: 0 }));
-	await new Promise((r) => setTimeout(r, 0));
+	// Declarative HTMX swap opens AlertDialog; 403/500 failure opens Dialog with visible error.
+	env.doc.fire('htmx:afterSwap', {
+		detail: { target: host, requestConfig: { elt: trigger } },
+	});
 	assert.equal(env.confirmCalls.length, 1);
 	env.confirmCalls[0].onConfirm();
 	assert.equal(trigger.getAttribute('aria-busy'), 'true');
@@ -444,49 +449,35 @@ test('pendingDeleteAlert opens dialog with visible error recovery on 4xx/5xx and
 	assert.equal(errorRegion.hidden, false);
 	assert.equal(env.announcements.at(-1)?.politeness, 'assertive');
 
-	// Redirected response falls back to trigger.href without calling htmx.process again.
-	mode = 'redirect';
-	const processedBefore = env.processedHosts.length;
-	env.doc.fire('click', makeEvent({ target: trigger, button: 0 }));
-	await new Promise((r) => setTimeout(r, 0));
-	assert.equal(env.processedHosts.length, processedBefore);
+	// Redirected response cancels swap and falls back to trigger.href.
+	const beforeSwap = {
+		detail: {
+			target: host,
+			shouldSwap: true,
+			serverResponse: '<div data-provider-modal="delete-access"></div>',
+			requestConfig: { elt: trigger },
+			xhr: {
+				status: 200,
+				responseURL: 'https://example.test/wp-login.php',
+			},
+		},
+	};
+	env.doc.fire('htmx:beforeSwap', beforeSwap);
+	assert.equal(beforeSwap.detail.shouldSwap, false);
 	assert.equal(env.assignedUrls.length, 1);
 });
 
-test('replace_credential deep-link cleans URL and manual setup discards unsaved secrets on Cancel/Close', () => {
+test('manual-setup HTMX modal discards unsaved secrets, removes hidden no-JS source, and replace_credential cleans URL', () => {
 	const access = makeAccessModal('cred_1');
-	let removed = 0;
-	access.modal.remove = () => (removed += 1);
-	const region = makeEl({ id: 'ran-booster-provider-profile-region' });
-	const trigger = makeEl(
-		{ closest: () => region },
-		{ 'data-modal': 'access', 'data-id': 'cred_1' }
-	);
-	const env = boot({
-		url: 'https://example.test/wp-admin/admin.php?page=ran-booster&tab=gh&view=credentials&replace_credential=cred_1&return_page=ran-booster-plugins#ran-booster-credential-editor',
-		elements: { '#ran-booster-credential-editor': access.modal },
-		lists: {
-			'.ran-booster-open-credential-modal[data-modal="access"]': [
-				trigger,
-			],
-		},
-	});
-	assert.equal(env.openDialogCalls.length, 1);
-	assert.equal(
-		env.replacedUrls[0]?.url,
-		'https://example.test/wp-admin/admin.php?page=ran-booster&tab=gh&view=credentials'
-	);
-	env.closeLastDialog();
-	assert.equal(removed, 1);
-
-	// Manual setup generation failure clears stale secret and never leaks it to status text.
+	let removedEditor = 0;
+	let removedSource = 0;
+	access.modal.remove = () => (removedEditor += 1);
+	const hiddenSource = makeEl({ remove: () => (removedSource += 1) });
+	const trigger = makeEl({}, { 'data-modal': 'access', 'data-id': 'cred_1' });
 	const secretInput = makeEl({
 		type: 'password',
 		value: 'stale-unsaved-secret',
 		disabled: true,
-	});
-	const visibility = makeEl({
-		dataset: { showLabel: 'Show', hideLabel: 'Hide' },
 	});
 	const status = makeEl({
 		dataset: { generationFailedMessage: 'Generation failed.' },
@@ -495,21 +486,21 @@ test('replace_credential deep-link cleans URL and manual setup discards unsaved 
 		hidden: true,
 		selectors: {
 			'[data-webhook-secret-input]': secretInput,
-			'[data-webhook-secret-visibility]': visibility,
+			'[data-webhook-secret-visibility]': makeEl({
+				dataset: { showLabel: 'Show', hideLabel: 'Hide' },
+			}),
 			'[data-webhook-secret-visibility-icon]': makeEl(),
 			'[data-copy-value-button]': makeEl(),
 			'[data-copy-value-status]': status,
 		},
 	});
-	const optSaved = makeEl({ value: 'saved:wh_1' });
-	const optReplace = makeEl({
-		value: '__replace__',
-		dataset: { profileId: 'wh_1' },
-	});
 	const select = makeEl({
 		value: 'saved:wh_1',
 		dataset: { initialValue: 'saved:wh_1' },
-		options: [optSaved, optReplace],
+		options: [
+			makeEl({ value: 'saved:wh_1' }),
+			makeEl({ value: '__replace__', dataset: { profileId: 'wh_1' } }),
+		],
 		selectedIndex: 0,
 	});
 	const cancelBtn = makeEl();
@@ -519,39 +510,65 @@ test('replace_credential deep-link cleans URL and manual setup discards unsaved 
 			'[data-ran-booster-manual-secret-save]': makeEl(),
 		},
 	});
-	const manualForm = makeEl({
-		selectors: { '[data-ran-booster-manual-secret-cancel]': cancelBtn },
-	});
 	const content = makeEl({
 		selectors: {
 			'[data-ran-booster-manual-secret-select]': select,
 			'[data-ran-booster-manual-setup-footer]': footer,
-			'[data-ran-booster-manual-secret-form]': manualForm,
+			'[data-ran-booster-manual-secret-form]': makeEl({
+				selectors: {
+					'[data-ran-booster-manual-secret-cancel]': cancelBtn,
+				},
+			}),
 			'[data-webhook-secret-tools]': tools,
 		},
 		querySelectorAll: (sel) =>
 			sel === '[data-webhook-secret-tools]' ? [tools] : [],
 	});
-	const openBtn = makeEl({
-		closest: () =>
-			makeEl({
-				selectors: {
-					'[data-ran-booster-manual-setup-source]': makeEl({
-						selectors: {
-							'[data-ran-booster-manual-setup-content]': content,
-						},
-					}),
-				},
-			}),
+	const manualNode = makeEl(
+		{
+			dataset: { dialogTitle: 'Manual setup' },
+			selectors: { '[data-ran-booster-manual-setup-content]': content },
+		},
+		{ 'data-provider-modal': 'manual-setup' }
+	);
+	const host = makeEl({
+		id: 'ran-booster-provider-modal-host',
+		selectors: { '[data-provider-modal]': manualNode },
+		replaceChildren() {},
 	});
-	boot({
+	const manualTrigger = makeModalTrigger(
+		`${MODAL_ENDPOINT}&modal=manual-setup&repository_id=101`
+	);
+	const env = boot({
 		failGenerate: true,
+		url: 'https://example.test/wp-admin/admin.php?page=ran-booster&tab=gh&view=credentials&replace_credential=cred_1&return_page=ran-booster-plugins#ran-booster-credential-editor',
+		byId: { 'ran-booster-provider-modal-host': host },
+		elements: {
+			'#ran-booster-credential-editor': access.modal,
+			'[data-ran-booster-manual-setup-open][hx-get]': manualTrigger,
+		},
 		lists: {
-			'[data-ran-booster-manual-setup-content]': [content],
-			'[data-ran-booster-manual-setup-open]': [openBtn],
+			'.ran-booster-open-credential-modal[data-modal="access"]': [
+				trigger,
+			],
+			'[data-ran-booster-manual-setup-source]': [hiddenSource],
 		},
 	});
-	openBtn.fire('click');
+	assert.equal(removedSource, 1);
+	assert.equal(env.openDialogCalls.length, 1);
+	assert.equal(
+		env.replacedUrls[0]?.url,
+		'https://example.test/wp-admin/admin.php?page=ran-booster&tab=gh&view=credentials'
+	);
+	env.closeLastDialog();
+	assert.equal(removedEditor, 1);
+
+	// Declarative HTMX swap of modal=manual-setup opens Dialog and discards unsaved secrets on error/Cancel.
+	env.doc.fire('htmx:afterSwap', {
+		detail: { target: host, requestConfig: { elt: manualTrigger } },
+	});
+	assert.equal(env.openDialogCalls.length, 2);
+	assert.equal(env.processedNodes.includes(content), true);
 	select.value = '__replace__';
 	select.selectedIndex = 1;
 	select.fire('change');

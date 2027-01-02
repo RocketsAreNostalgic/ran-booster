@@ -849,6 +849,7 @@ final class ProviderModalValidationTest extends TroubleshootingViewTestCase {
 
 		$editable       = array(
 			'id'                 => 'wh_owner_1',
+			'provider_code'      => 'github',
 			'label'              => 'Shared org hook',
 			'scope'              => 'owner',
 			'scope_label'        => 'Owner',
@@ -862,7 +863,7 @@ final class ProviderModalValidationTest extends TroubleshootingViewTestCase {
 		self::assert_xpath_count( 1, $editable_xpath, '//*[@data-ran-booster-repository-webhook-secret]//*[contains(@class,"ran-booster-repository-webhook-management__secret-cue")][normalize-space(.)="Active secret"]' );
 		self::assert_xpath_count( 1, $editable_xpath, '//*[@data-ran-booster-repository-webhook-secret]//*[contains(@class,"ran-booster-repository-webhook-management__secret-name")][normalize-space(.)="Shared org hook"]' );
 		self::assert_xpath_count( 0, $editable_xpath, '//*[@data-ran-booster-repository-webhook-secret]//strong' );
-		self::assert_xpath_count( 1, $editable_xpath, '//a[@href="https://example.test/edit"][@data-modal="webhook"][@data-id="wh_owner_1"][@data-webhook-in-use="1"][contains(@class,"is-minimal")][contains(@class,"is-compact")][not(contains(@class,"is-outline"))]' );
+		self::assert_xpath_count( 1, $editable_xpath, '//a[@href="https://example.test/edit"][@data-modal="webhook"][@data-id="wh_owner_1"][contains(@hx-get,"modal=webhook")][contains(@hx-get,"id=wh_owner_1")][@hx-target="#ran-booster-provider-modal-host"][@hx-select="unset"][@hx-swap="innerHTML"][@hx-sync="#ran-booster-provider-modal-host:replace"][@hx-push-url="false"][contains(@class,"is-minimal")][contains(@class,"is-compact")][not(contains(@class,"is-outline"))]' );
 
 		$ro_xpath = $this->xpath( $render( $editable, true ) );
 		self::assert_xpath_count( 1, $ro_xpath, '//button[@type="button"][@disabled][@aria-disabled="true"][contains(@class,"is-minimal")][contains(@class,"is-compact")][not(contains(@class,"is-outline"))][normalize-space(.)="Edit secret"]' );
@@ -915,9 +916,9 @@ final class ProviderModalValidationTest extends TroubleshootingViewTestCase {
 				)
 			)
 		);
-		self::assert_xpath_count( 1, $host_xpath, '//div[contains(@class,"ran-booster-credential-config-field")][@data-host-determining-kinds="pat"]' );
-		self::assert_xpath_count( 1, $host_xpath, '//input[@id="ran-booster-access-config-instance_url"][@type="url"][@required][@value="https://gitlab.two.example"][@data-original-value="https://gitlab.one.example"]' );
-		self::assert_xpath_count( 1, $host_xpath, '//select[@id="ran-booster-access-kind"][@data-original-kind="pat"]' );
+		self::assert_xpath_count( 1, $host_xpath, '//div[contains(@class,"ran-booster-credential-config-field")][not(@data-host-determining-kinds)]' );
+		self::assert_xpath_count( 1, $host_xpath, '//input[@id="ran-booster-access-config-instance_url"][@type="url"][@required][@value="https://gitlab.two.example"][not(@data-original-value)]' );
+		self::assert_xpath_count( 1, $host_xpath, '//select[@id="ran-booster-access-kind"][not(@data-original-kind)]' );
 		self::assert_xpath_count( 1, $host_xpath, '//input[@id="ran-booster-access-secret"][@aria-invalid="true"][@autofocus]' );
 
 		$input_json = (string) wp_json_encode(

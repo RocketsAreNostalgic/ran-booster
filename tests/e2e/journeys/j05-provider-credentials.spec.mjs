@@ -73,6 +73,7 @@ const SNAPSHOTTED_OPTIONS = [
 	'ran_booster_credential_expiry_observations',
 	'ran_booster_public_repository_lookup_profiles',
 	'ran_booster_repository_branch_check_evidence',
+	'ran_e2e_webhook_public_origin',
 	'auto_updater.lock',
 	'ran_booster_updater_lock_owner',
 ];
@@ -491,67 +492,94 @@ test.describe('J05: Provider Credentials & First-Run Secure Storage', () => {
 		expect(postRotateSecretCheck.matchesExpected).toBe(true);
 		expect(postRotateSecretCheck.matchesPrevious).toBe(false);
 
-		// Verify #2889 AlertDialog 4xx recovery: a 422 refusal during AlertDialog delete
-		// re-opens the dialog with visible error feedback without losing dialog state.
-		let failDeleteOnce = true;
-		const interceptDelete422 = async (route) => {
+		// Verify #2889 AlertDialog real server 4xx (tampered nonce -> 403) AND 5xx recovery:
+		// both re-open the dialog with visible error feedback without losing dialog state.
+		await rotatedRow
+			.getByRole('link', { name: 'Delete', exact: true })
+			.click();
+		expect(page.url()).not.toContain('admin-ajax.php');
+		const refusedAlert4xx = page.getByRole('alertdialog', {
+			name: 'Delete repository credential?',
+		});
+		await expect(refusedAlert4xx).toBeVisible();
+		// Tamper the delete form nonce so the real WordPress PHP endpoint refuses with HTTP 403.
+		await page.evaluate(() => {
+			const nonce = document.querySelector(
+				'#ran-booster-delete-access-profile-form input[name="_wpnonce"]'
+			);
+			if (nonce) {
+				nonce.value = 'invalid-e2e-nonce';
+			}
+		});
+		await refusedAlert4xx
+			.getByRole('button', { name: 'Delete', exact: true })
+			.click();
+		const recovered4xxDialog = page.getByRole('dialog', {
+			name: 'Delete repository credential?',
+		});
+		await expect(recovered4xxDialog).toBeVisible({ timeout: 15_000 });
+		await expect(
+			recovered4xxDialog.locator(
+				'#ran-booster-delete-access-profile-error'
+			)
+		).toBeVisible();
+		await expect(
+			recovered4xxDialog.locator(
+				'#ran-booster-delete-access-profile-error'
+			)
+		).toContainText(/security check|expired|reload/i);
+		await expect(rotatedRow).toHaveCount(1);
+		await recovered4xxDialog
+			.getByRole('button', { name: 'Cancel', exact: true })
+			.click();
+		await expect(recovered4xxDialog).toHaveCount(0);
+
+		let failDelete500Once = true;
+		const interceptDelete500 = async (route) => {
 			const req = route.request();
 			if (
-				failDeleteOnce &&
+				failDelete500Once &&
 				req.method() === 'POST' &&
 				(req.postData() || '').includes('delete-access-profile')
 			) {
-				failDeleteOnce = false;
+				failDelete500Once = false;
 				await route.fulfill({
-					status: 422,
-					contentType: 'text/html; charset=utf-8',
-					headers: {
-						'Cache-Control':
-							'no-store, no-cache, must-revalidate, max-age=0',
-						'HX-Retarget':
-							'#ran-booster-delete-access-profile-error',
-						'HX-Reselect': 'unset',
-						'HX-Reswap': 'outerHTML',
-					},
-					body: '<div id="ran-booster-delete-access-profile-error" class="notice notice-error inline ran-wp-ui-notice ran-wp-ui-box-sizing is-error" data-ran-booster-admin-mutation-error tabindex="-1" role="alert" data-ran-booster-ui-notice data-ran-booster-ui-notice-intent="error" data-ran-booster-ui-notice-scope="global"><div class="ran-wp-ui-text is-body-md ran-wp-ui-notice__description" data-ran-booster-ui-notice-content><p data-ran-booster-ui-notice-primary>Simulated 422 delete refusal.</p></div></div>',
+					status: 500,
+					contentType: 'text/plain; charset=utf-8',
+					body: 'Internal Server Error',
 				});
 				return;
 			}
 			await route.continue().catch(() => {});
 		};
-		await page.route('**/wp-admin/admin.php**', interceptDelete422);
+		await page.route('**/wp-admin/admin.php**', interceptDelete500);
 		try {
 			await rotatedRow
 				.getByRole('link', { name: 'Delete', exact: true })
 				.click();
-			const refusedAlert = page.getByRole('alertdialog', {
+			const refusedAlert5xx = page.getByRole('alertdialog', {
 				name: 'Delete repository credential?',
 			});
-			await expect(refusedAlert).toBeVisible();
-			await refusedAlert
+			await expect(refusedAlert5xx).toBeVisible();
+			await refusedAlert5xx
 				.getByRole('button', { name: 'Delete', exact: true })
 				.click();
-			const recoveredDialog = page.getByRole('dialog', {
+			const recovered5xxDialog = page.getByRole('dialog', {
 				name: 'Delete repository credential?',
 			});
-			await expect(recoveredDialog).toBeVisible({ timeout: 15_000 });
+			await expect(recovered5xxDialog).toBeVisible({ timeout: 15_000 });
 			await expect(
-				recoveredDialog.locator(
+				recovered5xxDialog.locator(
 					'#ran-booster-delete-access-profile-error'
 				)
 			).toBeVisible();
-			await expect(
-				recoveredDialog.locator(
-					'#ran-booster-delete-access-profile-error'
-				)
-			).toContainText('Simulated 422 delete refusal.');
 			await expect(rotatedRow).toHaveCount(1);
-			await recoveredDialog
+			await recovered5xxDialog
 				.getByRole('button', { name: 'Cancel', exact: true })
 				.click();
-			await expect(recoveredDialog).toHaveCount(0);
+			await expect(recovered5xxDialog).toHaveCount(0);
 		} finally {
-			await page.unroute('**/wp-admin/admin.php**', interceptDelete422);
+			await page.unroute('**/wp-admin/admin.php**', interceptDelete500);
 		}
 
 		// Delete the synthetic credential via @wordpress/ui AlertDialog confirmation (#1296 revocation note).
@@ -650,7 +678,11 @@ test.describe('J05: Provider Credentials & First-Run Secure Storage', () => {
 			errors.consoleErrors.filter(
 				(m) =>
 					!m.includes('status of 422') &&
-					!m.includes('Response Status Error Code 422')
+					!m.includes('Response Status Error Code 422') &&
+					!m.includes('status of 403') &&
+					!m.includes('Response Status Error Code 403') &&
+					!m.includes('status of 500') &&
+					!m.includes('Response Status Error Code 500')
 			)
 		).toEqual([]);
 	});
@@ -1439,8 +1471,9 @@ test.describe('J05: Provider Credentials & First-Run Secure Storage', () => {
 		errors.assertClean();
 	});
 
-	test('enforces hx-history="false" on manual setup and serves read-only manual-setup when CredentialAuthority is not held', async ({
+	test('enforces hx-history="false", declarative manual-setup modal, read-only authority boundary, and native href fallbacks', async ({
 		browser,
+		context,
 		page,
 	}) => {
 		const runtime = setupJ05Harness('j05-manual-ro');
@@ -1474,13 +1507,13 @@ test.describe('J05: Provider Credentials & First-Run Secure Storage', () => {
 						repository: `e2e-fixtures/${slug}`,
 						providerRepositoryId: '905999',
 						subdirectory: '',
-						deploymentPolicy: 'branch',
+						deploymentPolicy: 'automatic',
 					},
 				},
 			],
 		});
 		wpEval(
-			"$role = (string) getenv('E2E_RO_ROLE'); $user = (string) getenv('E2E_RO_USER'); $pass = (string) getenv('E2E_RO_PASS'); remove_role($role); add_role($role, 'J05 Options Only', array('read' => true, 'manage_options' => true)); $e = get_user_by('login', $user); if ($e instanceof WP_User) { require_once ABSPATH . 'wp-admin/includes/user.php'; wp_delete_user($e->ID); } wp_insert_user(array('user_login' => $user, 'user_pass' => $pass, 'user_email' => $user . '@example.invalid', 'role' => $role));",
+			"update_option('ran_e2e_webhook_public_origin', 'https://booster-e2e.example.com', false); $role = (string) getenv('E2E_RO_ROLE'); $user = (string) getenv('E2E_RO_USER'); $pass = (string) getenv('E2E_RO_PASS'); remove_role($role); add_role($role, 'J05 Options Only', array('read' => true, 'manage_options' => true)); $e = get_user_by('login', $user); if ($e instanceof WP_User) { require_once ABSPATH . 'wp-admin/includes/user.php'; wp_delete_user($e->ID); } wp_insert_user(array('user_login' => $user, 'user_pass' => $pass, 'user_email' => $user . '@example.invalid', 'role' => $role));",
 			{
 				E2E_RO_ROLE: role,
 				E2E_RO_USER: username,
@@ -1490,40 +1523,56 @@ test.describe('J05: Provider Credentials & First-Run Secure Storage', () => {
 
 		const repoUrl = `${runtime.baseUrl}/wp-admin/admin.php?page=ran-booster&tab=gh&panel=repositories&repository=905999`;
 
-		// 1. Full admin sees hx-history="false" on #ran-booster-provider-modal-host and manual setup secret form.
+		// 1. Full admin opens declarative HTMX Manual setup modal; asserts live DOM hx-history="false", zero duplicate source, and 404 on unknown repo.
 		await page.setViewportSize(VIEWPORTS.desktop);
 		await loginAsAdmin(page, runtime);
 		await page.goto(repoUrl, { waitUntil: 'domcontentloaded' });
 		await expect(
 			page.locator('#ran-booster-provider-modal-host')
 		).toHaveAttribute('hx-history', 'false');
+		await expect(
+			page.locator('[data-ran-booster-manual-setup-source]')
+		).toHaveCount(0);
+		const manualBtn = page.locator('[data-ran-booster-manual-setup-open]');
+		await expect(manualBtn).toBeVisible();
+		await expect(manualBtn).toHaveAttribute(
+			'hx-get',
+			/modal=manual-setup.*repository_id=905999/
+		);
+		await expect(manualBtn).toHaveAttribute('hx-push-url', 'false');
+		await manualBtn.click();
+		const manualDialog = page.getByRole('dialog', { name: 'Manual setup' });
+		await expect(manualDialog).toBeVisible({ timeout: 15_000 });
+		expect(page.url()).not.toContain('admin-ajax.php');
+		await expect(
+			manualDialog.locator('#ran-booster-manual-webhook-secret-form')
+		).toHaveAttribute('hx-history', 'false');
+		await scanBoosterAccessibility(page, {
+			journey: 'J05',
+			state: 'manual-setup-dialog',
+			media: 'default',
+		});
+		await manualDialog.getByRole('button', { name: 'Close' }).click();
+		await expect(manualDialog).toHaveCount(0);
+
 		const adminModalBase = await page
 			.locator('#ran-booster-provider-profile-region')
 			.getAttribute('data-ran-booster-provider-modal-url');
 		expect(adminModalBase).toBeTruthy();
-		const adminManual = await page.evaluate(
-			async ({ base, repo }) => {
+		const unknownStatus = await page.evaluate(
+			async ({ base }) => {
 				const u = new URL(base, window.location.href);
 				u.searchParams.set('modal', 'manual-setup');
-				u.searchParams.set('repository_id', repo);
+				u.searchParams.set('repository_id', '999999');
 				const res = await fetch(u.toString(), {
 					credentials: 'same-origin',
 					headers: { 'HX-Request': 'true' },
 				});
-				return {
-					status: res.status,
-					cacheControl: res.headers.get('cache-control') || '',
-					body: await res.text(),
-				};
+				return res.status;
 			},
-			{ base: adminModalBase, repo: `e2e-fixtures/${slug}` }
+			{ base: adminModalBase }
 		);
-		expect(adminManual.status).toBe(200);
-		expect(adminManual.cacheControl).toContain('no-store');
-		expect(adminManual.body).toContain(
-			'id="ran-booster-manual-webhook-secret-form"'
-		);
-		expect(adminManual.body).toContain('hx-history="false"');
+		expect(unknownStatus).toBe(404);
 
 		// 2. manage_options-only user (!CredentialAuthority::held()) still accesses read-only manual-setup (200, no <form>) while access modal returns 403.
 		const roContext = await browser.newContext();
@@ -1546,10 +1595,10 @@ test.describe('J05: Provider Credentials & First-Run Secure Storage', () => {
 			expect(roModalBase).toBeTruthy();
 
 			const roManual = await roPage.evaluate(
-				async ({ base, repo }) => {
+				async ({ base }) => {
 					const u = new URL(base, window.location.href);
 					u.searchParams.set('modal', 'manual-setup');
-					u.searchParams.set('repository_id', repo);
+					u.searchParams.set('repository_id', '905999');
 					const res = await fetch(u.toString(), {
 						credentials: 'same-origin',
 						headers: { 'HX-Request': 'true' },
@@ -1567,7 +1616,7 @@ test.describe('J05: Provider Credentials & First-Run Secure Storage', () => {
 						deniedStatus: denied.status,
 					};
 				},
-				{ base: roModalBase, repo: `e2e-fixtures/${slug}` }
+				{ base: roModalBase }
 			);
 			expect(roManual.status).toBe(200);
 			expect(roManual.cacheControl).toContain('no-store');
@@ -1575,11 +1624,46 @@ test.describe('J05: Provider Credentials & First-Run Secure Storage', () => {
 				'data-provider-modal="manual-setup"'
 			);
 			expect(roManual.body).toContain('hx-history="false"');
+			expect(roManual.body).toContain(
+				'https://booster-e2e.example.com/wp-json/ran-booster/v1/webhooks/gh'
+			);
 			expect(roManual.body).not.toContain('<form');
 			expect(roManual.deniedStatus).toBe(403);
 		} finally {
 			await roContext.close();
 		}
+
+		// 3. Modified click AND missing ranBoosterOpenDialog both preserve native href navigation without HTMX interception.
+		const credsUrl = `${runtime.baseUrl}/wp-admin/admin.php?page=ran-booster&tab=gh&view=credentials`;
+		await page.goto(credsUrl, { waitUntil: 'domcontentloaded' });
+		const addLink = page.getByRole('link', {
+			name: 'Add credential',
+			exact: true,
+		});
+		await expect(addLink).toHaveAttribute('hx-push-url', 'false');
+		const popupPromise = context.waitForEvent('page');
+		await addLink.click({
+			modifiers: [process.platform === 'darwin' ? 'Meta' : 'Control'],
+		});
+		const popup = await popupPromise;
+		await popup.waitForLoadState('domcontentloaded');
+		expect(popup.url()).toContain('add_credential=1');
+		expect(popup.url()).not.toContain('admin-ajax.php');
+		await expect(page.getByRole('dialog')).toHaveCount(0);
+		await popup.close();
+
+		await page.evaluate(() => {
+			delete window.ranBoosterOpenDialog;
+		});
+		await Promise.all([
+			page.waitForURL(/add_credential=1/),
+			addLink.click(),
+		]);
+		expect(page.url()).not.toContain('admin-ajax.php');
+		await expect(
+			page.locator('#ran-booster-credential-editor')
+		).toBeVisible();
+		await expect(page.getByRole('dialog')).toHaveCount(0);
 
 		assertZeroBlockedOutbound();
 		await assertNoPhpErrors(page, { logOffset: phpLogOffset });

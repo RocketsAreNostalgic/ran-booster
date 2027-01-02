@@ -276,11 +276,14 @@ if ( ! empty( $provider['capabilities']['webhooks'] ) ) {
 	require __DIR__ . '/manual-setup.php';
 	$manual_setup_html = (string) ob_get_clean();
 }
-$summary_secret_label = $storage_unavailable
+$summary_secret_label   = $storage_unavailable
 	? __( 'Unavailable', 'ran-booster' )
 	: ( $credential_authority_held && is_array( $active_repository_secret )
 		? $active_repository_secret['label'] . ' (' . $active_repository_secret['scope_label'] . ')'
 		: '' );
+$manual_setup_modal_url = isset( $provider_modal_url ) && is_callable( $provider_modal_url ) && '' !== $selected_repo_id
+	? (string) $provider_modal_url( 'manual-setup', '', array( 'repository_id' => $selected_repo_id ) )
+	: '';
 $repository_detail_renderer->render(
 	$selected_repository_row,
 	$provider['label'],
@@ -288,7 +291,7 @@ $repository_detail_renderer->render(
 	$webhook_assistance_site_ready,
 	$webhook_assistance_site_ready ? \RAN\Admin\WebhookManagement\Display\WebhookDisplayModel::receiver_ready_message() : implode( ' ', $webhook_site_reasons ),
 	null !== $webhook_management && $webhook_management->has_management_capability( $provider['code'] )
-		? static function () use ( $webhook_management, $provider, $requested_repository_id, $provider_return_url, $has_branch_consumer, $selected_repository_row, $manual_setup_html, $has_webhook_settings ): bool|string {
+		? static function () use ( $webhook_management, $provider, $requested_repository_id, $provider_return_url, $has_branch_consumer, $selected_repository_row, $manual_setup_html, $has_webhook_settings, $manual_setup_modal_url ): bool|string {
 			return $webhook_management->render_repository_webhook_setup(
 				$provider['code'],
 				$requested_repository_id,
@@ -297,7 +300,8 @@ $repository_detail_renderer->render(
 				(string) ( $selected_repository_row['repository'] ?? '' ),
 				$selected_repository_row,
 				$manual_setup_html,
-				$has_webhook_settings
+				$has_webhook_settings,
+				$manual_setup_modal_url
 			) ?? true;
 		}
 		: null,

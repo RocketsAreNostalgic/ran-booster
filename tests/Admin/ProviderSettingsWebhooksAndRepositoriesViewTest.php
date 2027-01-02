@@ -155,7 +155,11 @@ final class ProviderSettingsWebhooksAndRepositoriesViewTest extends Troubleshoot
 				'data-ran-booster-receiver-tabs',
 				'data-ran-booster-receiver-panel="automated"',
 				'hide-if-js" data-ran-booster-receiver-panel="manual"',
+				'aria-label="Repository integration views"',
+				'hx-target="#ran-booster-provider-task-panel"',
+				'hx-select="#ran-booster-provider-task-panel"',
 				'hx-history="false"',
+				'data-ran-booster-provider-task-progress',
 			)
 		);
 		self::assert_omits_all( $html, array( 'role="tablist"', 'role="tab"', 'role="tabpanel"' ) );

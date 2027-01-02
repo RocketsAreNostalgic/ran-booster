@@ -119,7 +119,7 @@ $repository_placeholder = array() === $locator_examples
 <section id="ran-booster-troubleshooting-diagnostics-region" class="ran-booster-page-shell ran-booster-troubleshooting" aria-labelledby="ran-booster-troubleshooting-heading">
 	<?php \RAN\Admin\Component\PageHeader::print( 'tools', __( 'Troubleshooting', 'ran-booster' ), 'ran-booster-troubleshooting-heading', __( 'Run protected checks, temporarily capture Booster events, or review recent update activity.', 'ran-booster' ) ); ?>
 
-	<div class="ran-booster-page-shell__body">
+	<div id="ran-booster-troubleshooting-panel-region" class="ran-booster-page-shell__body">
 		<?php
 		\RAN\Admin\Component\AdminNotice::print_text(
 			'error',
@@ -133,16 +133,34 @@ $repository_placeholder = array() === $locator_examples
 				),
 			)
 		);
+		\RAN\Admin\Component\SectionTabs::print(
+			__( 'Troubleshooting views', 'ran-booster' ),
+			array_map(
+				static fn ( array $item ): array => array(
+					'label'      => $item['label'],
+					'url'        => $item['url'],
+					'icon'       => $item['icon'],
+					'current'    => $troubleshooting_panel === $item['key'],
+					'attributes' => array(
+						'hx-get'        => $item['request_url'],
+						'aria-controls' => 'ran-booster-troubleshooting-panel-region',
+					),
+				),
+				$secondary_navigation
+			),
+			classes: array( 'ran-booster-troubleshooting__tabs' ),
+			attributes: array(
+				'hx-boost'    => 'true',
+				'hx-target'   => '#ran-booster-troubleshooting-panel-region',
+				'hx-select'   => '#ran-booster-troubleshooting-panel-region',
+				'hx-swap'     => 'outerHTML transition:false show:none',
+				'hx-push-url' => 'true',
+				'hx-history'  => 'false',
+				'hx-sync'     => '#ran-booster-troubleshooting-diagnostics-region:replace',
+			),
+			progress_label: __( 'Loading Troubleshooting view…', 'ran-booster' )
+		);
 		?>
-		<nav class="<?php echo esc_attr( \RAN\Admin\Component\SectionTabs::STRIP_CLASS ); ?> ran-booster-troubleshooting__tabs" aria-label="<?php echo esc_attr( __( 'Troubleshooting views', 'ran-booster' ) ); ?>" hx-boost="true" hx-target="#ran-booster-troubleshooting-diagnostics-region" hx-select="#ran-booster-troubleshooting-diagnostics-region" hx-swap="outerHTML transition:false show:none" hx-push-url="true" hx-history="false" hx-sync="#ran-booster-troubleshooting-diagnostics-region:replace">
-			<ul class="<?php echo esc_attr( \RAN\Admin\Component\SectionTabs::LIST_CLASS ); ?>">
-			<?php foreach ( $secondary_navigation as $secondary_item ) { ?>
-				<?php $secondary_current = $troubleshooting_panel === $secondary_item['key']; ?>
-				<li><a class="<?php echo esc_attr( \RAN\Admin\Component\SectionTabs::TAB_CLASS ); ?><?php echo $secondary_current ? ' current' : ''; ?>" href="<?php echo esc_url( $secondary_item['url'] ); ?>"<?php echo $secondary_current ? ' aria-current="page"' : ''; ?> hx-get="<?php echo esc_url( $secondary_item['request_url'] ); ?>" aria-controls="ran-booster-troubleshooting-diagnostics-region"><?php \RAN\Admin\Component\AdminIcon::print( $secondary_item['icon'], 'ran-booster-icon--muted', 14 ); ?><span><?php echo esc_html( $secondary_item['label'] ); ?></span></a></li>
-			<?php } ?>
-			</ul>
-			<p class="ran-booster-provider-task-progress" data-ran-booster-provider-task-progress hidden><span class="spinner is-active" aria-hidden="true"></span><span class="screen-reader-text"><?php esc_html_e( 'Loading Troubleshooting view…', 'ran-booster' ); ?></span></p>
-		</nav>
 
 		<?php
 		// The Diagnostics form (when providers are loaded), the Diagnostic report form and the Logging capture actions finish the Card with a footer band; Logging has none when the capture is unavailable or unreadable.

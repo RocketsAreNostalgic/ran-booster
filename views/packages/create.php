@@ -528,19 +528,6 @@ $create_form_action_url = add_query_arg(
 						<?php
 						\RAN\Admin\Component\AdminNotice::print(
 							'error',
-							'<p data-ran-booster-ui-notice-primary></p>',
-							array(
-								'id'         => 'ran-booster-package-mutation-error',
-								'global'     => true,
-								'attributes' => array(
-									'data-ran-booster-admin-mutation-error' => true,
-									'hidden'   => true,
-									'tabindex' => '-1',
-								),
-							)
-						);
-						\RAN\Admin\Component\AdminNotice::print(
-							'error',
 							'',
 							array(
 								'id'         => 'ran-booster-release-install-error',
@@ -576,8 +563,18 @@ $create_form_action_url = add_query_arg(
 										. ' hx-push-url="false"'
 										. ' hx-history="false"'
 									: '';
-								?>
-								<button type="submit" class="<?php echo esc_attr( \RAN\Admin\Component\ButtonClasses::primary() ); ?>"<?php echo '' !== trim( $package_paused_ids ) ? ' aria-describedby="' . esc_attr( trim( $package_paused_ids ) ) . '"' : ''; ?> data-ran-booster-install-submit="primary" data-ran-booster-install-label="<?php echo esc_attr( sprintf( /* translators: %s is plugin or theme. */ __( 'Install %s', 'ran-booster' ), $connect_type_label ) ); ?>" data-ran-booster-connect-label="<?php echo esc_attr( 'theme' === $connect_type_label ? __( 'Connect theme', 'ran-booster' ) : __( 'Connect plugin', 'ran-booster' ) ); ?>" data-ran-booster-replace-label="<?php esc_attr_e( 'Replace files and connect', 'ran-booster' ); ?>" data-ran-booster-busy-label="<?php echo esc_attr( '' !== $selected_connect ? __( 'Connecting…', 'ran-booster' ) : __( 'Installing…', 'ran-booster' ) ); ?>" data-ran-booster-busy-message="<?php echo esc_attr( '' !== $selected_connect ? __( 'Connecting. This can take a few seconds.', 'ran-booster' ) : __( 'Installing. This can take a few seconds.', 'ran-booster' ) ); ?>"<?php echo $connect_branch_dialog_attrs; // phpcs:ignore WordPress.Security.EscapeOutput.OutputNotEscaped -- Static HTMX attributes with esc_url() applied to hx-post above. ?><?php echo $is_managed_lookup_match ? ' hidden' : ''; ?> <?php disabled( ! $package_mutation_available || $has_blocking_lookup_error || ! $repository_found || $is_managed_lookup_match ); ?>><?php echo esc_html( '' !== $connect_primary_label ? $connect_primary_label : sprintf( /* translators: %s is plugin or theme. */ __( 'Install %s', 'ran-booster' ), $connect_type_label ) ); ?></button>
+								$primary_busy_label          = match ( true ) {
+									'' !== $selected_connect && ! $connect_older => __( 'Checking…', 'ran-booster' ),
+									'' !== $selected_connect                     => __( 'Connecting…', 'ran-booster' ),
+									default                                      => __( 'Installing…', 'ran-booster' ),
+								};
+								$primary_busy_message = match ( true ) {
+									'' !== $selected_connect && ! $connect_older => __( 'Checking package details. This can take a few seconds.', 'ran-booster' ),
+									'' !== $selected_connect                     => __( 'Connecting. This can take a few seconds.', 'ran-booster' ),
+									default                                      => __( 'Installing. This can take a few seconds.', 'ran-booster' ),
+								};
+	?>
+								<button type="submit" class="<?php echo esc_attr( \RAN\Admin\Component\ButtonClasses::primary() ); ?>"<?php echo '' !== trim( $package_paused_ids ) ? ' aria-describedby="' . esc_attr( trim( $package_paused_ids ) ) . '"' : ''; ?> data-ran-booster-install-submit="primary" data-ran-booster-install-label="<?php echo esc_attr( sprintf( /* translators: %s is plugin or theme. */ __( 'Install %s', 'ran-booster' ), $connect_type_label ) ); ?>" data-ran-booster-connect-label="<?php echo esc_attr( 'theme' === $connect_type_label ? __( 'Connect theme', 'ran-booster' ) : __( 'Connect plugin', 'ran-booster' ) ); ?>" data-ran-booster-replace-label="<?php esc_attr_e( 'Replace files and connect', 'ran-booster' ); ?>" data-ran-booster-busy-label="<?php echo esc_attr( $primary_busy_label ); ?>" data-ran-booster-busy-message="<?php echo esc_attr( $primary_busy_message ); ?>"<?php echo $connect_branch_dialog_attrs; // phpcs:ignore WordPress.Security.EscapeOutput.OutputNotEscaped -- Static HTMX attributes with esc_url() applied to hx-post above. ?><?php echo $is_managed_lookup_match ? ' hidden' : ''; ?> <?php disabled( ! $package_mutation_available || $has_blocking_lookup_error || ! $repository_found || $is_managed_lookup_match ); ?>><?php echo esc_html( '' !== $connect_primary_label ? $connect_primary_label : sprintf( /* translators: %s is plugin or theme. */ __( 'Install %s', 'ran-booster' ), $connect_type_label ) ); ?></button>
 								<button type="submit" class="<?php echo esc_attr( \RAN\Admin\Component\ButtonClasses::secondary() ); ?>"<?php echo '' !== $package_paused_ids ? ' aria-describedby="ran-booster-branch-paused-warning"' : ''; ?> data-ran-booster-install-submit="another" data-ran-booster-busy-label="<?php esc_attr_e( 'Installing…', 'ran-booster' ); ?>" data-ran-booster-busy-message="<?php esc_attr_e( 'Installing and preparing another. This can take a few seconds.', 'ran-booster' ); ?>" name="ran_booster[install_another]" value="1"<?php echo '' !== $selected_connect || $is_managed_lookup_match ? ' hidden' : ''; ?> <?php disabled( ! $package_mutation_available || $has_blocking_lookup_error || ! $repository_found || $is_managed_lookup_match ); ?>><?php esc_html_e( 'Install and add another', 'ran-booster' ); ?></button>
 							<?php } ?>
 						</div>

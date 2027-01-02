@@ -2016,21 +2016,18 @@ none`). Without JavaScript (or if the shared dialog runtime fails to open
   Branch package is in the changed-repository state, the `Switch to releases`
   disclosure trigger carries `aria-disabled="true"`, cannot open, and points
   `aria-describedby` at the repository-changed notice ID.
-- **Direct branch-to-branch switching:** On Branch-managed
-  package edit screens (`views/packages/fields/branch.php`), changing the
-  tracked branch (directly or through the inline **List branches** picker when
-  `RepositoryBranchLister` is available) reveals inline `Switch branch` and
-  `Cancel` actions. With JavaScript, submitting `Switch branch` posts an HTMX
-  fragment request (`HX-Request: true` on `ran_booster_branch_switch_preflight`)
-  that verifies the target branch and returns a PHP-rendered `"Switch branch?"`
-  confirmation fragment for the shared `@wordpress/ui` `Dialog`
-  (`window.ranBoosterOpenDialog`, `disablePointerDismissal: true`,
-  non-closable while submitting, failing closed if the dialog cannot open or on
-  `403`/`409`) gated by the required consent checkbox
-  (`data-ran-booster-switch-consent`). Without JavaScript, submitting `Switch
-branch` renders an inline confirmation region inside
-  `views/packages/fields/branch.php` with the same summary, native `required`
-  consent checkbox, `Switch branch` submit, and `Cancel`.
+- **Direct branch-to-branch switching:** On Branch-managed package edit screens
+  (`views/packages/fields/branch.php`), changing the branch reveals inline
+  `Switch branch` and `Cancel` actions. With JavaScript, `Switch branch` and
+  dirty edit saves post declaratively to `PackageAdminController::manage()`
+  (`HX-Request: true`), which verifies the target branch and returns a
+  PHP-rendered `"Switch branch?"` dialog
+  (`HX-Retarget: #ran-booster-branch-switch-dialog-host`, `HX-Reswap: innerHTML`,
+  `HX-Reselect: [data-ran-booster-branch-switch-dialog-fragment]`) with a
+  consent-gated portal `<form>` that completes via `HX-Redirect` without
+  triggering the leave guard (tearing down cleanly on unconfirmed `5xx` or
+  transport errors). Without JavaScript, `Switch branch` renders the inline
+  confirmation inside `views/packages/fields/branch.php`.
 
 On **Releases-managed** package edit screens, the `Branch | Releases` tab bar
 and old standalone Return-to-Branch modal dialog are removed (#894). Step 1

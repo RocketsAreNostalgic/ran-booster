@@ -94,49 +94,25 @@ test('connectMode and connectLookupMatch resolve install, working-copy, managed,
 		identifier: 'widget/widget.php',
 	});
 
+	const r = (x) => ({ ...repository, ...x });
+	const dupChoice = {
+		...choices[0],
+		identifier: 'widget-pro/widget-pro.php',
+	};
+	const dupManaged = {
+		...managed[0],
+		name: 'Widget Duplicate',
+		url: 'admin.php?page=ran-booster-plugins&package=widget-dup%2Fwidget-dup.php',
+	};
 	for (const [c, m, repo, sub] of [
-		[[], managed, { ...repository, provider: 'gitlab' }, 'packages/widget'],
-		[
-			[],
-			managed,
-			{ ...repository, provider_repository_id: '' },
-			'packages/widget',
-		],
-		[choices, [], { ...repository, locator: 'owner/widget-pro' }, ''],
-		[choices, [], { ...repository, provider: 'bitbucket' }, ''],
-		[
-			[{ identifier: 'widget/widget.php', provider: '', repository: '' }],
-			[],
-			repository,
-			'',
-		],
+		[[], managed, r({ provider: 'gitlab' }), 'packages/widget'],
+		[[], managed, r({ provider_repository_id: '' }), 'packages/widget'],
+		[choices, [], r({ locator: 'owner/widget-pro' }), ''],
+		[choices, [], r({ provider: 'bitbucket' }), ''],
+		[[{ ...choices[0], provider: '', repository: '' }], [], repository, ''],
 		[choices, managed, null, ''],
-		[
-			[
-				...choices,
-				{
-					identifier: 'widget-pro/widget-pro.php',
-					provider: 'github',
-					repository: 'owner/widget',
-				},
-			],
-			[],
-			repository,
-			'',
-		],
-		[
-			[],
-			[
-				...managed,
-				{
-					...managed[0],
-					name: 'Widget Duplicate',
-					url: 'admin.php?page=ran-booster-plugins&package=widget-dup%2Fwidget-dup.php',
-				},
-			],
-			repository,
-			'packages/widget',
-		],
+		[[...choices, dupChoice], [], repository, ''],
+		[[], [...managed, dupManaged], repository, 'packages/widget'],
 	]) {
 		assert.equal(connectLookupMatch(c, m, repo, sub), null);
 	}
@@ -219,19 +195,27 @@ test('hasPivotMarkup, declarative Connect pivot state restore, error rollback, a
 		replace = false,
 		connectDialogUrl = '',
 	} = {}) => {
-		const form = Object.assign(new FakeElement('form'), {
-			isConnected: true,
-		});
-		const wrap = new FakeElement('div');
-		wrap.setAttribute('data-ran-booster-connect-type', 'plugin');
-		wrap.setAttribute('data-ran-booster-connect-managed', '[]');
-		const select = Object.assign(new FakeElement('select'), {
+		const el = (tag, props = {}, attrs = {}) => {
+			const node = Object.assign(new FakeElement(tag), props);
+			Object.entries(attrs).forEach(([k, v]) => node.setAttribute(k, v));
+			return node;
+		};
+		const form = el('form', { isConnected: true });
+		const wrap = el(
+			'div',
+			{},
+			{
+				'data-ran-booster-connect-type': 'plugin',
+				'data-ran-booster-connect-managed': '[]',
+			}
+		);
+		const select = el('select', {
 			id: 'ran-booster-connect',
 			value: connect,
-			options: [
-				{ value: '', getAttribute: () => '' },
-				{ value: 'w/w.php', getAttribute: () => '' },
-			],
+			options: ['', 'w/w.php'].map((v) => ({
+				value: v,
+				getAttribute: () => '',
+			})),
 			get selectedOptions() {
 				return [
 					{
@@ -243,49 +227,49 @@ test('hasPivotMarkup, declarative Connect pivot state restore, error rollback, a
 			},
 			focus() {},
 		});
-		const repo = Object.assign(new FakeElement('input'), {
-			value: 'owner/widget',
-		});
-		const prov = Object.assign(new FakeElement('select'), {
-			value: 'github',
-		});
-		const br = Object.assign(new FakeElement('input'), { value: branch });
-		const au = Object.assign(new FakeElement('input'), { value: auto });
-		const sub = Object.assign(new FakeElement('input'), { value: subdir });
-		const cr = Object.assign(new FakeElement('select'), {
-			value: cred,
-			options: credOpts,
-		});
+		const br = el('input', { value: branch });
+		const sub = el('input', { value: subdir });
+		const cr = el('select', { value: cred, options: credOpts });
 		let relSelected = sourceChoice === 'release_asset';
-		const rel = new FakeElement('button');
-		rel.setAttribute('data-ran-booster-source-choice', 'release_asset');
-		rel.setAttribute('aria-pressed', relSelected ? 'true' : 'false');
 		let relClicks = 0;
-		rel.click = () => {
-			relClicks += 1;
-			relSelected = true;
-			rel.setAttribute('aria-pressed', 'true');
-		};
-		const status = Object.assign(new FakeElement('div'), { hidden: true });
-		const primary = Object.assign(new FakeElement('button'), {
-			disabled: false,
-		});
-		if (connectDialogUrl) {
-			primary.setAttribute('hx-post', connectDialogUrl);
-			primary.setAttribute('data-ran-booster-enhanced-mutation', '');
-		}
-		const confirm = new FakeElement('div');
-		const confirmReplace = Object.assign(new FakeElement('input'), {
-			checked: false,
-			required: false,
-		});
+		const rel = el(
+			'button',
+			{
+				click: () => {
+					relClicks += 1;
+					relSelected = true;
+					rel.setAttribute('aria-pressed', 'true');
+				},
+			},
+			{
+				'data-ran-booster-source-choice': 'release_asset',
+				'aria-pressed': relSelected ? 'true' : 'false',
+			}
+		);
+		const status = el('div', { hidden: true });
+		const primary = el(
+			'button',
+			{ disabled: false },
+			connectDialogUrl
+				? {
+						'hx-post': connectDialogUrl,
+						'data-ran-booster-enhanced-mutation': '',
+					}
+				: {}
+		);
+		const confirm = el('div');
+		const confirmReplace = el('input', { checked: false, required: false });
 		const map = {
 			'[data-ran-booster-connect-select]': select,
 			'[data-ran-booster-connect]': wrap,
-			'.ran-booster-repository-input': repo,
-			'.ran-booster-provider-input': prov,
+			'.ran-booster-repository-input': el('input', {
+				value: 'owner/widget',
+			}),
+			'.ran-booster-provider-input': el('select', { value: 'github' }),
 			'.ran-booster-branch-input, [name="ran_booster[branch]"]': br,
-			'.ran-booster-branch-auto-filled-input': au,
+			'.ran-booster-branch-auto-filled-input': el('input', {
+				value: auto,
+			}),
 			[SUBDIR_SEL]: sub,
 			'select.ran-booster-credential-input, select[name="ran_booster[credential_id]"]':
 				cr,
@@ -297,14 +281,12 @@ test('hasPivotMarkup, declarative Connect pivot state restore, error rollback, a
 				? confirmReplace
 				: null,
 		};
-		form.querySelector = (sel) => {
-			if (
-				sel === '[data-ran-booster-source-choice][aria-pressed="true"]'
-			) {
-				return relSelected ? rel : null;
-			}
-			return map[sel] ?? null;
-		};
+		form.querySelector = (sel) =>
+			sel === '[data-ran-booster-source-choice][aria-pressed="true"]'
+				? relSelected
+					? rel
+					: null
+				: (map[sel] ?? null);
 		form.querySelectorAll = () => [];
 		return {
 			form,
@@ -312,7 +294,6 @@ test('hasPivotMarkup, declarative Connect pivot state restore, error rollback, a
 			br,
 			sub,
 			cr,
-			rel,
 			setRelSelected: (v) => {
 				relSelected = v;
 				rel.setAttribute('aria-pressed', v ? 'true' : 'false');

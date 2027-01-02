@@ -801,10 +801,16 @@ final class PackageConnectControllerTest extends TestCase {
 		$this->seed_plugin( 'widget/widget.php', 'Widget <Pro>' );
 		$controller = $this->controller( str_repeat( 'a', 40 ) );
 
-		// 1. Replace mode renders mist dialog, disabled confirm button, consent checkbox, and escaped title.
+		// 1. Replace mode renders mist dialog, disabled confirm button, consent checkbox, escaped title, and double-encoded literal entities.
 		$replace = $controller->build_connect_branch_dialog_htmx_response(
 			'install-plugin',
-			$this->connect_request( 'widget/widget.php', array( 'branch' => 'develop' ) )
+			$this->connect_request(
+				'widget/widget.php',
+				array(
+					'branch'       => 'feature/a&amp;b',
+					'subdirectory' => 'packages/a&amp;b',
+				)
+			)
 		);
 		self::assertSame( 200, $replace['status'] );
 		self::assertStringContainsString( 'data-ran-booster-dialog-tone="mist"', $replace['html'] );
@@ -812,6 +818,8 @@ final class PackageConnectControllerTest extends TestCase {
 		self::assertStringContainsString( 'data-ran-booster-suppresses-leave-guard', $replace['html'] );
 		self::assertStringContainsString( 'data-ran-booster-connect-branch-consent="replace"', $replace['html'] );
 		self::assertStringContainsString( 'data-ran-booster-connect-branch-confirm', $replace['html'] );
+		self::assertStringContainsString( 'name="ran_booster[branch]" value="feature/a&amp;amp;b"', $replace['html'] );
+		self::assertStringContainsString( 'name="ran_booster[subdirectory]" value="packages/a&amp;amp;b"', $replace['html'] );
 		self::assertStringContainsString( ' disabled>', $replace['html'] );
 		self::assertStringNotContainsString( 'Widget <Pro>', $replace['html'] );
 

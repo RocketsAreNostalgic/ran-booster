@@ -144,12 +144,6 @@ class Booster {
 					$this->service( \RAN\Admin\PackageAdminController::class )->handle_lookup_branch();
 				}
 			);
-			add_action(
-				'wp_ajax_' . \RAN\Admin\PackageAdminController::BRANCH_SWITCH_PREFLIGHT_AJAX_ACTION,
-				function (): void {
-					$this->service( \RAN\Admin\PackageAdminController::class )->handle_branch_switch_preflight();
-				}
-			);
 			\RAN\Admin\ReleaseManagement\ReleaseManagementControls::configure_branch_lister(
 				function ( string $provider_code ): bool {
 					$registry = $this->service( \RAN\RepositoryProvider\ProviderRegistry::class );
@@ -1797,15 +1791,14 @@ class Booster {
 				'ran-booster-repository-picker',
 				'ranBoosterRepoPicker',
 				array(
-					'ajaxUrl'                     => admin_url( 'admin-ajax.php' ),
-					'action'                      => \RAN\Admin\RepositoryPickerController::AJAX_ACTION,
-					'nonce'                       => wp_create_nonce( \RAN\Admin\RepositoryPickerController::NONCE_ACTION ),
-					'branchListAction'            => \RAN\Admin\PackageAdminController::BRANCH_LIST_AJAX_ACTION,
-					'branchLookupAction'          => \RAN\Admin\PackageAdminController::BRANCH_LOOKUP_AJAX_ACTION,
-					'branchSwitchPreflightAction' => \RAN\Admin\PackageAdminController::BRANCH_SWITCH_PREFLIGHT_AJAX_ACTION,
-					'branchNonce'                 => wp_create_nonce( \RAN\Admin\PackageAdminController::BRANCH_NONCE_ACTION ),
-					'defaultProvider'             => $package_settings['default_provider'],
-					'providers'                   => $package_settings['providers'],
+					'ajaxUrl'            => admin_url( 'admin-ajax.php' ),
+					'action'             => \RAN\Admin\RepositoryPickerController::AJAX_ACTION,
+					'nonce'              => wp_create_nonce( \RAN\Admin\RepositoryPickerController::NONCE_ACTION ),
+					'branchListAction'   => \RAN\Admin\PackageAdminController::BRANCH_LIST_AJAX_ACTION,
+					'branchLookupAction' => \RAN\Admin\PackageAdminController::BRANCH_LOOKUP_AJAX_ACTION,
+					'branchNonce'        => wp_create_nonce( \RAN\Admin\PackageAdminController::BRANCH_NONCE_ACTION ),
+					'defaultProvider'    => $package_settings['default_provider'],
+					'providers'          => $package_settings['providers'],
 				)
 			);
 		}

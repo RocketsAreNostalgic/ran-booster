@@ -4015,45 +4015,6 @@
 		btn.removeAttribute?.('aria-disabled');
 	});
 
-	// Close server-rendered Connect / Direct Branch Switch dialogs on unconfirmed transport failures (e.g. HTTP 503).
-	// Defer via queueMicrotask so enhanced-mutations.js clears aria-busy and re-enables cancel first.
-	[
-		'htmx:responseError',
-		'htmx:sendError',
-		'htmx:timeout',
-		'htmx:swapError',
-	].forEach((evName) =>
-		document.addEventListener(evName, (ev) => {
-			const elt = ev.detail?.requestConfig?.elt || ev.detail?.elt;
-			if (
-				!elt?.matches?.(
-					'#ran-booster-branch-switch-confirm-form, #ran-booster-connect-branch-form'
-				)
-			) {
-				return;
-			}
-			const formId = elt.id;
-			const closeAndFocusError = () => {
-				const cancel = $(
-					document,
-					`[form="${formId}"][data-ran-booster-branch-switch-dialog-cancel], [form="${formId}"][data-ran-booster-dialog-cancel]`
-				);
-				cancel?.click?.();
-				const err = document.getElementById?.(
-					'ran-booster-package-mutation-error'
-				);
-				if (err && !err.hidden) {
-					err.focus?.({ preventScroll: true });
-				}
-			};
-			if (typeof queueMicrotask === 'function') {
-				queueMicrotask(closeAndFocusError);
-			} else {
-				Promise.resolve().then(closeAndFocusError);
-			}
-		})
-	);
-
 	document.addEventListener('htmx:beforeSwap', function (event) {
 		const pivot = connectPivot.active;
 		if (pivot && event.detail?.xhr === pivot.xhr) {

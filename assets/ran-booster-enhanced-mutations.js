@@ -44,6 +44,7 @@
 
 	const submitters = new WeakMap();
 	const busyStates = new WeakMap();
+	const dialogHandles = new WeakMap();
 	const redirecting = new WeakSet();
 	let pending = null;
 
@@ -874,6 +875,7 @@
 			return;
 		}
 		const footer = query(frag, '[data-ran-booster-dialog-footer]');
+		const innerForms = queryAll(body, FORM_SEL);
 		const handle = window.ranBoosterOpenDialog(trigger, body, {
 			title: attr(frag, 'data-ran-booster-dialog-title'),
 			description: attr(frag, 'data-ran-booster-dialog-description'),
@@ -886,12 +888,16 @@
 				wp.i18n.__('Close', 'ran-booster'),
 			disablePointerDismissal: true,
 			canClose: () => !query(body, '[aria-busy="true"]'),
-			onClose: () => host.replaceChildren?.(),
+			onClose: () => {
+				innerForms.forEach((f) => dialogHandles.delete(f));
+				host.replaceChildren?.();
+			},
 		});
 		if (!handle) {
 			failClosed();
 			return;
 		}
+		innerForms.forEach((f) => dialogHandles.set(f, handle));
 		const staleErr =
 			errorRegion(form) ||
 			errorRegion(trigger) ||
@@ -1129,7 +1135,12 @@
 			}
 			if (
 				ev.detail.shouldSwap !== false &&
-				(target?.id === ERR_ID || retarget === `#${ERR_ID}`)
+				(target?.id === ERR_ID ||
+					retarget === `#${ERR_ID}` ||
+					has(target, 'data-ran-booster-admin-mutation-error') ||
+					/^#ran-booster-(?:branch-switch|connect-branch)-dialog-error$/.test(
+						retarget
+					))
 			) {
 				byId(LOCK_ID)?.remove();
 			}
@@ -1175,6 +1186,30 @@
 				)
 			) {
 				focusValidationFailure(scope);
+			} else if (
+				status === 409 &&
+				query(scope, '[data-ran-booster-connect-older]')
+			) {
+				const err = byId(ERR_ID);
+				if (err) {
+					err.hidden = true;
+				}
+				const older = query(scope, '[data-ran-booster-connect-older]');
+				const olderBox =
+					query(older, 'input[name="ran_booster[confirm_older]"]') ||
+					older;
+				if (olderBox) {
+					focusEl(olderBox);
+				}
+				const olderText = (
+					query(older, '#ran-booster-connect-older-error')
+						?.textContent ||
+					older?.textContent ||
+					''
+				).trim();
+				if (olderText) {
+					window.ranBoosterAnnounce?.(olderText, 'assertive');
+				}
 			} else if (
 				status < 400 &&
 				query(
@@ -1306,6 +1341,11 @@
 				if (form) {
 					resetBusy(form, xhr);
 				}
+				const dialogHandle = form ? dialogHandles.get(form) : null;
+				if (dialogHandle) {
+					dialogHandles.delete(form);
+					dialogHandle.teardown?.();
+				}
 				if (
 					(!form && !isDialog) ||
 					(form?.dataset?.ranBoosterSettingsScope &&
@@ -1327,7 +1367,8 @@
 					: errorRegion(form);
 				if (
 					has(form, 'data-ran-booster-package-mutation') ||
-					region?.id === ERR_ID
+					region?.id === ERR_ID ||
+					has(region, 'data-ran-booster-admin-mutation-error')
 				) {
 					byId(LOCK_ID)?.remove();
 				}

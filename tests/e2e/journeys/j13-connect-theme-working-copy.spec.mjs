@@ -72,8 +72,22 @@ const WC_REPO_ID = '913102';
 const WC_UPDATE_URI = `https://github.com/${WC_REPO}`;
 
 const REPLACE_SHA = '3'.repeat(40);
+const REPLACE_OLDER_SHA = '5'.repeat(40);
 const WC_SHA = '4'.repeat(40);
 const WC_GIT_HEAD = 'ref: refs/heads/main\n';
+
+const REPLACE_OLDER_STYLE_CSS = [
+	'/*',
+	`Theme Name: ${REPLACE_NAME}`,
+	'Version: 0.5.0',
+	'Requires at least: 7.0',
+	'Requires PHP: 8.3',
+	`Update URI: ${REPLACE_UPDATE_URI}`,
+	'Description: Older J13 v0.5.0 branch theme',
+	'*/',
+	'/* E2E-J13-REMOTE-OLDER-SENTINEL */',
+	'',
+].join('\n');
 
 const REPLACE_LOCAL_STYLE_CSS = [
 	'/*',
@@ -140,6 +154,11 @@ function seedJ13Fixtures(runtime) {
 		path.join(runtime.fixturesDir, `${REPLACE_SLUG}-v2.zip`),
 		'J13 fixture write'
 	);
+	const replaceOlderZipPath = assertOwnedFixtureFilePath(
+		runtime,
+		path.join(runtime.fixturesDir, `${REPLACE_SLUG}-v05.zip`),
+		'J13 fixture write'
+	);
 	const wcZipPath = assertOwnedFixtureFilePath(
 		runtime,
 		path.join(runtime.fixturesDir, `${WC_SLUG}-v2.zip`),
@@ -164,6 +183,11 @@ function seedJ13Fixtures(runtime) {
 				styleCss: REPLACE_REMOTE_STYLE_CSS,
 			},
 			{
+				path: replaceOlderZipPath,
+				rootDir: `${REPLACE_SLUG}-5555555`,
+				styleCss: REPLACE_OLDER_STYLE_CSS,
+			},
+			{
 				path: wcZipPath,
 				rootDir: `${WC_SLUG}-4444444`,
 				styleCss: WC_REMOTE_STYLE_CSS,
@@ -172,6 +196,7 @@ function seedJ13Fixtures(runtime) {
 	});
 
 	expect(fs.existsSync(replaceZipPath)).toBe(true);
+	expect(fs.existsSync(replaceOlderZipPath)).toBe(true);
 	expect(fs.existsSync(wcZipPath)).toBe(true);
 
 	writeStubManifest(
@@ -186,6 +211,11 @@ function seedJ13Fixtures(runtime) {
 						main: {
 							sha: REPLACE_SHA,
 							zip_path: replaceZipPath,
+							directories: [],
+						},
+						older: {
+							sha: REPLACE_OLDER_SHA,
+							zip_path: replaceOlderZipPath,
 							directories: [],
 						},
 					},
@@ -222,6 +252,7 @@ function cleanupJ13Fixtures(runtime, minPackageId, minAttemptId) {
 		{
 			zipPaths: [
 				path.join(runtime.fixturesDir, `${REPLACE_SLUG}-v2.zip`),
+				path.join(runtime.fixturesDir, `${REPLACE_SLUG}-v05.zip`),
 				path.join(runtime.fixturesDir, `${WC_SLUG}-v2.zip`),
 			],
 			label: 'J13',
@@ -354,6 +385,11 @@ test.describe('J13: Connect an Installed Theme & Working-Copy Guard', () => {
 				name: 'Connect installed theme',
 			});
 			await expect(replaceDialog).toBeVisible();
+			await expect(
+				replaceDialog.locator(
+					'#ran-booster-connect-branch-form[data-ran-booster-suppresses-leave-guard]'
+				)
+			).toHaveCount(1);
 			await expect(replaceDialog).toContainText(
 				`Replace the files of ${REPLACE_NAME}?`
 			);
@@ -367,7 +403,53 @@ test.describe('J13: Connect an Installed Theme & Working-Copy Guard', () => {
 			await expect(replaceDialog).toHaveCount(0);
 			await expect(replaceConnectButton).toBeFocused();
 
-			// Re-open dialog, verify consent gating, and confirm replacement.
+			// Verify older-branch 409 over HTMX tears down the dialog, focuses confirm_older, and shows zero false "settings changed" error.
+			const branchDisclosure = page.locator(
+				'[data-ran-booster-ui-disclosure="package-branch-advanced"]'
+			);
+			await branchDisclosure.getByRole('button').first().click();
+			const branchInput = page.getByLabel('Repository branch', {
+				exact: true,
+			});
+			await branchInput.fill('older');
+			await replaceConnectButton.click();
+			await expect(replaceDialog).toBeVisible();
+			await replaceDialog
+				.getByRole('checkbox', {
+					name: 'I understand this will replace the installed files.',
+				})
+				.check();
+			await replaceDialog
+				.getByRole('button', {
+					name: 'Replace files and connect',
+					exact: true,
+				})
+				.click();
+			const olderBlock = page.locator('[data-ran-booster-connect-older]');
+			await expect(olderBlock).toBeVisible({ timeout: 15_000 });
+			await expect(replaceDialog).toHaveCount(0);
+			await expect(page.locator('#wpwrap')).not.toHaveAttribute(
+				'inert',
+				/.*/
+			);
+			await expect(
+				olderBlock.locator('input[name="ran_booster[confirm_older]"]')
+			).toBeFocused();
+			await expect(
+				page.locator('#ran-booster-package-mutation-error')
+			).toBeHidden();
+			await expect(page.locator('#wpbody-content')).not.toContainText(
+				'Package settings changed before this request'
+			);
+
+			// Pivot cleanly back to fresh Connect state on main (v2.0.0), verify consent gating, and confirm replacement.
+			await page.goto(page.url(), { waitUntil: 'domcontentloaded' });
+			await page
+				.getByRole('button', { name: 'Look up', exact: true })
+				.click();
+			await expect(
+				page.getByText('Repository found.', { exact: true }).first()
+			).toBeVisible({ timeout: 15_000 });
 			await replaceConnectButton.click();
 			await expect(replaceDialog).toBeVisible();
 			const dialogConfirmButton = replaceDialog.getByRole('button', {
@@ -625,7 +707,16 @@ test.describe('J13: Connect an Installed Theme & Working-Copy Guard', () => {
 				logOffset: phpLogOffset,
 				runtime,
 			});
-			errors.assertClean();
+			expect(
+				errors.pageErrors,
+				'No uncaught page errors during J13 Connect journey'
+			).toEqual([]);
+			expect(
+				errors.consoleErrors.filter(
+					(line) => !/status of 409/i.test(line)
+				),
+				'No unexpected console errors beyond the intentional older-version 409 check'
+			).toEqual([]);
 		} finally {
 			runTeardownSteps([...teardownSteps].reverse());
 		}

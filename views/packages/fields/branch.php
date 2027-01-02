@@ -230,11 +230,12 @@ $branch_switch_post_url = isset( $settings_save_url ) && is_string( $settings_sa
 			);
 			\RAN\Admin\Component\AdminNotice::print(
 				'error',
-				'<p data-ran-booster-branch-switch-error-message>' . wp_kses( $branch_switch_error_html, array( 'a' => array( 'href' => true ) ) ) . '</p>',
+				'<p data-ran-booster-branch-switch-error-message data-ran-booster-ui-notice-primary>' . wp_kses( $branch_switch_error_html, array( 'a' => array( 'href' => true ) ) ) . '</p>',
 				array(
 					'id'         => 'ran-booster-branch-switch-error',
 					'attributes' => array(
 						'data-ran-booster-branch-switch-error' => true,
+						'data-ran-booster-admin-mutation-error' => true,
 						'hidden' => '' === $branch_switch_error_message,
 						'role'   => '' === $branch_switch_error_message ? null : 'alert',
 					),

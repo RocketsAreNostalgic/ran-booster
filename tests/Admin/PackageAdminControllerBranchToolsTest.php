@@ -15,6 +15,8 @@ require_once dirname( __DIR__ ) . '/Settings/GeneralPreferenceStoreWordPressFunc
 require_once dirname( __DIR__ ) . '/Activity/ActivityWordPressFunctions.php';
 require_once dirname( __DIR__ ) . '/Activity/ActivityConnection.php';
 require_once dirname( __DIR__ ) . '/Deployment/AttemptRepositoryDatabase.php';
+require_once __DIR__ . '/Interaction/AdminInteractionWordPressFunctions.php';
+require_once dirname( __DIR__ ) . '/Support/NonceFieldHttpFunctions.php';
 
 use PHPUnit\Framework\Attributes\After;
 use PHPUnit\Framework\Attributes\Before;
@@ -28,7 +30,7 @@ use RAN\Secrets\SecretsFile;
 use RAN\Settings\PublicRepositoryLookupProfileStore;
 use RAN\Storage\{CredentialUsageReader, Database, PluginNotFound, PluginRepository, ThemeRepository};
 use RAN\Tests\RepositoryProvider\Support\{ExternalFixturePreparedArchive, InertWebhookPolicy};
-use RAN\Tests\Support\{AssertsExceptions, AssertsMarkupStrings, AssertsNoPhpWarnings, BuildsStubDashboard, StubRepositoryProvider};
+use RAN\Tests\Support\{AssertsExceptions, AssertsMarkupStrings, AssertsNoPhpWarnings, BuildsStubDashboard, HtmxResponseCapture, StubRepositoryProvider};
 use RAN\Troubleshooting\{LocalTroubleshootingService, TroubleshootingService};
 use RuntimeException;
 
@@ -949,42 +951,57 @@ final class PackageAdminControllerBranchToolsTest extends TestCase {
 		self::assertStringContainsString( 'data-ran-booster-branch-reason="forbidden"', $html );
 		self::assertStringNotContainsString( 'invalid_nonce', $html );
 
-		// 2. process_branch_switch_preflight_htmx_request refuses missing cap or bad nonce with 403, and renders branch/commit on valid request.
-		$valid_nonce = wp_create_nonce( PackageAdminController::BRANCH_NONCE_ACTION );
-		$req         = self::edit_branch_request(
-			7,
+		// 2. Live manage() HTMX switch_branch preflight enforces capability before nonce, fails closed on bad nonce, and emits retargeted dialog on valid request.
+		$dashboard       = $this->dashboard();
+		$edit_nonce_name = PackageAdminController::package_nonce_action( 'edit-plugin', 'example/example.php' );
+		$switch_request  = self::edit_manage_request(
 			array(
-				'nonce'  => $valid_nonce,
-				'branch' => 'develop',
+				'branch'                   => 'develop',
+				'expected_source_revision' => '7',
+				'switch_branch'            => '1',
 			)
 		);
+		$previous_server = $_SERVER;
+		try {
+			$_SERVER['REQUEST_METHOD']  = 'POST';
+			$_SERVER['HTTP_HX_REQUEST'] = 'true';
 
-		$this->grant_capabilities(
-			array(
-				'manage_options' => true,
-				'update_plugins' => false,
-			)
-		);
-		self::assertSame(
-			array(
-				'status' => 403,
-				'html'   => '',
-			),
-			$controller->process_branch_switch_preflight_htmx_request( $req )
-		);
+			$this->grant_capabilities(
+				array(
+					'manage_options' => true,
+					'update_plugins' => false,
+				)
+			);
+			$_POST['_wpnonce'] = 'bad-nonce';
+			self::assert_throws_exact(
+				RuntimeException::class,
+				static fn (): bool|string => $controller->manage( $dashboard, 'edit-plugin', $switch_request, true ),
+				expected_message: 'You do not have sufficient permissions to access this page.'
+			);
 
-		$this->grant_edit_caps();
-		self::assertSame(
-			array(
-				'status' => 403,
-				'html'   => '',
-			),
-			$controller->process_branch_switch_preflight_htmx_request( array_merge( $req, array( 'nonce' => 'bad-nonce' ) ) )
-		);
+			$this->grant_edit_caps();
+			$_POST['_wpnonce'] = 'bad-nonce';
+			$bad_nonce         = HtmxResponseCapture::capture(
+				static fn (): bool|string => $controller->manage( $dashboard, 'edit-plugin', $switch_request, true )
+			);
+			self::assertTrue( $bad_nonce->terminated );
+			self::assertSame( 422, $bad_nonce->status );
+			self::assertSame( '#ran-booster-package-mutation-error', $bad_nonce->header( 'HX-Retarget' ) );
 
-		$response = $controller->process_branch_switch_preflight_htmx_request( $req );
-		self::assertSame( 200, $response['status'] );
-		self::assert_contains_all( $response['html'], array( '>main<', '>develop @ abcdef1<' ) );
+			$_POST['_wpnonce'] = wp_create_nonce( $edit_nonce_name );
+			$captured          = HtmxResponseCapture::capture(
+				static fn (): bool|string => $controller->manage( $dashboard, 'edit-plugin', $switch_request, true )
+			);
+			self::assertTrue( $captured->terminated );
+			self::assertSame( 200, $captured->status );
+			self::assertSame( '#ran-booster-branch-switch-dialog-host', $captured->header( 'HX-Retarget' ) );
+			self::assertSame( 'innerHTML', $captured->header( 'HX-Reswap' ) );
+			self::assertSame( '[data-ran-booster-branch-switch-dialog-fragment]', $captured->header( 'HX-Reselect' ) );
+			self::assert_contains_all( $captured->body, array( '>main<', '>develop @ abcdef1<', 'id="ran-booster-branch-switch-confirm-form"' ) );
+		} finally {
+			$_SERVER = $previous_server;
+			$_POST   = array();
+		}
 	}
 
 	public function test_branch_htmx_list_and_direct_switch_dialog_responses_enforce_retarget_reselect_and_oob_contracts(): void {
@@ -1015,7 +1032,16 @@ final class PackageAdminControllerBranchToolsTest extends TestCase {
 			)
 		);
 
-		$preflight = $controller->dispatch_branch_operation( 'switch_preflight', self::edit_branch_request( 7, array( 'branch' => 'develop' ) ) );
+		$preflight = $controller->dispatch_branch_operation(
+			'switch_preflight',
+			self::edit_branch_request(
+				7,
+				array(
+					'branch'       => 'feature/a&amp;b',
+					'subdirectory' => 'pkg/a&amp;b',
+				)
+			)
+		);
 		self::assertTrue( $preflight['success'] );
 		$dialog = $controller->build_branch_switch_dialog_htmx_response(
 			$preflight['data'],
@@ -1048,6 +1074,9 @@ final class PackageAdminControllerBranchToolsTest extends TestCase {
 				'data-ran-booster-error-target="#ran-booster-package-mutation-error"',
 				'id="ran-booster-branch-switch-dialog-error"',
 				'name="ran_booster[file]" value="example/a&amp;amp;b.php"',
+				'name="ran_booster[branch]" value="feature/a&amp;amp;b"',
+				'name="ran_booster[confirmed_branch]" value="feature/a&amp;amp;b"',
+				'name="ran_booster[subdirectory]" value="pkg/a&amp;amp;b"',
 				'form="ran-booster-branch-switch-confirm-form"',
 			)
 		);
@@ -1065,6 +1094,13 @@ final class PackageAdminControllerBranchToolsTest extends TestCase {
 			),
 			$error['headers']
 		);
-		self::assertStringContainsString( 'id="ran-booster-branch-switch-error"', $error['html'] );
+		self::assert_contains_all(
+			$error['html'],
+			array(
+				'id="ran-booster-branch-switch-error"',
+				'data-ran-booster-admin-mutation-error',
+				'data-ran-booster-ui-notice-primary',
+			)
+		);
 	}
 }

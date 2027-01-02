@@ -46,10 +46,9 @@ use WP_Error;
 /** @internal Core package-mutation request and signed-feedback owner. */
 final class PackageAdminController {
 
-	public const BRANCH_LIST_AJAX_ACTION             = 'ran_booster_list_branches';
-	public const BRANCH_LOOKUP_AJAX_ACTION           = 'ran_booster_lookup_branch';
-	public const BRANCH_SWITCH_PREFLIGHT_AJAX_ACTION = 'ran_booster_branch_switch_preflight';
-	public const BRANCH_NONCE_ACTION                 = 'ran-booster-branch-tools';
+	public const BRANCH_LIST_AJAX_ACTION   = 'ran_booster_list_branches';
+	public const BRANCH_LOOKUP_AJAX_ACTION = 'ran_booster_lookup_branch';
+	public const BRANCH_NONCE_ACTION       = 'ran-booster-branch-tools';
 
 	/** @var array<string, array<string, mixed>> Request-scoped no-JS branch lookup/list/switch state keyed by context ("create:plugin", etc.). */
 	private static array $branch_field_results = array();
@@ -1733,17 +1732,14 @@ final class PackageAdminController {
 	}
 
 	/**
-	 * Print escaped `ran_booster[...]` hidden inputs, double-encoding entity-sensitive opaque values.
+	 * Print escaped `ran_booster[...]` hidden inputs, always double-encoding so literal HTML entities survive browser round-trip.
 	 *
 	 * @param array<string, string> $fields
-	 * @param list<string>          $double_encoded
 	 */
-	private static function render_hidden_inputs( array $fields, array $double_encoded = array() ): void {
+	private static function render_hidden_inputs( array $fields ): void {
 		foreach ( $fields as $name => $value ) {
-			$escaped = in_array( $name, $double_encoded, true )
-				? htmlspecialchars( $value, ENT_QUOTES | ENT_SUBSTITUTE, 'UTF-8', true )
-				: esc_attr( $value );
-			echo '<input type="hidden" name="ran_booster[' . esc_attr( $name ) . ']" value="' . $escaped . '">' . "\n"; // phpcs:ignore WordPress.Security.EscapeOutput.OutputNotEscaped -- Values escaped via htmlspecialchars() or esc_attr() above.
+			$escaped = htmlspecialchars( $value, ENT_QUOTES | ENT_SUBSTITUTE, 'UTF-8', true );
+			echo '<input type="hidden" name="ran_booster[' . esc_attr( $name ) . ']" value="' . $escaped . '">' . "\n"; // phpcs:ignore WordPress.Security.EscapeOutput.OutputNotEscaped -- Values double-encoded via htmlspecialchars() above.
 		}
 	}
 
@@ -1922,8 +1918,7 @@ final class PackageAdminController {
 							'branch'                 => $branch,
 							'subdirectory'           => $subdir,
 							'deployment_policy'      => $policy,
-						),
-						array( 'connect', 'provider_repository_id' )
+						)
 					);
 					Component\AdminNotice::print(
 						'error',
@@ -2087,11 +2082,12 @@ final class PackageAdminController {
 		);
 		$notice     = Component\AdminNotice::markup(
 			'error',
-			'<p data-ran-booster-branch-switch-error-message>' . wp_kses( $error_html, $allowed ) . '</p>',
+			'<p data-ran-booster-branch-switch-error-message data-ran-booster-ui-notice-primary>' . wp_kses( $error_html, $allowed ) . '</p>',
 			array(
 				'id'         => 'ran-booster-branch-switch-error',
 				'attributes' => array(
 					'data-ran-booster-branch-switch-error' => true,
+					'data-ran-booster-admin-mutation-error' => true,
 					'role'                                 => 'alert',
 					'tabindex'                             => '-1',
 				),
@@ -2121,67 +2117,13 @@ final class PackageAdminController {
 		AdminHttpTransport::send_htmx_fragment( $response['status'], $response['html'], $response['headers'] );
 	}
 
-	public function handle_branch_switch_preflight(): void {
-		$request  = $GLOBALS['_POST'] ?? null;
-		$response = $this->process_branch_switch_preflight_htmx_request( is_array( $request ) ? $request : array() );
-		AdminHttpTransport::send_htmx_fragment( $response['status'], $response['html'] );
-	}
-
 	/**
-	 * Process an HTMX direct branch-to-branch switch preflight POST and return the Dialog or error fragment.
-	 *
-	 * @param array<string, mixed> $request
-	 * @return array{status:int,html:string}
-	 */
-	public function process_branch_switch_preflight_htmx_request( array $request ): array {
-		$package_type = is_string( $request['package_type'] ?? null ) ? sanitize_key( wp_unslash( $request['package_type'] ) ) : 'plugin';
-		$required_cap = 'theme' === $package_type ? 'update_themes' : 'update_plugins';
-		$nonce        = is_string( $request['nonce'] ?? null ) ? sanitize_text_field( wp_unslash( $request['nonce'] ) ) : '';
-		if ( ! current_user_can( 'manage_options' )
-			|| ! current_user_can( $required_cap )
-			|| ! AdminHttpTransport::verify_nonce( $nonce, self::BRANCH_NONCE_ACTION ) ) {
-			return array(
-				'status' => 403,
-				'html'   => '',
-			);
-		}
-		$result = $this->dispatch_branch_operation( 'switch_preflight', $request );
-		if ( ! $result['success'] ) {
-			$reason = is_string( $result['data']['reason'] ?? null ) ? $result['data']['reason'] : '';
-			if ( 'forbidden' === $reason || 'stale' === $reason ) {
-				return array(
-					'status' => 'stale' === $reason ? 409 : 403,
-					'html'   => '',
-				);
-			}
-
-			return array(
-				'status' => 200,
-				'html'   => '<div data-ran-booster-branch-switch-error-fragment>' . self::resolve_branch_switch_error_html( $result['data'] ) . '</div>',
-			);
-		}
-
-		$html = $this->render_branch_switch_dialog_fragment( $result['data'] );
-		if ( '' === $html ) {
-			return array(
-				'status' => 200,
-				'html'   => '<div data-ran-booster-branch-switch-error-fragment>' . esc_html__( 'The target branch could not be verified. Refresh the page and try again.', 'ran-booster' ) . '</div>',
-			);
-		}
-
-		return array(
-			'status' => 200,
-			'html'   => $html,
-		);
-	}
-
-	/**
-	 * Render the Direct Branch Switch modal confirmation fragment, optionally carrying a declarative HTMX confirm form.
+	 * Render the Direct Branch Switch modal confirmation fragment carrying its declarative HTMX confirm form.
 	 *
 	 * @param array<string, mixed> $data
-	 * @param array{action:string,action_url:string,identifier_field:string,identifier:string,request:array<string,mixed>,confirmation_error:string}|null $form_context
+	 * @param array{action:string,action_url:string,identifier_field:string,identifier:string,request:array<string,mixed>,confirmation_error:string} $form_context
 	 */
-	private function render_branch_switch_dialog_fragment( array $data, ?array $form_context = null ): string {
+	private function render_branch_switch_dialog_fragment( array $data, array $form_context ): string {
 		$current_branch      = is_string( $data['current_branch'] ?? null ) ? trim( $data['current_branch'] ) : '';
 		$target_branch       = is_string( $data['target_branch'] ?? null ) ? trim( $data['target_branch'] ) : '';
 		$target_commit       = is_string( $data['commit'] ?? null ) ? trim( $data['commit'] ) : '';
@@ -2205,10 +2147,9 @@ final class PackageAdminController {
 		$outline_class = Component\ButtonClasses::for( 'neutral', 'outline' );
 		$current_label = '' !== $current_branch ? $current_branch : __( 'Repository default', 'ran-booster' );
 		$target_label  = '' !== $short_commit ? sprintf( '%1$s @ %2$s', $target_branch, $short_commit ) : $target_branch;
-		$has_form      = null !== $form_context;
 		$repo_id       = is_string( $data['provider_repository_id'] ?? null ) ? $data['provider_repository_id'] : '';
-		$form_req      = $has_form ? $form_context['request'] : array();
-		$confirm_err   = $has_form ? trim( $form_context['confirmation_error'] ) : '';
+		$form_req      = $form_context['request'];
+		$confirm_err   = trim( $form_context['confirmation_error'] );
 
 		ob_start();
 		?>
@@ -2223,119 +2164,107 @@ final class PackageAdminController {
 			data-resets-to-manual="<?php echo $resets_to_manual ? '1' : '0'; ?>"
 		>
 			<div class="ran-booster-switch-confirmation" data-ran-booster-dialog-body>
-				<?php if ( $has_form ) { ?>
-					<form
-						id="ran-booster-branch-switch-confirm-form"
-						method="post"
-						action="<?php echo esc_url( $form_context['action_url'] ); ?>"
-						hx-post="<?php echo esc_url( wp_make_link_relative( $form_context['action_url'] ) ); ?>"
-						hx-target="#ran-booster-package-edit-region"
-						hx-swap="none"
-						hx-sync="this:drop"
-						data-ran-booster-enhanced-mutation
-						data-ran-booster-error-target="#ran-booster-package-mutation-error"
-						data-ran-booster-suppresses-leave-guard
-						data-ran-booster-branch-switch-confirm-form
-					>
-						<?php
-						Component\NonceField::print( self::package_nonce_action( $form_context['action'], $form_context['identifier'] ) );
-						$hidden_fields = array(
-							'action'                 => $form_context['action'],
-							$form_context['identifier_field'] => $form_context['identifier'],
-							'provider'               => is_string( $form_req['provider'] ?? null ) ? sanitize_key( wp_unslash( $form_req['provider'] ) ) : '',
-							'repository'             => is_string( $form_req['repository'] ?? null ) ? trim( wp_unslash( $form_req['repository'] ) ) : '',
-							'credential_id'          => is_string( $form_req['credential_id'] ?? null ) ? sanitize_text_field( wp_unslash( $form_req['credential_id'] ) ) : '',
-							'provider_repository_id' => $repo_id,
-							'provider_repository_identity_source' => is_string( $form_req['provider_repository_identity_source'] ?? null ) ? sanitize_key( wp_unslash( $form_req['provider_repository_identity_source'] ) ) : 'manual',
-							'branch'                 => $target_branch,
-							'subdirectory'           => $target_subdirectory,
-							'deployment_policy'      => is_string( $data['current_policy'] ?? null ) ? sanitize_key( $data['current_policy'] ) : DeploymentPolicy::MANUAL->value,
-							'confirmed_branch'       => $target_branch,
-							'confirmed_commit'       => $target_commit,
-							'confirmed_subdirectory' => $target_subdirectory,
-							'confirmed_branch_switch_nonce' => $confirm_nonce,
-						);
-						$double_fields = array( $form_context['identifier_field'], 'provider_repository_id' );
-						foreach ( self::EXPECTED_PACKAGE_FIELDS as $expected_field ) {
-							if ( is_string( $form_req[ $expected_field ] ?? null ) ) {
-								$hidden_fields[ $expected_field ] = wp_unslash( $form_req[ $expected_field ] );
-								$double_fields[]                  = $expected_field;
-							}
+				<form
+					id="ran-booster-branch-switch-confirm-form"
+					method="post"
+					action="<?php echo esc_url( $form_context['action_url'] ); ?>"
+					hx-post="<?php echo esc_url( wp_make_link_relative( $form_context['action_url'] ) ); ?>"
+					hx-target="#ran-booster-package-edit-region"
+					hx-swap="none"
+					hx-sync="this:drop"
+					data-ran-booster-enhanced-mutation
+					data-ran-booster-error-target="#ran-booster-package-mutation-error"
+					data-ran-booster-suppresses-leave-guard
+					data-ran-booster-branch-switch-confirm-form
+				>
+					<?php
+					Component\NonceField::print( self::package_nonce_action( $form_context['action'], $form_context['identifier'] ) );
+					$hidden_fields = array(
+						'action'                          => $form_context['action'],
+						$form_context['identifier_field'] => $form_context['identifier'],
+						'provider'                        => is_string( $form_req['provider'] ?? null ) ? sanitize_key( wp_unslash( $form_req['provider'] ) ) : '',
+						'repository'                      => is_string( $form_req['repository'] ?? null ) ? trim( wp_unslash( $form_req['repository'] ) ) : '',
+						'credential_id'                   => is_string( $form_req['credential_id'] ?? null ) ? sanitize_text_field( wp_unslash( $form_req['credential_id'] ) ) : '',
+						'provider_repository_id'          => $repo_id,
+						'provider_repository_identity_source' => is_string( $form_req['provider_repository_identity_source'] ?? null ) ? sanitize_key( wp_unslash( $form_req['provider_repository_identity_source'] ) ) : 'manual',
+						'branch'                          => $target_branch,
+						'subdirectory'                    => $target_subdirectory,
+						'deployment_policy'               => is_string( $data['current_policy'] ?? null ) ? sanitize_key( $data['current_policy'] ) : DeploymentPolicy::MANUAL->value,
+						'confirmed_branch'                => $target_branch,
+						'confirmed_commit'                => $target_commit,
+						'confirmed_subdirectory'          => $target_subdirectory,
+						'confirmed_branch_switch_nonce'   => $confirm_nonce,
+					);
+					foreach ( self::EXPECTED_PACKAGE_FIELDS as $expected_field ) {
+						if ( is_string( $form_req[ $expected_field ] ?? null ) ) {
+							$hidden_fields[ $expected_field ] = wp_unslash( $form_req[ $expected_field ] );
 						}
-						self::render_hidden_inputs( $hidden_fields, $double_fields );
-						Component\AdminNotice::print(
-							'error',
-							'<p data-ran-booster-ui-notice-primary>' . esc_html( $confirm_err ) . '</p>',
-							array(
-								'id'         => 'ran-booster-branch-switch-dialog-error',
-								'attributes' => array(
-									'data-ran-booster-admin-mutation-error' => true,
-									'hidden' => '' === $confirm_err,
-									'role'   => '' === $confirm_err ? null : 'alert',
-								),
-							)
-						);
-						?>
-				<?php } ?>
-				<?php
-				ReleaseManagement\ReleaseManagementDisplay::render_transition_card(
-					array(
-						'tone'          => $dialog_tone,
-						'current_icon'  => 'git-branch',
-						'current_value' => $current_label,
-						'current_meta'  => __( 'Current branch', 'ran-booster' ),
-						'connector'     => 'arrow',
-						'target_icon'   => 'git-branch',
-						'target_value'  => $target_label,
-						'target_meta'   => $resets_to_manual
-							? __( 'Target branch · Updates: Manual', 'ran-booster' )
-							: __( 'Target branch', 'ran-booster' ),
-					)
-				);
-				?>
-				<div class="ran-booster-switch-confirmation__changes">
-					<h3><?php esc_html_e( 'What changes', 'ran-booster' ); ?></h3>
-					<ul>
-						<li><?php esc_html_e( 'Installs the selected branch immediately and replaces the current package files.', 'ran-booster' ); ?></li>
-						<li>
-							<?php
-							echo esc_html(
-								$resets_to_manual
-									? __( 'Updates will be reset from Automatic to Manual so you can opt back in intentionally.', 'ran-booster' )
-									: __( 'Updates remain set to Manual.', 'ran-booster' )
-							);
-							?>
-						</li>
-						<?php if ( $subdir_unver ) { ?>
-							<li><?php esc_html_e( 'Booster could not verify the configured subdirectory ahead of time; it will be checked during deployment.', 'ran-booster' ); ?></li>
-						<?php } ?>
-					</ul>
-				</div>
-				<?php
-				Component\AdminNotice::print_text(
-					'info',
-					implode( ' ', $notice_parts ),
-					array(
-						'classes'    => array( 'ran-booster-switch-confirmation__note' ),
-						'attributes' => array( 'data-ran-booster-switch-notice' => true ),
-					)
-				);
-				?>
-				<label class="ran-booster-switch-confirmation__consent">
-					<input type="checkbox"<?php echo $has_form ? ' name="ran_booster[confirm_branch_switch]" value="1" required' : ''; ?> data-ran-booster-switch-consent>
-					<span><?php esc_html_e( 'I understand this will immediately replace the installed files with incoming branch code. Updates will be set to Manual.', 'ran-booster' ); ?></span>
-				</label>
-				<?php if ( $has_form ) { ?>
-					</form>
-				<?php } ?>
+					}
+					self::render_hidden_inputs( $hidden_fields );
+					Component\AdminNotice::print(
+						'error',
+						'<p data-ran-booster-ui-notice-primary>' . esc_html( $confirm_err ) . '</p>',
+						array(
+							'id'         => 'ran-booster-branch-switch-dialog-error',
+							'attributes' => array(
+								'data-ran-booster-admin-mutation-error' => true,
+								'hidden' => '' === $confirm_err,
+								'role'   => '' === $confirm_err ? null : 'alert',
+							),
+						)
+					);
+					ReleaseManagement\ReleaseManagementDisplay::render_transition_card(
+						array(
+							'tone'          => $dialog_tone,
+							'current_icon'  => 'git-branch',
+							'current_value' => $current_label,
+							'current_meta'  => __( 'Current branch', 'ran-booster' ),
+							'connector'     => 'arrow',
+							'target_icon'   => 'git-branch',
+							'target_value'  => $target_label,
+							'target_meta'   => $resets_to_manual
+								? __( 'Target branch · Updates: Manual', 'ran-booster' )
+								: __( 'Target branch', 'ran-booster' ),
+						)
+					);
+					?>
+					<div class="ran-booster-switch-confirmation__changes">
+						<h3><?php esc_html_e( 'What changes', 'ran-booster' ); ?></h3>
+						<ul>
+							<li><?php esc_html_e( 'Installs the selected branch immediately and replaces the current package files.', 'ran-booster' ); ?></li>
+							<li>
+								<?php
+								echo esc_html(
+									$resets_to_manual
+										? __( 'Updates will be reset from Automatic to Manual so you can opt back in intentionally.', 'ran-booster' )
+										: __( 'Updates remain set to Manual.', 'ran-booster' )
+								);
+								?>
+							</li>
+							<?php if ( $subdir_unver ) { ?>
+								<li><?php esc_html_e( 'Booster could not verify the configured subdirectory ahead of time; it will be checked during deployment.', 'ran-booster' ); ?></li>
+							<?php } ?>
+						</ul>
+					</div>
+					<?php
+					Component\AdminNotice::print_text(
+						'info',
+						implode( ' ', $notice_parts ),
+						array(
+							'classes'    => array( 'ran-booster-switch-confirmation__note' ),
+							'attributes' => array( 'data-ran-booster-switch-notice' => true ),
+						)
+					);
+					?>
+					<label class="ran-booster-switch-confirmation__consent">
+						<input type="checkbox" name="ran_booster[confirm_branch_switch]" value="1" required data-ran-booster-switch-consent>
+						<span><?php esc_html_e( 'I understand this will immediately replace the installed files with incoming branch code. Updates will be set to Manual.', 'ran-booster' ); ?></span>
+					</label>
+				</form>
 			</div>
 			<div class="ran-booster-switch-dialog__actions" data-ran-booster-dialog-footer>
-				<button type="button"<?php echo $has_form ? ' form="ran-booster-branch-switch-confirm-form"' : ''; ?> class="<?php echo esc_attr( $outline_class ); ?>" data-ran-booster-branch-switch-dialog-cancel><?php esc_html_e( 'Cancel', 'ran-booster' ); ?></button>
-				<?php if ( $has_form ) { ?>
-					<button type="submit" form="ran-booster-branch-switch-confirm-form" class="<?php echo esc_attr( $primary_class ); ?>" data-ran-booster-branch-switch-dialog-confirm data-ran-booster-busy-label="<?php esc_attr_e( 'Switching…', 'ran-booster' ); ?>" data-ran-booster-busy-message="<?php esc_attr_e( 'Switching to the selected branch. This can take a few seconds.', 'ran-booster' ); ?>" disabled><?php esc_html_e( 'Switch branch', 'ran-booster' ); ?></button>
-				<?php } else { ?>
-					<button type="button" class="<?php echo esc_attr( $primary_class ); ?>" data-ran-booster-branch-switch-dialog-confirm disabled><?php esc_html_e( 'Switch branch', 'ran-booster' ); ?></button>
-				<?php } ?>
+				<button type="button" form="ran-booster-branch-switch-confirm-form" class="<?php echo esc_attr( $outline_class ); ?>" data-ran-booster-branch-switch-dialog-cancel><?php esc_html_e( 'Cancel', 'ran-booster' ); ?></button>
+				<button type="submit" form="ran-booster-branch-switch-confirm-form" class="<?php echo esc_attr( $primary_class ); ?>" data-ran-booster-branch-switch-dialog-confirm data-ran-booster-busy-label="<?php esc_attr_e( 'Switching…', 'ran-booster' ); ?>" data-ran-booster-busy-message="<?php esc_attr_e( 'Switching to the selected branch. This can take a few seconds.', 'ran-booster' ); ?>" disabled><?php esc_html_e( 'Switch branch', 'ran-booster' ); ?></button>
 			</div>
 		</div>
 		<?php

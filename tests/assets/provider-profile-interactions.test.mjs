@@ -659,3 +659,164 @@ test('manual-setup HTMX modal discards unsaved secrets, removes hidden no-JS sou
 	cancelBtn.fire('click');
 	assert.equal(select.value, 'saved:wh_1');
 });
+
+test('applyFieldKindMeta syncs config label, popover content/visibility, lifecycle events, and aria-describedby across kind switches', () => {
+	const anchorEvents = [];
+	const labelSpan = makeEl({ textContent: 'Resource owner (required)' });
+	const paragraph = makeEl({ textContent: 'Initial help.' });
+	const content = makeEl({ selectors: { p: paragraph } });
+	const srText = makeEl({ textContent: 'About Resource owner' });
+	const details = makeEl(
+		{
+			open: true,
+			hidden: false,
+			selectors: {
+				'[data-ran-booster-popover-content]': content,
+				'summary .screen-reader-text': srText,
+			},
+		},
+		{ 'data-ran-booster-popover': '' }
+	);
+	const anchor = makeEl({
+		selectors: { 'details.ran-booster-popover': details },
+		dispatchEvent: (ev) => anchorEvents.push(ev.type),
+	});
+	const configInput = makeEl(
+		{
+			id: 'ran-booster-access-config-owner',
+			type: 'text',
+			placeholder: '',
+		},
+		{
+			'aria-describedby':
+				'ran-booster-access-config-owner-error ran-booster-access-config-owner-help',
+		}
+	);
+	const kindMeta = JSON.stringify({
+		'fine-grained': {
+			label: 'Resource owner (required)',
+			help_label: 'About Resource owner',
+			type: 'text',
+			required: true,
+			placeholder: 'octocat',
+			description: 'GitHub username or org.',
+		},
+		enterprise: {
+			label: 'Enterprise host (required)',
+			help_label: 'About Enterprise host',
+			type: 'url',
+			required: true,
+			placeholder: 'https://git.example',
+			description: 'Base URL for enterprise host.',
+		},
+		plain: {
+			label: 'Account scope',
+			help_label: 'About Account scope',
+			type: 'text',
+			required: false,
+			placeholder: '',
+			description: '',
+		},
+	});
+	const configField = makeEl(
+		{
+			selectors: {
+				input: configInput,
+				'[data-credential-config-label]': labelSpan,
+				'.ran-booster-popover-anchor': anchor,
+			},
+		},
+		{
+			'data-kinds': 'fine-grained,enterprise,plain',
+			'data-required': '1',
+			'data-kind-meta': kindMeta,
+		}
+	);
+	const options = [
+		makeEl(
+			{ value: 'fine-grained' },
+			{ 'data-secret-label': 'Fine-grained PAT' }
+		),
+		makeEl(
+			{ value: 'enterprise' },
+			{ 'data-secret-label': 'Enterprise PAT' }
+		),
+		makeEl({ value: 'plain' }, { 'data-secret-label': 'Classic PAT' }),
+	];
+	const kindSelect = makeEl({
+		value: 'fine-grained',
+		selectedIndex: 0,
+		options,
+	});
+	const form = makeEl({
+		elements: { 'ran_booster[expires_on]': null },
+		selectors: {
+			'.ran-booster-credential-kind': kindSelect,
+			'.ran-booster-secret-label': makeEl(),
+			'.ran-booster-secret-input': makeEl({ dataset: {} }),
+		},
+		querySelectorAll: (sel) =>
+			sel === '.ran-booster-credential-config-field' ? [configField] : [],
+	});
+	const editor = makeEl({
+		hidden: false,
+		dataset: {},
+		selectors: {
+			form,
+			'.ran-booster-credential-kind': kindSelect,
+			'.ran-booster-secret-label': makeEl(),
+			'.ran-booster-secret-input': makeEl({ dataset: {} }),
+		},
+		querySelectorAll: (sel) =>
+			sel === '.ran-booster-credential-config-field' ? [configField] : [],
+	});
+
+	boot({ elements: { '#ran-booster-credential-editor': editor } });
+
+	// Initial bind syncs active kind, strips stale -help pointer, and preserves -error.
+	assert.equal(labelSpan.textContent, 'Resource owner (required)');
+	assert.equal(paragraph.textContent, 'GitHub username or org.');
+	assert.equal(srText.textContent, 'About Resource owner');
+	assert.equal(details.hidden, false);
+	assert.equal(details.open, false);
+	assert.equal(details.hasAttribute('data-ran-booster-popover'), true);
+	assert.equal(
+		configInput.getAttribute('aria-describedby'),
+		'ran-booster-access-config-owner-error'
+	);
+	assert.deepEqual(anchorEvents, [
+		'htmx:beforeCleanupElement',
+		'htmx:afterProcessNode',
+	]);
+
+	// Switching to a kind with different copy updates label, popover title, body, and remounts.
+	anchorEvents.length = 0;
+	kindSelect.value = 'enterprise';
+	kindSelect.selectedIndex = 1;
+	kindSelect.fire('change');
+	assert.equal(labelSpan.textContent, 'Enterprise host (required)');
+	assert.equal(configInput.type, 'url');
+	assert.equal(paragraph.textContent, 'Base URL for enterprise host.');
+	assert.equal(srText.textContent, 'About Enterprise host');
+	assert.equal(details.hidden, false);
+	assert.equal(details.hasAttribute('data-ran-booster-popover'), true);
+	assert.deepEqual(anchorEvents, [
+		'htmx:beforeCleanupElement',
+		'htmx:afterProcessNode',
+	]);
+
+	// Switching to a kind with empty description tears down, hides details, and drops the mount attribute.
+	anchorEvents.length = 0;
+	kindSelect.value = 'plain';
+	kindSelect.selectedIndex = 2;
+	kindSelect.fire('change');
+	assert.equal(labelSpan.textContent, 'Account scope');
+	assert.equal(paragraph.textContent, '');
+	assert.equal(details.hidden, true);
+	assert.equal(details.hasAttribute('data-ran-booster-popover'), false);
+	assert.equal(
+		configInput.getAttribute('aria-describedby'),
+		'ran-booster-access-config-owner-error'
+	);
+	assert.deepEqual(anchorEvents, ['htmx:beforeCleanupElement']);
+});

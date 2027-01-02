@@ -1280,21 +1280,55 @@
 			if (typeof m.placeholder === 'string') {
 				inp.placeholder = m.placeholder;
 			}
-			const first = field.querySelector?.('label')?.childNodes?.[0];
-			if (typeof m.label === 'string' && first?.nodeType === 3) {
-				first.textContent = m.label + ' ';
+			const lbl =
+				field.querySelector?.('[data-credential-config-label]') ||
+				field.querySelector?.('label');
+			if (typeof m.label === 'string' && lbl) {
+				lbl.textContent = m.label;
 			}
-			const hId = inp.id ? `${inp.id}-help` : '';
-			const help = hId
-				? field.querySelector?.('#' + escCss(hId)) ||
-					(field.ownerDocument || document)?.getElementById?.(hId)
-				: null;
-			if (help) {
+			if (inp.id) {
+				notice()?.updateDescribedBy?.(inp, `${inp.id}-help`, false);
+			}
+			const anchor = field.querySelector?.('.ran-booster-popover-anchor');
+			const details = anchor?.querySelector?.(
+				'details.ran-booster-popover'
+			);
+			if (anchor && details) {
 				const d =
 					typeof m.description === 'string' ? m.description : '';
-				help.textContent = d;
-				help.hidden = !d;
-				notice()?.updateDescribedBy?.(inp, hId, Boolean(d));
+				const fire = (type) => {
+					if (typeof window.CustomEvent === 'function') {
+						anchor.dispatchEvent?.(
+							new window.CustomEvent(type, {
+								bubbles: true,
+								detail: { elt: anchor },
+							})
+						);
+					}
+				};
+				fire('htmx:beforeCleanupElement');
+				const content = details.querySelector?.(
+					'[data-ran-booster-popover-content]'
+				);
+				const p = content?.querySelector?.('p') || content;
+				if (p) {
+					p.textContent = d;
+				}
+				const sr = details.querySelector?.(
+					'summary .screen-reader-text'
+				);
+				if (typeof m.help_label === 'string' && m.help_label && sr) {
+					sr.textContent = m.help_label;
+				}
+				details.open = false;
+				if (d) {
+					details.hidden = false;
+					details.setAttribute?.('data-ran-booster-popover', '');
+					fire('htmx:afterProcessNode');
+				} else {
+					details.hidden = true;
+					details.removeAttribute?.('data-ran-booster-popover');
+				}
 			}
 		} catch {
 			// Ignore malformed metadata and keep defaults.

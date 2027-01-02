@@ -977,9 +977,93 @@ PHP;
 		$decoded = json_decode( self::xpath_element( $xpath, '//div[contains(@class,"ran-booster-credential-config-field")][@data-kind-meta]' )->getAttribute( 'data-kind-meta' ), true, 16, JSON_THROW_ON_ERROR );
 		self::assertIsArray( $decoded );
 		self::assertSame( 'Instance &quot;URL&quot; (required)', $decoded['self-hosted']['label'] ?? null );
+		self::assertSame( 'About Instance &quot;URL&quot;', $decoded['self-hosted']['help_label'] ?? null );
 		self::assertSame( 'Enter the &quot;self-hosted&quot; <base> URL & \'path\'.', $decoded['self-hosted']['description'] ?? null );
 		self::assertSame( 'Region &quot;tag&quot;', $decoded['cloud']['label'] ?? null );
+		self::assertSame( 'About Region &quot;tag&quot;', $decoded['cloud']['help_label'] ?? null );
 		self::assertSame( 'Use &quot;eu-west&quot; when prompted.', $decoded['cloud']['description'] ?? null );
+	}
+
+	public function test_access_credential_modal_places_config_and_expiry_help_in_sibling_popovers_without_dangling_describedby(): void {
+		$provider = $this->modal_provider(
+			array(
+				'code'             => 'gh',
+				'label'            => 'GitHub',
+				'credential_kinds' => array(
+					$this->credential_kind(
+						'classic',
+						'Classic PAT',
+						array(
+							$this->credential_field( 'owner', 'Account scope', 'text', false, '', '' ),
+						)
+					),
+					$this->credential_kind(
+						'fine-grained',
+						'Fine-grained PAT',
+						array(
+							$this->credential_field(
+								'owner',
+								'Resource owner',
+								'text',
+								true,
+								'octocat',
+								'Enter the GitHub username or organization selected as the token resource owner, not an email address.'
+							),
+						)
+					),
+				),
+				'webhook_scopes'   => array(),
+			)
+		);
+
+		$active_xpath = $this->xpath(
+			$this->render_modals(
+				array(
+					'has_credential_settings' => true,
+					'has_webhook_settings'    => false,
+					'provider'                => $provider,
+					'credential_form'         => array(
+						'open'         => true,
+						'kind'         => 'fine-grained',
+						'field_errors' => array(
+							'expires_on'          => 'Invalid expiry date.',
+							'configuration.owner' => 'Enter a resource owner.',
+						),
+					),
+				)
+			)
+		);
+
+		self::assert_xpath_count( 0, $active_xpath, '//*[@id="ran-booster-expiry-removal-help"] | //*[@id="ran-booster-access-config-owner-help"]' );
+		self::assert_xpath_count( 0, $active_xpath, '//label//details[@data-ran-booster-popover] | //p//details[@data-ran-booster-popover] | //span//details[@data-ran-booster-popover]' );
+		self::assert_xpath_count( 0, $active_xpath, '//label[@for="ran-booster-access-config-owner"]//input' );
+		self::assert_xpath_count( 1, $active_xpath, '//div[contains(@class,"ran-booster-credential-config-field")]/div[contains(@class,"ran-booster-popover-anchor")]/label[@for="ran-booster-access-config-owner"]/span[@data-credential-config-label]' );
+		self::assert_xpath_count( 1, $active_xpath, '//div[contains(@class,"ran-booster-credential-config-field")]/div[contains(@class,"ran-booster-popover-anchor")]/details[@data-ran-booster-popover and not(@id) and not(@hidden)]' );
+		self::assertSame( 'About Resource owner', self::xpath_text( $active_xpath, '//div[contains(@class,"ran-booster-credential-config-field")]//details[@data-ran-booster-popover]/summary' ) );
+		self::assertStringContainsString( 'token resource owner', self::xpath_text( $active_xpath, '//div[contains(@class,"ran-booster-credential-config-field")]//*[@data-ran-booster-popover-content]' ) );
+		self::assertSame( 'ran-booster-access-config-owner-error', self::xpath_string( $active_xpath, '//input[@id="ran-booster-access-config-owner"]/@aria-describedby' ) );
+		self::assertSame( 'ran-booster-access-expires-on-error', self::xpath_string( $active_xpath, '//input[@id="ran-booster-access-expires-on"]/@aria-describedby' ) );
+		self::assert_xpath_count( 1, $active_xpath, '//div[contains(@class,"ran-booster-popover-anchor")][label[@for="ran-booster-access-self-destruct"]]/details[@data-ran-booster-popover and not(@id)]' );
+		self::assertSame( 'About expiry and automatic removal', self::xpath_text( $active_xpath, '//div[contains(@class,"ran-booster-popover-anchor")][label[@for="ran-booster-access-self-destruct"]]/details/summary' ) );
+		self::assertStringContainsString( 'A known Git provider expiry is the latest date allowed.', self::xpath_text( $active_xpath, '//div[contains(@class,"ran-booster-popover-anchor")][label[@for="ran-booster-access-self-destruct"]]//*[@data-ran-booster-popover-content]' ) );
+		self::assert_xpath_count( 1, $active_xpath, '//input[@id="ran-booster-access-self-destruct"][not(@aria-describedby)]' );
+
+		$empty_xpath = $this->xpath(
+			$this->render_modals(
+				array(
+					'has_credential_settings' => true,
+					'has_webhook_settings'    => false,
+					'provider'                => $provider,
+					'credential_form'         => array(
+						'open' => true,
+						'kind' => 'classic',
+					),
+				)
+			)
+		);
+		self::assert_xpath_count( 1, $empty_xpath, '//div[contains(@class,"ran-booster-credential-config-field")]/div[contains(@class,"ran-booster-popover-anchor")]/details[contains(@class,"ran-booster-popover") and @hidden and not(@data-ran-booster-popover)]' );
+		self::assert_xpath_count( 1, $empty_xpath, '//input[@id="ran-booster-access-config-owner"][not(@aria-describedby)]' );
+		self::assert_xpath_count( 1, $empty_xpath, '//input[@id="ran-booster-access-expires-on"][not(@aria-describedby)]' );
 	}
 
 	/** @return array<string, array{string, bool, string}> */

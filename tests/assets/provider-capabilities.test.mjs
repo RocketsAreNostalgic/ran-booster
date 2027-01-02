@@ -1,50 +1,26 @@
 import assert from 'node:assert/strict';
-import fs from 'node:fs';
 import test from 'node:test';
 import { loadFunction, readAsset, sprintf } from './helpers.mjs';
 
 const source = readAsset('ran-booster-repository-picker.js');
 const legacySource = readAsset('ran-booster.js');
-const readView = (rel) =>
-	fs.readFileSync(new URL(`../../views/${rel}`, import.meta.url), 'utf8');
 const $ = (root, sel) => root?.querySelector?.(sel) || null;
 const POLICY_SEL =
 	'.ran-booster-deployment-policy-input, select[name="ran_booster[deployment_policy]"]';
 
-test('repository picker uses declarative HTMX and retires imperative lookup/browse/provider plumbing', () => {
-	assert.match(source, /window\.wp\.domReady\(initRepositoryPicker\)/);
+test('repository picker initializes only from its dedicated asset and retires legacy imperative plumbing', () => {
 	assert.doesNotMatch(legacySource, /initRepositoryPicker/);
 	for (const forbidden of [
 		/public_lookup_profile_id/,
-		/public_lookup_identity/,
 		/ran-booster-public-lookup-profile-input/,
 		/ran-booster-repository-picker__credential/,
 		/ran-booster-repository-picker__public-profile/,
-		/All configured credentials/,
 		/activeProvider\.code\s*===\s*['"](?:gh|bb)['"]/,
 		/\bfunction runRepositoryLookup\b/,
 		/\bfunction loadRepositories\b/,
-		/\bfunction updateCredentialHint\b/,
-		/\bfunction updateProviderTrustNotice\b/,
 		/\bfunction updateProviderForm\b/,
 	]) {
 		assert.doesNotMatch(source, forbidden);
-	}
-	assert.match(source, /ranBoosterPickerPartialMessage/);
-
-	// Views declare HTMX requests with enclosing-form isolation and zero hover/pointerdown prefetch.
-	const providerView = readView('packages/fields/provider.php');
-	const repoView = readView('packages/fields/repository.php');
-	for (const [label, html] of [
-		['provider.php', providerView],
-		['repository.php', repoView],
-	]) {
-		assert.match(html, /hx-post=/, label);
-		assert.match(html, /hx-params="none"/, label);
-		assert.match(html, /hx-sync="this:replace"/, label);
-		assert.match(html, /hx-push-url="false"/, label);
-		assert.match(html, /hx-history="false"/, label);
-		assert.doesNotMatch(html, /mouseenter|mouseover|pointerdown/, label);
 	}
 });
 

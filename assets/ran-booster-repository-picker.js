@@ -116,34 +116,6 @@
 
 	let cleanupPicker = function () {};
 	const branchSaveButtonDefaults = new WeakMap();
-
-	window.wp.domReady(initRepositoryPicker);
-
-	document.addEventListener('htmx:beforeSwap', function (event) {
-		if (
-			event.detail?.target?.id !== 'wpbody-content' ||
-			!event.detail.shouldSwap
-		) {
-			return;
-		}
-		cleanupPicker();
-	});
-
-	document.addEventListener('htmx:afterSwap', function (event) {
-		const targetId = event.detail?.target?.id || '';
-		const eltId = event.detail?.elt?.id || '';
-		if (
-			[
-				'wpbody-content',
-				'ran-booster-package-edit-region',
-				CREATE_REGION_ID,
-			].includes(targetId) ||
-			['wpbody-content', CREATE_REGION_ID].includes(eltId)
-		) {
-			initRepositoryPicker();
-		}
-	});
-
 	const $ = (root, sel) => root?.querySelector?.(sel) || null;
 	const attr = (el, name) => el?.getAttribute?.(name) || '';
 	const SUBDIR_SEL =
@@ -237,13 +209,10 @@
 
 	// Controls can associate via HTML `form` attribute outside the form subtree.
 	function findFormControl(form, selector) {
-		if (!form) {
-			return null;
-		}
 		return (
-			form.querySelector(selector) ||
-			Array.from(form.elements || []).find(
-				(el) => typeof el.matches === 'function' && el.matches(selector)
+			form?.querySelector(selector) ||
+			Array.from(form?.elements || []).find((el) =>
+				el.matches?.(selector)
 			) ||
 			null
 		);
@@ -265,40 +234,36 @@
 		select.selectedIndex = match ? match.index : 0;
 	}
 
-	function normalizeInstallReturnState(value) {
+	function normalizeInstallReturnState(v) {
 		if (
-			!value ||
-			typeof value !== 'object' ||
-			value.version !== 1 ||
-			!CREATE_PAGES.includes(value.page)
+			!v ||
+			typeof v !== 'object' ||
+			v.version !== 1 ||
+			!CREATE_PAGES.includes(v.page)
 		) {
 			return null;
 		}
-		const str = (v, max) => (typeof v === 'string' ? v.slice(0, max) : '');
+		const s = (x, n) => (typeof x === 'string' ? x.slice(0, n) : '');
 		return {
 			version: 1,
-			page: value.page,
-			provider: /^[a-z0-9][a-z0-9_-]{0,31}$/i.test(
-				str(value.provider, 32)
-			)
-				? value.provider
+			page: v.page,
+			provider: /^[a-z0-9][a-z0-9_-]{0,31}$/i.test(s(v.provider, 32))
+				? v.provider
 				: '',
-			repository: str(value.repository, 512),
-			credentialId: /^[A-Za-z0-9_-]{0,64}$/.test(
-				str(value.credentialId, 64)
-			)
-				? value.credentialId
+			repository: s(v.repository, 512),
+			credentialId: /^[A-Za-z0-9_-]{0,64}$/.test(s(v.credentialId, 64))
+				? v.credentialId
 				: '',
-			branch: str(value.branch, 191),
-			subdirectory: str(value.subdirectory, 255),
+			branch: s(v.branch, 191),
+			subdirectory: s(v.subdirectory, 255),
 			deploymentPolicy: ['manual', 'automatic', 'disabled'].includes(
-				value.deploymentPolicy
+				v.deploymentPolicy
 			)
-				? value.deploymentPolicy
+				? v.deploymentPolicy
 				: '',
 			focusField:
-				value.focusField === 'credential' ? 'credential' : 'repository',
-			retryLookup: value.retryLookup === true,
+				v.focusField === 'credential' ? 'credential' : 'repository',
+			retryLookup: v.retryLookup === true,
 		};
 	}
 
@@ -2145,39 +2110,31 @@
 			}
 			activeManagedMatchKey = key;
 			form.setAttribute?.('data-ran-booster-managed-match', '1');
-			if (primary) {
-				primary.disabled = true;
-				primary.hidden = true;
+			for (const b of [primary, another]) {
+				if (b) {
+					b.disabled = true;
+					b.hidden = true;
+				}
 			}
-			if (another) {
-				another.disabled = true;
-				another.hidden = true;
-			}
-			const actionsContainer =
+			const manageLabel = sprintf(
+				/* translators: %s: plugin or theme name. */
+				_x('Manage %s', 'package name', 'ran-booster'),
+				match.name
+			);
+			const box =
 				primary?.parentNode ||
-				form.querySelector?.('.ran-booster-package-install-actions');
-			if (actionsContainer) {
-				const manageLink = doc.createElement('a');
-				manageLink.className =
+				$(form, '.ran-booster-package-install-actions');
+			if (box) {
+				const a = doc.createElement('a');
+				a.className =
 					'ran-wp-ui-reset-a ran-wp-ui-box-sizing ran-wp-ui-outset-ring--focus-except-active ran-wp-ui-button is-brand is-solid';
-				manageLink.setAttribute(
-					'data-ran-booster-managed-match-link',
-					''
-				);
-				manageLink.href = match.url;
-				manageLink.textContent = sprintf(
-					/* translators: %s: plugin or theme name. */
-					_x('Manage %s', 'package name', 'ran-booster'),
-					match.name
-				);
-				if (
-					primary &&
-					primary.parentNode === actionsContainer &&
-					typeof actionsContainer.insertBefore === 'function'
-				) {
-					actionsContainer.insertBefore(manageLink, primary);
+				a.setAttribute('data-ran-booster-managed-match-link', '');
+				a.href = match.url;
+				a.textContent = manageLabel;
+				if (primary?.parentNode === box && box.insertBefore) {
+					box.insertBefore(a, primary);
 				} else {
-					actionsContainer.appendChild(manageLink);
+					box.appendChild(a);
 				}
 			}
 			const status = $(
@@ -2187,59 +2144,12 @@
 			const existing = $(status, '.ran-booster-repository-lookup__match');
 			if (existing) {
 				status.hidden = false;
-				window.ranBoosterAnnounce?.(
-					(existing.textContent || '').trim(),
-					'polite'
-				);
-				return;
 			}
-			if (
-				!status ||
-				typeof window.ranBoosterNotice?.create !== 'function'
-			) {
-				return;
-			}
-			const notice = window.ranBoosterNotice.create('info', {
-				className: 'ran-booster-repository-lookup__match',
-			});
-			const p = doc.createElement('p');
-			const a = doc.createElement('a');
-			a.href = match.url;
-			a.textContent = sprintf(
-				/* translators: %s: plugin or theme name. */
-				_x('Manage %s', 'package name', 'ran-booster'),
-				match.name
-			);
-			p.append(__('Already managed by Booster.', 'ran-booster') + ' ', a);
-			const nodes = [p];
-			if (subdirectoryInput) {
-				const cue = doc.createElement('p');
-				const openLink = doc.createElement('a');
-				openLink.href = '#ran-booster-repository-subdirectory';
-				openLink.setAttribute(
-					'data-ran-booster-managed-match-subfolder',
-					''
-				);
-				openLink.textContent = __(
-					'Open Advanced: branch and subdirectory',
-					'ran-booster'
-				);
-				cue.append(
-					__('Installing from a subdirectory?', 'ran-booster') + ' ',
-					openLink,
-					', ' +
-						__(
-							'enter a repository subdirectory, then select Look up again before installing.',
-							'ran-booster'
-						)
-				);
-				nodes.push(cue);
-			}
-			notice.content.replaceChildren(...nodes);
-			status.appendChild(notice.host);
-			status.hidden = false;
 			window.ranBoosterAnnounce?.(
-				nodes.map((n) => n.textContent).join(' '),
+				(existing?.textContent || '').trim() ||
+					__('Already managed by Booster.', 'ran-booster') +
+						' ' +
+						manageLabel,
 				'polite'
 			);
 		};
@@ -2283,7 +2193,13 @@
 				clearManagedMatch();
 				return;
 			}
-			if (serverMatch?.kind === 'managed') {
+			const curSubdir = String(subdirectoryInput?.value || '')
+				.trim()
+				.replace(/^\/+|\/+$/g, '');
+			if (
+				serverMatch?.kind === 'managed' &&
+				String(serverMatch.subdirectory || '') === curSubdir
+			) {
 				renderManagedMatch(serverMatch);
 				return;
 			}
@@ -2342,33 +2258,43 @@
 		syncInlineConfirm();
 	}
 
-	function createPageSlug() {
-		try {
-			const p = new URL(window.location.href).searchParams.get('page');
-			return CREATE_PAGES.includes(p) ? p : '';
-		} catch {
-			return '';
+	// Per-form HTMX lookup/browse/provider-switch state (C2a).
+	const pickerStates = new WeakMap();
+	const getPickerState = (form) => {
+		let st = pickerStates.get(form);
+		if (!st) {
+			st = {
+				activeProvider: '',
+				lastLookupKey: null,
+				browse: null,
+				lookup: null,
+				providerSwitch: null,
+				queuedLookup: null,
+				pendingLookupOpts: null,
+				switchIntent: null,
+				plan: null,
+			};
+			pickerStates.set(form, st);
 		}
-	}
+		return st;
+	};
 
-	function pickerEls(form) {
-		return {
-			prov: findFormControl(form, '.ran-booster-provider-input'),
-			repo: findFormControl(form, '.ran-booster-repository-input'),
-			cred: findFormControl(form, '.ran-booster-credential-input'),
-			btn: $(form, '[data-ran-booster-repository-lookup]'),
-			repoErr: $(form, '[data-ran-booster-field-error="repository"]'),
-			credErr: $(form, '[data-ran-booster-field-error="credential"]'),
-			status: $(form, '[data-ran-booster-repository-lookup-status]'),
-			panel: $(form, '[data-ran-booster-repository-picker-panel]'),
-			panelStatus: $(form, '.ran-booster-repository-picker__status'),
-			search: $(form, '.ran-booster-repository-picker__search'),
-			close: $(form, '.ran-booster-repository-picker__close'),
-			list: $(form, '.ran-booster-repository-picker__list'),
-		};
-	}
+	const pickerEls = (form) => ({
+		prov: findFormControl(form, '.ran-booster-provider-input'),
+		repo: findFormControl(form, '.ran-booster-repository-input'),
+		cred: findFormControl(form, '.ran-booster-credential-input'),
+		btn: $(form, '[data-ran-booster-repository-lookup]'),
+		repoErr: $(form, '[data-ran-booster-field-error="repository"]'),
+		credErr: $(form, '[data-ran-booster-field-error="credential"]'),
+		status: $(form, '[data-ran-booster-repository-lookup-status]'),
+		panel: $(form, '[data-ran-booster-repository-picker-panel]'),
+		panelStatus: $(form, '.ran-booster-repository-picker__status'),
+		search: $(form, '.ran-booster-repository-picker__search'),
+		close: $(form, '.ran-booster-repository-picker__close'),
+		list: $(form, '.ran-booster-repository-picker__list'),
+	});
 
-	function repoFromEl(el, provider) {
+	const repoFromEl = (el, provider) => {
 		const d = el?.dataset || {};
 		return {
 			credential_id: d.ranBoosterRepoCredentialId || '',
@@ -2380,21 +2306,120 @@
 			provider,
 			provider_repository_id: d.ranBoosterRepoId || '',
 		};
-	}
+	};
 
-	function clearInputValidity(el, errorId) {
-		el?.removeAttribute?.('aria-invalid');
-		el?.setCustomValidity?.('');
-		updateDescribedBy(el, errorId, false);
-	}
+	const setBusy = (nodes, on) =>
+		nodes.forEach((n) =>
+			on
+				? n?.setAttribute?.('aria-busy', 'true')
+				: n?.removeAttribute?.('aria-busy')
+		);
+	const clearBothValid = (els) => {
+		for (const [el, id] of [
+			[els.repo, 'ran-booster-repository-name-error'],
+			[els.cred, 'ran-booster-credential-id-error'],
+		]) {
+			el?.removeAttribute?.('aria-invalid');
+			el?.setCustomValidity?.('');
+			updateDescribedBy(el, id, false);
+		}
+	};
+	const setIdentity = (form, id, src) => {
+		const idEl = findFormControl(
+			form,
+			'.ran-booster-provider-repository-id-input'
+		);
+		const srcEl = findFormControl(
+			form,
+			'.ran-booster-provider-repository-identity-source-input'
+		);
+		if (idEl) {
+			idEl.value = id;
+		}
+		if (srcEl) {
+			srcEl.value = src;
+		}
+	};
+	const emitNotFound = (form, reason) =>
+		dispatchRepositoryContextChanged(form, reason, {
+			found: false,
+			repository: null,
+		});
+	const rollbackProv = (prov, prev) => {
+		if (
+			prov &&
+			prev &&
+			prov.value !== prev &&
+			(!prov.options ||
+				Array.from(prov.options).some((o) => o.value === prev))
+		) {
+			prov.value = prev;
+		}
+	};
+	const abortLookup = (st, btn) => {
+		if (st.lookup) {
+			st.lookup.aborted = true;
+			st.lookup = null;
+		}
+		btn?.removeAttribute?.('aria-busy');
+		if (btn) {
+			window.htmx?.trigger?.(btn, 'htmx:abort');
+		}
+	};
+	// Wait for any in-progress HTMX outerHTML settle before processing/triggering so settle cannot abort our XHR.
+	const afterHtmxSettle = (el, fn) => {
+		const settling = el?.closest?.('.htmx-settling, .htmx-added');
+		if (!settling || typeof document.addEventListener !== 'function') {
+			window.htmx?.process?.(el);
+			fn();
+			return;
+		}
+		let done = false;
+		const run = () => {
+			if (done) {
+				return;
+			}
+			done = true;
+			document.removeEventListener?.('htmx:afterSettle', onSettle);
+			if (el.isConnected !== false) {
+				window.htmx?.process?.(el);
+				fn();
+			}
+		};
+		const onSettle = (ev) => {
+			if (ev.target === settling || ev.detail?.elt === settling) {
+				run();
+			}
+		};
+		document.addEventListener('htmx:afterSettle', onSettle);
+		setTimeout(run, 100);
+	};
+	const createPageSlug = () => {
+		try {
+			const p = new URL(window.location.href).searchParams.get('page');
+			return CREATE_PAGES.includes(p) ? p : '';
+		} catch {
+			return '';
+		}
+	};
+	const fallbackErrorMsg = (mode) =>
+		({
+			public: __(
+				'Public repositories could not be loaded. Check the owner name and try again.',
+				'ran-booster'
+			),
+			accessible: __(
+				'Repositories could not be loaded. Check the selected access profile and try again.',
+				'ran-booster'
+			),
+		})[mode] ||
+		__('Repository lookup failed. Please try again.', 'ran-booster');
 
-	function showLookupNoticeError(els, message, politeness) {
+	const showLookupNoticeError = (els, message, politeness) => {
 		if (!els.status) {
 			return;
 		}
-		const text =
-			message ||
-			__('Repository lookup failed. Please try again.', 'ran-booster');
+		const text = message || fallbackErrorMsg('lookup');
 		const notice = window.ranBoosterNotice.create('error', {
 			className: 'ran-booster-repository-lookup__error-notice',
 		});
@@ -2402,40 +2427,34 @@
 		els.status.replaceChildren(notice.host);
 		els.status.hidden = false;
 		window.ranBoosterAnnounce(text, politeness || 'assertive');
-	}
+	};
 
-	function fallbackErrorMsg(mode) {
-		if (mode === 'public') {
-			return __(
-				'Public repositories could not be loaded. Check the owner name and try again.',
-				'ran-booster'
-			);
-		}
-		return mode === 'accessible'
-			? __(
-					'Repositories could not be loaded. Check the selected access profile and try again.',
-					'ran-booster'
-				)
-			: __('Repository lookup failed. Please try again.', 'ran-booster');
-	}
-
-	function hideInlinePanel(st, els) {
-		st.loadedRepositories = false;
-		st.partialResultMessage = '';
+	const setPickerPanel = (st, els, loadingText) => {
+		st.browse = null;
+		const loading = Boolean(loadingText);
 		if (els.list) {
-			els.list.classList.remove('is-checking');
-			els.list.setAttribute('aria-busy', 'false');
+			els.list.classList.toggle('is-checking', loading);
+			els.list.setAttribute('aria-busy', loading ? 'true' : 'false');
 			els.list.replaceChildren();
 		}
 		if (els.search) {
+			if (loading) {
+				els.search.value = '';
+			}
 			els.search.disabled = true;
 		}
 		if (els.panel) {
-			els.panel.hidden = true;
+			els.panel.hidden = !loading;
 		}
-	}
+		if (loading && els.close) {
+			els.close.hidden = false;
+		}
+		if (loading && els.panelStatus) {
+			els.panelStatus.textContent = loadingText;
+		}
+	};
 
-	function notifyBranchAutoChange(form, br) {
+	const notifyBranchAutoChange = (form, br) => {
 		if (!br) {
 			return;
 		}
@@ -2445,40 +2464,23 @@
 		} else {
 			dispatchRepositoryContextChanged(form, 'branch');
 		}
-	}
+	};
 
 	function resetLookupContext(form, st, els, opts = {}) {
 		form?.setAttribute?.('data-ran-booster-repository-found', '0');
 		if (opts.clearIdentity) {
-			const idEl = findFormControl(
-				form,
-				'.ran-booster-provider-repository-id-input'
-			);
-			const srcEl = findFormControl(
-				form,
-				'.ran-booster-provider-repository-identity-source-input'
-			);
-			if (idEl) {
-				idEl.value = '';
-			}
-			if (srcEl) {
-				srcEl.value = 'manual';
-			}
+			setIdentity(form, '', 'manual');
 		}
 		if (opts.resetState) {
-			st.hasRunForValue = null;
-			st.inFlight = false;
-			st.inFlightValue = null;
-			if (opts.clearProvider) {
-				st.lastProvider = '';
-			}
+			st.lastLookupKey = null;
 		}
 		const br = findFormControl(form, '.ran-booster-branch-input');
-		const auto = findFormControl(
-			form,
-			'.ran-booster-branch-auto-filled-input'
-		);
-		if (clearAutoFilledBranch(br, auto)) {
+		if (
+			clearAutoFilledBranch(
+				br,
+				findFormControl(form, '.ran-booster-branch-auto-filled-input')
+			)
+		) {
 			notifyBranchAutoChange(form, br);
 		}
 		if (!opts.keepStatus && els.status) {
@@ -2499,18 +2501,19 @@
 			}
 		}
 		if (opts.hidePanel) {
-			hideInlinePanel(st, els);
+			setPickerPanel(st, els, '');
 		}
 	}
 
 	function filterRenderedRepositories(list, panelStatus, partial, query) {
-		if (!list || !panelStatus) {
-			return;
-		}
-		const buttons = Array.from(
-			list.querySelectorAll('.ran-booster-repository-picker__repository')
-		);
-		if (!buttons.length) {
+		const buttons = list
+			? Array.from(
+					list.querySelectorAll(
+						'.ran-booster-repository-picker__repository'
+					)
+				)
+			: [];
+		if (!buttons.length || !panelStatus) {
 			return;
 		}
 		const needle = (query || '').trim().toLowerCase();
@@ -2576,6 +2579,68 @@
 		win.history.replaceState(win.history.state, '', url.toString());
 	}
 
+	function applyFoundRepo(
+		form,
+		st,
+		els,
+		repo,
+		reason,
+		{ spoken, match = null, fromPicker = false } = {}
+	) {
+		const br = findFormControl(form, '.ran-booster-branch-input');
+		const auto = findFormControl(
+			form,
+			'.ran-booster-branch-auto-filled-input'
+		);
+		setIdentity(form, repo.provider_repository_id || '', 'picker');
+		form.setAttribute?.('data-ran-booster-repository-found', '1');
+		if (fromPicker) {
+			els.repo.value = repo.locator || '';
+			selectCredential(
+				els.cred,
+				repo.provider,
+				repo.credential_id || els.cred?.value || ''
+			);
+			if (br.value.trim() !== '' && !isBranchAutoFilled(br, auto)) {
+				markBranchManuallyEdited(br, auto);
+			} else {
+				br.value = '';
+				applyAutoFilledBranch(br, repo.default_branch || '', auto);
+				notifyBranchAutoChange(form, br);
+			}
+			clearFieldValidityError(els.repo, els.repoErr);
+			clearFieldValidityError(els.cred, els.credErr);
+			st.lastLookupKey = `${repo.provider || ''}\0${els.repo.value.trim()}`;
+		} else {
+			if (applyAutoFilledBranch(br, repo.default_branch || '', auto)) {
+				notifyBranchAutoChange(form, br);
+			}
+			clearBothValid(els);
+		}
+		setPickerPanel(st, els, '');
+		const msg = spoken || __('Repository found.', 'ran-booster');
+		if (els.status) {
+			if (fromPicker) {
+				setDomContent(
+					els.status,
+					null,
+					msg,
+					'ran-booster-repository-lookup__found'
+				);
+			}
+			els.status.hidden = false;
+		}
+		window.ranBoosterAnnounce(msg, 'polite');
+		dispatchRepositoryContextChanged(form, reason, {
+			found: true,
+			repository: repo,
+			...(match ? { match } : null),
+		});
+		if (fromPicker) {
+			els.repo.focus?.({ preventScroll: true });
+		}
+	}
+
 	function finishLookupSwap(form, st, els, cur) {
 		[els.status, els.repoErr, els.credErr, els.list].forEach((n) =>
 			n?.querySelectorAll?.('script')?.forEach((s) => s.remove())
@@ -2586,74 +2651,44 @@
 		const field = d.ranBoosterPickerField || 'status';
 		const spoken =
 			d.ranBoosterPickerAnnouncement || fallbackErrorMsg(cur.mode);
-		const pol = cur.preserveFocus ? 'polite' : 'assertive';
-
 		if (ok && cur.mode === 'lookup') {
-			const repo = repoFromEl(root, cur.provider);
-			const idEl = findFormControl(
-				form,
-				'.ran-booster-provider-repository-id-input'
-			);
-			const srcEl = findFormControl(
-				form,
-				'.ran-booster-provider-repository-identity-source-input'
-			);
-			const br = findFormControl(form, '.ran-booster-branch-input');
-			const auto = findFormControl(
-				form,
-				'.ran-booster-branch-auto-filled-input'
-			);
-			if (idEl) {
-				idEl.value = repo.provider_repository_id || '';
-			}
-			if (srcEl) {
-				srcEl.value = 'picker';
-			}
-			if (applyAutoFilledBranch(br, repo.default_branch || '', auto)) {
-				notifyBranchAutoChange(form, br);
-			}
-			clearInputValidity(els.repo, 'ran-booster-repository-name-error');
-			clearInputValidity(els.cred, 'ran-booster-credential-id-error');
-			hideInlinePanel(st, els);
-			form.setAttribute?.('data-ran-booster-repository-found', '1');
-			if (els.status) {
-				els.status.hidden = false;
-			}
-			window.ranBoosterAnnounce(spoken, 'polite');
 			const match =
 				d.ranBoosterMatchKind === 'managed'
 					? {
 							kind: 'managed',
 							name: d.ranBoosterMatchName || '',
 							url: d.ranBoosterMatchUrl || '',
+							subdirectory: d.ranBoosterMatchSubdirectory || '',
 						}
 					: null;
-			dispatchRepositoryContextChanged(form, 'lookup', {
-				found: true,
-				repository: repo,
-				match,
-			});
+			applyFoundRepo(
+				form,
+				st,
+				els,
+				repoFromEl(root, cur.provider),
+				'lookup',
+				{ spoken, match }
+			);
 			return;
 		}
 		if (ok && field === 'list') {
 			const count = Number(d.ranBoosterPickerCount || 0);
-			st.loadedRepositories = count > 0;
-			st.partialResultMessage = d.ranBoosterPickerPartialMessage || '';
+			const partial = d.ranBoosterPickerPartialMessage || '';
+			st.browse = count > 0 ? { partial } : null;
 			if (els.status) {
 				els.status.replaceChildren();
 				els.status.hidden = true;
 			}
 			els.list?.classList.remove('is-checking');
 			els.list?.setAttribute('aria-busy', 'false');
-			clearInputValidity(els.repo, 'ran-booster-repository-name-error');
-			clearInputValidity(els.cred, 'ran-booster-credential-id-error');
+			clearBothValid(els);
 			if (els.search) {
 				els.search.disabled = count === 0;
 				if (els.search.value) {
 					filterRenderedRepositories(
 						els.list,
 						els.panelStatus,
-						st.partialResultMessage,
+						partial,
 						els.search.value
 					);
 					return;
@@ -2664,151 +2699,135 @@
 			}
 			return;
 		}
-		if (field === 'repository' || field === 'credential') {
-			resetLookupContext(form, st, els, {
-				hidePanel: true,
-				keepErrors: true,
-			});
+		const isFieldErr = field === 'repository' || field === 'credential';
+		resetLookupContext(form, st, els, {
+			hidePanel: true,
+			keepStatus: !isFieldErr,
+			keepErrors: true,
+		});
+		clearBothValid(els);
+		if (isFieldErr) {
 			const isCred = field === 'credential';
 			const inv = isCred ? els.cred : els.repo;
 			const errEl = isCred ? els.credErr : els.repoErr;
-			clearInputValidity(
-				isCred ? els.repo : els.cred,
-				isCred
-					? 'ran-booster-repository-name-error'
-					: 'ran-booster-credential-id-error'
-			);
 			if (inv && errEl) {
 				inv.setAttribute?.('aria-invalid', 'true');
 				inv.setCustomValidity?.(spoken);
 				updateDescribedBy(inv, errEl.id, true, true);
-				const locked =
-					els.repo?.readOnly ||
-					attr(els.repo, 'data-ran-booster-update-uri-locked') ===
-						'1';
 				if (!cur.preserveFocus) {
-					const target =
+					const locked =
+						els.repo?.readOnly ||
+						attr(els.repo, 'data-ran-booster-update-uri-locked') ===
+							'1';
+					const moveToCred =
 						!isCred &&
 						d.ranBoosterPickerReason ===
 							'repository_not_found_or_no_access' &&
 						locked &&
-						els.cred
-							? els.cred
-							: inv;
-					target.focus?.({ preventScroll: true });
+						els.cred;
+					(moveToCred ? els.cred : inv).focus?.({
+						preventScroll: true,
+					});
 				}
 			}
-			dispatchRepositoryContextChanged(form, 'lookup', {
-				found: false,
-				repository: null,
-			});
-			window.ranBoosterAnnounce(spoken, pol);
-			return;
-		}
-		resetLookupContext(form, st, els, {
-			hidePanel: true,
-			keepStatus: true,
-			keepErrors: true,
-		});
-		clearInputValidity(els.repo, 'ran-booster-repository-name-error');
-		clearInputValidity(els.cred, 'ran-booster-credential-id-error');
-		if (els.status) {
+		} else if (els.status) {
 			els.status.hidden = false;
 		}
-		window.ranBoosterAnnounce(spoken, pol);
-		dispatchRepositoryContextChanged(form, 'lookup', {
-			found: false,
-			repository: null,
-		});
+		window.ranBoosterAnnounce(
+			spoken,
+			cur.preserveFocus ? 'polite' : 'assertive'
+		);
+		emitNotFound(form, 'lookup');
 	}
 
-	function selectListedRepository(form, st, els, repo) {
-		const br = findFormControl(form, '.ran-booster-branch-input');
-		if (!form?.isConnected || !els.repo || !br) {
-			return;
-		}
-		const auto = findFormControl(
-			form,
-			'.ran-booster-branch-auto-filled-input'
-		);
-		const hadManual =
-			br.value.trim() !== '' && !isBranchAutoFilled(br, auto);
-		const manualVal = hadManual ? br.value : '';
-		els.repo.value = repo.locator || '';
-		const idEl = findFormControl(
-			form,
-			'.ran-booster-provider-repository-id-input'
-		);
-		const srcEl = findFormControl(
-			form,
-			'.ran-booster-provider-repository-identity-source-input'
-		);
-		if (idEl) {
-			idEl.value = repo.provider_repository_id || '';
-		}
-		if (srcEl) {
-			srcEl.value = 'picker';
-		}
-		selectCredential(
-			els.cred,
-			repo.provider,
-			repo.credential_id || els.cred?.value || ''
-		);
-		if (hadManual) {
-			br.value = manualVal;
-			markBranchManuallyEdited(br, auto);
-		} else {
-			br.value = '';
-			applyAutoFilledBranch(br, repo.default_branch || '', auto);
-			notifyBranchAutoChange(form, br);
-		}
-		hideInlinePanel(st, els);
-		clearFieldValidityError(els.repo, els.repoErr);
-		clearFieldValidityError(els.cred, els.credErr);
-		st.hasRunForValue = els.repo.value.trim();
-		st.lastProvider = repo.provider || '';
-		form.setAttribute?.('data-ran-booster-repository-found', '1');
-		const foundText = __('Repository found.', 'ran-booster');
-		if (els.status) {
-			setDomContent(
-				els.status,
-				null,
-				foundText,
-				'ran-booster-repository-lookup__found'
+	function finishProviderSwitchSwap(form, st, els, curS, ctx) {
+		els.status?.querySelectorAll?.('script')?.forEach((s) => s.remove());
+		const d =
+			$(els.status, '[data-ran-booster-picker-response="1"]')?.dataset ||
+			{};
+		st.providerSwitch = null;
+		setBusy([els.prov, els.cred, els.btn], false);
+		if (d.ranBoosterPickerOk !== '1') {
+			st.queuedLookup = null;
+			rollbackProv(els.prov, curS.prevProvider);
+			if (els.status) {
+				els.status.hidden = false;
+			}
+			window.ranBoosterAnnounce(
+				d.ranBoosterPickerAnnouncement ||
+					__(
+						'Could not load provider settings. Please try again.',
+						'ran-booster'
+					),
+				'assertive'
 			);
-			els.status.hidden = false;
+			emitNotFound(form, 'provider');
+			return;
 		}
-		window.ranBoosterAnnounce(foundText, 'polite');
-		dispatchRepositoryContextChanged(form, 'picker', {
-			found: true,
-			repository: repo,
-		});
-		els.repo.focus?.({ preventScroll: true });
+		st.activeProvider = curS.provider;
+		const caps = {
+			available: d.ranBoosterProviderAvailable !== '0',
+			browse: d.ranBoosterProviderBrowse === '1',
+			webhooks: d.ranBoosterProviderWebhooks === '1',
+			list_branches: d.ranBoosterProviderListBranches === '1',
+		};
+		if (els.status) {
+			els.status.replaceChildren();
+			els.status.hidden = true;
+		}
+		setPickerPanel(st, els, '');
+		updateRepositoryPickerAvailability(form, caps);
+		updateDeploymentPolicyAvailability(form, caps);
+		const brBtn = findFormControl(form, '[data-ran-booster-branch-list]');
+		if (brBtn) {
+			brBtn.hidden = !caps.list_branches;
+			brBtn.disabled = !caps.list_branches;
+			const bp = $(
+				brBtn.closest?.('[data-ran-booster-branch-field]'),
+				'[data-ran-booster-branch-picker-panel]'
+			);
+			if (bp) {
+				bp.hidden = true;
+			}
+		}
+		if (caps.browse) {
+			writeStorageJson(ctx.storage, 'ran-booster-repository-picker', {
+				version: 3,
+				lastProvider: curS.provider,
+			});
+		}
+		emitNotFound(form, 'provider');
+		const queued = st.queuedLookup;
+		st.queuedLookup = null;
+		if (queued) {
+			ctx.triggerLookup(form, queued.options);
+		}
 	}
 
-	function restoreCredentialReturn(form, st, storage, codeOf, triggerLookup) {
+	function restoreCreateFormState(form, ctx) {
 		if (attr(form, 'data-ran-booster-package-create') !== '1') {
 			return;
 		}
-		let url;
+		const els = pickerEls(form);
+		let url = null;
 		try {
 			url = new URL(window.location.href);
 		} catch {
-			return;
+			url = null;
 		}
-		const page = createPageSlug();
-		const isReplace = url.searchParams.get('return_mode') === 'replace';
+		const params = url?.searchParams;
+		const isReplace = params?.get('return_mode') === 'replace';
 		const savedCred = isReplace
 			? ''
-			: url.searchParams.get('credential_saved') || '';
-		const retry = url.searchParams.get('retry_lookup') === '1';
+			: params?.get('credential_saved') || '';
+		const retry = params?.get('retry_lookup') === '1';
 		const saved = normalizeInstallReturnState(
-			readStorageJson(storage, INSTALL_RETURN_STORAGE_KEY)
+			readStorageJson(ctx.storage, INSTALL_RETURN_STORAGE_KEY)
 		);
-		const els = pickerEls(form);
-		if (saved && saved.page === page) {
+		let restoredProvider = false;
+		if (saved && saved.page === createPageSlug()) {
 			try {
-				storage?.removeItem(INSTALL_RETURN_STORAGE_KEY);
+				ctx.storage?.removeItem(INSTALL_RETURN_STORAGE_KEY);
 			} catch {
 				// Ignore storage errors.
 			}
@@ -2837,15 +2856,16 @@
 					(o) => o.value === saved.provider
 				)
 			) {
-				st.pendingCredId = credId;
-				st.pendingRetryLookup = shouldRetry;
-				els.prov.value = saved.provider;
-				window.htmx?.trigger?.(els.prov, 'ran-booster:provider-switch');
+				restoredProvider = true;
+				ctx.triggerProviderSwitch(els.prov, saved.provider, {
+					credId,
+					retryLookup: shouldRetry,
+				});
 			} else {
-				selectCredential(els.cred, codeOf(form), credId);
+				selectCredential(els.cred, ctx.codeOf(form), credId);
 				dispatchRepositoryContextChanged(form, 'restore');
 				if (shouldRetry) {
-					triggerLookup(form);
+					ctx.triggerLookup(form);
 				}
 			}
 			(saved.focusField === 'credential' ? els.cred : els.repo)?.focus?.({
@@ -2853,13 +2873,37 @@
 			});
 		} else if (retry) {
 			if (!isReplace && savedCred) {
-				selectCredential(els.cred, codeOf(form), savedCred);
+				selectCredential(els.cred, ctx.codeOf(form), savedCred);
 			}
 			if (els.repo?.value.trim()) {
-				triggerLookup(form);
+				ctx.triggerLookup(form);
 			}
 		}
 		cleanCredentialReturnUrl(window);
+		if (
+			!restoredProvider &&
+			els.prov &&
+			attr(form, 'data-ran-booster-explicit-provider') !== '1'
+		) {
+			const stored = readStorageJson(
+				ctx.storage,
+				'ran-booster-repository-picker'
+			);
+			const last =
+				stored?.version === 3 &&
+				typeof stored.lastProvider === 'string' &&
+				/^[a-z0-9][a-z0-9_-]{0,63}$/i.test(stored.lastProvider)
+					? stored.lastProvider
+					: '';
+			if (
+				last &&
+				els.prov.value !== last &&
+				ctx.providers[last]?.browse &&
+				Array.from(els.prov.options || []).some((o) => o.value === last)
+			) {
+				ctx.triggerProviderSwitch(els.prov, last);
+			}
+		}
 	}
 
 	function bindProviderSwitch(prov, ctx) {
@@ -2867,29 +2911,10 @@
 		if (!form) {
 			return;
 		}
-		const { settings, providers, storage, sig, getState, switches } = ctx;
+		const { settings, sig } = ctx;
+		getPickerState(form).activeProvider =
+			prov.value || getPickerState(form).activeProvider;
 		$(form, '[data-ran-booster-default-submit]')?.remove();
-		const stored = readStorageJson(
-			storage,
-			'ran-booster-repository-picker'
-		);
-		const last =
-			stored?.version === 3 &&
-			typeof stored.lastProvider === 'string' &&
-			/^[a-z0-9][a-z0-9_-]{0,63}$/i.test(stored.lastProvider)
-				? stored.lastProvider
-				: '';
-		if (
-			attr(form, 'data-ran-booster-package-create') === '1' &&
-			attr(form, 'data-ran-booster-explicit-provider') !== '1' &&
-			last &&
-			prov.value !== last &&
-			providers[last]?.browse &&
-			Array.from(prov.options || []).some((o) => o.value === last)
-		) {
-			prov.value = last;
-			window.htmx?.trigger?.(prov, 'ran-booster:provider-switch');
-		}
 		prov.addEventListener(
 			'htmx:configRequest',
 			(ev) => {
@@ -2900,28 +2925,30 @@
 					ev.detail.path = settings.ajaxUrl;
 				}
 				const els = pickerEls(form);
-				const st = getState(form);
-				if (els.btn) {
-					window.htmx?.trigger?.(els.btn, 'htmx:abort');
+				const st = getPickerState(form);
+				abortLookup(st, els.btn);
+				if (st.providerSwitch) {
+					st.providerSwitch.aborted = true;
+					st.providerSwitch = null;
 				}
+				const intent = st.switchIntent;
+				st.switchIntent = null;
+				st.queuedLookup = intent?.retryLookup
+					? { options: null }
+					: null;
 				resetLookupContext(form, st, els, {
 					clearIdentity: true,
-					clearProvider: true,
 					hidePanel: true,
 					resetState: true,
 				});
-				dispatchRepositoryContextChanged(form, 'provider', {
-					found: false,
-					repository: null,
-				});
+				emitNotFound(form, 'provider');
 				Object.assign(ev.detail.parameters, {
 					action: settings.action || 'ran_booster_list_repositories',
 					nonce: settings.nonce || '',
 					mode: 'provider_switch',
 					provider: prov.value || '',
-					selected_credential_id: st.pendingCredId || '',
+					selected_credential_id: intent?.credId || '',
 				});
-				st.pendingCredId = '';
 			},
 			sig
 		);
@@ -2931,35 +2958,39 @@
 				if ((ev.detail?.elt || ev.target) !== prov) {
 					return;
 				}
-				const st = getState(form);
-				switches.set(form, {
+				const els = pickerEls(form);
+				const st = getPickerState(form);
+				st.providerSwitch = {
 					xhr: ev.detail?.xhr,
 					provider: prov.value || '',
+					prevProvider: st.activeProvider,
 					swapped: false,
 					handled: false,
-					retryLookup: st.pendingRetryLookup,
-					retryOptions: st.pendingRetryOptions,
-				});
-				st.pendingRetryLookup = false;
-				st.pendingRetryOptions = null;
+					aborted: false,
+				};
+				setBusy([prov, els.cred, els.btn], true);
 			},
 			sig
 		);
 		ctx.bindEnd(prov, (ev) => {
-			const cur = switches.get(form);
+			const st = getPickerState(form);
+			const cur = st.providerSwitch;
 			if (!cur || ev.detail?.xhr !== cur.xhr) {
 				return;
 			}
-			switches.delete(form);
-			if (
-				ev.type === 'htmx:sendAbort' ||
-				cur.handled ||
-				(prov.value || '') !== cur.provider
-			) {
+			const els = pickerEls(form);
+			st.providerSwitch = null;
+			setBusy([prov, els.cred, els.btn], false);
+			if (ev.type === 'htmx:sendAbort' || cur.aborted || cur.handled) {
 				return;
 			}
+			st.queuedLookup = null;
+			if ((prov.value || '') !== cur.provider) {
+				return;
+			}
+			rollbackProv(prov, cur.prevProvider);
 			showLookupNoticeError(
-				pickerEls(form),
+				els,
 				__(
 					'Could not load provider settings. Please try again.',
 					'ran-booster'
@@ -2969,22 +3000,192 @@
 		});
 	}
 
+	function handleLookupConfigRequest(form, btn, ev, ctx) {
+		const st = getPickerState(form);
+		if (st.providerSwitch) {
+			st.queuedLookup = { options: st.pendingLookupOpts || null };
+			st.pendingLookupOpts = null;
+			ev.preventDefault();
+			return;
+		}
+		const els = pickerEls(form);
+		const code = ctx.codeOf(form);
+		if (!code || !els.repo) {
+			st.pendingLookupOpts = null;
+			ev.preventDefault();
+			return;
+		}
+		if (ctx.settings.ajaxUrl) {
+			ev.detail.path = ctx.settings.ajaxUrl;
+		}
+		const val = els.repo.value.trim();
+		const credId = els.cred?.value || '';
+		const trail = normalizeTrailingSlashOwner(val);
+		const canBrowse =
+			attr(btn, 'data-ran-booster-browse-available') === '1' ||
+			Boolean(ctx.providers[code]?.browse);
+		const isLookup =
+			!canBrowse ||
+			Boolean(val && val.includes('/') && !trail) ||
+			(!trail && !val && !credId);
+		let mode = 'lookup';
+		if (!isLookup) {
+			mode = credId ? 'accessible' : 'public';
+		}
+		const params = {
+			action: ctx.settings.action || 'ran_booster_list_repositories',
+			nonce: ctx.settings.nonce || '',
+			provider: code,
+			mode,
+			credential_id: credId,
+			return_page: createPageSlug(),
+			update_uri_locked:
+				els.repo.readOnly ||
+				attr(els.repo, 'data-ran-booster-update-uri-locked') === '1'
+					? '1'
+					: '0',
+			package_type: attr(btn, 'data-package-type'),
+			subdirectory:
+				findFormControl(form, SUBDIR_SEL)?.value?.trim() || '',
+			connect: $(form, '[data-ran-booster-connect-select]')?.value || '',
+			...(isLookup ? { repository: val } : { owner: trail || val }),
+		};
+		try {
+			const sp = new URL(window.location.href).searchParams;
+			for (const k of ['connect', 'relink']) {
+				if (sp.get(k)) {
+					params['return_' + k] = sp.get(k);
+				}
+			}
+		} catch {
+			// Ignore malformed URLs.
+		}
+		Object.assign(ev.detail.parameters, params);
+		st.plan = { mode, provider: code, rawValue: val };
+	}
+
+	function handleLookupBeforeRequest(form, btn, ev, ctx) {
+		const els = pickerEls(form);
+		const st = getPickerState(form);
+		const plan = st.plan || {
+			mode: 'lookup',
+			provider: ctx.codeOf(form),
+			rawValue: els.repo?.value.trim() || '',
+		};
+		const preserveFocus = Boolean(st.pendingLookupOpts?.preserveFocus);
+		st.pendingLookupOpts = null;
+		st.plan = null;
+		st.lastLookupKey = `${plan.provider}\0${plan.rawValue}`;
+		if (st.lookup) {
+			st.lookup.aborted = true;
+		}
+		st.lookup = {
+			xhr: ev.detail?.xhr,
+			...plan,
+			preserveFocus,
+			swapped: false,
+			handled: false,
+			stale: false,
+			aborted: false,
+		};
+		btn.setAttribute?.('aria-busy', 'true');
+		clearFieldValidityError(els.repo, els.repoErr);
+		clearFieldValidityError(els.cred, els.credErr);
+		const busy = __('Checking repository…', 'ran-booster');
+		if (plan.mode === 'lookup') {
+			setPickerPanel(st, els, '');
+			if (els.status) {
+				setDomContent(
+					els.status,
+					null,
+					busy,
+					'ran-booster-repository-lookup__busy'
+				);
+				els.status.hidden = false;
+			}
+		} else {
+			form.setAttribute?.('data-ran-booster-repository-found', '0');
+			if (els.status) {
+				els.status.replaceChildren();
+				els.status.hidden = true;
+			}
+			setPickerPanel(st, els, busy);
+		}
+		window.ranBoosterAnnounce(busy, 'polite');
+	}
+
+	function handleLookupFormClick(form, ev, ctx) {
+		const els = pickerEls(form);
+		if (
+			ev.target?.closest?.('[data-ran-booster-focus-credential]') &&
+			els.cred
+		) {
+			ev.preventDefault();
+			els.cred.focus({ preventScroll: true });
+			return;
+		}
+		const retLink = ev.target?.closest?.(
+			'[data-ran-booster-credential-return-link]'
+		);
+		if (retLink) {
+			const page = createPageSlug();
+			const norm =
+				page &&
+				normalizeInstallReturnState({
+					version: 1,
+					page,
+					provider: els.prov?.value || '',
+					repository: els.repo?.value || '',
+					credentialId: els.cred?.value || '',
+					branch:
+						findFormControl(form, '.ran-booster-branch-input')
+							?.value || '',
+					subdirectory:
+						findFormControl(form, SUBDIR_SEL)?.value || '',
+					deploymentPolicy:
+						findFormControl(form, POLICY_SEL)?.value || '',
+					focusField:
+						attr(
+							retLink,
+							'data-ran-booster-credential-return-link'
+						) === 'replace'
+							? 'credential'
+							: 'repository',
+					retryLookup: true,
+				});
+			if (norm) {
+				writeStorageJson(ctx.storage, INSTALL_RETURN_STORAGE_KEY, norm);
+			}
+			return;
+		}
+		const repoBtn = ev.target?.closest?.(
+			'.ran-booster-repository-picker__repository'
+		);
+		if (
+			repoBtn &&
+			els.list?.contains?.(repoBtn) &&
+			form?.isConnected &&
+			els.repo &&
+			findFormControl(form, '.ran-booster-branch-input')
+		) {
+			ev.preventDefault();
+			applyFoundRepo(
+				form,
+				getPickerState(form),
+				els,
+				repoFromEl(repoBtn, ctx.codeOf(form)),
+				'picker',
+				{ fromPicker: true }
+			);
+		}
+	}
+
 	function bindLookupForm(btn, ctx) {
 		const form = btn.form;
 		if (!form) {
 			return;
 		}
-		const {
-			settings,
-			providers,
-			storage,
-			sig,
-			getState,
-			codeOf,
-			lookups,
-			switches,
-			triggerLookup,
-		} = ctx;
+		const { sig, codeOf } = ctx;
 		const init = pickerEls(form);
 		const srvRepo = attr(init.repo, 'aria-invalid') === 'true';
 		const srvCred = attr(init.cred, 'aria-invalid') === 'true';
@@ -2993,55 +3194,57 @@
 			srvCred ||
 			attr(form, 'data-ran-booster-repository-found') === '1'
 		) {
-			const st = getState(form);
-			st.hasRunForValue = init.repo?.value.trim() || '';
-			st.lastProvider = codeOf(form);
+			getPickerState(form).lastLookupKey =
+				`${codeOf(form)}\0${init.repo?.value.trim() || ''}`;
 		}
-		if (srvRepo) {
-			init.repo?.setCustomValidity?.(
-				init.repoErr?.textContent?.trim() ||
-					__('Invalid repository.', 'ran-booster')
-			);
-			dispatchRepositoryContextChanged(form, 'lookup');
+		for (const [flag, el, err, fb] of [
+			[
+				srvRepo,
+				init.repo,
+				init.repoErr,
+				__('Invalid repository.', 'ran-booster'),
+			],
+			[
+				srvCred,
+				init.cred,
+				init.credErr,
+				__('Invalid credential.', 'ran-booster'),
+			],
+		]) {
+			if (flag) {
+				el?.setCustomValidity?.(err?.textContent?.trim() || fb);
+				dispatchRepositoryContextChanged(form, 'lookup');
+			}
 		}
-		if (srvCred) {
-			init.cred?.setCustomValidity?.(
-				init.credErr?.textContent?.trim() ||
-					__('Invalid credential.', 'ran-booster')
-			);
-			dispatchRepositoryContextChanged(form, 'lookup');
-		}
-
 		init.status?.addEventListener(
 			'htmx:beforeSwap',
 			(ev) => {
+				const st = getPickerState(form);
 				const xhr = ev.detail?.xhr;
 				const html = String(ev.detail?.serverResponse || '');
 				const marked = html.includes(
 					'data-ran-booster-picker-response="1"'
 				);
-				const curL = lookups.get(form);
-				if (curL && xhr === curL.xhr) {
+				if (st.lookup && xhr === st.lookup.xhr) {
 					const cur =
-						codeOf(form) === curL.provider &&
-						(curL.mode !== 'lookup' ||
+						!st.lookup.aborted &&
+						codeOf(form) === st.lookup.provider &&
+						(st.lookup.mode !== 'lookup' ||
 							(pickerEls(form).repo?.value.trim() || '') ===
-								curL.rawValue);
-					curL.stale = !cur;
-					curL.swapped = marked && cur;
-					ev.detail.shouldSwap = curL.swapped;
+								st.lookup.rawValue);
+					st.lookup.stale = !cur;
+					st.lookup.swapped = marked && cur;
+					ev.detail.shouldSwap = st.lookup.swapped;
 					ev.detail.isError = false;
-					return;
-				}
-				const curS = switches.get(form);
-				if (curS && xhr === curS.xhr) {
-					curS.swapped =
+				} else if (st.providerSwitch && xhr === st.providerSwitch.xhr) {
+					st.providerSwitch.swapped =
+						!st.providerSwitch.aborted &&
 						marked &&
 						html.includes(
 							'data-ran-booster-picker-mode="provider_switch"'
 						) &&
-						codeOf(form) === curS.provider;
-					ev.detail.shouldSwap = curS.swapped;
+						codeOf(form) === st.providerSwitch.provider;
+					ev.detail.shouldSwap = st.providerSwitch.swapped;
 					ev.detail.isError = false;
 				}
 			},
@@ -3050,235 +3253,60 @@
 		init.status?.addEventListener(
 			'htmx:afterSwap',
 			(ev) => {
+				const st = getPickerState(form);
 				const xhr = ev.detail?.xhr;
-				const curL = lookups.get(form);
-				if (curL && xhr === curL.xhr && curL.swapped) {
-					curL.handled = true;
-					finishLookupSwap(
+				if (st.lookup && xhr === st.lookup.xhr && st.lookup.swapped) {
+					st.lookup.handled = true;
+					finishLookupSwap(form, st, pickerEls(form), st.lookup);
+				} else if (
+					st.providerSwitch &&
+					xhr === st.providerSwitch.xhr &&
+					st.providerSwitch.swapped
+				) {
+					st.providerSwitch.handled = true;
+					finishProviderSwitchSwap(
 						form,
-						getState(form),
+						st,
 						pickerEls(form),
-						curL
+						st.providerSwitch,
+						ctx
 					);
-					return;
-				}
-				const curS = switches.get(form);
-				if (curS && xhr === curS.xhr && curS.swapped) {
-					curS.handled = true;
-					const els = pickerEls(form);
-					const d =
-						$(els.status, '[data-ran-booster-picker-response="1"]')
-							?.dataset || {};
-					const caps = {
-						available: d.ranBoosterProviderAvailable !== '0',
-						browse: d.ranBoosterProviderBrowse === '1',
-						webhooks: d.ranBoosterProviderWebhooks === '1',
-						list_branches: d.ranBoosterProviderListBranches === '1',
-					};
-					if (els.status) {
-						els.status.replaceChildren();
-						els.status.hidden = true;
-					}
-					hideInlinePanel(getState(form), els);
-					updateRepositoryPickerAvailability(form, caps);
-					updateDeploymentPolicyAvailability(form, caps);
-					const brBtn = findFormControl(
-						form,
-						'[data-ran-booster-branch-list]'
-					);
-					if (brBtn) {
-						brBtn.hidden = !caps.list_branches;
-						brBtn.disabled = !caps.list_branches;
-						const bp = $(
-							brBtn.closest?.('[data-ran-booster-branch-field]'),
-							'[data-ran-booster-branch-picker-panel]'
-						);
-						if (bp) {
-							bp.hidden = true;
-						}
-					}
-					if (caps.browse) {
-						writeStorageJson(
-							storage,
-							'ran-booster-repository-picker',
-							{ version: 3, lastProvider: curS.provider }
-						);
-					}
-					dispatchRepositoryContextChanged(form, 'provider', {
-						found: false,
-						repository: null,
-					});
-					if (curS.retryLookup) {
-						switches.delete(form);
-						triggerLookup(form, curS.retryOptions);
-					}
 				}
 			},
 			sig
 		);
-
 		btn.addEventListener(
 			'htmx:configRequest',
 			(ev) => {
-				if ((ev.detail?.elt || ev.target) !== btn) {
-					return;
+				if ((ev.detail?.elt || ev.target) === btn) {
+					handleLookupConfigRequest(form, btn, ev, ctx);
 				}
-				const els = pickerEls(form);
-				const st = getState(form);
-				const code = codeOf(form);
-				if (!code || !els.repo) {
-					st.pendingLookupOptions = null;
-					ev.preventDefault();
-					return;
-				}
-				if (settings.ajaxUrl) {
-					ev.detail.path = settings.ajaxUrl;
-				}
-				const val = els.repo.value.trim();
-				const credId = els.cred?.value || '';
-				const trail = normalizeTrailingSlashOwner(val);
-				const canBrowse =
-					attr(btn, 'data-ran-booster-browse-available') === '1' ||
-					Boolean(providers[code]?.browse);
-				const isLookup =
-					!canBrowse ||
-					Boolean(val && val.includes('/') && !trail) ||
-					(!trail && !val && !credId);
-				let mode = 'lookup';
-				if (!isLookup) {
-					mode = credId ? 'accessible' : 'public';
-				}
-				const params = {
-					action: settings.action || 'ran_booster_list_repositories',
-					nonce: settings.nonce || '',
-					provider: code,
-					mode,
-					credential_id: credId,
-					return_page: createPageSlug(),
-					update_uri_locked:
-						els.repo.readOnly ||
-						attr(els.repo, 'data-ran-booster-update-uri-locked') ===
-							'1'
-							? '1'
-							: '0',
-					package_type: attr(btn, 'data-package-type'),
-					subdirectory:
-						findFormControl(form, SUBDIR_SEL)?.value?.trim() || '',
-					connect:
-						$(form, '[data-ran-booster-connect-select]')?.value ||
-						'',
-					...(isLookup
-						? { repository: val }
-						: { owner: trail || val }),
-				};
-				try {
-					const u = new URL(window.location.href);
-					if (u.searchParams.get('connect')) {
-						params.return_connect = u.searchParams.get('connect');
-					}
-					if (u.searchParams.get('relink')) {
-						params.return_relink = u.searchParams.get('relink');
-					}
-				} catch {
-					// Ignore malformed URLs.
-				}
-				Object.assign(ev.detail.parameters, params);
-				st.lastPlan = { mode, provider: code, rawValue: val };
 			},
 			sig
 		);
-
 		btn.addEventListener(
 			'htmx:beforeRequest',
 			(ev) => {
-				if ((ev.detail?.elt || ev.target) !== btn) {
-					return;
+				if ((ev.detail?.elt || ev.target) === btn) {
+					handleLookupBeforeRequest(form, btn, ev, ctx);
 				}
-				const els = pickerEls(form);
-				const st = getState(form);
-				const plan = st.lastPlan || {
-					mode: 'lookup',
-					provider: codeOf(form),
-					rawValue: els.repo?.value.trim() || '',
-				};
-				const preserveFocus = Boolean(
-					st.pendingLookupOptions?.preserveFocus
-				);
-				st.pendingLookupOptions = null;
-				st.lastPlan = null;
-				st.hasRunForValue = plan.rawValue;
-				st.lastProvider = plan.provider;
-				st.inFlight = true;
-				st.inFlightValue = plan.rawValue;
-				lookups.set(form, {
-					xhr: ev.detail?.xhr,
-					...plan,
-					preserveFocus,
-					swapped: false,
-					handled: false,
-					stale: false,
-				});
-				btn.setAttribute?.('aria-busy', 'true');
-				clearFieldValidityError(els.repo, els.repoErr);
-				clearFieldValidityError(els.cred, els.credErr);
-				const busy = __('Checking repository…', 'ran-booster');
-				if (plan.mode === 'lookup') {
-					hideInlinePanel(st, els);
-					if (els.status) {
-						setDomContent(
-							els.status,
-							null,
-							busy,
-							'ran-booster-repository-lookup__busy'
-						);
-						els.status.hidden = false;
-					}
-				} else {
-					st.loadedRepositories = false;
-					st.partialResultMessage = '';
-					form.setAttribute?.(
-						'data-ran-booster-repository-found',
-						'0'
-					);
-					if (els.status) {
-						els.status.replaceChildren();
-						els.status.hidden = true;
-					}
-					if (els.panel) {
-						els.panel.hidden = false;
-					}
-					if (els.close) {
-						els.close.hidden = false;
-					}
-					if (els.list) {
-						els.list.classList.add('is-checking');
-						els.list.setAttribute('aria-busy', 'true');
-						els.list.replaceChildren();
-					}
-					if (els.search) {
-						els.search.value = '';
-						els.search.disabled = true;
-					}
-					if (els.panelStatus) {
-						els.panelStatus.textContent = busy;
-					}
-				}
-				window.ranBoosterAnnounce(busy, 'polite');
 			},
 			sig
 		);
-
 		ctx.bindEnd(btn, (ev) => {
-			const cur = lookups.get(form);
+			const st = getPickerState(form);
+			const cur = st.lookup;
 			if (!cur || ev.detail?.xhr !== cur.xhr) {
 				return;
 			}
-			lookups.delete(form);
+			st.lookup = null;
 			btn.removeAttribute?.('aria-busy');
-			const st = getState(form);
-			st.inFlight = false;
-			st.inFlightValue = null;
-			if (ev.type === 'htmx:sendAbort' || cur.stale || cur.handled) {
+			if (
+				ev.type === 'htmx:sendAbort' ||
+				cur.aborted ||
+				cur.stale ||
+				cur.handled
+			) {
 				return;
 			}
 			const els = pickerEls(form);
@@ -3288,12 +3316,8 @@
 				fallbackErrorMsg(cur.mode),
 				cur.preserveFocus ? 'polite' : 'assertive'
 			);
-			dispatchRepositoryContextChanged(form, 'lookup', {
-				found: false,
-				repository: null,
-			});
+			emitNotFound(form, 'lookup');
 		});
-
 		// Delegated credential change survives OOB #ran-booster-credential-field swaps.
 		form.addEventListener(
 			'change',
@@ -3302,33 +3326,30 @@
 					return;
 				}
 				const els = pickerEls(form);
-				const st = getState(form);
+				const st = getPickerState(form);
 				clearFieldValidityError(els.cred, els.credErr);
 				if (
-					st.hasRunForValue !== null &&
-					st.hasRunForValue === (els.repo?.value.trim() || '') &&
-					st.lastProvider === codeOf(form)
+					st.lastLookupKey ===
+					`${codeOf(form)}\0${els.repo?.value.trim() || ''}`
 				) {
-					triggerLookup(form);
+					abortLookup(st, btn);
+					ctx.triggerLookup(form);
 				}
 				dispatchRepositoryContextChanged(form, 'credential');
 			},
 			sig
 		);
-
 		init.repo?.addEventListener(
 			'input',
 			() => {
-				window.htmx?.trigger?.(btn, 'htmx:abort');
-				resetLookupContext(form, getState(form), pickerEls(form), {
+				const st = getPickerState(form);
+				abortLookup(st, btn);
+				resetLookupContext(form, st, pickerEls(form), {
 					clearIdentity: true,
 					clearSummary: true,
 					resetState: true,
 				});
-				dispatchRepositoryContextChanged(form, 'repository', {
-					found: false,
-					repository: null,
-				});
+				emitNotFound(form, 'repository');
 			},
 			sig
 		);
@@ -3349,14 +3370,14 @@
 				}
 				ev.preventDefault();
 				ev.stopPropagation();
-				const st = getState(form);
+				const st = getPickerState(form);
 				if (
 					ev.repeat ||
-					(st.inFlight && st.inFlightValue === init.repo.value.trim())
+					(st.lookup && st.lookup.rawValue === init.repo.value.trim())
 				) {
 					return;
 				}
-				triggerLookup(form, { preserveFocus: true });
+				ctx.triggerLookup(form, { preserveFocus: true });
 			},
 			sig
 		);
@@ -3365,87 +3386,21 @@
 			() => dispatchRepositoryContextChanged(form, 'repository'),
 			sig
 		);
-
 		form.addEventListener(
 			'click',
-			(ev) => {
-				const els = pickerEls(form);
-				if (
-					ev.target?.closest?.(
-						'[data-ran-booster-focus-credential]'
-					) &&
-					els.cred
-				) {
-					ev.preventDefault();
-					els.cred.focus({ preventScroll: true });
-					return;
-				}
-				const retLink = ev.target?.closest?.(
-					'[data-ran-booster-credential-return-link]'
-				);
-				if (retLink) {
-					const page = createPageSlug();
-					const norm =
-						page &&
-						normalizeInstallReturnState({
-							version: 1,
-							page,
-							provider: els.prov?.value || '',
-							repository: els.repo?.value || '',
-							credentialId: els.cred?.value || '',
-							branch:
-								findFormControl(
-									form,
-									'.ran-booster-branch-input'
-								)?.value || '',
-							subdirectory:
-								findFormControl(form, SUBDIR_SEL)?.value || '',
-							deploymentPolicy:
-								findFormControl(form, POLICY_SEL)?.value || '',
-							focusField:
-								attr(
-									retLink,
-									'data-ran-booster-credential-return-link'
-								) === 'replace'
-									? 'credential'
-									: 'repository',
-							retryLookup: true,
-						});
-					if (norm) {
-						writeStorageJson(
-							storage,
-							INSTALL_RETURN_STORAGE_KEY,
-							norm
-						);
-					}
-					return;
-				}
-				const repoBtn = ev.target?.closest?.(
-					'.ran-booster-repository-picker__repository'
-				);
-				if (repoBtn && els.list?.contains?.(repoBtn)) {
-					ev.preventDefault();
-					selectListedRepository(
-						form,
-						getState(form),
-						els,
-						repoFromEl(repoBtn, codeOf(form))
-					);
-				}
-			},
+			(ev) => handleLookupFormClick(form, ev, ctx),
 			sig
 		);
-
 		init.search?.addEventListener(
 			'input',
 			() => {
-				const st = getState(form);
-				if (st.loadedRepositories) {
+				const st = getPickerState(form);
+				if (st.browse) {
 					const els = pickerEls(form);
 					filterRenderedRepositories(
 						els.list,
 						els.panelStatus,
-						st.partialResultMessage,
+						st.browse.partial,
 						els.search.value
 					);
 				}
@@ -3455,38 +3410,24 @@
 		init.close?.addEventListener(
 			'click',
 			() => {
-				window.htmx?.trigger?.(btn, 'htmx:abort');
-				btn.removeAttribute?.('aria-busy');
-				const st = getState(form);
-				st.inFlight = false;
-				st.inFlightValue = null;
+				const st = getPickerState(form);
+				abortLookup(st, btn);
 				const els = pickerEls(form);
-				hideInlinePanel(st, els);
+				setPickerPanel(st, els, '');
 				els.repo?.focus?.({ preventScroll: true });
 			},
 			sig
 		);
-
 		initConnectSelect(form, ctx.signal, {
-			lookup: triggerLookup,
+			lookup: ctx.triggerLookup,
 			validate: validatePackageForm,
 		});
-		restoreCredentialReturn(
-			form,
-			getState(form),
-			storage,
-			codeOf,
-			triggerLookup
-		);
 	}
 
 	function initRepositoryPicker() {
 		cleanupPicker();
 		const listeners = new AbortController();
 		const sig = { signal: listeners.signal };
-		const lookups = new WeakMap();
-		const switches = new WeakMap();
-		const formState = new WeakMap();
 		cleanupPicker = function () {
 			cleanupPicker = function () {};
 			listeners.abort();
@@ -3503,23 +3444,6 @@
 		} catch {
 			storage = null;
 		}
-		const getState = (form) => {
-			if (!formState.has(form)) {
-				formState.set(form, {
-					hasRunForValue: null,
-					inFlight: false,
-					inFlightValue: null,
-					lastProvider: '',
-					loadedRepositories: false,
-					partialResultMessage: '',
-					pendingLookupOptions: null,
-					pendingCredId: '',
-					pendingRetryLookup: false,
-					pendingRetryOptions: null,
-				});
-			}
-			return formState.get(form);
-		};
 		const codeOf = (form) =>
 			findFormControl(form, '.ran-booster-provider-input')?.value ||
 			settings.defaultProvider ||
@@ -3530,14 +3454,32 @@
 			if (!btn || typeof window.htmx?.trigger !== 'function') {
 				return;
 			}
-			const st = getState(form);
-			if (switches.has(form)) {
-				st.pendingRetryLookup = true;
-				st.pendingRetryOptions = options || null;
+			const st = getPickerState(form);
+			if (st.providerSwitch) {
+				st.queuedLookup = { options: options || null };
 				return;
 			}
-			st.pendingLookupOptions = options || null;
-			window.htmx.trigger(btn, 'ran-booster:repository-lookup');
+			afterHtmxSettle(btn, () => {
+				if (st.providerSwitch) {
+					st.queuedLookup = { options: options || null };
+					return;
+				}
+				st.pendingLookupOpts = options || null;
+				window.htmx.trigger(btn, 'ran-booster:repository-lookup');
+			});
+		};
+		const triggerProviderSwitch = (prov, code, opts = {}) => {
+			if (!prov || typeof window.htmx?.trigger !== 'function') {
+				return;
+			}
+			getPickerState(prov.form).switchIntent = {
+				credId: opts.credId || '',
+				retryLookup: Boolean(opts.retryLookup),
+			};
+			prov.value = code;
+			afterHtmxSettle(prov, () =>
+				window.htmx.trigger(prov, 'ran-booster:provider-switch')
+			);
 		};
 		const ctx = {
 			settings,
@@ -3545,57 +3487,62 @@
 			storage,
 			sig,
 			signal: listeners.signal,
-			getState,
 			codeOf,
-			lookups,
-			switches,
 			triggerLookup,
+			triggerProviderSwitch,
 			bindEnd: (el, fn) =>
 				[
-					'htmx:afterRequest',
+					'htmx:afterOnLoad',
 					'htmx:sendError',
 					'htmx:timeout',
 					'htmx:sendAbort',
 				].forEach((n) => el.addEventListener(n, fn, sig)),
 		};
 
+		const createForms = new Set();
 		document
 			.querySelectorAll('.ran-booster-provider-input')
-			.forEach((p) => bindProviderSwitch(p, ctx));
+			.forEach((p) => {
+				bindProviderSwitch(p, ctx);
+				if (p.form) {
+					createForms.add(p.form);
+				}
+			});
+		document
+			.querySelectorAll('[data-ran-booster-repository-lookup]')
+			.forEach((btn) => {
+				bindLookupForm(btn, ctx);
+				if (btn.form) {
+					createForms.add(btn.form);
+				}
+			});
 		document.querySelectorAll('.ran-booster-branch-input').forEach((el) => {
 			syncBranchChangePreview(el);
-			el.addEventListener(
-				'input',
-				() => {
-					clearFieldErrorAndSummary(
-						el,
-						'ran-booster-repository-branch-error',
-						'branch'
-					);
-					syncBranchChangePreview(el);
-					markBranchManuallyEdited(
-						el,
-						findFormControl(
-							el.form,
-							'.ran-booster-branch-auto-filled-input'
-						)
-					);
-				},
-				sig
-			);
-			el.addEventListener(
-				'change',
-				() => {
-					clearFieldErrorAndSummary(
-						el,
-						'ran-booster-repository-branch-error',
-						'branch'
-					);
-					syncBranchChangePreview(el);
-					dispatchRepositoryContextChanged(el.form, 'branch');
-				},
-				sig
-			);
+			for (const type of ['input', 'change']) {
+				el.addEventListener(
+					type,
+					() => {
+						clearFieldErrorAndSummary(
+							el,
+							'ran-booster-repository-branch-error',
+							'branch'
+						);
+						syncBranchChangePreview(el);
+						if (type === 'input') {
+							markBranchManuallyEdited(
+								el,
+								findFormControl(
+									el.form,
+									'.ran-booster-branch-auto-filled-input'
+								)
+							);
+						} else {
+							dispatchRepositoryContextChanged(el.form, 'branch');
+						}
+					},
+					sig
+				);
+			}
 		});
 		const syncBranchFrom = (el, clearErr) => () => {
 			if (clearErr) {
@@ -3640,12 +3587,9 @@
 					);
 				}
 			});
-		document
-			.querySelectorAll('[data-ran-booster-repository-lookup]')
-			.forEach((btn) => bindLookupForm(btn, ctx));
-
 		initBranchFieldTools(listeners);
 		initPackageFormValidation(listeners);
+		createForms.forEach((form) => restoreCreateFormState(form, ctx));
 	}
 
 	function initPackageFormValidation(listeners) {
@@ -4306,4 +4250,31 @@
 				);
 			});
 	}
+
+	window.wp.domReady(initRepositoryPicker);
+
+	document.addEventListener('htmx:beforeSwap', function (event) {
+		if (
+			event.detail?.target?.id !== 'wpbody-content' ||
+			!event.detail.shouldSwap
+		) {
+			return;
+		}
+		cleanupPicker();
+	});
+
+	document.addEventListener('htmx:afterSwap', function (event) {
+		const targetId = event.detail?.target?.id || '';
+		const eltId = event.detail?.elt?.id || '';
+		if (
+			[
+				'wpbody-content',
+				'ran-booster-package-edit-region',
+				CREATE_REGION_ID,
+			].includes(targetId) ||
+			['wpbody-content', CREATE_REGION_ID].includes(eltId)
+		) {
+			initRepositoryPicker();
+		}
+	});
 })();

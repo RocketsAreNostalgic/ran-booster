@@ -54,7 +54,7 @@ function realpathNative(targetPath, fsOps = fs) {
  * @param {Object} [fsOps=fs] Filesystem operations implementation.
  * @return {string} Canonicalized absolute path.
  */
-function resolveCanonicalPath(targetPath, fsOps = fs) {
+export function resolveCanonicalPath(targetPath, fsOps = fs) {
 	const resolved = path.resolve(targetPath);
 	const missingSegments = [];
 	let cursor = resolved;
@@ -75,7 +75,16 @@ function resolveCanonicalPath(targetPath, fsOps = fs) {
 	}
 }
 
-function isSameOrWithin(
+/**
+ * Return whether `candidate` equals or lies inside `container`.
+ *
+ * @param {string}  candidate                 Canonical candidate path.
+ * @param {string}  container                 Canonical container directory.
+ * @param {Object}  [options]                 Comparison options.
+ * @param {boolean} [options.caseInsensitive] Use case-insensitive matching.
+ * @return {boolean} True when `candidate` is the same path or within `container`.
+ */
+export function isSameOrWithin(
 	candidate,
 	container,
 	{

@@ -187,20 +187,17 @@ if ( $render_access_editor ) {
 			is_multisite() ? network_admin_url( 'admin.php' ) : admin_url( 'admin.php' )
 		);
 	}
-	$access_secret_help_text    = '' === $credential_form['id']
+	$access_secret_help_text   = '' === $credential_form['id']
 		? __( 'Required when adding.', 'ran-booster' )
 		: __( 'A credential secret is already saved. Leave this field unchanged to keep it, or enter a replacement.', 'ran-booster' );
-	$access_expires_utc_min     = gmdate( 'Y-m-d' );
-	$access_expires_describedby = '' !== $access_expires_error
-		? 'ran-booster-access-expires-on-error ran-booster-expiry-removal-help'
-		: 'ran-booster-expiry-removal-help';
-	$access_secret_describedby  = trim(
+	$access_expires_utc_min    = gmdate( 'Y-m-d' );
+	$access_secret_describedby = trim(
 		( '' !== $access_secret_error ? 'ran-booster-access-secret-error ' : '' )
 		. 'ran-booster-access-secret-help'
 		. ( null !== $storage_manual_setup_notice && '' === $credential_form['id'] ? ' ran-booster-access-storage-manual-setup' : '' )
 	);
-	$access_provider_label      = is_string( $provider['label'] ?? null ) ? $provider['label'] : '';
-	$access_dialog_title        = '' === $credential_form['id']
+	$access_provider_label     = is_string( $provider['label'] ?? null ) ? $provider['label'] : '';
+	$access_dialog_title       = '' === $credential_form['id']
 		/* translators: %s: Git provider name. */
 		? sprintf( __( 'Add %s repository credential', 'ran-booster' ), $access_provider_label )
 		/* translators: %s: Git provider name. */
@@ -264,7 +261,7 @@ if ( $render_access_editor ) {
 						<?php \RAN\Admin\Component\NoticeIcon::print_validity_error( 'ran-booster-access-kind-error', $access_kind_error, 'kind', '' === $access_kind_error ); ?>
 					</div>
 					<div class="ran-booster-credential-modal__field">
-						<label for="ran-booster-access-expires-on"><?php esc_html_e( 'Expiry / removal date', 'ran-booster' ); ?> <input id="ran-booster-access-expires-on" type="date" name="ran_booster[expires_on]" value="<?php echo esc_attr( $credential_form['expires_on'] ); ?>" data-provider-max="<?php echo esc_attr( $credential_form['provider_max'] ); ?>" data-self-destruct-min="<?php echo esc_attr( $access_expires_utc_min ); ?>"<?php echo ! empty( $credential_form['self_destruct'] ) ? ' min="' . esc_attr( $access_expires_utc_min ) . '" required' : ''; ?> class="regular-text ran-booster-expiry-date" data-error-target="ran-booster-access-expires-on-error" aria-describedby="<?php echo esc_attr( $access_expires_describedby ); ?>"<?php echo '' !== $access_expires_error ? ' aria-invalid="true"' : ''; ?><?php echo 'expires_on' === $credential_first_error_field ? ' autofocus' : ''; ?>></label>
+						<label for="ran-booster-access-expires-on"><?php esc_html_e( 'Expiry / removal date', 'ran-booster' ); ?> <input id="ran-booster-access-expires-on" type="date" name="ran_booster[expires_on]" value="<?php echo esc_attr( $credential_form['expires_on'] ); ?>" data-provider-max="<?php echo esc_attr( $credential_form['provider_max'] ); ?>" data-self-destruct-min="<?php echo esc_attr( $access_expires_utc_min ); ?>"<?php echo ! empty( $credential_form['self_destruct'] ) ? ' min="' . esc_attr( $access_expires_utc_min ) . '" required' : ''; ?> class="regular-text ran-booster-expiry-date" data-error-target="ran-booster-access-expires-on-error"<?php echo '' !== $access_expires_error ? ' aria-invalid="true" aria-describedby="ran-booster-access-expires-on-error"' : ''; ?><?php echo 'expires_on' === $credential_first_error_field ? ' autofocus' : ''; ?>></label>
 						<?php \RAN\Admin\Component\NoticeIcon::print_validity_error( 'ran-booster-access-expires-on-error', $access_expires_error, 'expires_on', '' === $access_expires_error ); ?>
 					</div>
 				</div>
@@ -305,6 +302,11 @@ if ( $render_access_editor ) {
 										$kind_field['label']
 									)
 									: $kind_field['label'],
+								'help_label'  => sprintf(
+									/* translators: %s: credential field label. */
+									__( 'About %s', 'ran-booster' ),
+									$kind_field['label']
+								),
 								'type'        => in_array( $kind_field['type'] ?? '', array( 'text', 'email', 'url' ), true ) ? (string) $kind_field['type'] : 'text',
 								'required'    => ! empty( $kind_field['required'] ),
 								'placeholder' => (string) ( $kind_field['placeholder'] ?? '' ),
@@ -314,29 +316,53 @@ if ( $render_access_editor ) {
 						$encoded_json      = wp_json_encode( $kind_meta, JSON_HEX_AMP | JSON_HEX_QUOT | JSON_HEX_TAG | JSON_HEX_APOS );
 						$encoded_kind_meta = is_string( $encoded_json ) ? $encoded_json : '';
 					}
-					$config_help_id   = $has_any_help ? $config_id . '-help' : '';
-					$active_help_id   = '' !== $active_description ? $config_help_id : '';
-					$config_described = trim( ( '' !== $config_error ? $config_error_id . ' ' : '' ) . $active_help_id );
-					$config_label     = ! empty( $field['required'] )
+					$config_label = ! empty( $field['required'] )
 						? sprintf(
 							/* translators: %s: required field label. */
 							__( '%s (required)', 'ran-booster' ),
 							$field['label']
 						)
 						: $field['label'];
+					$config_help_label = sprintf(
+						/* translators: %s: credential field label. */
+						__( 'About %s', 'ran-booster' ),
+						$field['label']
+					);
 					?>
 					<div class="ran-booster-credential-modal__field ran-booster-credential-config-field" data-kinds="<?php echo esc_attr( $kinds ); ?>" data-required="<?php echo ! empty( $field['required'] ) ? '1' : '0'; ?>"<?php echo '' !== $encoded_kind_meta ? ' data-kind-meta="' . esc_attr( $encoded_kind_meta ) . '"' : ''; ?>>
-						<label for="<?php echo esc_attr( $config_id ); ?>"><?php echo esc_html( $config_label ); ?> <input id="<?php echo esc_attr( $config_id ); ?>" type="<?php echo esc_attr( $field_type ); ?>" name="ran_booster[configuration][<?php echo esc_attr( $field_key ); ?>]" class="regular-text" autocapitalize="none" spellcheck="false" placeholder="<?php echo esc_attr( $field['placeholder'] ); ?>" value="<?php echo esc_attr( $credential_form['configuration'][ $field_key ] ?? '' ); ?>" data-error-target="<?php echo esc_attr( $config_error_id ); ?>"<?php echo $config_required ? ' required' : ''; ?><?php echo '' !== $config_described ? ' aria-describedby="' . esc_attr( $config_described ) . '"' : ''; ?><?php echo '' !== $config_error ? ' aria-invalid="true"' : ''; ?><?php echo $config_error_key === $credential_first_error_field ? ' autofocus' : ''; ?>></label>
-						<?php \RAN\Admin\Component\NoticeIcon::print_validity_error( $config_error_id, $config_error, $config_error_key, '' === $config_error ); ?>
 						<?php if ( $has_any_help ) { ?>
-							<span id="<?php echo esc_attr( $config_help_id ); ?>" class="description"<?php echo '' === $active_description ? ' hidden' : ''; ?>><?php echo esc_html( $active_description ); ?></span>
+							<div class="ran-booster-popover-anchor">
+								<label for="<?php echo esc_attr( $config_id ); ?>"><span data-credential-config-label><?php echo esc_html( $config_label ); ?></span></label>
+								<?php
+								if ( '' !== $active_description ) {
+									\RAN\Admin\Component\Popover::print( $config_help_label, '<p>' . esc_html( $active_description ) . '</p>' );
+								} else {
+									$hidden_popover = preg_replace(
+										'/^<details class="ran-booster-popover" data-ran-booster-popover\b/',
+										'<details class="ran-booster-popover" hidden',
+										\RAN\Admin\Component\Popover::markup( $config_help_label, '<p></p>' ),
+										1
+									);
+									echo is_string( $hidden_popover ) ? $hidden_popover : ''; // phpcs:ignore WordPress.Security.EscapeOutput.OutputNotEscaped -- Popover::markup() escapes the label; empty paragraph is populated by JS when a described kind is active.
+								}
+								?>
+							</div>
+						<?php } else { ?>
+							<label for="<?php echo esc_attr( $config_id ); ?>"><span data-credential-config-label><?php echo esc_html( $config_label ); ?></span></label>
 						<?php } ?>
+						<input id="<?php echo esc_attr( $config_id ); ?>" type="<?php echo esc_attr( $field_type ); ?>" name="ran_booster[configuration][<?php echo esc_attr( $field_key ); ?>]" class="regular-text" autocapitalize="none" spellcheck="false" placeholder="<?php echo esc_attr( $field['placeholder'] ); ?>" value="<?php echo esc_attr( $credential_form['configuration'][ $field_key ] ?? '' ); ?>" data-error-target="<?php echo esc_attr( $config_error_id ); ?>"<?php echo $config_required ? ' required' : ''; ?><?php echo '' !== $config_error ? ' aria-invalid="true" aria-describedby="' . esc_attr( $config_error_id ) . '"' : ''; ?><?php echo $config_error_key === $credential_first_error_field ? ' autofocus' : ''; ?>>
+						<?php \RAN\Admin\Component\NoticeIcon::print_validity_error( $config_error_id, $config_error, $config_error_key, '' === $config_error ); ?>
 					</div>
 				<?php } ?>
-				<p>
-					<label for="ran-booster-access-self-destruct"><input id="ran-booster-access-self-destruct" type="checkbox" name="ran_booster[self_destruct]" value="1" <?php checked( $credential_form['self_destruct'] ); ?> class="ran-booster-credential-self-destruct" aria-describedby="ran-booster-expiry-removal-help"> <?php esc_html_e( 'Automatically remove this saved credential after this date', 'ran-booster' ); ?></label>
-				</p>
-				<p id="ran-booster-expiry-removal-help" class="description"><?php esc_html_e( 'Enter the Git provider expiry date, or choose an earlier one. If automatic removal is enabled, Booster removes the saved credential after this date. A known Git provider expiry is the latest date allowed.', 'ran-booster' ); ?></p>
+				<div class="ran-booster-credential-modal__field ran-booster-popover-anchor">
+					<label for="ran-booster-access-self-destruct"><input id="ran-booster-access-self-destruct" type="checkbox" name="ran_booster[self_destruct]" value="1" <?php checked( $credential_form['self_destruct'] ); ?> class="ran-booster-credential-self-destruct"> <?php esc_html_e( 'Automatically remove this saved credential after this date', 'ran-booster' ); ?></label>
+					<?php
+					\RAN\Admin\Component\Popover::print(
+						__( 'About expiry and automatic removal', 'ran-booster' ),
+						'<p>' . esc_html__( 'Enter the Git provider expiry date, or choose an earlier one. If automatic removal is enabled, Booster removes the saved credential after this date. A known Git provider expiry is the latest date allowed.', 'ran-booster' ) . '</p>'
+					);
+					?>
+				</div>
 				<div class="ran-booster-credential-modal__field" data-access-secret-tools>
 					<label for="ran-booster-access-secret"><span class="ran-booster-secret-label"><?php esc_html_e( 'Credential secret', 'ran-booster' ); ?></span></label>
 					<?php

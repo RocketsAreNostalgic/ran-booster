@@ -251,6 +251,39 @@ test.describe('J05: Provider Credentials & First-Run Secure Storage', () => {
 			exact: true,
 		});
 
+		// Verify #2885: expiry/automatic-removal help lives in an inline sibling Popover outside <label>.
+		await expect(
+			credentialDialog.locator('#ran-booster-expiry-removal-help')
+		).toHaveCount(0);
+		await expect(expiryInput).not.toHaveAttribute('aria-describedby');
+		await expect(autoRemoveCheckbox).not.toHaveAttribute(
+			'aria-describedby'
+		);
+		await expect(
+			credentialDialog.getByLabel('Resource owner (required)')
+		).not.toHaveAttribute('aria-describedby');
+		const expiryPopoverTrigger = credentialDialog.getByRole('button', {
+			name: 'About expiry and automatic removal',
+			exact: true,
+		});
+		await expect(expiryPopoverTrigger).toBeVisible();
+		await expect(autoRemoveCheckbox).not.toBeChecked();
+		await expiryPopoverTrigger.click();
+		const expiryPopup = page.locator('.ran-booster-popover__popup');
+		await expect(expiryPopup).toContainText(
+			'A known Git provider expiry is the latest date allowed.'
+		);
+		await expect(autoRemoveCheckbox).not.toBeChecked();
+		await scanBoosterAccessibility(page, {
+			journey: 'J05',
+			state: 'credential-dialog-expiry-popover-open',
+			media: 'default',
+		});
+		await page.keyboard.press('Escape');
+		await expect(expiryPopup).toHaveCount(0);
+		await expect(credentialDialog).toBeVisible();
+		await expect(expiryPopoverTrigger).toBeFocused();
+
 		await saveButton.click();
 		await expect(labelInput).toHaveAttribute('aria-invalid', 'true');
 		await expect(labelInput).toBeFocused();
@@ -281,6 +314,89 @@ test.describe('J05: Provider Credentials & First-Run Secure Storage', () => {
 			'Resource owner (required)'
 		);
 		await expect(ownerInput).toBeVisible();
+		await expect(ownerInput).toHaveAttribute(
+			'aria-describedby',
+			'ran-booster-access-config-owner-error'
+		);
+		const ownerPopoverTrigger = credentialDialog.getByRole('button', {
+			name: 'About Resource owner',
+			exact: true,
+		});
+		await expect(ownerPopoverTrigger).toBeVisible();
+		for (const [labelText, trigger] of [
+			['Resource owner (required)', ownerPopoverTrigger],
+			[
+				'Automatically remove this saved credential after this date',
+				expiryPopoverTrigger,
+			],
+		]) {
+			const labelBox = await credentialDialog
+				.locator('label', { hasText: labelText })
+				.boundingBox();
+			const triggerBox = await trigger.boundingBox();
+			expect(labelBox && triggerBox).toBeTruthy();
+			expect(triggerBox.width).toBeGreaterThanOrEqual(24);
+			expect(triggerBox.height).toBeGreaterThanOrEqual(24);
+			expect(
+				Math.abs(
+					triggerBox.y +
+						triggerBox.height / 2 -
+						(labelBox.y + labelBox.height / 2)
+				)
+			).toBeLessThanOrEqual(12);
+		}
+		await ownerPopoverTrigger.click();
+		const ownerPopup = page.locator('.ran-booster-popover__popup');
+		await expect(ownerPopup).toContainText(
+			'Enter the GitHub username or organization selected as the token resource owner, not an email address.'
+		);
+		await scanBoosterAccessibility(page, {
+			journey: 'J05',
+			state: 'credential-dialog-owner-popover-open',
+			media: 'default',
+		});
+		await page.evaluate(() => {
+			document.documentElement.dir = 'rtl';
+			document.body.classList.add('rtl');
+		});
+		await waitForPaintSettle(page);
+		await scanBoosterAccessibility(page, {
+			journey: 'J05',
+			state: 'credential-dialog-owner-popover-rtl',
+			media: 'rtl',
+		});
+		await page.evaluate(() => {
+			document.documentElement.dir = 'ltr';
+			document.body.classList.remove('rtl');
+		});
+		await page.emulateMedia({
+			forcedColors: 'active',
+			reducedMotion: 'reduce',
+		});
+		await waitForPaintSettle(page);
+		await scanBoosterAccessibility(page, {
+			journey: 'J05',
+			state: 'credential-dialog-owner-popover-forced-colors',
+			media: 'forced-colors+reduced-motion',
+		});
+		await page.emulateMedia({
+			forcedColors: 'none',
+			reducedMotion: 'no-preference',
+		});
+		await page.keyboard.press('Escape');
+		await expect(ownerPopup).toHaveCount(0);
+		await expect(credentialDialog).toBeVisible();
+		await expect(ownerPopoverTrigger).toBeFocused();
+		await page.setViewportSize(VIEWPORTS.mobile);
+		await waitForPaintSettle(page);
+		await assertNoHorizontalOverflow(page, 'J05 credential dialog mobile');
+		await scanBoosterAccessibility(page, {
+			journey: 'J05',
+			state: 'credential-dialog-mobile',
+			media: 'mobile',
+		});
+		await page.setViewportSize(VIEWPORTS.desktop);
+		await waitForPaintSettle(page);
 		await autoRemoveCheckbox.check();
 		const utcToday = await expiryInput.getAttribute(
 			'data-self-destruct-min'
@@ -925,6 +1041,25 @@ test.describe('J05: Provider Credentials & First-Run Secure Storage', () => {
 			ed,
 			'Automatically remove this saved credential after this date'
 		);
+		const expiryNoJsPopover = ed
+			.locator('details[data-ran-booster-popover]')
+			.filter({ hasText: 'About expiry and automatic removal' });
+		await expect(expiryNoJsPopover).toHaveCount(1);
+		await expiryNoJsPopover.locator('> summary').click();
+		await expect(expiryNoJsPopover).toHaveAttribute('open', '');
+		await expect(
+			expiryNoJsPopover.locator('[data-ran-booster-popover-content]')
+		).toBeVisible();
+		await expect(autoRm).not.toBeChecked();
+		const ownerNoJsPopover = ed
+			.locator('details[data-ran-booster-popover]')
+			.filter({ hasText: 'About Resource owner' });
+		await expect(ownerNoJsPopover).toHaveCount(1);
+		await ownerNoJsPopover.locator('> summary').click();
+		await expect(ownerNoJsPopover).toHaveAttribute('open', '');
+		await expect(
+			ownerNoJsPopover.locator('[data-ran-booster-popover-content]')
+		).toBeVisible();
 		await fillCred(ed, 'E2E J05 Native', SYNTHETIC_TOKEN_INITIAL);
 		await autoRm.check();
 		await btn(ed, 'Save credential').click();

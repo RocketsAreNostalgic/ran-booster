@@ -639,7 +639,8 @@ final class ProviderFileModsUnavailableViewTest extends TroubleshootingViewTestC
 			$below_html,
 			array(
 				'<span>1 of 16 secrets</span>',
-				'data-modal="webhook" data-nonce="' . wp_create_nonce( ProviderProfileAdminController::nonce_action( 'save-webhook-profile', 'fixture' ) ) . '">Add webhook secret</a>',
+				'data-modal="webhook" hx-get="',
+				'&amp;modal=webhook" hx-target="#ran-booster-provider-modal-host" hx-swap="innerHTML" hx-sync="#ran-booster-provider-modal-host:replace">Add webhook secret</a>',
 			)
 		);
 		self::assert_omits_all( $below_html, array( 'ran-booster-secret-page-size', self::CAPACITY_NOTE ) );
@@ -728,7 +729,8 @@ final class ProviderFileModsUnavailableViewTest extends TroubleshootingViewTestC
 				'<span>21 of 25 secrets</span>',
 				'<label for="ran-booster-secret-page-size">Rows</label>',
 				'Page 1 of 2',
-				'data-modal="webhook" data-nonce="' . wp_create_nonce( ProviderProfileAdminController::nonce_action( 'save-webhook-profile', 'fixture' ) ) . '">Add webhook secret</a>',
+				'data-modal="webhook" hx-get="',
+				'&amp;modal=webhook" hx-target="#ran-booster-provider-modal-host" hx-swap="innerHTML" hx-sync="#ran-booster-provider-modal-host:replace">Add webhook secret</a>',
 			)
 		);
 	}

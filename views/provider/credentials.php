@@ -23,6 +23,7 @@
  * @var string $provider_list_action_url
  * @var array<string, mixed> $provider_list_state
  * @var \RAN\Admin\Component\ProviderManagementTableRenderer $provider_management_table_renderer
+ * @var callable(string, string=): string $provider_modal_attrs
  * @var callable(array<string, mixed>): void $render_credential_package_item
  */
 
@@ -60,7 +61,10 @@ $credential_has_details         = static function ( array $profile ): bool {
 $credential_delete_base = isset( $credential_return_url ) && is_string( $credential_return_url ) && '' !== $credential_return_url
 	? $credential_return_url
 	: $credentials_url;
-$render_credential_cell = static function ( array $profile, string $column ) use ( $provider, $credentials_url, $credential_delete_base, $credential_feedback_for, $credentials_read_only, $storage_unavailable, $credential_authority_held, $credential_replacement_options, $file_mods_notice_id, $render_credential_package_item, $package_type_labels ): void {
+$modal_attrs            = isset( $provider_modal_attrs ) && is_callable( $provider_modal_attrs )
+	? $provider_modal_attrs
+	: static fn (): string => '';
+$render_credential_cell = static function ( array $profile, string $column ) use ( $provider, $credentials_url, $credential_delete_base, $credential_feedback_for, $credentials_read_only, $storage_unavailable, $credential_authority_held, $credential_replacement_options, $file_mods_notice_id, $render_credential_package_item, $modal_attrs ): void {
 	if ( 'name' === $column ) {
 		$is_config_managed = 'constant' === ( $profile['source'] ?? null ) || empty( $profile['editable'] );
 		?>
@@ -188,14 +192,6 @@ $render_credential_cell = static function ( array $profile, string $column ) use
 	);
 	$can_swap_consumers   = $credential_authority_held && ! $credentials_read_only && ! $storage_unavailable && $usage_available
 		&& $has_other_credential && ( $usage_total > 0 || $holds_public_lookup );
-	$usage_template_id    = 'ran-booster-delete-credential-usage-' . (string) $profile['profile_index'];
-	$render_usage_list    = static function () use ( $usage, $usage_template_id, $package_type_labels ): void {
-		?>
-		<template id="<?php echo esc_attr( $usage_template_id ); ?>">
-			<?php \RAN\Admin\ProviderProfileListPresenter::print_confirm_package_list( $usage['packages'], $package_type_labels ); ?>
-		</template>
-		<?php
-	};
 	$swap_credential_url  = add_query_arg(
 		array(
 			'ran_booster_confirm' => 'swap-credential',
@@ -203,16 +199,9 @@ $render_credential_cell = static function ( array $profile, string $column ) use
 		),
 		$credential_delete_base
 	);
-	$render_swap_link     = static function () use ( $profile, $provider, $swap_credential_url, $usage_total, $usage_template_id, $holds_public_lookup ): void {
-		$swap_nonce = wp_create_nonce(
-			\RAN\Admin\ProviderProfileAdminController::nonce_action(
-				'swap-access-profile',
-				(string) $provider['code'],
-				(string) $profile['id']
-			)
-		);
+	$render_swap_link     = static function () use ( $profile, $swap_credential_url, $modal_attrs ): void {
 		?>
-		<a href="<?php echo esc_url( $swap_credential_url ); ?>" class="<?php echo esc_attr( \RAN\Admin\Component\ButtonClasses::secondary( false, true ) . ' ran-booster-open-swap-credential-modal' ); ?>" data-id="<?php echo esc_attr( $profile['id'] ); ?>" data-nonce="<?php echo esc_attr( $swap_nonce ); ?>" data-label="<?php echo esc_attr( $profile['label'] ); ?>" data-usage-total="<?php echo esc_attr( (string) $usage_total ); ?>" data-usage-listed="<?php echo esc_attr( (string) $profile['usage_listed'] ); ?>" data-usage-template="<?php echo esc_attr( $usage_template_id ); ?>" data-public-lookup-default="<?php echo $holds_public_lookup ? '1' : '0'; ?>"><?php esc_html_e( 'Swap consumers', 'ran-booster' ); ?></a>
+		<a href="<?php echo esc_url( $swap_credential_url ); ?>" class="<?php echo esc_attr( \RAN\Admin\Component\ButtonClasses::secondary( false, true ) . ' ran-booster-open-swap-credential-modal' ); ?>" data-modal="swap-access" data-id="<?php echo esc_attr( $profile['id'] ); ?>"<?php echo $modal_attrs( 'swap-access', (string) $profile['id'] ); // phpcs:ignore WordPress.Security.EscapeOutput.OutputNotEscaped -- $modal_attrs escapes its URL and emits constant attribute tokens. ?>><?php esc_html_e( 'Swap consumers', 'ran-booster' ); ?></a>
 		<?php
 	};
 	if ( $credential_authority_held && $profile['configured'] && $provider['capabilities']['credentials'] ) {
@@ -233,7 +222,6 @@ $render_credential_cell = static function ( array $profile, string $column ) use
 	if ( ! $profile['editable'] ) {
 		if ( $can_swap_consumers ) {
 			$render_swap_link();
-			$render_usage_list();
 		}
 		?>
 		<span class="description"><?php esc_html_e( 'Managed by deployment configuration', 'ran-booster' ); ?></span>
@@ -257,34 +245,19 @@ $render_credential_cell = static function ( array $profile, string $column ) use
 		$credential_delete_base
 	);
 	$edit_credential_url   = add_query_arg( 'replace_credential', $profile['id'], $credentials_url ) . '#ran-booster-credential-editor';
-	$edit_nonce            = wp_create_nonce(
-		\RAN\Admin\ProviderProfileAdminController::nonce_action(
-			'save-access-profile',
-			(string) $provider['code'],
-			(string) $profile['id']
-		)
-	);
 	?>
-	<a href="<?php echo esc_url( $edit_credential_url ); ?>" class="<?php echo esc_attr( \RAN\Admin\Component\ButtonClasses::secondary( false, true ) . ' ran-booster-open-credential-modal' ); ?>" data-modal="access" data-id="<?php echo esc_attr( $profile['id'] ); ?>" data-nonce="<?php echo esc_attr( $edit_nonce ); ?>" data-label="<?php echo esc_attr( $profile['label'] ); ?>" data-kind="<?php echo esc_attr( $profile['kind'] ); ?>" data-configuration="<?php echo esc_attr( $profile['configuration_json'] ); ?>" data-expires-on="<?php echo esc_attr( $profile['expiry']['manual_expires_on'] ?? '' ); ?>" data-provider-expires-on="<?php echo esc_attr( $profile['provider_expires_on'] ); ?>" data-self-destruct="<?php echo ! empty( $profile['self_destruct'] ) ? '1' : '0'; ?>" data-destroy-on="<?php echo esc_attr( $profile['destroy_on'] ?? '' ); ?>"><?php esc_html_e( 'Edit', 'ran-booster' ); ?></a>
+	<a href="<?php echo esc_url( $edit_credential_url ); ?>" class="<?php echo esc_attr( \RAN\Admin\Component\ButtonClasses::secondary( false, true ) . ' ran-booster-open-credential-modal' ); ?>" data-modal="access" data-id="<?php echo esc_attr( $profile['id'] ); ?>"<?php echo $modal_attrs( 'access', (string) $profile['id'] ); // phpcs:ignore WordPress.Security.EscapeOutput.OutputNotEscaped -- $modal_attrs escapes its URL and emits constant attribute tokens. ?>><?php esc_html_e( 'Edit', 'ran-booster' ); ?></a>
 	<?php
 	if ( $can_swap_consumers ) {
 		$render_swap_link();
 	}
-	$delete_credential_nonce = wp_create_nonce(
-		\RAN\Admin\ProviderProfileAdminController::nonce_action(
-			'delete-access-profile',
-			(string) $provider['code'],
-			(string) $profile['id']
-		)
-	);
 	if ( $usage_available ) {
 		?>
-		<a href="<?php echo esc_url( $delete_credential_url ); ?>" class="<?php echo esc_attr( \RAN\Admin\Component\ButtonClasses::for( 'danger', 'outline', false, true ) . ' ran-booster-open-delete-credential-modal' ); ?>" data-id="<?php echo esc_attr( $profile['id'] ); ?>" data-nonce="<?php echo esc_attr( $delete_credential_nonce ); ?>" data-label="<?php echo esc_attr( $profile['label'] ); ?>" data-usage-total="<?php echo esc_attr( (string) $usage['total'] ); ?>" data-usage-listed="<?php echo esc_attr( (string) $profile['usage_listed'] ); ?>" data-usage-template="<?php echo esc_attr( $usage_template_id ); ?>" data-public-lookup-default="<?php echo $holds_public_lookup ? '1' : '0'; ?>"><?php esc_html_e( 'Delete', 'ran-booster' ); ?></a>
+		<a href="<?php echo esc_url( $delete_credential_url ); ?>" class="<?php echo esc_attr( \RAN\Admin\Component\ButtonClasses::for( 'danger', 'outline', false, true ) . ' ran-booster-open-delete-credential-modal' ); ?>" data-modal="delete-access" data-id="<?php echo esc_attr( $profile['id'] ); ?>"<?php echo $modal_attrs( 'delete-access', (string) $profile['id'] ); // phpcs:ignore WordPress.Security.EscapeOutput.OutputNotEscaped -- $modal_attrs escapes its URL and emits constant attribute tokens. ?>><?php esc_html_e( 'Delete', 'ran-booster' ); ?></a>
 	<?php } else { ?>
-		<button type="button" class="<?php echo esc_attr( \RAN\Admin\Component\ButtonClasses::for( 'danger', 'outline' ) . ' ran-booster-open-delete-credential-modal' ); ?>" data-id="<?php echo esc_attr( $profile['id'] ); ?>" data-nonce="<?php echo esc_attr( $delete_credential_nonce ); ?>" data-label="<?php echo esc_attr( $profile['label'] ); ?>" data-usage-total="" data-usage-listed="<?php echo esc_attr( (string) $profile['usage_listed'] ); ?>" data-usage-template="<?php echo esc_attr( $usage_template_id ); ?>" data-public-lookup-default="<?php echo $holds_public_lookup ? '1' : '0'; ?>" <?php disabled( true ); ?>><?php esc_html_e( 'Delete', 'ran-booster' ); ?></button>
+		<button type="button" class="<?php echo esc_attr( \RAN\Admin\Component\ButtonClasses::for( 'danger', 'outline' ) . ' ran-booster-open-delete-credential-modal' ); ?>" data-id="<?php echo esc_attr( $profile['id'] ); ?>" <?php disabled( true ); ?>><?php esc_html_e( 'Delete', 'ran-booster' ); ?></button>
 		<?php
 	}
-	$render_usage_list();
 };
 $render_credential_toolbar = static function () use ( $provider, $provider_list_action_url, $provider_list_state, $credential_scopes ): void {
 	$kind_options = array();

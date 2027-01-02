@@ -191,3 +191,80 @@ test('webhook delivery script gates HTMX visibility without eval, avoids focus t
 	}
 	assert.equal(noticeFocused, 1);
 });
+
+test('webhook delivery form validation and change clearing delegate to window.ranBoosterNotice', () => {
+	const setCalls = [];
+	const clearCalls = [];
+	const listeners = new Map();
+	const body = makeEl();
+	const doc = {
+		readyState: 'complete',
+		visibilityState: 'visible',
+		body,
+		activeElement: body,
+		addEventListener: (t, fn) =>
+			listeners.set(t, [...(listeners.get(t) || []), fn]),
+		getElementById: () => null,
+		querySelector: () => null,
+		querySelectorAll: () => [],
+	};
+	vm.runInNewContext(
+		source,
+		{
+			document: doc,
+			window: {
+				wp: { domReady() {} },
+				ranBoosterNotice: {
+					setFieldError: (el, msg) => setCalls.push({ el, msg }),
+					clearFieldError: (el, opts) =>
+						clearCalls.push({ el, opts }),
+				},
+			},
+		},
+		{ filename: 'assets/ran-booster-webhook-delivery.js' }
+	);
+	let focused = 0;
+	const cred = makeEl(
+		{
+			id: 'repository-webhook-management-saved-credential',
+			value: '',
+			focus: () => ++focused,
+		},
+		{ 'data-error-message': 'Choose a saved credential.' }
+	);
+	const prof = makeEl(
+		{ id: 'repository-webhook-management-webhook-profile', value: '' },
+		{ 'data-error-message': 'Choose a webhook secret.' }
+	);
+	const form = makeEl({
+		id: 'repository-webhook-management-form',
+		selectors: {
+			'#repository-webhook-management-saved-credential': cred,
+			'#repository-webhook-management-webhook-profile': prof,
+		},
+	});
+	const submit = makeEvent({ target: form, submitter: { value: 'upsert' } });
+	(listeners.get('submit') || []).forEach((fn) => fn(submit));
+	assert.equal(submit.defaultPrevented, true);
+	assert.equal(focused, 1);
+	assert.deepEqual(
+		setCalls.map((c) => [c.el.id, c.msg]),
+		[
+			[
+				'repository-webhook-management-saved-credential',
+				'Choose a saved credential.',
+			],
+			[
+				'repository-webhook-management-webhook-profile',
+				'Choose a webhook secret.',
+			],
+		]
+	);
+	(listeners.get('change') || []).forEach((fn) =>
+		fn(makeEvent({ target: cred }))
+	);
+	assert.deepEqual(
+		clearCalls.map((c) => [c.el.id, Boolean(c.opts?.onlyIfInvalid)]),
+		[['repository-webhook-management-saved-credential', true]]
+	);
+});

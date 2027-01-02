@@ -1385,8 +1385,103 @@ final class CredentialProfileInteractionDispatcherTest extends TestCase {
 		return $provider;
 	}
 
+	public function test_htmx_multi_field_422_emits_oob_validity_slots_without_echoing_form_or_secret(): void {
+		$secrets                    = $this->secrets();
+		$controller                 = $this->controller( $this->createStub( Dashboard::class ), $secrets );
+		$canary                     = 'ghp_CanaryNeverEcho1234567890abcdef';
+		$_SERVER['HTTP_HX_REQUEST'] = 'true';
+		$_POST['_wpnonce']          = wp_create_nonce( ProviderProfileAdminController::nonce_action( 'save-access-profile', 'fixture' ) );
+		try {
+			$capture = HtmxResponseCapture::capture(
+				static function () use ( $controller, $canary ): void {
+					$controller->manage_credential_profiles(
+						self::save_access( label: '', tenant: '', secret: $canary )
+					);
+				}
+			);
+		} finally {
+			unset( $_SERVER['HTTP_HX_REQUEST'], $_POST['_wpnonce'] );
+		}
+
+		self::assertSame( 422, $capture->status );
+		self::assertSame( 'no-store, no-cache, must-revalidate, max-age=0', $capture->header( 'Cache-Control' ) );
+		self::assertSame( '#ran-booster-access-profile-error', $capture->header( 'HX-Retarget' ) );
+		self::assertStringContainsString( 'data-ran-booster-validation-summary="1"', $capture->body );
+		self::assertStringContainsString( 'id="ran-booster-access-label-error"', $capture->body );
+		self::assertStringContainsString( 'id="ran-booster-access-config-tenant-error"', $capture->body );
+		self::assertStringContainsString( 'hx-swap-oob="outerHTML"', $capture->body );
+		self::assertStringNotContainsString( '<form', $capture->body );
+		self::assertStringNotContainsString( $canary, $capture->body );
+	}
+
+	public function test_modal_fragment_manual_setup_is_read_only_without_credential_authority(): void {
+		$secrets                                  = $this->secrets();
+		$controller                               = $this->controller( $this->createStub( Dashboard::class ), $secrets );
+		$nonce                                    = wp_create_nonce( ProviderProfileAdminController::modal_nonce_action( 'fixture' ) );
+		$GLOBALS['ran_booster_test_capabilities'] = array(
+			'manage_options'   => true,
+			'activate_plugins' => false,
+		);
+		try {
+			$ro = $controller->modal_fragment_response(
+				array(
+					'provider'      => 'fixture',
+					'_wpnonce'      => $nonce,
+					'modal'         => 'manual-setup',
+					'repository_id' => 'acme/repo',
+				),
+				'GET',
+				true
+			);
+			self::assertSame( 200, $ro['status'] );
+			self::assertSame( 'no-store, no-cache, must-revalidate, max-age=0', $ro['headers']['Cache-Control'] ?? null );
+			self::assertSame( 'no-cache', $ro['headers']['Pragma'] ?? null );
+			self::assertStringContainsString( 'data-provider-modal="manual-setup"', $ro['html'] );
+			self::assertStringContainsString( 'hx-history="false"', $ro['html'] );
+			self::assertStringNotContainsString( '<form', $ro['html'] );
+			self::assertStringNotContainsString( 'Existing webhook', $ro['html'] );
+
+			self::assertSame(
+				400,
+				$controller->modal_fragment_response(
+					array(
+						'provider' => 'fixture',
+						'_wpnonce' => $nonce,
+						'modal'    => 'manual-setup',
+					),
+					'GET',
+					true
+				)['status']
+			);
+			self::assertSame(
+				403,
+				$controller->modal_fragment_response(
+					array(
+						'provider' => 'fixture',
+						'_wpnonce' => $nonce,
+						'modal'    => 'access',
+					),
+					'GET',
+					true
+				)['status']
+			);
+		} finally {
+			unset( $GLOBALS['ran_booster_test_capabilities'] );
+		}
+	}
+
 	private function controller( Dashboard $dashboard, SecretsFile $secrets, ?CoreAdminInteractionFacade $interaction = null, ?ManagedPackageWebhookAuthorityResolver $webhook_authority = null, ?CredentialUsageReader $usage = null ): ProviderProfileAdminController {
-		return new ProviderProfileAdminController( $dashboard, $this->providers, $secrets, $webhook_authority ?? new ManagedPackageWebhookAuthorityResolver( $this->createStub( PluginRepository::class ), $this->createStub( ThemeRepository::class ) ), $this->updater_lock, $usage ?? new CredentialUsageReader( $this->usage_db ?? new CredentialUsageDatabase(), 'wp_ran_booster_packages', $this->createStub( Database::class ) ), $this->lookup ?? new InMemoryPublicRepositoryLookupProfileStore(), $this->expiry ?? new InMemoryCredentialExpiryObservationStore(), $interaction, $this->evidence ?? $this->createStub( RepositoryBranchCheckEvidenceStore::class ), $this->activity, $this->provisioner, $this->webhook_state );
+		return new class( $dashboard, $this->providers, $secrets, $webhook_authority ?? new ManagedPackageWebhookAuthorityResolver( $this->createStub( PluginRepository::class ), $this->createStub( ThemeRepository::class ) ), $this->updater_lock, $usage ?? new CredentialUsageReader( $this->usage_db ?? new CredentialUsageDatabase(), 'wp_ran_booster_packages', $this->createStub( Database::class ) ), $this->lookup ?? new InMemoryPublicRepositoryLookupProfileStore(), $this->expiry ?? new InMemoryCredentialExpiryObservationStore(), $interaction, $this->evidence ?? $this->createStub( RepositoryBranchCheckEvidenceStore::class ), $this->activity, $this->provisioner, $this->webhook_state ) extends ProviderProfileAdminController {
+			protected function emit_htmx_status( int $status ): void {
+				HtmxResponseCapture::active()?->record_status( $status );
+			}
+			protected function emit_htmx_header( string $name, string $value ): void {
+				HtmxResponseCapture::active()?->record_header( $name . ': ' . $value );
+			}
+			protected function terminate_htmx_response(): never {
+				throw new \RAN\Tests\Support\HtmxResponseCaptured( 'HTTP response terminated.' );
+			}
+		};
 	}
 
 	private function htmx_terminating_controller( Dashboard $dashboard, SecretsFile $secrets ): ProviderProfileAdminController {

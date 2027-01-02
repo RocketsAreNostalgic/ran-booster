@@ -49,6 +49,7 @@ import {
 	assertNoElementOverlap,
 	assertNoHorizontalOverflow,
 	assertShellComputedParity,
+	assertStableSwap,
 	VIEWPORTS,
 } from '../helpers/geometry.mjs';
 import {
@@ -1347,10 +1348,16 @@ test.describe('J11: Transporter End-to-End Site-to-Site Migration', () => {
 			// 4c. Upload the package-only Blueprint (zero secrets) and inspect Migration Preview.
 			await fillSecretInput(importPasswordInput, '');
 			await fileInput.setInputFiles(packageOnlyZipPath);
-			await reviewButton.click();
-			await expect(
-				importSection.getByText('Blueprint reviewed.')
-			).toBeVisible({ timeout: 15_000 });
+			await assertStableSwap(
+				page,
+				async () => {
+					await reviewButton.click();
+					await expect(
+						importSection.getByText('Blueprint reviewed.')
+					).toBeVisible({ timeout: 15_000 });
+				},
+				{ context: 'J11 review blueprint' }
+			);
 
 			await expect(reviewTable).toBeVisible();
 

@@ -34,7 +34,11 @@ import { expect, test } from '@playwright/test';
 import fs from 'node:fs';
 import path from 'node:path';
 import { scanBoosterAccessibility } from '../helpers/axe.mjs';
-import { assertNoHorizontalOverflow, VIEWPORTS } from '../helpers/geometry.mjs';
+import {
+	assertNoHorizontalOverflow,
+	assertStableSwap,
+	VIEWPORTS,
+} from '../helpers/geometry.mjs';
 import {
 	readMaxActivityId,
 	restoreOptions,
@@ -394,12 +398,20 @@ test.describe('J07: Managed Plugins Index & Working-Copy Guard', () => {
 			await expect(reinstallDialog).toHaveCount(0);
 			await expect(normalReinstallButton).toBeFocused();
 
-			await normalReinstallButton.click();
-			await expect(reinstallDialog).toBeVisible();
-			await reinstallDialog
-				.getByRole('button', { name: 'Reinstall', exact: true })
-				.click();
-			await expect(reinstallDialog).toHaveCount(0, { timeout: 20_000 });
+			await assertStableSwap(
+				page,
+				async () => {
+					await normalReinstallButton.click();
+					await expect(reinstallDialog).toBeVisible();
+					await reinstallDialog
+						.getByRole('button', { name: 'Reinstall', exact: true })
+						.click();
+					await expect(reinstallDialog).toHaveCount(0, {
+						timeout: 20_000,
+					});
+				},
+				{ context: 'J07 reinstall' }
+			);
 
 			await expect
 				.poll(() => readPluginState(runtime, NORMAL_SLUG).version, {

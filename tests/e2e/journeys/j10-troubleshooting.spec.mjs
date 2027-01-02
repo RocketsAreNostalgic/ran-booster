@@ -39,6 +39,7 @@ import {
 	assertHeadingHierarchy,
 	assertNoHorizontalOverflow,
 	assertShellComputedParity,
+	assertStableSwap,
 	VIEWPORTS,
 } from '../helpers/geometry.mjs';
 import {
@@ -82,16 +83,26 @@ async function assertTroubleshootingTabSwap(
 			.getByRole('navigation', { name: 'Troubleshooting views' })
 			.getByRole('link', { name, exact: true });
 	if (click) {
-		await tab(to).click();
+		await tab(to).scrollIntoViewIfNeeded();
 	} else {
 		await tab(from).focus();
 		await page.keyboard.press('Tab');
 		await expect(tab(to)).toBeFocused();
-		await page.keyboard.press('Enter');
 	}
-	await expect(
-		page.getByRole('heading', { name: heading, level: 3 })
-	).toBeVisible({ timeout: 15_000 });
+	await assertStableSwap(
+		page,
+		async () => {
+			if (click) {
+				await tab(to).click();
+			} else {
+				await page.keyboard.press('Enter');
+			}
+			await expect(
+				page.getByRole('heading', { name: heading, level: 3 })
+			).toBeVisible({ timeout: 15_000 });
+		},
+		{ context: `J10 ${from}->${to}` }
+	);
 	await expect(page).toHaveURL(urlPattern);
 	await expect(tab(to)).toHaveAttribute('aria-current', 'page');
 	if (!click) {

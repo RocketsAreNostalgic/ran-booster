@@ -26,6 +26,7 @@ import {
 	assertHeadingHierarchy,
 	assertNoHorizontalOverflow,
 	assertShellComputedParity,
+	assertStableSwap,
 	VIEWPORTS,
 } from '../helpers/geometry.mjs';
 import {
@@ -400,14 +401,21 @@ test.describe('J05: Provider Credentials & First-Run Secure Storage', () => {
 		});
 
 		// Run inline HTMX Validate against stubbed GitHub /user endpoint (#1284 success Snackbar).
-		await savedRow
-			.getByRole('button', { name: 'Validate', exact: true })
-			.click();
-		await expect(
-			page.locator('.ran-booster-snackbar').filter({
-				hasText: 'Repository credential validated successfully.',
-			})
-		).toBeVisible({ timeout: 15_000 });
+		await assertStableSwap(
+			page,
+			async () => {
+				await savedRow
+					.getByRole('button', { name: 'Validate', exact: true })
+					.click();
+				await expect(
+					page.locator('.ran-booster-snackbar').filter({
+						hasText:
+							'Repository credential validated successfully.',
+					})
+				).toBeVisible({ timeout: 15_000 });
+			},
+			{ context: 'J05 validate credential' }
+		);
 
 		// Edit/update/rotate the saved credential while preserving Resource owner config.
 		await savedRow.getByRole('link', { name: 'Edit', exact: true }).click();
@@ -757,8 +765,15 @@ test.describe('J05: Provider Credentials & First-Run Secure Storage', () => {
 			await btn(dlg, 'Delete').click();
 		};
 		await verifyLockRefusalAndRelease(page, modalDelete, row);
-		await modalDelete();
-		await expect(row).toHaveCount(0, { timeout: 15_000 });
+		await expect(row).toBeVisible();
+		await assertStableSwap(
+			page,
+			async () => {
+				await modalDelete();
+				await expect(row).toHaveCount(0, { timeout: 15_000 });
+			},
+			{ context: 'J05 smoke delete' }
+		);
 
 		assertZeroBlockedOutbound();
 		await assertNoPhpErrors(page, { logOffset: phpLogOffset });

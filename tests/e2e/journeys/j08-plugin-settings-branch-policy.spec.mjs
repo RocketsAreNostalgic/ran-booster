@@ -33,7 +33,11 @@ import { expect, test } from '@playwright/test';
 import fs from 'node:fs';
 import path from 'node:path';
 import { scanBoosterAccessibility } from '../helpers/axe.mjs';
-import { assertNoHorizontalOverflow, VIEWPORTS } from '../helpers/geometry.mjs';
+import {
+	assertNoHorizontalOverflow,
+	assertStableSwap,
+	VIEWPORTS,
+} from '../helpers/geometry.mjs';
 import {
 	runTeardownSteps,
 	waitForPaintSettle,
@@ -438,13 +442,19 @@ test.describe('J08: Plugin Settings — Branch, Subfolder, Policy & Dirty Guard'
 			);
 
 			// Exercise live single-branch Look up without page reload.
-			await page
-				.getByRole('button', { name: 'Look up', exact: true })
-				.click();
 			const lookupStatus = page.locator(
 				'[data-ran-booster-branch-lookup-status]'
 			);
-			await expect(lookupStatus).toBeVisible({ timeout: 15_000 });
+			await assertStableSwap(
+				page,
+				async () => {
+					await page
+						.getByRole('button', { name: 'Look up', exact: true })
+						.click();
+					await expect(lookupStatus).toBeVisible({ timeout: 15_000 });
+				},
+				{ context: 'J08 branch lookup' }
+			);
 			await expect(lookupStatus).toContainText(TARGET_BRANCH);
 			await expect(lookupStatus).toContainText(DEVELOP_SHA.slice(0, 7));
 			expect(

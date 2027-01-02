@@ -19,6 +19,7 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { expect, test } from '@playwright/test';
 import { scanBoosterAccessibility } from '../helpers/axe.mjs';
+import { assertStableSwap } from '../helpers/geometry.mjs';
 
 const REPO_ROOT = path.resolve(
 	path.dirname(fileURLToPath(import.meta.url)),
@@ -423,9 +424,15 @@ test.describe('J18: Install form release immutability warning @smoke', () => {
 		await expect(warning).toBeVisible();
 
 		// 3. Switching provider to Bitbucket transitions to internal settings link without GitHub URL or new-tab attrs.
-		await providerSelect.selectOption('bb');
-		await expect(message).toHaveText(
-			"Automatic won't install 2.0.0: the release isn't immutable."
+		await assertStableSwap(
+			page,
+			async () => {
+				await providerSelect.selectOption('bb');
+				await expect(message).toHaveText(
+					"Automatic won't install 2.0.0: the release isn't immutable."
+				);
+			},
+			{ context: 'J18 provider', headerSelector: 'h1', minCount: 0 }
 		);
 		await expect(warning).toBeVisible();
 		await expect(actionLink).toHaveAttribute('href', MUTABLE_SETTINGS_URL);

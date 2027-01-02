@@ -1,10 +1,12 @@
 /**
- * Viewport geometry, heading hierarchy, and computed UI shell parity helpers
- * for Playwright E2E journeys and degraded-screens suites.
+ * Viewport geometry, heading hierarchy, computed UI shell parity, and HTMX
+ * swap-stability helpers for Playwright E2E journeys and degraded-screens
+ * suites.
  *
  * Inspects rendered bounding boxes, heading-level monotonicity, overflow,
  * compact disclosure parity, page-shell header spacing, scrollable table
- * landmarks, and WCAG 2.5.8 target sizes across desktop (1280x800) and
+ * landmarks, WCAG 2.5.8 target sizes, scroll/header invariance, swap CLS
+ * budgets, and visible icon non-zero boxes across desktop (1280x800) and
  * mobile (390x844) viewports in both JS-enhanced and no-JS modes.
  */
 
@@ -449,4 +451,266 @@ export async function assertShellComputedParity(page, context) {
 		}
 	}
 	return report;
+}
+
+const DEFAULT_HEADER_SELECTOR =
+	'.ran-booster-identity-header, .ran-admin-shell';
+
+function readHeaderSnapshot(selector) {
+	const header = document.querySelector(selector);
+	if (!header) {
+		return null;
+	}
+	const rect = header.getBoundingClientRect();
+	const style = window.getComputedStyle(header);
+	const scrollY = window.scrollY;
+	return {
+		scrollY,
+		x: rect.x,
+		y: rect.y + scrollY,
+		width: rect.width,
+		height: rect.height,
+		backgroundColor: style.backgroundColor,
+		fontFamily: style.fontFamily,
+		fontSize: style.fontSize,
+	};
+}
+
+/**
+ * Assert scroll position stability and page-header geometry + computed-style
+ * invariance across an in-page HTMX swap (catching header FOUC and scroll yanks).
+ *
+ * Fails loudly when `headerSelector` is missing or collapses to a zero box
+ * before or after `action`.
+ *
+ * @param {import('@playwright/test').Page} page      Active Playwright page.
+ * @param {() => Promise<unknown>}          action    Async swap action to execute.
+ * @param {Object}                          [opts={}] Threshold and selector overrides.
+ * @return {Promise<{ before: Object, after: Object, scrollDelta: number }>} Before/after snapshots.
+ */
+export async function assertScrollAndHeaderStability(page, action, opts = {}) {
+	const context = opts.context || 'HTMX swap';
+	const headerSelector = opts.headerSelector || DEFAULT_HEADER_SELECTOR;
+	const maxScrollDelta = opts.maxScrollDelta ?? 2;
+	const maxHeaderDelta = opts.maxHeaderDelta ?? 1;
+
+	const before = await page.evaluate(readHeaderSnapshot, headerSelector);
+	expect(
+		Boolean(before && before.width > 0 && before.height > 0),
+		`${context}: header "${headerSelector}" missing or zero-sized before swap.`
+	).toBe(true);
+
+	await action();
+
+	const after = await page.evaluate(readHeaderSnapshot, headerSelector);
+	expect(
+		after,
+		`${context}: header "${headerSelector}" missing after swap.`
+	).not.toBeNull();
+
+	const scrollDelta = Math.abs(after.scrollY - before.scrollY);
+	expect(
+		scrollDelta,
+		`${context}: scrollY shifted by ${scrollDelta}px (limit ${maxScrollDelta}px).`
+	).toBeLessThanOrEqual(maxScrollDelta);
+
+	for (const axis of ['x', 'y', 'width', 'height']) {
+		expect(
+			Math.abs(after[axis] - before[axis]),
+			`${context}: header ${axis} drifted (${before[axis]} -> ${after[axis]}).`
+		).toBeLessThanOrEqual(maxHeaderDelta);
+	}
+	for (const prop of ['backgroundColor', 'fontFamily', 'fontSize']) {
+		expect(
+			after[prop],
+			`${context}: header ${prop} changed (${before[prop]} -> ${after[prop]}).`
+		).toBe(before[prop]);
+	}
+
+	return { before, after, scrollDelta };
+}
+
+async function flushAndDisconnectClsObserver() {
+	const nextFrame = () =>
+		new Promise((resolve) => window.requestAnimationFrame(resolve));
+	await nextFrame();
+	await nextFrame();
+	const state = window.__ranSwapClsState;
+	delete window.__ranSwapClsState;
+	if (!state) {
+		return [];
+	}
+	state.record(state.observer.takeRecords());
+	state.observer.disconnect();
+	return state.entries;
+}
+
+/**
+ * Observe `layout-shift` entries around an interactive HTMX swap and assert
+ * cumulative layout shift stays within `maxCls` (default `0.01`).
+ *
+ * Defaults to W3C CLS (`!entry.hadRecentInput`) so intentional height changes
+ * beneath swapped tab panels do not false-positive on `#wpfooter` movement,
+ * while returning both `unexpectedCls` and `totalCls` (pass
+ * `includeRecentInput: true` to bound input-window shifts as well).
+ *
+ * @param {import('@playwright/test').Page} page      Active Playwright page.
+ * @param {() => Promise<unknown>}          action    Async swap action to execute.
+ * @param {Object}                          [opts={}] CLS budget and input-window options.
+ * @return {Promise<{ totalCls: number, unexpectedCls: number, entries: Array<{ value: number, hadRecentInput: boolean }> }>} Shift metrics.
+ */
+export async function assertSwapClsBudget(page, action, opts = {}) {
+	const context = opts.context || 'HTMX swap';
+	const maxCls = opts.maxCls ?? 0.01;
+	const includeRecentInput = opts.includeRecentInput === true;
+
+	await page.evaluate(() => {
+		const entries = [];
+		const record = (list) => {
+			for (const entry of list) {
+				entries.push({
+					value: entry.value,
+					hadRecentInput: Boolean(entry.hadRecentInput),
+				});
+			}
+		};
+		const observer = new window.PerformanceObserver((list) =>
+			record(list.getEntries())
+		);
+		observer.observe({ type: 'layout-shift', buffered: false });
+		window.__ranSwapClsState = { entries, observer, record };
+	});
+
+	let actionError = null;
+	try {
+		await action();
+	} catch (error) {
+		actionError = error;
+	}
+
+	const entries = await page
+		.evaluate(flushAndDisconnectClsObserver)
+		.catch(() => []);
+	if (actionError) {
+		throw actionError;
+	}
+
+	const totalCls = entries.reduce((sum, entry) => sum + entry.value, 0);
+	const unexpectedCls = entries
+		.filter((entry) => !entry.hadRecentInput)
+		.reduce((sum, entry) => sum + entry.value, 0);
+	const measured = includeRecentInput ? totalCls : unexpectedCls;
+
+	expect(
+		measured,
+		`${context}: CLS ${measured.toFixed(4)} exceeded budget ${maxCls} (total=${totalCls.toFixed(4)}, unexpected=${unexpectedCls.toFixed(4)}).`
+	).toBeLessThanOrEqual(maxCls);
+
+	return { totalCls, unexpectedCls, entries };
+}
+
+function auditVisibleIconsInRoot(selector) {
+	const root = document.querySelector(selector);
+	if (!root) {
+		return null;
+	}
+	const isHidden = (element) => {
+		if (element.closest('[hidden], [inert]')) {
+			return true;
+		}
+		const closedDetails = element.closest('details:not([open])');
+		if (
+			closedDetails &&
+			element.closest('summary')?.parentElement !== closedDetails
+		) {
+			return true;
+		}
+		for (
+			let cursor = element;
+			cursor?.nodeType === 1;
+			cursor = cursor.parentElement
+		) {
+			const style = window.getComputedStyle(cursor);
+			if (style.display === 'none' || style.visibility === 'hidden') {
+				return true;
+			}
+		}
+		return false;
+	};
+
+	const visibleIcons = [
+		...root.querySelectorAll('.ran-booster-icon, svg'),
+	].filter((element) => !isHidden(element));
+
+	const zeroBoxIcons = visibleIcons
+		.filter((element) => {
+			const rect = element.getBoundingClientRect();
+			return rect.width <= 0 || rect.height <= 0;
+		})
+		.map((element) => {
+			const rawClass =
+				typeof element.className === 'string'
+					? element.className
+					: element.className?.baseVal || '';
+			const classSuffix = rawClass.trim() ? `.${rawClass.trim()}` : '';
+			return `${element.tagName.toLowerCase()}${classSuffix}`;
+		});
+
+	return { checked: visibleIcons.length, zero: zeroBoxIcons };
+}
+
+/**
+ * Assert every visible `.ran-booster-icon` and inline `<svg>` inside
+ * `rootSelector` renders with a non-zero bounding box (`width > 0 && height > 0`).
+ *
+ * @param {import('@playwright/test').Page} page                             Active Playwright page.
+ * @param {string}                          [rootSelector='#wpbody-content'] Root container CSS selector.
+ * @param {Object}                          [opts={}]                        Diagnostic label and minimum-count options.
+ * @return {Promise<{ checked: number, zero: string[] }>} Visible icon audit summary.
+ */
+export async function assertVisibleIconsNonZero(
+	page,
+	rootSelector = '#wpbody-content',
+	opts = {}
+) {
+	const context = opts.context || rootSelector;
+	const minCount = opts.minCount ?? 1;
+	const report = await page.evaluate(auditVisibleIconsInRoot, rootSelector);
+
+	expect(
+		report,
+		`${context}: root container "${rootSelector}" not found.`
+	).not.toBeNull();
+	expect(
+		report.checked,
+		`${context}: expected at least ${minCount} visible icon/SVG inside "${rootSelector}".`
+	).toBeGreaterThanOrEqual(minCount);
+	expect(
+		report.zero,
+		`${context}: visible icons/SVGs with zero bounding box inside "${rootSelector}"`
+	).toEqual([]);
+
+	return report;
+}
+
+/**
+ * Run all three Layer 1 HTMX swap-stability guards (scroll/header invariance,
+ * CLS budget, and visible non-zero icons) around `action`.
+ *
+ * @param {import('@playwright/test').Page} page      Active Playwright page.
+ * @param {() => Promise<unknown>}          action    Async swap action to execute.
+ * @param {Object}                          [opts={}] Combined options forwarded to each guard.
+ * @return {Promise<void>} Resolves when all three stability guards pass.
+ */
+export async function assertStableSwap(page, action, opts = {}) {
+	await assertScrollAndHeaderStability(
+		page,
+		() => assertSwapClsBudget(page, action, opts),
+		opts
+	);
+	await assertVisibleIconsNonZero(
+		page,
+		opts.rootSelector || '#wpbody-content',
+		opts
+	);
 }

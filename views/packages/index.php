@@ -270,6 +270,13 @@ $package_intro_html = trim( (string) ob_get_clean() );
 			action=""
 			method="POST"
 			data-ran-booster-package-mutation
+			data-ran-booster-enhanced-mutation
+			data-ran-booster-error-target="#ran-booster-package-mutation-error"
+			hx-post=""
+			hx-target="#wpbody-content"
+			hx-select="#wpbody-content"
+			hx-swap="outerHTML show:none"
+			hx-sync="this:drop"
 			data-ran-booster-bulk-form
 			data-package-type-label="<?php echo esc_attr( $bulk_type_label ); ?>"
 			data-package-type-singular="<?php echo esc_attr( $bulk_type_singular ); ?>"
@@ -504,15 +511,15 @@ $package_intro_html = trim( (string) ob_get_clean() );
 					<?php if ( $release_managed ) { ?>
 						<?php $extension_action_renderer->render( is_array( $row['extension_actions'] ) ? $row['extension_actions'] : array(), true ); ?>
 					<?php } else { ?>
-						<form action="" method="POST" class="ran-booster-package-row__update-form" data-ran-booster-package-mutation>
+						<form action="" method="POST" class="ran-booster-package-row__update-form" data-ran-booster-package-mutation data-ran-booster-enhanced-mutation data-ran-booster-error-target="#ran-booster-package-mutation-error" hx-post="" hx-target="#wpbody-content" hx-select="#wpbody-content" hx-swap="outerHTML show:none" hx-sync="this:drop">
 							<?php \RAN\Admin\Component\NonceField::print( \RAN\Admin\PackageAdminController::package_nonce_action( $package_view->get_action( 'update' ), $package_identifier ) ); ?>
 							<input type="hidden" name="ran_booster[action]" value="<?php echo esc_attr( $package_view->get_action( 'update' ) ); ?>">
 							<input type="hidden" name="ran_booster[repository]" value="<?php echo esc_attr( (string) $package->get_repository() ); ?>">
 							<input type="hidden" name="ran_booster[<?php echo esc_attr( $package_view->get_identifier_field() ); ?>]" value="<?php echo htmlspecialchars( $package_identifier, ENT_QUOTES | ENT_SUBSTITUTE, 'UTF-8', true ); // phpcs:ignore WordPress.Security.EscapeOutput.OutputNotEscaped -- Double-encoded with htmlspecialchars() so literal entity-like package identifiers such as my-plugin/a&amp;b.php or repo&#65;id survive browser attribute round-trip. ?>">
 							<?php require __DIR__ . '/expected-package.php'; ?>
-							<span class="ran-booster-reason-tooltip"<?php echo true === $row['reinstall_disabled'] ? ' data-ran-booster-reason-tooltip' : ''; ?>>
-								<button type="submit" class="<?php echo esc_attr( \RAN\Admin\Component\ButtonClasses::primary() . ' button-update-package' . ( true === $row['reinstall_in_progress'] ? ' ran-booster-update-is-active' : '' ) ); ?>" <?php disabled( true === $row['reinstall_disabled'] ); ?> aria-disabled="<?php echo true === $row['reinstall_disabled'] ? 'true' : 'false'; ?>"<?php echo true === $row['reinstall_disabled'] ? ' title="' . esc_attr( (string) $row['reinstall_reason'] ) . '" aria-describedby="' . esc_attr( $reinstall_reason_id ) . '"' : ''; ?> data-ran-booster-update-button data-idle-label="<?php echo esc_attr( $idle_update_label ); ?>" data-update-can-run="<?php echo esc_attr( true === $row['reinstall_can_run'] ? '1' : '0' ); ?>" data-reinstall-confirm-title="<?php echo esc_attr( (string) $row['reinstall_confirm_title'] ); ?>" data-reinstall-confirm-context="<?php echo esc_attr( (string) $row['reinstall_confirm_context'] ); ?>" data-reinstall-confirm-action="<?php esc_attr_e( 'Reinstall', 'ran-booster' ); ?>" data-reinstall-confirm-message="<?php esc_attr_e( 'Reinstalling replaces the files with the latest commit and overwrites local changes.', 'ran-booster' ); ?>"<?php echo true === $row['reinstall_in_progress'] ? ' aria-busy="true" data-ran-booster-settled-reason="' . esc_attr( (string) $row['reinstall_settled_reason'] ) . '"' : ''; ?>>
-									<span id="ran-booster-update-label-<?php echo esc_attr( (string) $package_row_number ); ?>" data-ran-booster-update-label><?php esc_html_e( 'Reinstall', 'ran-booster' ); ?></span>
+							<span id="ran-booster-update-control-<?php echo esc_attr( (string) $package_row_number ); ?>" class="ran-booster-reason-tooltip"<?php echo true === $row['reinstall_disabled'] ? ' data-ran-booster-reason-tooltip' : ''; ?>>
+								<button id="ran-booster-update-button-<?php echo esc_attr( (string) $package_row_number ); ?>" type="submit" class="<?php echo esc_attr( \RAN\Admin\Component\ButtonClasses::primary() . ' button-update-package' . ( true === $row['reinstall_in_progress'] ? ' ran-booster-update-is-active' : '' ) ); ?>" <?php disabled( true === $row['reinstall_disabled'] ); ?> aria-disabled="<?php echo true === $row['reinstall_disabled'] ? 'true' : 'false'; ?>"<?php echo true === $row['reinstall_disabled'] ? ' title="' . esc_attr( (string) $row['reinstall_reason'] ) . '" aria-describedby="' . esc_attr( $reinstall_reason_id ) . '"' : ''; ?> data-ran-booster-update-button data-idle-label="<?php echo esc_attr( $idle_update_label ); ?>" data-update-can-run="<?php echo esc_attr( true === $row['reinstall_can_run'] ? '1' : '0' ); ?>" data-reinstall-confirm-title="<?php echo esc_attr( (string) $row['reinstall_confirm_title'] ); ?>" data-reinstall-confirm-context="<?php echo esc_attr( (string) $row['reinstall_confirm_context'] ); ?>" data-reinstall-confirm-action="<?php esc_attr_e( 'Reinstall', 'ran-booster' ); ?>" data-reinstall-confirm-message="<?php esc_attr_e( 'Reinstalling replaces the files with the latest commit and overwrites local changes.', 'ran-booster' ); ?>"<?php echo true === $row['reinstall_in_progress'] ? ' aria-busy="true" data-ran-booster-settled-reason="' . esc_attr( (string) $row['reinstall_settled_reason'] ) . '"' : ''; ?>>
+									<span id="ran-booster-update-label-<?php echo esc_attr( (string) $package_row_number ); ?>" data-ran-booster-update-label><?php echo esc_html( 'queued' === $row_attempt_state ? __( 'Reinstall queued', 'ran-booster' ) : ( 'running' === $row_attempt_state ? __( 'Reinstall in progress…', 'ran-booster' ) : __( 'Reinstall', 'ran-booster' ) ) ); ?></span>
 								</button>
 								<span id="<?php echo esc_attr( $reinstall_reason_id ); ?>" class="ran-booster-reason-tooltip__bubble" role="tooltip" hidden><?php echo esc_html( (string) $row['reinstall_reason'] ); ?></span>
 							</span>

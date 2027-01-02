@@ -65,6 +65,7 @@ import {
 	navigateToBoosterSection,
 	resetE2eLogs,
 	trackBrowserErrors,
+	wpEval,
 	writeStubManifest,
 } from '../helpers/session.mjs';
 import { isHarnessOwnedSite, readRuntimeState } from '../helpers/wp-env.mjs';
@@ -743,6 +744,307 @@ test.describe('J07: Managed Plugins Index & Working-Copy Guard', () => {
 			await page.setViewportSize(VIEWPORTS.mobile);
 			await assertNoHorizontalOverflow(page, 'J07 no-JS plugins mobile');
 
+			assertZeroBlockedOutbound(runtime);
+			await assertNoPhpErrors(page, {
+				logOffset: phpLogOffset,
+				runtime,
+			});
+			errors.assertClean();
+		} finally {
+			runTeardownSteps([...teardownSteps].reverse());
+		}
+	});
+
+	test('polls live package-progress OOB without replacing unchanged buttons, settles multi-row summary, and preserves keyboard focus and #1146 tooltips', async ({
+		page,
+	}) => {
+		const runtime = readRuntimeState();
+		test.skip(
+			!isHarnessOwnedSite(runtime),
+			'J07 live package-progress polling seeds disposable plugins and mutates deployment attempts; refusing to run outside a fresh harness-owned self-bootstrapped site.'
+		);
+
+		const pollA = {
+			slug: 'e2e-j07-poll-a',
+			name: 'E2E J07 Poll Alpha',
+			repo: 'e2e-fixtures/e2e-j07-poll-a',
+			id: '907201',
+		};
+		const pollB = {
+			slug: 'e2e-j07-poll-b',
+			name: 'E2E J07 Poll Bravo',
+			repo: 'e2e-fixtures/e2e-j07-poll-b',
+			id: '907202',
+		};
+		const teardownSteps = [];
+
+		try {
+			resetE2eLogs(runtime);
+			const priorOptions = snapshotOptions(SNAPSHOTTED_OPTIONS, {
+				runtime,
+			});
+			teardownSteps.push([
+				'options-restore',
+				() => restoreOptions(priorOptions, { runtime }),
+			]);
+			const preMaxAct = readMaxActivityId({ runtime });
+			teardownSteps.push([
+				'j07-poll-activity-cleanup',
+				() =>
+					cleanupOwnedActivity(
+						runtime,
+						{
+							minActivityId: preMaxAct,
+							rules: [
+								{
+									operations: ['update'],
+									subjects: [pollA, pollB].map(
+										(p) => `${p.slug}/${p.slug}.php`
+									),
+								},
+							],
+							verifyAllAfterMinId: true,
+						},
+						'J07-poll'
+					),
+			]);
+			const priorMaxAttempt = readMaxDeploymentAttemptId(runtime);
+			teardownSteps.push([
+				'j07-poll-fixtures-cleanup',
+				() =>
+					cleanupOwnedPlugins(
+						runtime,
+						{
+							slugPattern: J07_SLUG_PATTERN,
+							slugs: [pollA.slug, pollB.slug],
+							minAttemptId: priorMaxAttempt,
+							clearWakeupCron: true,
+						},
+						{ label: 'J07-poll' }
+					),
+			]);
+
+			seedOwnedPlugins(runtime, {
+				slugPattern: J07_SLUG_PATTERN,
+				plugins: [pollA, pollB].map((p) => ({
+					slug: p.slug,
+					name: p.name,
+					repo: p.repo,
+					description: 'Seeded J07 live progress fixture',
+					managedRow: {
+						repository: p.repo,
+						providerRepositoryId: p.id,
+						deploymentPolicy: 'manual',
+					},
+				})),
+			});
+			writeStubManifest(
+				{
+					repositories: Object.fromEntries(
+						[pollA, pollB].map((p) => [
+							p.repo,
+							buildStubRepository({
+								id: p.id,
+								slug: p.slug,
+								repo: p.repo,
+								branches: { main: { sha: UPDATED_SHA } },
+							}),
+						])
+					),
+					raw_downloads: {},
+				},
+				runtime
+			);
+
+			const updateAttempt = (attemptId, state, outcome = null) =>
+				wpEval(
+					`global $wpdb;
+					$p = json_decode((string) file_get_contents('php://stdin'), true);
+					$tbl = $wpdb->prefix . 'ran_booster_deployment_attempts';
+					$data = array('state' => (string) $p['state']);
+					if (null !== $p['outcome']) {
+						$data['outcome_code'] = (string) $p['outcome'];
+						$data['finished_at'] = gmdate('Y-m-d H:i:s');
+					}
+					$wpdb->update($tbl, $data, array('id' => (int) $p['id']));`,
+					{},
+					{
+						runtime,
+						input: JSON.stringify({
+							id: Number(attemptId),
+							state,
+							outcome,
+						}),
+					}
+				);
+
+			const waitProgressPoll = (attemptId, expectedStatus) =>
+				page.waitForResponse(
+					(r) =>
+						r.request().method() === 'POST' &&
+						r.url().includes('admin-ajax.php') &&
+						(r.request().postData() || '').includes(
+							'ran_booster_package_update_progress'
+						) &&
+						(r.request().postData() || '').includes(
+							`attempts%5B${attemptId}%5D`
+						) &&
+						r.status() === expectedStatus,
+					{ timeout: 15_000 }
+				);
+
+			const errors = trackBrowserErrors(page);
+			const phpLogOffset = capturePhpLogOffset(runtime);
+			await page.setViewportSize(VIEWPORTS.desktop);
+			await loginAsAdmin(page, runtime);
+			await navigateToBoosterSection(page, 'Plugins');
+
+			const rowA = page
+				.locator('tr.ran-booster-package-row--primary')
+				.filter({ hasText: pollA.name });
+			const rowB = page
+				.locator('tr.ran-booster-package-row--primary')
+				.filter({ hasText: pollB.name });
+			await rowA
+				.getByRole('checkbox', { name: `Select ${pollA.name}` })
+				.check();
+			await rowB
+				.getByRole('checkbox', { name: `Select ${pollB.name}` })
+				.check();
+			await page
+				.getByLabel('Select bulk action')
+				.selectOption('queue-update');
+			await page
+				.getByRole('button', { name: 'Apply', exact: true })
+				.click();
+			const bulkDialog = page.getByRole('alertdialog', {
+				name: 'Reinstall selected branches',
+			});
+			await expect(bulkDialog).toBeVisible();
+			await bulkDialog
+				.getByRole('button', { name: 'Reinstall', exact: true })
+				.click();
+
+			const summary = page.locator('[data-ran-booster-update-summary]');
+			const summaryMsg = summary.locator(
+				'[data-ran-booster-update-summary-message]'
+			);
+			await expect(summaryMsg).toContainText(
+				'Queued: 2. Reinstalling: 0. Skipped: 0.',
+				{ timeout: 15_000 }
+			);
+			const idA = await rowA.getAttribute('data-attempt-id');
+			const idB = await rowB.getAttribute('data-attempt-id');
+			expect(idA).toMatch(/^[1-9][0-9]*$/);
+			expect(idB).toMatch(/^[1-9][0-9]*$/);
+
+			// 1. Focus in-progress Row A Reinstall button: #1146 tooltip opens and button is keyboard-focusable.
+			const btnA = rowA.locator('[data-ran-booster-update-button]');
+			const tipA = rowA.locator('[role="tooltip"]');
+			await btnA.focus();
+			await expect(btnA).toBeFocused();
+			await expect(btnA).toHaveAttribute('aria-disabled', 'true');
+			await expect(btnA).toHaveAttribute('aria-busy', 'true');
+			await expect(tipA).toBeVisible();
+			await expect(tipA).toHaveText(
+				'A reinstall is already in progress.'
+			);
+			await btnA.evaluate((el) => {
+				window.__j07BtnA = el;
+			});
+
+			// 2. Unchanged every-3s tick (queued -> queued) emits empty HTML, keeps exact DOM node, focus, and tooltip.
+			const unchangedResp = await waitProgressPoll(idA, 200);
+			expect(await unchangedResp.text()).toBe('');
+			expect(await btnA.evaluate((el) => el === window.__j07BtnA)).toBe(
+				true
+			);
+			await expect(btnA).toBeFocused();
+			await expect(tipA).toBeVisible();
+
+			// 3. In-progress transition (queued -> running) swaps label/badges only — button DOM identity, focus, and tooltip stay intact.
+			updateAttempt(idA, 'running');
+			const runningPoll = waitProgressPoll(idA, 200);
+			await rowA
+				.locator('[data-ran-booster-poll="package-progress"]')
+				.evaluate((el) =>
+					window.htmx.trigger(el, 'ran-booster:poll-refresh')
+				);
+			expect(await (await runningPoll).text()).not.toContain(
+				'ran-booster-update-control-'
+			);
+			await expect(btnA).toHaveText('Reinstall in progress…');
+			await expect(summaryMsg).toContainText(
+				'Queued: 1. Reinstalling: 1. Skipped: 0.'
+			);
+			expect(await btnA.evaluate((el) => el === window.__j07BtnA)).toBe(
+				true
+			);
+			await expect(btnA).toBeFocused();
+			await expect(tipA).toBeVisible();
+
+			// 4. Terminal settlement (286) on Row A -> succeeded: button OOB-swaps to enabled, restores focus, removes poller.
+			updateAttempt(idA, 'succeeded', 'deployed');
+			const settledAPoll = waitProgressPoll(idA, 286);
+			await rowA
+				.locator('[data-ran-booster-poll="package-progress"]')
+				.evaluate((el) =>
+					window.htmx.trigger(el, 'ran-booster:poll-refresh')
+				);
+			await settledAPoll;
+			await expect(btnA).toHaveText('Reinstall');
+			await expect(btnA).toBeEnabled();
+			await expect(btnA).toHaveAttribute('aria-disabled', 'false');
+			await expect(btnA).toBeFocused();
+			await expect(tipA).toBeHidden();
+			await expect(
+				rowA.locator('[data-ran-booster-poll="package-progress"]')
+			).toHaveCount(0);
+			expect(await btnA.evaluate((el) => el === window.__j07BtnA)).toBe(
+				false
+			);
+			await expect(summaryMsg).toContainText(
+				'Queued: 1. Reinstalling: 0. Skipped: 0.'
+			);
+
+			// 5. Focus Row B button, settle Row B -> needs_attention (286): focus restores onto disabled button, new #1146 tooltip opens and dismisses on Escape, summary finishes with warning.
+			const btnB = rowB.locator('[data-ran-booster-update-button]');
+			const tipB = rowB.locator('[role="tooltip"]');
+			await btnB.focus();
+			await expect(btnB).toBeFocused();
+			await expect(tipB).toBeVisible();
+			updateAttempt(idB, 'needs_attention', 'interrupted');
+			const settledBPoll = waitProgressPoll(idB, 286);
+			await rowB
+				.locator('[data-ran-booster-poll="package-progress"]')
+				.evaluate((el) =>
+					window.htmx.trigger(el, 'ran-booster:poll-refresh')
+				);
+			await settledBPoll;
+			await expect(btnB).toHaveText('Needs attention');
+			await expect(btnB).toBeDisabled();
+			await expect(btnB).toHaveAttribute('aria-disabled', 'true');
+			await expect(btnB).toBeFocused();
+			await expect(tipB).toBeVisible();
+			await expect(tipB).toHaveText(
+				'Review the prior deployment in Activity before reinstalling.'
+			);
+			await page.keyboard.press('Escape');
+			await expect(tipB).toBeHidden();
+			await expect(btnB).toBeFocused();
+			await expect(summaryMsg).toContainText(
+				'Booster reinstalls have finished. Review the package statuses below. Skipped: 0.'
+			);
+			await expect(summary).toHaveAttribute(
+				'data-ran-booster-ui-notice-intent',
+				'warning'
+			);
+
+			await scanBoosterAccessibility(page, {
+				journey: 'J07',
+				state: 'live-progress-oob-settled',
+				media: 'default',
+			});
 			assertZeroBlockedOutbound(runtime);
 			await assertNoPhpErrors(page, {
 				logOffset: phpLogOffset,

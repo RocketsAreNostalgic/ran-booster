@@ -9,6 +9,7 @@ declare(strict_types=1);
 
 namespace RAN\Admin;
 
+use RAN\Admin\Component\ButtonClasses;
 use RAN\Admin\Component\StatusBadge;
 use RAN\Admin\Interaction\AdminHttpTransport;
 use RAN\AdoptionIdentity;
@@ -102,8 +103,10 @@ final readonly class PackageUpdateProgressController {
 
 		// phpcs:ignore WordPress.Security.NonceVerification.Missing -- The dedicated AJAX nonce is checked above.
 		$submitted = isset( $_POST['ran_booster'] ) && is_array( $_POST['ran_booster'] ) ? wp_unslash( $_POST['ran_booster'] ) : array();
-		$matched   = null;
-		$providers = null;
+		// phpcs:ignore WordPress.Security.NonceVerification.Missing -- The dedicated AJAX nonce is checked above.
+		$previous_state = isset( $_POST['previous_state'] ) && is_string( $_POST['previous_state'] ) ? wp_unslash( $_POST['previous_state'] ) : '';
+		$matched        = null;
+		$providers      = null;
 		foreach ( $found as $id => $attempt ) {
 			if ( ! hash_equals( $references[ $id ], $attempt->get_correlation_id() ) || $attempt->safe_data()['package_type'] !== $package_type ) {
 				continue;
@@ -146,11 +149,15 @@ final readonly class PackageUpdateProgressController {
 
 		$state       = $matched['state'];
 		$in_progress = in_array( $state, array( 'queued', 'running' ), true );
+		$unchanged   = $in_progress && '' !== $previous_state && $previous_state === $state;
 		$detail      = array(
 			'attemptId' => (string) $matched['attempt_id'],
 			'state'     => $state,
 			'settled'   => ! $in_progress,
 		);
+		if ( $unchanged ) {
+			$detail['unchanged'] = true;
+		}
 		if ( ! $in_progress && array_key_exists( 'can_run', $matched ) ) {
 			$detail += array(
 				'hasEligibility' => true,
@@ -165,17 +172,17 @@ final readonly class PackageUpdateProgressController {
 
 		return array(
 			'status'  => $in_progress ? 200 : 286,
-			'html'    => $this->render_row_fragments( $row_number, $matched ),
+			'html'    => $unchanged ? '' : $this->render_row_fragments( $row_number, $matched, ! $in_progress ),
 			'headers' => $headers,
 		);
 	}
 
 	/**
-	 * Render OOB HTML fragments for one tracked branch row's badges, button label, and settled live message.
+	 * Render OOB HTML fragments for one tracked branch row's badges, state-transitioned button control, and settled live message.
 	 *
-	 * @param array{attempt_id: int, state: string, can_run?: bool, settled_reason?: string} $item
+	 * @param array{attempt_id: int, state: string, can_run?: bool, settled_reason?: string, confirm_title?: string, confirm_context?: string} $item
 	 */
-	private function render_row_fragments( int $row_number, array $item ): string {
+	private function render_row_fragments( int $row_number, array $item, bool $settled ): string {
 		$state = $item['state'];
 		$meta  = match ( $state ) {
 			'queued'          => array( __( 'Queued', 'ran-booster' ), 'informational', __( 'Reinstall queued', 'ran-booster' ), null ),
@@ -198,6 +205,11 @@ final readonly class PackageUpdateProgressController {
 			'data-hx-swap-oob'                => 'outerHTML:[data-ran-booster-progress-slot="badge-' . $row_number . '"]',
 		) + ( 'skipped' === $state ? array( 'hidden' => '1' ) : array() );
 
+		// Only replace the button control on terminal settlement so unchanged/in-progress ticks keep button focus and tooltips intact.
+		$control_html = $settled
+			? $this->render_update_control_oob( $row_number, $button_label, $item )
+			: '<span id="ran-booster-update-label-' . $row_number . '" data-ran-booster-update-label hx-swap-oob="outerHTML">' . esc_html( $button_label ) . '</span>';
+
 		return StatusBadge::for_intent( $badge_label, $intent, $badge_attrs )
 			. StatusBadge::for_intent(
 				$state_label,
@@ -209,8 +221,47 @@ final readonly class PackageUpdateProgressController {
 					'data-hx-swap-oob'                => 'outerHTML:[data-ran-booster-progress-slot="state-' . $row_number . '"]',
 				)
 			)
-			. '<span id="ran-booster-update-label-' . $row_number . '" data-ran-booster-update-label hx-swap-oob="outerHTML">' . esc_html( $button_label ) . '</span>'
+			. $control_html
 			. ( null !== $live_message ? '<span id="ran-booster-update-message-' . $row_number . '" hx-swap-oob="innerHTML">' . esc_html( $live_message ) . '</span>' : '' );
+	}
+
+	/**
+	 * Render the settled Reinstall button and reason-tooltip wrapper as an OOB swap target.
+	 *
+	 * @param array{attempt_id: int, state: string, can_run?: bool, settled_reason?: string, confirm_title?: string, confirm_context?: string} $item
+	 */
+	private function render_update_control_oob( int $row_number, string $button_label, array $item ): string {
+		$can_run        = true === ( $item['can_run'] ?? false );
+		$settled_reason = (string) ( $item['settled_reason'] ?? '' );
+		$reason         = $can_run
+			? ''
+			: ( '' !== $settled_reason
+				? $settled_reason
+				: ( 'needs_attention' === $item['state']
+					? __( 'Review the prior deployment in Activity before reinstalling.', 'ran-booster' )
+					: __( 'Could not confirm package status. Reload the page before reinstalling.', 'ran-booster' ) ) );
+
+		$disabled  = ! $can_run;
+		$reason_id = 'ran-booster-reinstall-reason-' . $row_number;
+
+		return '<span id="ran-booster-update-control-' . $row_number . '" class="ran-booster-reason-tooltip"'
+			. ( $disabled && '' !== $reason ? ' data-ran-booster-reason-tooltip' : '' )
+			. ' hx-swap-oob="outerHTML">'
+			. '<button id="ran-booster-update-button-' . $row_number . '" type="submit" class="' . esc_attr( ButtonClasses::primary() . ' button-update-package' ) . '"'
+			. ( $disabled ? ' disabled="disabled"' : '' )
+			. ' aria-disabled="' . ( $disabled ? 'true' : 'false' ) . '"'
+			. ( $disabled && '' !== $reason ? ' title="' . esc_attr( $reason ) . '" aria-describedby="' . esc_attr( $reason_id ) . '"' : '' )
+			. ' data-ran-booster-update-button'
+			. ' data-idle-label="' . esc_attr( __( 'Reinstall', 'ran-booster' ) ) . '"'
+			. ' data-update-can-run="' . ( $can_run ? '1' : '0' ) . '"'
+			. ' data-reinstall-confirm-title="' . esc_attr( (string) ( $item['confirm_title'] ?? '' ) ) . '"'
+			. ' data-reinstall-confirm-context="' . esc_attr( (string) ( $item['confirm_context'] ?? '' ) ) . '"'
+			. ' data-reinstall-confirm-action="' . esc_attr( __( 'Reinstall', 'ran-booster' ) ) . '"'
+			. ' data-reinstall-confirm-message="' . esc_attr( __( 'Reinstalling replaces the files with the latest commit and overwrites local changes.', 'ran-booster' ) ) . '">'
+			. '<span id="ran-booster-update-label-' . $row_number . '" data-ran-booster-update-label>' . esc_html( $button_label ) . '</span>'
+			. '</button>'
+			. '<span id="' . esc_attr( $reason_id ) . '" class="ran-booster-reason-tooltip__bubble" role="tooltip" hidden>' . esc_html( $reason ) . '</span>'
+			. '</span>';
 	}
 
 	/**
@@ -218,7 +269,7 @@ final readonly class PackageUpdateProgressController {
 	 *
 	 * @param array<array-key, array<string, mixed>>|null $providers          The provider list, read once per request when first needed.
 	 * @param array<array-key, mixed>                     $submitted_expected The row's loaded `expected_*` inputs, used to detect stale row forms.
-	 * @return array{can_run?: bool, settled_reason?: string} Empty when the attempt names no row.
+	 * @return array{can_run?: bool, settled_reason?: string, confirm_title?: string, confirm_context?: string} Empty when the attempt names no row.
 	 * @throws Throwable When the package, its activity or the providers cannot be read.
 	 */
 	private function row_eligibility(
@@ -248,11 +299,11 @@ final readonly class PackageUpdateProgressController {
 			return $changed;
 		}
 		$providers ??= array_column( $this->provider_settings->build_package_list(), null, 'code' );
-		$latest      = $this->attempts->package_activity_summary( $package_type, (string) $package->get_slug(), $request->adoption_token )['latest'];
+		$summary     = $this->attempts->package_activity_summary( $package_type, (string) $package->get_slug(), $request->adoption_token );
 		$current     = PackagePagePresenter::reinstall_eligibility(
 			$package,
 			$providers[ (string) $package->get_provider_code() ] ?? null,
-			$latest,
+			$summary['latest'],
 			PackageMutationGuard::is_working_copy_identifier( $package_type, (string) $package->get_identifier() )
 		);
 
@@ -269,8 +320,17 @@ final readonly class PackageUpdateProgressController {
 		}
 
 		return array(
-			'can_run'        => $can_run,
-			'settled_reason' => $settled_reason,
+			'can_run'         => $can_run,
+			'settled_reason'  => $settled_reason,
+			'confirm_title'   => sprintf(
+				/* translators: %s: package name. */
+				__( 'Reinstall %s?', 'ran-booster' ),
+				$package->get_display_name()
+			),
+			'confirm_context' => PackagePagePresenter::reinstall_confirm_context(
+				(string) $package->get_branch(),
+				PackagePagePresenter::deployed_commit_from_attempt( $package, $summary['last_successful'] )
+			),
 		);
 	}
 

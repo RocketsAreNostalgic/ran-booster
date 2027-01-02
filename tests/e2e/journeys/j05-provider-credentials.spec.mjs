@@ -351,7 +351,7 @@ test.describe('J05: Provider Credentials & First-Run Secure Storage', () => {
 		await ownerPopoverTrigger.click();
 		const ownerPopup = page.locator('.ran-booster-popover__popup');
 		await expect(ownerPopup).toContainText(
-			'Enter the GitHub username or organization selected as the token resource owner, not an email address.'
+			'The GitHub username or organization selected as the token’s resource owner when you created it (not an email address). Booster uses this to label and filter credentials by scope; it is not sent to GitHub for authentication.'
 		);
 		await scanBoosterAccessibility(page, {
 			journey: 'J05',

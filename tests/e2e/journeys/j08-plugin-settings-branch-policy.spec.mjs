@@ -442,15 +442,18 @@ test.describe('J08: Plugin Settings — Branch, Subfolder, Policy & Dirty Guard'
 			);
 
 			// Exercise live single-branch Look up without page reload.
+			const lookupButton = page.getByRole('button', {
+				name: 'Look up',
+				exact: true,
+			});
 			const lookupStatus = page.locator(
 				'[data-ran-booster-branch-lookup-status]'
 			);
+			await lookupButton.scrollIntoViewIfNeeded();
 			await assertStableSwap(
 				page,
 				async () => {
-					await page
-						.getByRole('button', { name: 'Look up', exact: true })
-						.click();
+					await lookupButton.click();
 					await expect(lookupStatus).toBeVisible({ timeout: 15_000 });
 				},
 				{ context: 'J08 branch lookup' }

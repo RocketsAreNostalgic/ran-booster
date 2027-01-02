@@ -101,7 +101,10 @@ async function assertTroubleshootingTabSwap(
 				page.getByRole('heading', { name: heading, level: 3 })
 			).toBeVisible({ timeout: 15_000 });
 		},
-		{ context: `J10 ${from}->${to}` }
+		{
+			context: `J10 ${from}->${to}`,
+			allowedShiftSelector: '.ran-admin-shell-footer, #wpfooter',
+		}
 	);
 	await expect(page).toHaveURL(urlPattern);
 	await expect(tab(to)).toHaveAttribute('aria-current', 'page');

@@ -647,7 +647,17 @@ test.describe('J15: Release Panels HTMX Regression Contracts', () => {
 		await assertStableSwap(
 			page,
 			async () => {
-				await checkNowBtn.click();
+				const [response] = await Promise.all([
+					page.waitForResponse(
+						(r) =>
+							r.request().method() === 'POST' &&
+							r.request().headers()['hx-request'] === 'true',
+						{ timeout: 15_000 }
+					),
+					checkNowBtn.click(),
+				]);
+				expect(response.ok()).toBe(true);
+				await expect(checkNowBtn).toBeEnabled({ timeout: 15_000 });
 				await expect(
 					page.locator('#ran-booster-release-readiness-status')
 				).toContainText('4 of 4 ready', { timeout: 15_000 });

@@ -1348,6 +1348,7 @@ test.describe('J11: Transporter End-to-End Site-to-Site Migration', () => {
 			// 4c. Upload the package-only Blueprint (zero secrets) and inspect Migration Preview.
 			await fillSecretInput(importPasswordInput, '');
 			await fileInput.setInputFiles(packageOnlyZipPath);
+			await reviewButton.scrollIntoViewIfNeeded();
 			await assertStableSwap(
 				page,
 				async () => {

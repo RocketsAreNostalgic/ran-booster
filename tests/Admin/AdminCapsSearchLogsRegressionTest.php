@@ -344,7 +344,8 @@ final class AdminCapsSearchLogsRegressionTest extends TroubleshootingViewTestCas
 
 		$rot_ok = $this->render_provider_page( 'signing-secrets', $webhook_profiles, interaction: self::pending_rotation_facade( self::REPO_SECRET_ID ) );
 		self::assertIsArray( $rot_ok['projection']['webhook_rotation_notice'] );
-		self::assert_contains_all( $rot_ok['html'], array( 'data-ran-booster-webhook-rotation-notice', 'owner/repo' ) );
+		self::assertStringContainsString( 'data-ran-booster-webhook-rotation-notice', $rot_ok['html'] );
+		self::assertStringContainsString( 'owner/repo', wp_strip_all_tags( $rot_ok['html'] ) );
 	}
 
 	public function test_silent_catches_in_controllers_dashboard_and_presenter_emit_secret_free_exception_logs(): void {

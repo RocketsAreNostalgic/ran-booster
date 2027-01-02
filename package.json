@@ -16,6 +16,8 @@
     "test:e2e": "playwright test --project=chromium-full",
     "test:e2e:nojs": "playwright test --project=chromium-nojs",
     "e2e:degraded-screens": "RAN_E2E_AXE_MODE=enforce playwright test --project=chromium-degraded-screens",
+    "e2e:visual-baseline": "RAN_VISUAL_MODE=baseline playwright test --project=chromium-visual-parity",
+    "e2e:visual-diff": "RAN_VISUAL_MODE=current playwright test --project=chromium-visual-parity && node tests/e2e/visual-parity/diff.mjs",
     "ui:build": "node scripts/build-ui.mjs && wp-ui-static --prefix ran-wp-ui --out assets/lib/ran-booster-wp-ui-static.css && node scripts/build-wpds-tokens.mjs",
     "ui:check": "node scripts/build-ui.mjs --check && wp-ui-static --prefix ran-wp-ui --out assets/lib/ran-booster-wp-ui-static.css --check && node scripts/build-wpds-tokens.mjs --check",
     "check": "pnpm ui:check && pnpm format:check && pnpm lint:js && pnpm lint:css && pnpm test:assets && pnpm test:e2e:unit",

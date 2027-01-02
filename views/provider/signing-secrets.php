@@ -14,6 +14,7 @@
  * @var string $provider_list_action_url
  * @var array<string, mixed> $provider_list_state
  * @var \RAN\Admin\Component\ProviderManagementTableRenderer $provider_management_table_renderer
+ * @var callable(string, string=): string $provider_modal_attrs
  * @var callable(array<int|string, mixed>, ?string=): void $render_push_repositories
  * @var callable(string): void $render_repository_locator
  * @var string $secrets_url
@@ -73,7 +74,10 @@ if ( ! $has_webhook_settings ) {
 	return;
 }
 
-$render_webhook_cell = static function ( array $profile, string $column ) use ( $render_push_repositories, $render_repository_locator, $provider, $secrets_url, $delete_webhook_interaction_values, $credentials_read_only, $file_mods_notice_id ): void {
+$modal_attrs         = isset( $provider_modal_attrs ) && is_callable( $provider_modal_attrs )
+	? $provider_modal_attrs
+	: static fn (): string => '';
+$render_webhook_cell = static function ( array $profile, string $column ) use ( $render_push_repositories, $render_repository_locator, $provider, $secrets_url, $delete_webhook_interaction_values, $credentials_read_only, $file_mods_notice_id, $modal_attrs ): void {
 	if ( 'name' === $column ) {
 		$is_config_managed = 'constant' === ( $profile['source'] ?? null ) || empty( $profile['editable'] );
 		?>
@@ -150,16 +154,8 @@ $render_webhook_cell = static function ( array $profile, string $column ) use ( 
 	}
 
 	if ( $can_edit_webhook ) {
-		$webhook_in_use     = is_array( $profile['push_repositories'] ?? null ) && array() !== $profile['push_repositories'];
-		$edit_webhook_nonce = wp_create_nonce(
-			\RAN\Admin\ProviderProfileAdminController::nonce_action(
-				'save-webhook-profile',
-				(string) $provider['code'],
-				(string) $profile['id']
-			)
-		);
 		?>
-		<a href="<?php echo esc_url( add_query_arg( 'edit_webhook_secret', $profile['id'], $secrets_url ) . '#ran-booster-webhook-editor' ); ?>" class="<?php echo esc_attr( \RAN\Admin\Component\ButtonClasses::secondary( false, true ) . ' ran-booster-open-credential-modal' ); ?>" data-modal="webhook" data-id="<?php echo esc_attr( $profile['id'] ); ?>" data-nonce="<?php echo esc_attr( $edit_webhook_nonce ); ?>" data-label="<?php echo esc_attr( $profile['label'] ); ?>" data-scope="<?php echo esc_attr( $profile['scope'] ); ?>" data-target="<?php echo esc_attr( $profile['target'] ); ?>" data-webhook-in-use="<?php echo $webhook_in_use ? '1' : '0'; ?>"><?php esc_html_e( 'Edit', 'ran-booster' ); ?></a><?php } ?><form method="post" action="" class="ran-booster-inline-form" data-ran-booster-enhanced-mutation data-ran-booster-error-target="#ran-booster-delete-webhook-profile-error" hx-post="" hx-target="#ran-booster-provider-profile-region" hx-select="#ran-booster-provider-profile-region" hx-swap="outerHTML transition:true show:none" hx-sync="this:drop" hx-vals="<?php echo esc_attr( $delete_webhook_interaction_values ); ?>">
+		<a href="<?php echo esc_url( add_query_arg( 'edit_webhook_secret', $profile['id'], $secrets_url ) . '#ran-booster-webhook-editor' ); ?>" class="<?php echo esc_attr( \RAN\Admin\Component\ButtonClasses::secondary( false, true ) . ' ran-booster-open-credential-modal' ); ?>" data-modal="webhook" data-id="<?php echo esc_attr( $profile['id'] ); ?>"<?php echo $modal_attrs( 'webhook', (string) $profile['id'] ); // phpcs:ignore WordPress.Security.EscapeOutput.OutputNotEscaped -- $modal_attrs escapes its URL and emits constant attribute tokens. ?>><?php esc_html_e( 'Edit', 'ran-booster' ); ?></a><?php } ?><form method="post" action="" class="ran-booster-inline-form" data-ran-booster-enhanced-mutation data-ran-booster-error-target="#ran-booster-delete-webhook-profile-error" hx-post="" hx-target="#ran-booster-provider-profile-region" hx-select="#ran-booster-provider-profile-region" hx-swap="outerHTML transition:true show:none" hx-sync="this:drop" hx-vals="<?php echo esc_attr( $delete_webhook_interaction_values ); ?>">
 	<?php
 	\RAN\Admin\Component\NonceField::print(
 		\RAN\Admin\ProviderProfileAdminController::nonce_action(

@@ -74,6 +74,163 @@ final readonly class CredentialProfileService {
 	}
 
 	/**
+	 * Validate credential save input without persisting or echoing secrets.
+	 *
+	 * @param array<mixed, mixed> $submitted_configuration Unslashed configuration fields submitted for the credential kind.
+	 * @return array<string, string> Map of field name to translated validation error message.
+	 */
+	public function validate_save_input( ProviderCode $provider, ?string $id, string $label, string $kind, array $submitted_configuration, #[\SensitiveParameter] string $secret, bool $manual_expiry_submitted = false, mixed $raw_expires_on = null, bool $self_destruct = false ): array {
+		try {
+			return $this->prepare_save_input( $provider, $id, $label, $kind, $submitted_configuration, $secret, $manual_expiry_submitted, $raw_expires_on, $self_destruct )['errors'];
+		} catch ( \Throwable ) {
+			return array();
+		}
+	}
+
+	/**
+	 * Single source of validation and normalization for both validate_save_input() and save().
+	 *
+	 * @param array<mixed, mixed> $submitted_configuration
+	 * @return array{errors: array<string, string>, input_failure: ?InvalidCredentialInput, admin: ProviderAdminMetadata, kind_metadata: ?\RAN\RepositoryProvider\Admin\CredentialKindMetadata, configuration: array<string, mixed>, manual_expiry: ?string, existing_manual_expiry: ?string, provider_expiry: ?string, manual_expiry_is_provider_fallback: bool}
+	 */
+	private function prepare_save_input( ProviderCode $provider, ?string $id, string $label, string $kind, array $submitted_configuration, #[\SensitiveParameter] string $secret, bool $manual_expiry_submitted, mixed $raw_expires_on, bool $self_destruct ): array {
+		$admin         = self::require_provider_admin( $this->providers, $provider );
+		$errors        = array();
+		$input_failure = null;
+		$kind_metadata = $admin->get_credential_kind( $kind );
+		if ( '' === trim( $label ) ) {
+			$errors['label'] = __( 'Enter a label for this credential.', 'ran-booster' );
+		}
+		if ( null === $kind_metadata ) {
+			$errors['kind'] = __( 'Choose a supported credential type.', 'ran-booster' );
+		}
+		$configuration     = array();
+		$has_config_errors = false;
+		foreach ( $kind_metadata->fields ?? array() as $field ) {
+			$value                        = $submitted_configuration[ $field->key ] ?? '';
+			$configuration[ $field->key ] = is_string( $value )
+				? ( 'url' === $field->type ? trim( $value, ' ' ) : sanitize_text_field( $value ) )
+				: '';
+			$field_error                  = match ( true ) {
+				$field->required && '' === trim( $configuration[ $field->key ] ) => __( 'Complete every required credential field.', 'ran-booster' ),
+				'email' === $field->type && '' !== $configuration[ $field->key ] && false === filter_var( $configuration[ $field->key ], FILTER_VALIDATE_EMAIL ) => __( 'Enter a valid account email address.', 'ran-booster' ),
+				'url' === $field->type && '' !== $configuration[ $field->key ] && ! self::is_valid_credential_url( $configuration[ $field->key ] ) => __( 'Enter a valid URL.', 'ran-booster' ),
+				default => null,
+			};
+			if ( null !== $field_error ) {
+				$has_config_errors                        = true;
+				$errors[ 'configuration.' . $field->key ] = $field_error;
+			}
+		}
+		if ( null === $id && '' === $secret ) {
+			$errors['secret'] = __( 'Enter the credential secret.', 'ran-booster' );
+		}
+		$normalized_config = $configuration;
+		if ( null !== $kind_metadata && ! $has_config_errors ) {
+			try {
+				$normalized_config = $this->normalize_submitted_configuration( $provider, $label, $kind, $configuration, $secret );
+			} catch ( InvalidCredentialInput $failure ) {
+				$input_failure = $failure;
+				if ( InvalidCredentialInput::INVALID_SECRET_SHAPE === $failure->reason ) {
+					$errors['secret'] = $failure->getMessage();
+				} elseif ( InvalidCredentialInput::CREDENTIAL_KIND_MISMATCH === $failure->reason ) {
+					$errors['kind'] = $failure->getMessage();
+				}
+			}
+		}
+		$manual_expiry = null;
+		if ( $manual_expiry_submitted ) {
+			if ( ! is_string( $raw_expires_on ) ) {
+				$errors['expires_on'] = __( 'Enter a valid credential expiry date.', 'ran-booster' );
+			} else {
+				$manual_expiry = trim( $raw_expires_on );
+				$manual_expiry = '' === $manual_expiry ? null : $manual_expiry;
+				if ( null !== $manual_expiry && ( 1 !== preg_match( '/\A(\d{4})-(\d{2})-(\d{2})\z/D', $manual_expiry, $p ) || ! checkdate( (int) $p[2], (int) $p[3], (int) $p[1] ) ) ) {
+					$errors['expires_on'] = __( 'Enter a valid expiry / removal date.', 'ran-booster' );
+				}
+			}
+		}
+		$existing_manual_expiry = null;
+		$provider_expiry        = null;
+		if ( null !== $id ) {
+			try {
+				$obs                    = $this->expiry_observations->get( $provider->value, $id );
+				$existing_manual_expiry = is_string( $obs['manual_expires_on'] ?? null ) && '' !== $obs['manual_expires_on'] ? $obs['manual_expires_on'] : null;
+				$provider_expiry        = is_string( $obs['provider_expires_at'] ?? null ) && '' !== $obs['provider_expires_at'] ? substr( $obs['provider_expires_at'], 0, 10 ) : null;
+			} catch ( \RuntimeException ) {
+				$existing_manual_expiry = null;
+			}
+		}
+		if ( ! isset( $errors['expires_on'] ) ) {
+			$expiry_error = match ( true ) {
+				'' === $secret && null !== $manual_expiry && null !== $provider_expiry && $manual_expiry > $provider_expiry => __( 'The expiry / removal date cannot be later than the expiry reported by the Git provider.', 'ran-booster' ),
+				$self_destruct && null === $manual_expiry => __( 'Enter an expiry / removal date before enabling automatic removal.', 'ran-booster' ),
+				$self_destruct && $manual_expiry < gmdate( 'Y-m-d' ) => __( 'The automatic removal date must be today or a future date (UTC).', 'ran-booster' ),
+				default => null,
+			};
+			if ( null !== $expiry_error ) {
+				$errors['expires_on'] = $expiry_error;
+			}
+		}
+		if ( null !== $id && '' === $secret && null !== $kind_metadata && ! $has_config_errors && ! isset( $errors['secret'] ) ) {
+			try {
+				$existing_profile = $this->secrets->credential_profiles( $provider )[ $id ] ?? null;
+			} catch ( \Throwable ) {
+				$existing_profile = null;
+			}
+			if ( is_array( $existing_profile ) && $this->host_change_requires_secret( $admin, $kind_metadata, $existing_profile, $kind, $normalized_config ) ) {
+				$errors['secret'] = __( 'Enter the credential secret again when changing a host setting.', 'ran-booster' );
+			}
+		}
+
+		return array(
+			'errors'                             => $errors,
+			'input_failure'                      => $input_failure,
+			'admin'                              => $admin,
+			'kind_metadata'                      => $kind_metadata,
+			'configuration'                      => $normalized_config,
+			'manual_expiry'                      => $manual_expiry,
+			'existing_manual_expiry'             => $existing_manual_expiry,
+			'provider_expiry'                    => $provider_expiry,
+			'manual_expiry_is_provider_fallback' => '' === $secret && null === $existing_manual_expiry && null !== $provider_expiry && $manual_expiry === $provider_expiry,
+		);
+	}
+
+	/**
+	 * Strip omitted optional host-determining keys matching an existing profile so metadata edits do not drift.
+	 *
+	 * @param array<string, mixed> $existing_profile
+	 * @param array<string, mixed> $configuration
+	 * @return array<string, mixed>
+	 */
+	private function prune_unset_optional_host_fields( \RAN\RepositoryProvider\Admin\CredentialKindMetadata $kind_metadata, array $existing_profile, string $kind, array $configuration ): array {
+		if ( ( $existing_profile['kind'] ?? null ) !== $kind ) {
+			return $configuration;
+		}
+		$existing_config = is_array( $existing_profile['configuration'] ?? null ) ? $existing_profile['configuration'] : array();
+		foreach ( $kind_metadata->fields as $field ) {
+			if ( $field->host_determining && ! $field->required && '' === ( $configuration[ $field->key ] ?? '' ) && ! array_key_exists( $field->key, $existing_config ) ) {
+				unset( $configuration[ $field->key ] );
+			}
+		}
+
+		return $configuration;
+	}
+
+	/**
+	 * @param array<string, mixed> $existing_profile
+	 * @param array<string, mixed> $configuration
+	 */
+	private function host_change_requires_secret( ProviderAdminMetadata $admin, \RAN\RepositoryProvider\Admin\CredentialKindMetadata $kind_metadata, array $existing_profile, string $kind, array $configuration ): bool {
+		return $this->host_determining_fields_changed(
+			$admin,
+			$existing_profile,
+			$kind,
+			$this->prune_unset_optional_host_fields( $kind_metadata, $existing_profile, $kind, $configuration )
+		);
+	}
+
+	/**
 	 * Validate, optionally pre-check against the provider in memory, and persist under lock a repository access credential.
 	 *
 	 * @param array<mixed, mixed> $submitted_configuration Unslashed configuration fields submitted for the credential kind.
@@ -91,84 +248,29 @@ final readonly class CredentialProfileService {
 		mixed $raw_expires_on = null,
 		bool $self_destruct = false
 	): array {
-		$admin         = self::require_provider_admin( $this->providers, $provider );
-		$kind_metadata = $admin->get_credential_kind( $kind );
-		if ( null === $kind_metadata ) {
+		$prepared = $this->prepare_save_input( $provider, $id, $label, $kind, $submitted_configuration, $secret, $manual_expiry_submitted, $raw_expires_on, $self_destruct );
+		if ( null !== $prepared['input_failure'] && array() === array_diff_key(
+			$prepared['errors'],
+			array(
+				'secret' => true,
+				'kind'   => true,
+			)
+		) ) {
+			throw $prepared['input_failure'];
+		}
+		if ( array() !== $prepared['errors'] ) {
+			$first_field = (string) array_key_first( $prepared['errors'] );
 			// phpcs:ignore WordPress.Security.EscapeOutput.ExceptionNotEscaped -- Fixed translated failure text is escaped by the controller response boundary, not when thrown.
-			throw new CredentialRequestException( __( 'Choose a supported credential type.', 'ran-booster' ), field: 'kind' );
+			throw new CredentialRequestException( $prepared['errors'][ $first_field ], field: $first_field );
 		}
-		$configuration = array();
-		foreach ( $kind_metadata->fields as $field ) {
-			$value                        = $submitted_configuration[ $field->key ] ?? '';
-			$configuration[ $field->key ] = is_string( $value )
-				? ( 'url' === $field->type ? trim( $value, ' ' ) : sanitize_text_field( $value ) )
-				: '';
-			if ( $field->required && '' === trim( $configuration[ $field->key ] ) ) {
-				// phpcs:ignore WordPress.Security.EscapeOutput.ExceptionNotEscaped -- Fixed translated failure text is escaped by the controller response boundary, not when thrown.
-				throw new CredentialRequestException( __( 'Complete every required credential field.', 'ran-booster' ), field: 'configuration.' . $field->key );
-			}
-			if ( 'email' === $field->type && '' !== $configuration[ $field->key ] && false === filter_var( $configuration[ $field->key ], FILTER_VALIDATE_EMAIL ) ) {
-				// phpcs:ignore WordPress.Security.EscapeOutput.ExceptionNotEscaped -- Fixed translated failure text is escaped by the controller response boundary, not when thrown.
-				throw new CredentialRequestException( __( 'Enter a valid account email address.', 'ran-booster' ), field: 'configuration.' . $field->key );
-			}
-			if ( 'url' === $field->type && '' !== $configuration[ $field->key ] && ! self::is_valid_credential_url( $configuration[ $field->key ] ) ) {
-				// phpcs:ignore WordPress.Security.EscapeOutput.ExceptionNotEscaped -- Fixed translated failure text is escaped by the controller response boundary, not when thrown.
-				throw new CredentialRequestException( __( 'Enter a valid URL.', 'ran-booster' ), field: 'configuration.' . $field->key );
-			}
-		}
-		if ( null === $id && '' === $secret ) {
-			// phpcs:ignore WordPress.Security.EscapeOutput.ExceptionNotEscaped -- Fixed translated failure text is escaped by the controller response boundary, not when thrown.
-			throw new CredentialRequestException( __( 'Enter the credential secret.', 'ran-booster' ), field: 'secret' );
-		}
-		$configuration = $this->normalize_submitted_configuration( $provider, $label, $kind, $configuration, $secret );
-		$manual_expiry = null;
-		if ( $manual_expiry_submitted ) {
-			if ( ! is_string( $raw_expires_on ) ) {
-				// phpcs:ignore WordPress.Security.EscapeOutput.ExceptionNotEscaped -- Fixed translated failure text is escaped by the controller response boundary, not when thrown.
-				throw new CredentialRequestException( __( 'Enter a valid credential expiry date.', 'ran-booster' ), field: 'expires_on' );
-			}
-			$manual_expiry = trim( $raw_expires_on );
-			$manual_expiry = '' === $manual_expiry ? null : $manual_expiry;
-			if ( null !== $manual_expiry
-				&& ( 1 !== preg_match( '/\A(\d{4})-(\d{2})-(\d{2})\z/D', $manual_expiry, $expiry_parts )
-					|| ! checkdate( (int) $expiry_parts[2], (int) $expiry_parts[3], (int) $expiry_parts[1] ) ) ) {
-				// phpcs:ignore WordPress.Security.EscapeOutput.ExceptionNotEscaped -- Fixed translated failure text is escaped by the controller response boundary, not when thrown.
-				throw new CredentialRequestException( __( 'Enter a valid expiry / removal date.', 'ran-booster' ), field: 'expires_on' );
-			}
-		}
-		$existing_manual_expiry = null;
-		$provider_expiry        = null;
-		if ( null !== $id ) {
-			try {
-				$observation            = $this->expiry_observations->get( $provider->value, $id );
-				$existing_manual_expiry = is_string( $observation['manual_expires_on'] ?? null ) && '' !== $observation['manual_expires_on']
-					? $observation['manual_expires_on']
-					: null;
-				$provider_expires_at    = $observation['provider_expires_at'] ?? null;
-				$provider_expiry        = is_string( $provider_expires_at ) && '' !== $provider_expires_at
-					? substr( $provider_expires_at, 0, 10 )
-					: null;
-			} catch ( \RuntimeException ) {
-				$existing_manual_expiry = null;
-				$provider_expiry        = null;
-			}
-		}
-		if ( '' === $secret && null !== $manual_expiry && null !== $provider_expiry && $manual_expiry > $provider_expiry ) {
-			// phpcs:ignore WordPress.Security.EscapeOutput.ExceptionNotEscaped -- Fixed translated failure text is escaped by the controller response boundary, not when thrown.
-			throw new CredentialRequestException( __( 'The expiry / removal date cannot be later than the expiry reported by the Git provider.', 'ran-booster' ), field: 'expires_on' );
-		}
-		if ( $self_destruct && null === $manual_expiry ) {
-			// phpcs:ignore WordPress.Security.EscapeOutput.ExceptionNotEscaped -- Fixed translated failure text is escaped by the controller response boundary, not when thrown.
-			throw new CredentialRequestException( __( 'Enter an expiry / removal date before enabling automatic removal.', 'ran-booster' ), field: 'expires_on' );
-		}
-		if ( $self_destruct && $manual_expiry < gmdate( 'Y-m-d' ) ) {
-			// phpcs:ignore WordPress.Security.EscapeOutput.ExceptionNotEscaped -- Fixed translated failure text is escaped by the controller response boundary, not when thrown.
-			throw new CredentialRequestException( __( 'The automatic removal date must be today or a future date (UTC).', 'ran-booster' ), field: 'expires_on' );
-		}
-		$manual_expiry_is_provider_fallback = '' === $secret
-			&& null === $existing_manual_expiry
-			&& null !== $provider_expiry
-			&& $manual_expiry === $provider_expiry;
+		$admin         = $prepared['admin'];
+		$kind_metadata = $prepared['kind_metadata'];
+		assert( null !== $kind_metadata );
+		$configuration                      = $prepared['configuration'];
+		$manual_expiry                      = $prepared['manual_expiry'];
+		$existing_manual_expiry             = $prepared['existing_manual_expiry'];
+		$provider_expiry                    = $prepared['provider_expiry'];
+		$manual_expiry_is_provider_fallback = $prepared['manual_expiry_is_provider_fallback'];
 
 		// Pre-check secret-changing saves in memory before acquiring updater_lock or writing to disk (#1842).
 		$pre_check = null;
@@ -203,17 +305,12 @@ final readonly class CredentialProfileService {
 					// phpcs:ignore WordPress.Security.EscapeOutput.ExceptionNotEscaped -- Fixed translated failure text is escaped by the controller response boundary, not when thrown.
 					throw new CredentialRequestException( __( 'That repository credential is no longer available to edit. Reload the page and choose a saved credential.', 'ran-booster' ) );
 				}
-				if ( is_array( $existing_profile ) && ( $existing_profile['kind'] ?? null ) === $kind ) {
-					$existing_config = is_array( $existing_profile['configuration'] ?? null ) ? $existing_profile['configuration'] : array();
-					foreach ( $kind_metadata->fields as $field ) {
-						if ( $field->host_determining && ! $field->required && '' === ( $configuration[ $field->key ] ?? '' ) && ! array_key_exists( $field->key, $existing_config ) ) {
-							unset( $configuration[ $field->key ] );
-						}
+				if ( is_array( $existing_profile ) ) {
+					$configuration = $this->prune_unset_optional_host_fields( $kind_metadata, $existing_profile, $kind, $configuration );
+					if ( '' === $secret && $this->host_determining_fields_changed( $admin, $existing_profile, $kind, $configuration ) ) {
+						// phpcs:ignore WordPress.Security.EscapeOutput.ExceptionNotEscaped -- Fixed translated failure text is escaped by the controller response boundary, not when thrown.
+						throw new CredentialRequestException( __( 'Enter the credential secret again when changing a host setting.', 'ran-booster' ), field: 'secret' );
 					}
-				}
-				if ( '' === $secret && is_array( $existing_profile ) && $this->host_determining_fields_changed( $admin, $existing_profile, $kind, $configuration ) ) {
-					// phpcs:ignore WordPress.Security.EscapeOutput.ExceptionNotEscaped -- Fixed translated failure text is escaped by the controller response boundary, not when thrown.
-					throw new CredentialRequestException( __( 'Enter the credential secret again when changing a host setting.', 'ran-booster' ), field: 'secret' );
 				}
 				$is_replacement            = is_array( $existing_profile ) && '' !== $secret;
 				$existing_destroy_on       = is_array( $existing_profile )

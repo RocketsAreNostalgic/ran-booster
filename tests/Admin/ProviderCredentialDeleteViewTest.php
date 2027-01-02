@@ -49,7 +49,7 @@ final class ProviderCredentialDeleteViewTest extends TroubleshootingViewTestCase
 		?array $localized_labels = null,
 		array $forbidden = array()
 	): void {
-		$enhanced_list_html = $this->extract_usage_template( $this->render_credentials_view_in_process( $packages, $localized_labels ) );
+		$enhanced_list_html = self::render_delete_modal_fragment( $packages, $localized_labels );
 		$native_html        = self::render_native_confirm( $packages, $localized_labels );
 
 		foreach ( array( $enhanced_list_html, $native_html ) as $html ) {
@@ -159,7 +159,7 @@ if ( ! class_exists( Normalizer::class ) ) {
 echo json_encode(
 	array(
 		'esc_html_sample' => esc_html( 'Acme &amp; Co' ),
-		'enhanced'        => \RAN\Tests\Admin\ProviderCredentialDeleteViewTest::render_provider_credentials_view( $packages ),
+		'enhanced'        => \RAN\Tests\Admin\ProviderCredentialDeleteViewTest::render_delete_modal_fragment( $packages ),
 		'native'          => \RAN\Tests\Admin\ProviderCredentialDeleteViewTest::render_native_confirm( $packages ),
 	),
 	JSON_THROW_ON_ERROR
@@ -171,7 +171,7 @@ PHP;
 		$result = self::run_wp_escaping_probe( $probe, array( dirname( __DIR__, 2 ), $encoded_packages ) );
 		self::assertSame( 'Acme &amp; Co', $result['esc_html_sample'] );
 
-		$enhanced_list_html = $this->extract_usage_template( (string) ( $result['enhanced'] ?? '' ) );
+		$enhanced_list_html = (string) ( $result['enhanced'] ?? '' );
 		$native_html        = (string) ( $result['native'] ?? '' );
 		$expected           = array(
 			self::item( 'Acme & Co (Plugin: acme-plugin/acme.php)', 'plugin', 'acme-plugin/acme.php' ),
@@ -190,30 +190,43 @@ PHP;
 	}
 
 	/**
-	 * Renders the provider credentials view statically for the isolated esc_html() child probe.
+	 * Renders the server-side enhanced delete-access HTMX modal fragment with the supplied usage packages.
 	 *
 	 * @param list<array<string, mixed>> $packages
+	 * @param array<string, string>|null $package_type_labels
 	 */
-	public static function render_provider_credentials_view( array $packages ): string {
+	public static function render_delete_modal_fragment( array $packages, ?array $package_type_labels = null ): string {
 		$data      = self::credentials_view_input( $packages );
 		$presenter = new ProviderSettingsPresenter( new ProviderRegistry(), new SecretsFile(), new CredentialUsageReader() );
 		$view_data = array_merge(
 			$data,
 			$presenter->profile_list()->project( $data ),
-			( new ProviderRepositoryRowsNormalizer() )->project_page( $data ),
 			array(
-				'webhook_management'                 => null,
-				'status_summary_renderer'            => new AdminStatusSummaryRenderer(),
-				'provider_management_table_renderer' => new ProviderManagementTableRenderer(),
-				'repository_detail_renderer'         => new RepositoryDetailRenderer(),
-				'repository_table_renderer'          => new RepositoryTableRenderer(),
+				'credentials_url'         => 'https://example.test/wp-admin/admin.php?page=ran-booster&tab=gh&view=credentials',
+				'has_credential_settings' => true,
+				'has_webhook_settings'    => false,
+				'provider_modal_fragment' => 'delete-access',
+				'provider_modal_target'   => array(
+					'id'                    => 'profile_one',
+					'label'                 => 'Profile one',
+					'usage_available'       => true,
+					'usage_total'           => count( $packages ),
+					'packages'              => $packages,
+					'replacement_options'   => array(),
+					'public_lookup_default' => false,
+					'dialog_mode'           => 'dialog',
+				),
+				'package_type_labels'     => $package_type_labels ?? array(
+					'plugin' => 'Plugin',
+					'theme'  => 'Theme',
+				),
 			)
 		);
 
-		// phpcs:ignore WordPress.PHP.DontExtract.extract_extract -- Fixed test fixture locals mirror Dashboard output in isolated child probe.
+		// phpcs:ignore WordPress.PHP.DontExtract.extract_extract -- Fixed test fixture locals mirror Dashboard modal fragment output.
 		extract( $view_data );
 		ob_start();
-		require dirname( __DIR__, 2 ) . '/views/provider.php';
+		require dirname( __DIR__, 2 ) . '/views/provider/modals.php';
 
 		return (string) ob_get_clean();
 	}
@@ -308,12 +321,6 @@ PHP;
 			'provider_view'       => 'credentials',
 			'provider_list_state' => self::default_list_state(),
 		);
-	}
-
-	private function extract_usage_template( string $html ): string {
-		self::assertSame( 1, preg_match( '/<template id="ran-booster-delete-credential-usage-0">([\s\S]*?)<\/template>/', $html, $matches ) );
-
-		return $matches[1] ?? '';
 	}
 
 	/** @return list<array{tag: string, text: string, href: ?string}> */

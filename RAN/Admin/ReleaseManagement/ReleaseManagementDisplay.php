@@ -1539,9 +1539,6 @@ final class ReleaseManagementDisplay {
 					hx-target="#ran-booster-managed-release-results"
 					hx-swap="innerHTML"
 					hx-sync="this:replace"
-					hx-push-url="false"
-					hx-history="false"
-					hx-request='{"timeout":30000}'
 					data-ran-booster-managed-release-list-form
 				>
 					<input type="hidden" name="action" value="ran_booster_managed_release_list">
@@ -1553,16 +1550,13 @@ final class ReleaseManagementDisplay {
 				</form>
 				<form
 					id="ran-booster-managed-release-inspect-form"
-					hidden
+					class="screen-reader-text"
 					method="post"
 					action="<?php echo esc_url( $post_url ); ?>"
 					hx-post="<?php echo esc_url( wp_make_link_relative( $post_url ) ); ?>"
 					hx-target="#ran-booster-release-dialog-host"
 					hx-swap="innerHTML"
 					hx-sync="this:drop"
-					hx-push-url="false"
-					hx-history="false"
-					hx-request='{"timeout":30000}'
 					data-ran-booster-enhanced-mutation
 					data-ran-booster-error-target="#ran-booster-package-mutation-error"
 					data-ran-booster-managed-release-inspect-form
@@ -1630,7 +1624,6 @@ final class ReleaseManagementDisplay {
 		string $label,
 		bool $primary,
 		string $reason,
-		bool $review_available = true,
 		bool $repository_changed_blocked = false,
 		bool $working_copy_blocked = false,
 		string $describedby = 'ran-booster-managed-release-review-reason',
@@ -1658,7 +1651,6 @@ final class ReleaseManagementDisplay {
 				aria-disabled="<?php echo $can_submit ? 'false' : 'true'; ?>"
 				<?php echo $can_submit ? '' : 'aria-describedby="' . esc_attr( $describedby ) . '" title="' . esc_attr( $reason ) . '"'; ?>
 				data-ran-booster-managed-release-review
-				data-ran-booster-review-available="<?php echo $review_available && ! $hard_blocked ? '1' : '0'; ?>"
 				data-ran-booster-busy-label="<?php esc_attr_e( 'Checking…', 'ran-booster' ); ?>"
 				data-ran-booster-busy-message="<?php esc_attr_e( 'Checking the selected release. This can take a few seconds.', 'ran-booster' ); ?>"
 			><?php echo esc_html( $label ); ?></button>
@@ -1738,7 +1730,7 @@ final class ReleaseManagementDisplay {
 			$announce      = wp_strip_all_tags( $failure_html );
 			$review_reason = __( 'Releases could not be loaded. Use Check now and try again.', 'ran-booster' );
 			?>
-			<div data-ran-booster-managed-release-results-fragment data-ran-booster-review-enabled="0">
+			<div data-ran-booster-managed-release-results-fragment>
 				<?php
 				\RAN\Admin\Component\AdminNotice::print(
 					'warning',
@@ -1763,7 +1755,7 @@ final class ReleaseManagementDisplay {
 			$empty_text    = __( 'No eligible releases were found in this search.', 'ran-booster' );
 			$review_reason = __( 'No eligible releases are available to review.', 'ran-booster' );
 			?>
-			<div data-ran-booster-managed-release-results-fragment data-ran-booster-review-enabled="0">
+			<div data-ran-booster-managed-release-results-fragment>
 				<fieldset class="ran-booster-release-candidates" data-ran-booster-managed-release-candidates>
 					<legend class="screen-reader-text"><?php esc_html_e( 'Available published releases', 'ran-booster' ); ?></legend>
 					<div data-ran-booster-managed-release-candidate-list>
@@ -1914,7 +1906,7 @@ final class ReleaseManagementDisplay {
 		};
 		$installed_version = is_string( $data['installed_version'] ?? null ) ? $data['installed_version'] : '';
 		?>
-		<div data-ran-booster-managed-release-results-fragment data-ran-booster-review-enabled="<?php echo $review_enabled ? '1' : '0'; ?>">
+		<div data-ran-booster-managed-release-results-fragment>
 			<fieldset class="ran-booster-release-candidates" data-ran-booster-managed-release-candidates>
 				<legend class="screen-reader-text"><?php esc_html_e( 'Available published releases', 'ran-booster' ); ?></legend>
 				<div data-ran-booster-managed-release-candidate-list>
@@ -2085,6 +2077,18 @@ final class ReleaseManagementDisplay {
 			/* translators: %s: versioned installation action, such as Upgrade to 2.0. */
 			$title = sprintf( __( '%s?', 'ran-booster' ), $button_label );
 			ob_start();
+			\RAN\Admin\Component\AdminNotice::print(
+				'error',
+				'<p data-ran-booster-ui-notice-primary></p>',
+				array(
+					'id'         => 'ran-booster-managed-release-dialog-error',
+					'attributes' => array(
+						'hidden'   => true,
+						'tabindex' => '-1',
+						'data-ran-booster-admin-mutation-error' => true,
+					),
+				)
+			);
 			?>
 			<form
 				id="<?php echo esc_attr( $form_id ); ?>"
@@ -2092,16 +2096,12 @@ final class ReleaseManagementDisplay {
 				method="post"
 				action="<?php echo esc_url( $post_url ); ?>"
 				hx-post="<?php echo esc_url( wp_make_link_relative( $post_url ) ); ?>"
-				hx-target="#ran-booster-package-edit-region"
+				hx-target="#ran-booster-managed-release-dialog-error"
 				hx-swap="none"
 				hx-sync="this:drop"
-				hx-push-url="false"
-				hx-history="false"
-				hx-request='{"timeout":30000}'
 				data-ran-booster-enhanced-mutation
 				data-ran-booster-package-mutation
-				data-ran-booster-error-target="#ran-booster-package-mutation-error"
-				data-ran-booster-suppresses-leave-guard
+				data-ran-booster-error-target="#ran-booster-managed-release-dialog-error"
 			>
 				<?php foreach ( $values as $name => $value ) { ?>
 					<?php $escaped_value = htmlspecialchars( (string) $value, ENT_QUOTES | ENT_SUBSTITUTE, 'UTF-8', true ); ?>
@@ -2308,7 +2308,6 @@ final class ReleaseManagementDisplay {
 				__( 'Review release', 'ran-booster' ),
 				false,
 				$review_reason,
-				$review_available,
 				$repository_changed_blocked,
 				$working_copy_blocked,
 				$review_describedby
@@ -3214,26 +3213,38 @@ final class ReleaseManagementDisplay {
 			data-ran-booster-dialog-class="ran-booster-confirm-dialog"
 		>
 			<div data-ran-booster-dialog-body>
+				<?php
+				\RAN\Admin\Component\AdminNotice::print(
+					'error',
+					'<p data-ran-booster-ui-notice-primary></p>',
+					array(
+						'id'         => 'ran-booster-channel-confirm-dialog-error',
+						'attributes' => array(
+							'hidden'   => true,
+							'tabindex' => '-1',
+							'data-ran-booster-admin-mutation-error' => true,
+						),
+					)
+				);
+				?>
 				<form
 					id="<?php echo esc_attr( $form_id ); ?>"
 					method="post"
 					action="<?php echo esc_url( $post_url ); ?>"
 					hx-post="<?php echo esc_url( wp_make_link_relative( $post_url ) ); ?>"
-					hx-target="#ran-booster-package-edit-region"
+					hx-target="#ran-booster-channel-confirm-dialog-error"
 					hx-swap="none"
 					hx-sync="this:drop"
-					hx-push-url="false"
-					hx-history="false"
-					hx-request='{"timeout":30000}'
 					data-ran-booster-enhanced-mutation
 					data-ran-booster-package-mutation
-					data-ran-booster-error-target="#ran-booster-package-mutation-error"
-					data-ran-booster-suppresses-leave-guard
+					data-ran-booster-error-target="#ran-booster-channel-confirm-dialog-error"
 				>
 					<?php $this->render_double_encoded_hidden_inputs( $hidden_fields ); ?>
-					<?php foreach ( $copy['descriptions'] as $description ) { ?>
-						<p class="ran-booster-confirm-dialog__detail"><?php echo esc_html( $description ); ?></p>
-					<?php } ?>
+					<div id="ran-booster-channel-confirm-description">
+						<?php foreach ( $copy['descriptions'] as $description ) { ?>
+							<p class="ran-booster-confirm-dialog__detail"><?php echo esc_html( $description ); ?></p>
+						<?php } ?>
+					</div>
 					<span class="screen-reader-text" role="status" aria-live="polite" data-ran-booster-submit-busy-status></span>
 				</form>
 			</div>
@@ -3281,12 +3292,11 @@ final class ReleaseManagementDisplay {
 		$go_back_inline    = $managed ? self::go_back_stable_version( $status, $browse_candidates ) : '';
 		$post_url          = admin_url( 'admin-post.php' );
 		?>
-		<form id="<?php echo esc_attr( $form_id ); ?>" action="<?php echo esc_url( $post_url ); ?>" method="post" class="<?php echo esc_attr( 'branch' === $mode ? 'ran-booster-release-switch-form' : 'ran-booster-release-channel-form' ); ?>"<?php echo 'branch' === $mode ? ' data-ran-booster-source-transition' : ''; ?><?php echo $has_preflight ? ' data-ran-booster-switch-preflight-url="' . esc_url( $post_url ) . '" data-ran-booster-switch-preflight-action="' . esc_attr( $preflight_action ) . '" data-ran-booster-switch-preflight-nonces="' . esc_attr( (string) wp_json_encode( $preflight_nonces ) ) . '"' : ''; ?><?php echo $has_mutation ? ' data-ran-booster-package-mutation' : ''; ?><?php echo $managed ? ' data-ran-booster-release-channel-current="' . esc_attr( (string) ( $selected_channel ?? '' ) ) . '"' : ''; ?><?php echo $managed && $has_mutation ? ' data-ran-booster-enhanced-mutation data-ran-booster-error-target="#ran-booster-package-mutation-error" hx-post="' . esc_url( wp_make_link_relative( $post_url ) ) . '" hx-target="#ran-booster-package-edit-region" hx-swap="none" hx-sync="this:drop" hx-push-url="false" hx-history="false" hx-request=\'{"timeout":30000}\'' : ''; ?>>
+		<form id="<?php echo esc_attr( $form_id ); ?>" action="<?php echo esc_url( $post_url ); ?>" method="post" class="<?php echo esc_attr( 'branch' === $mode ? 'ran-booster-release-switch-form' : 'ran-booster-release-channel-form' ); ?>"<?php echo 'branch' === $mode ? ' data-ran-booster-source-transition' : ''; ?><?php echo $has_preflight ? ' data-ran-booster-switch-preflight-url="' . esc_url( $post_url ) . '" data-ran-booster-switch-preflight-action="' . esc_attr( $preflight_action ) . '" data-ran-booster-switch-preflight-nonces="' . esc_attr( (string) wp_json_encode( $preflight_nonces ) ) . '"' : ''; ?><?php echo $has_mutation ? ' data-ran-booster-package-mutation' : ''; ?><?php echo $managed ? ' data-ran-booster-release-channel-current="' . esc_attr( (string) ( $selected_channel ?? '' ) ) . '"' : ''; ?><?php echo $managed && $has_mutation ? ' data-ran-booster-enhanced-mutation data-ran-booster-error-target="#ran-booster-package-mutation-error" hx-post="' . esc_url( wp_make_link_relative( $post_url ) ) . '" hx-target="#ran-booster-package-mutation-error" hx-swap="none" hx-sync="this:drop"' : ''; ?>>
 			<?php if ( $has_mutation ) { ?>
 				<?php $this->admin_post_fields( 'branch' === $mode ? 'enable' : 'change_channel', $package, $nonce_action ); ?>
 				<?php if ( $managed ) { ?>
 					<input type="hidden" name="release_channel_switch" value="1">
-					<input type="hidden" name="confirm_channel_change" value="0" data-ran-booster-confirm-input>
 				<?php } ?>
 			<?php } ?>
 

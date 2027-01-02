@@ -36,6 +36,16 @@ const MATCHERS = {
 		el.tagName === 'BUTTON' && el.getAttribute('role') === 'switch',
 	'[data-ran-booster-channel-confirm-dialog]': (el) =>
 		el.hasAttribute('data-ran-booster-channel-confirm-dialog'),
+	'.ran-booster-ui-dialog-portal .ran-booster-confirm-dialog[role="dialog"]':
+		(el) =>
+			el.classList.contains('ran-booster-confirm-dialog') &&
+			el.getAttribute('role') === 'dialog',
+	'[data-ran-booster-dialog-cancel]': (el) =>
+		el.hasAttribute('data-ran-booster-dialog-cancel'),
+	'[data-ran-booster-managed-release-inspect-form]': (el) =>
+		el.hasAttribute('data-ran-booster-managed-release-inspect-form'),
+	'[data-ran-booster-ui-notice-primary]': (el) =>
+		el.hasAttribute('data-ran-booster-ui-notice-primary'),
 	'[data-ran-booster-managed-release-browser]': (el) =>
 		el.hasAttribute('data-ran-booster-managed-release-browser'),
 	'[data-ran-booster-managed-release-list-form]': (el) =>
@@ -147,10 +157,31 @@ function bootChannel(
 		{ id: 'ran-booster-release-dialog-host' },
 		{ 'data-ran-booster-dialog-host': '' }
 	);
+	const portal = add(body, 'div', {
+		className: 'ran-booster-ui-dialog-portal',
+	});
+	const popup = add(
+		portal,
+		'div',
+		{ className: 'ran-booster-confirm-dialog' },
+		{ role: 'dialog' }
+	);
+	const desc = add(popup, 'div', {
+		id: 'ran-booster-channel-confirm-description',
+	});
+	const cancelBtn = add(
+		popup,
+		'button',
+		{ type: 'button', textContent: 'Cancel' },
+		{ 'data-ran-booster-dialog-cancel': '' }
+	);
 	const doc = makeNode('document', {
 		body,
 		getElementById: (id) =>
-			id === 'ran-booster-release-dialog-host' ? dialogHost : null,
+			({
+				'ran-booster-release-dialog-host': dialogHost,
+				'ran-booster-channel-confirm-description': desc,
+			})[id] || null,
 		querySelector: (sel) => body.querySelector(sel),
 		querySelectorAll: (sel) => body.querySelectorAll(sel),
 	});
@@ -168,6 +199,8 @@ function bootChannel(
 		toggleStatus,
 		saveButton,
 		dialogHost,
+		popup,
+		cancelBtn,
 	};
 }
 
@@ -257,6 +290,12 @@ test('reverts Switch and restores focus when server-rendered HTMX ask-first dial
 	env.doc.fire('htmx:afterSwap', {
 		detail: { target: env.dialogHost },
 	});
+	assert.equal(env.popup.getAttribute('role'), 'alertdialog');
+	assert.equal(
+		env.popup.getAttribute('aria-describedby'),
+		'ran-booster-channel-confirm-description'
+	);
+	assert.equal(env.cancelBtn.focused, true);
 	env.doc.fire('htmx:afterRequest', {
 		detail: {
 			elt: env.form,
@@ -411,7 +450,21 @@ test('managed release radio syncs Review button label and inspect fields at 0ms 
 		)
 	);
 	const inspectForm = browser.appendChild(
-		makeNode('form', { id: 'ran-booster-managed-release-inspect-form' })
+		makeNode(
+			'form',
+			{ id: 'ran-booster-managed-release-inspect-form' },
+			{ 'data-ran-booster-managed-release-inspect-form': '' }
+		)
+	);
+	const errRegion = body.appendChild(
+		makeNode(
+			'div',
+			{ id: 'ran-booster-package-mutation-error', hidden: true },
+			{ 'data-ran-booster-admin-mutation-error': '' }
+		)
+	);
+	const errPrimary = errRegion.appendChild(
+		makeNode('p', {}, { 'data-ran-booster-ui-notice-primary': '' })
 	);
 	const idInput = inspectForm.appendChild(
 		makeNode('input', { type: 'hidden', name: 'release_id', value: '' })
@@ -462,18 +515,27 @@ test('managed release radio syncs Review button label and inspect fields at 0ms 
 			{ form: 'ran-booster-managed-release-form' }
 		)
 	);
+	const intents = [];
+	const announced = [];
 	const doc = makeNode('document', {
 		body,
 		getElementById: (id) =>
-			id === 'ran-booster-managed-release-inspect-form'
-				? inspectForm
-				: null,
+			({
+				'ran-booster-managed-release-inspect-form': inspectForm,
+				'ran-booster-package-mutation-error': errRegion,
+			})[id] || null,
 		querySelector: (sel) => body.querySelector(sel),
 		querySelectorAll: (sel) => body.querySelectorAll(sel),
 	});
 	runAsset(source, {
 		doc,
-		win: {},
+		win: {
+			ranBoosterNotice: {
+				setIntent: (el, intent) => intents.push([el, intent]),
+			},
+			ranBoosterAnnounce: (msg, politeness) =>
+				announced.push([msg, politeness]),
+		},
 		globals: { CustomEvent: TestCustomEvent, WeakSet, JSON },
 	});
 
@@ -491,4 +553,127 @@ test('managed release radio syncs Review button label and inspect fields at 0ms 
 	consent.checked = false;
 	doc.fire('change', makeEvent({ target: consent }));
 	assert.equal(confirmSubmit.disabled, true);
+
+	doc.fire('htmx:sendError', {
+		detail: { elt: inspectForm, xhr: { status: 0 } },
+	});
+	assert.equal(errRegion.hidden, false);
+	assert.equal(errRegion.focused, true);
+	assert.equal(
+		errPrimary.textContent,
+		'Booster could not check the selected release. Use Check now and try again.'
+	);
+	assert.deepEqual(intents, [[errRegion, 'error']]);
+	assert.deepEqual(announced, [
+		[
+			'Booster could not check the selected release. Use Check now and try again.',
+			'assertive',
+		],
+	]);
+});
+
+test('in-dialog confirmation mutations focus their in-dialog error region rather than inert page-level errors', () => {
+	const enhancedSource = readAsset('ran-booster-enhanced-mutations.js');
+	const matchers = {
+		'[data-ran-booster-enhanced-mutation]': (el) =>
+			el.hasAttribute('data-ran-booster-enhanced-mutation'),
+		'[data-ran-booster-ui-notice-primary]': (el) =>
+			el.hasAttribute('data-ran-booster-ui-notice-primary'),
+	};
+	const mk = (tag, props = {}, attrs = {}) =>
+		new FakeElement(
+			tag,
+			{
+				matchers,
+				focused: false,
+				focus() {
+					this.focused = true;
+				},
+				...props,
+			},
+			attrs
+		);
+
+	for (const [formId, errorId] of [
+		[
+			'ran-booster-managed-release-form',
+			'ran-booster-managed-release-dialog-error',
+		],
+		[
+			'ran-booster-channel-confirm-form',
+			'ran-booster-channel-confirm-dialog-error',
+		],
+	]) {
+		const body = mk('body');
+		const pageErr = body.appendChild(
+			mk(
+				'div',
+				{ id: 'ran-booster-package-mutation-error', hidden: true },
+				{ 'data-ran-booster-admin-mutation-error': '' }
+			)
+		);
+		const dialogErr = body.appendChild(
+			mk(
+				'div',
+				{ id: errorId, hidden: true },
+				{
+					tabindex: '-1',
+					'data-ran-booster-admin-mutation-error': '',
+					'data-ran-booster-ui-notice': '',
+				}
+			)
+		);
+		const primary = dialogErr.appendChild(
+			mk('p', {}, { 'data-ran-booster-ui-notice-primary': '' })
+		);
+		const form = body.appendChild(
+			mk(
+				'form',
+				{
+					id: formId,
+					dataset: { ranBoosterErrorTarget: `#${errorId}` },
+				},
+				{
+					'data-ran-booster-enhanced-mutation': '',
+					'data-ran-booster-package-mutation': '',
+					'data-ran-booster-error-target': `#${errorId}`,
+				}
+			)
+		);
+		const doc = mk('document', {
+			body,
+			getElementById: (id) =>
+				({
+					'ran-booster-package-mutation-error': pageErr,
+					[errorId]: dialogErr,
+				})[id] || null,
+			querySelector: (sel) => body.querySelector(sel),
+			querySelectorAll: (sel) => body.querySelectorAll(sel),
+		});
+		const intents = [];
+		const announced = [];
+		runAsset(enhancedSource, {
+			doc,
+			win: {
+				addEventListener() {},
+				ranBoosterNotice: {
+					setIntent: (el, intent) => intents.push([el.id, intent]),
+				},
+				ranBoosterAnnounce: (msg, politeness) =>
+					announced.push([msg, politeness]),
+			},
+			globals: { CustomEvent: TestCustomEvent, WeakMap, WeakSet, Set },
+		});
+
+		doc.fire('htmx:sendError', {
+			detail: { elt: form, xhr: { status: 0 } },
+		});
+		assert.equal(dialogErr.hidden, false, formId);
+		assert.equal(dialogErr.focused, true, formId);
+		assert.equal(pageErr.hidden, true, formId);
+		assert.equal(pageErr.focused, false, formId);
+		assert.match(primary.textContent, /didn't get a reply/i, formId);
+		assert.deepEqual(intents, [[errorId, 'warning']], formId);
+		assert.equal(announced.length, 1, formId);
+	}
 });

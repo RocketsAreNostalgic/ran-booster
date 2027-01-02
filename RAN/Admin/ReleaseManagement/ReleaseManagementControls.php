@@ -843,16 +843,7 @@ final class ReleaseManagementControls {
 			'confirm_label' => $copy['confirm_label'],
 			'cancel_url'    => $cancel_url,
 			'form_action'   => admin_url( 'admin-post.php' ),
-			'hidden_fields' => array(
-				'action'                   => ReleaseManagementDisplay::ADMIN_POST_ACTIONS['change_channel'],
-				'_wpnonce'                 => wp_create_nonce( $change_action ),
-				'expected_type'            => $status->type(),
-				'expected_identifier'      => $status->identifier(),
-				'expected_source_revision' => (string) $status->source_revision(),
-				'release_channel_switch'   => '1',
-				'release_channel'          => $target_channel,
-				'confirm_channel_change'   => '1',
-			),
+			'hidden_fields' => self::channel_confirm_hidden_fields( $status, $change_action, $target_channel ),
 		);
 	}
 
@@ -970,6 +961,52 @@ final class ReleaseManagementControls {
 		if ( '1' === ReleaseSwitchWorkflowController::string_field( $request, 'confirm_channel_change' ) ) {
 			return null;
 		}
+		$verified = $this->authorize_admin_post_request( 'change_channel', $request );
+		if ( null === $verified || '' === $verified['channel'] ) {
+			return null;
+		}
+		$status = ReleaseSwitchWorkflowController::request_boundary(
+			fn () => $this->tracking->status( $verified['type'], $verified['identifier'], $verified['revision'] ),
+			null
+		);
+		if ( null === $status || ! $this->channel_change_requires_confirmation( $status, $verified['channel'] ) ) {
+			return null;
+		}
+		$go_back_stable = $this->resolve_go_back_stable_version( $verified['type'], $status, $verified['channel'] );
+		$copy           = ReleaseManagementDisplay::channel_change_confirmation( $status, $verified['channel'], $go_back_stable );
+		if ( null === $copy ) {
+			return null;
+		}
+		$hidden_fields = self::channel_confirm_hidden_fields( $status, $verified['nonce_action'], $verified['channel'] );
+
+		return self::htmx_html( fn () => $this->display->render_channel_change_confirm_dialog( $copy, $hidden_fields ) ) + array( 'headers' => self::DIALOG_HOST_HEADERS );
+	}
+
+	/**
+	 * Build the confirmed channel-change POST fields shared by no-JS and HTMX confirmation forms.
+	 *
+	 * @return array<string, string>
+	 */
+	private static function channel_confirm_hidden_fields( ReleaseTrackingStatus $status, string $nonce_action, string $target_channel ): array {
+		return array(
+			'action'                   => ReleaseManagementDisplay::ADMIN_POST_ACTIONS['change_channel'],
+			'_wpnonce'                 => wp_create_nonce( $nonce_action ),
+			'expected_type'            => $status->type(),
+			'expected_identifier'      => $status->identifier(),
+			'expected_source_revision' => (string) $status->source_revision(),
+			'release_channel_switch'   => '1',
+			'release_channel'          => $target_channel,
+			'confirm_channel_change'   => '1',
+		);
+	}
+
+	/**
+	 * Verify capability, nonce, and default target channel for an admin-post package release operation.
+	 *
+	 * @param array<string, mixed> $request
+	 * @return array{type:string,identifier:string,revision:int,channel:string,nonce:string,nonce_action:string}|null
+	 */
+	private function authorize_admin_post_request( string $operation, array $request ): ?array {
 		$type       = ReleaseSwitchWorkflowController::strict_requested_type( $request );
 		$identifier = ReleaseSwitchWorkflowController::requested_identifier( $request );
 		$revision   = ReleaseSwitchWorkflowController::requested_revision( $request );
@@ -980,40 +1017,28 @@ final class ReleaseManagementControls {
 			return null;
 		}
 		$nonce_action = ReleaseSwitchWorkflowController::request_boundary(
-			fn (): string => $this->releases->nonce_action( 'change_channel', $type, $identifier, $revision ),
+			fn (): string => $this->releases->nonce_action( $operation, $type, $identifier, $revision ),
 			''
 		);
 		if ( '' === $nonce_action || '' === $nonce || false === wp_verify_nonce( $nonce, $nonce_action ) ) {
 			return null;
 		}
-		$channel = ReleaseSwitchWorkflowController::release_channel_from( $request );
-		if ( '' === $channel && ! array_key_exists( 'release_channel', $request ) && '1' === ReleaseSwitchWorkflowController::string_field( $request, 'release_channel_switch' ) ) {
+		$channel = in_array( $operation, array( 'enable', 'change_channel' ), true )
+			? ReleaseSwitchWorkflowController::release_channel_from( $request )
+			: '';
+		if ( '' === $channel && ! array_key_exists( 'release_channel', $request )
+			&& ( 'enable' === $operation || ( 'change_channel' === $operation && '1' === ReleaseSwitchWorkflowController::string_field( $request, 'release_channel_switch' ) ) ) ) {
 			$channel = 'stable';
 		}
-		if ( '' === $channel ) {
-			return null;
-		}
-		$status = ReleaseSwitchWorkflowController::request_boundary( fn () => $this->tracking->status( $type, $identifier, $revision ), null );
-		if ( null === $status || ! $this->channel_change_requires_confirmation( $status, $channel ) ) {
-			return null;
-		}
-		$go_back_stable = $this->resolve_go_back_stable_version( $type, $status, $channel );
-		$copy           = ReleaseManagementDisplay::channel_change_confirmation( $status, $channel, $go_back_stable );
-		if ( null === $copy ) {
-			return null;
-		}
-		$hidden_fields = array(
-			'action'                   => ReleaseManagementDisplay::ADMIN_POST_ACTIONS['change_channel'],
-			'_wpnonce'                 => wp_create_nonce( $nonce_action ),
-			'expected_type'            => $status->type(),
-			'expected_identifier'      => $status->identifier(),
-			'expected_source_revision' => (string) $status->source_revision(),
-			'release_channel_switch'   => '1',
-			'release_channel'          => $channel,
-			'confirm_channel_change'   => '1',
-		);
 
-		return self::htmx_html( fn () => $this->display->render_channel_change_confirm_dialog( $copy, $hidden_fields ) ) + array( 'headers' => self::DIALOG_HOST_HEADERS );
+		return array(
+			'type'         => $type,
+			'identifier'   => $identifier,
+			'revision'     => $revision,
+			'channel'      => $channel,
+			'nonce'        => $nonce,
+			'nonce_action' => $nonce_action,
+		);
 	}
 
 	/** Resolve the highest available stable version for a preview-to-stable track switch prompt. */
@@ -1317,16 +1342,9 @@ final class ReleaseManagementControls {
 			if ( ! current_user_can( 'manage_options' ) || ! current_user_can( 'plugin' === $type ? 'update_plugins' : 'update_themes' ) ) {
 				$outcome = ReleaseSwitchWorkflowController::package_outcome( $type, $identifier, 'forbidden', false );
 			} else {
-				$nonce_action = ReleaseSwitchWorkflowController::request_boundary( fn (): string => $this->releases->nonce_action( $operation, $type, $identifier, $revision ), '' );
-				if ( '' === $nonce_action ) {
-					$outcome = ReleaseSwitchWorkflowController::package_outcome( $type, $identifier, 'service_unavailable', false );
-				} elseif ( '' !== $nonce && false !== wp_verify_nonce( $nonce, $nonce_action ) ) {
-					if ( 'enable' === $operation && '' === $channel && ! array_key_exists( 'release_channel', $request ) ) {
-						$channel = 'stable';
-					}
-					if ( 'change_channel' === $operation && '' === $channel && ! array_key_exists( 'release_channel', $request ) && '1' === ReleaseSwitchWorkflowController::string_field( $request, 'release_channel_switch' ) ) {
-						$channel = 'stable';
-					}
+				$verified = $this->authorize_admin_post_request( $operation, $request );
+				if ( null !== $verified ) {
+					$channel = $verified['channel'];
 					if ( 'enable' === $operation && '' !== $channel ) {
 						$outcome = $this->switch_workflow->process_enable_post( $type, $identifier, $revision, $channel, $nonce, $request );
 					} elseif ( 'return_to_branch' === $operation ) {
@@ -1365,14 +1383,22 @@ final class ReleaseManagementControls {
 						);
 					}
 				} else {
-					\RAN\Admin\Component\NonceField::assert_htmx_nonce(
-						$nonce_action,
-						'_wpnonce',
-						'ran-booster-package-mutation-error',
-						null,
-						$nonce,
-						static fn (): false => false
-					);
+					$nonce_action = ReleaseSwitchWorkflowController::request_boundary( fn (): string => $this->releases->nonce_action( $operation, $type, $identifier, $revision ), '' );
+					if ( '' === $nonce_action ) {
+						$outcome = ReleaseSwitchWorkflowController::package_outcome( $type, $identifier, 'service_unavailable', false );
+					} else {
+						$error_target = 'change_channel' === $operation && '1' === ReleaseSwitchWorkflowController::string_field( $request, 'confirm_channel_change' )
+							? 'ran-booster-channel-confirm-dialog-error'
+							: 'ran-booster-package-mutation-error';
+						\RAN\Admin\Component\NonceField::assert_htmx_nonce(
+							$nonce_action,
+							'_wpnonce',
+							$error_target,
+							null,
+							$nonce,
+							static fn (): false => false
+						);
+					}
 				}
 			}
 		}

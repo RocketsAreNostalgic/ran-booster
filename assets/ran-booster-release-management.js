@@ -712,6 +712,43 @@ const registerManagedReleaseHtmxHandlers = () => {
 			const elt = event.detail?.elt || event.target;
 			const target = event.detail?.target;
 			if (
+				eventName !== 'htmx:sendAbort' &&
+				elt?.matches?.(
+					'[data-ran-booster-managed-release-inspect-form]'
+				)
+			) {
+				const { __ } = wp.i18n;
+				const status = Number(event.detail?.xhr?.status || 0);
+				const message = htmxFragmentError(
+					status,
+					__(
+						'Booster could not check the selected release. Use Check now and try again.',
+						'ran-booster'
+					)
+				);
+				const region = document.getElementById?.(
+					'ran-booster-package-mutation-error'
+				);
+				if (region) {
+					window.ranBoosterNotice?.setIntent?.(region, 'error');
+					const primary = region.querySelector?.(
+						'[data-ran-booster-ui-notice-primary]'
+					);
+					if (primary) {
+						primary.textContent = message;
+					} else {
+						region.textContent = message;
+					}
+					region.hidden = false;
+					if (!region.hasAttribute?.('tabindex')) {
+						region.setAttribute?.('tabindex', '-1');
+					}
+					region.focus?.({ preventScroll: true });
+					window.ranBoosterAnnounce?.(message, 'assertive', region);
+				}
+				return;
+			}
+			if (
 				!elt?.matches?.(
 					'[data-ran-booster-managed-release-list-form]'
 				) &&
@@ -1038,9 +1075,30 @@ const initializeManagedReleaseBrowser = (managedBrowser) => {
 				target?.id !== 'ran-booster-release-dialog-host' ||
 				!target.querySelector?.(
 					'[data-ran-booster-channel-confirm-dialog]'
-				) ||
-				typeof window.MutationObserver !== 'function'
+				)
 			) {
+				return;
+			}
+			const popup = document.querySelector?.(
+				'.ran-booster-ui-dialog-portal .ran-booster-confirm-dialog[role="dialog"]'
+			);
+			if (popup) {
+				popup.setAttribute('role', 'alertdialog');
+				if (
+					document.getElementById?.(
+						'ran-booster-channel-confirm-description'
+					)
+				) {
+					popup.setAttribute(
+						'aria-describedby',
+						'ran-booster-channel-confirm-description'
+					);
+				}
+				popup
+					.querySelector?.('[data-ran-booster-dialog-cancel]')
+					?.focus?.({ preventScroll: true });
+			}
+			if (typeof window.MutationObserver !== 'function') {
 				return;
 			}
 			const form = document.querySelector?.(

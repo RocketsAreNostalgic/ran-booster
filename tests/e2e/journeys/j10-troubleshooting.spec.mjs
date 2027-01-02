@@ -563,7 +563,20 @@ test.describe('J10: Troubleshooting Support Workflow', () => {
 
 		await loadOlderLink.scrollIntoViewIfNeeded();
 		await loadOlderLink.focus();
-		const scrollBeforeLoad = await page.evaluate(() => window.scrollY);
+		const anchorBeforeLoad = await page.evaluate(() => {
+			const rows = Array.from(
+				document.querySelectorAll('[data-ran-booster-activity-row]')
+			);
+			const rect = rows[24]?.getBoundingClientRect();
+			return {
+				top: rect ? rect.top : Number.NaN,
+				viewportHeight: window.innerHeight,
+			};
+		});
+		expect(anchorBeforeLoad.top).toBeGreaterThanOrEqual(0);
+		expect(anchorBeforeLoad.top).toBeLessThan(
+			anchorBeforeLoad.viewportHeight
+		);
 		const htmxRequestPromise = page.waitForRequest(
 			(req) =>
 				req.url().includes('panel=activity') &&
@@ -587,24 +600,38 @@ test.describe('J10: Troubleshooting Support Workflow', () => {
 			page.locator('[data-ran-booster-activity-announcement]')
 		).toHaveText('Older activity loaded.');
 
+		// Wait for in-flight Activity disclosure transitions (e.g. row 0 opening above the viewport) to settle.
+		await page.evaluate(async () => {
+			const root = document.querySelector('[data-ran-booster-activity]');
+			const animations =
+				typeof root?.getAnimations === 'function'
+					? root.getAnimations({ subtree: true })
+					: [];
+			await Promise.allSettled(
+				animations.map((animation) => animation.finished)
+			);
+		});
+		await waitForPaintSettle(page);
+
 		const focusState = await page.evaluate(() => {
 			const rows = Array.from(
 				document.querySelectorAll('[data-ran-booster-activity-row]')
 			);
 			const doc = rows[0]?.ownerDocument || window.document;
 			const active = doc.activeElement;
+			const anchorRect = rows[24]?.getBoundingClientRect();
 			return {
 				isBody: !active || active === doc.body,
 				rowIndex: rows.findIndex((r) => r.contains(active)),
-				scrollY: window.scrollY,
+				anchorTop: anchorRect ? anchorRect.top : Number.NaN,
 			};
 		});
 		expect(focusState.isBody).toBe(false);
 		expect(focusState.rowIndex).toBe(25);
-		const scrollDelta = Math.abs(focusState.scrollY - scrollBeforeLoad);
+		const rectDelta = Math.abs(focusState.anchorTop - anchorBeforeLoad.top);
 		expect(
-			scrollDelta,
-			`Activity View older scrollY delta (${scrollDelta}px) must stay anchored`
+			rectDelta,
+			`Activity anchor row[24] viewport top shifted by ${rectDelta}px`
 		).toBeLessThanOrEqual(2);
 
 		await scanBoosterAccessibility(page, {

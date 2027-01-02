@@ -998,10 +998,6 @@ test('CSS cascade hygiene enforces zero self-inflicted !important, zero Booster-
 		],
 		[
 			activity,
-			/\.ran-booster-admin\s+\.ran-booster-activity\s*\{[^}]*overflow-anchor:\s*none;/,
-		],
-		[
-			activity,
 			/\.ran-booster-admin\s+\.ran-booster-activity\s+select\[name="activity_package"\]/,
 		],
 		[

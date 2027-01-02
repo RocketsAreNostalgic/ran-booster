@@ -236,11 +236,6 @@
 	inset-inline-end: var(--ran-booster-space-20);
 }
 
-/* Suppress browser scroll-anchoring jumps while Activity disclosures or HTMX updates resize the list. */
-.ran-booster-admin .ran-booster-activity {
-	overflow-anchor: none;
-}
-
 .ran-booster-admin .ran-booster-activity__header {
 	margin-block-end: var(--ran-booster-card-gap);
 }

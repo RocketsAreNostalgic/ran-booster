@@ -525,6 +525,55 @@ final class ProviderProfileServicesTest extends TestCase {
 		self::assertSame( 'Repository credential removed.', $sole_deleted['message'] );
 	}
 
+	public function test_validate_save_input_normalizes_host_url_casing_and_trailing_slash_on_metadata_edit(): void {
+		$provider = ProviderCode::parse( 'fixture' );
+		$kind     = new CredentialKindMetadata(
+			'pat',
+			'Personal access token',
+			'Token',
+			'',
+			array( new CredentialFieldMetadata( 'base_url', 'Host URL', 'url', true, host_determining: true ) )
+		);
+		$policy   = $this->createStub( ProviderCredentialPolicy::class );
+		$policy->method( 'get_provider' )->willReturn( $provider );
+		$policy->method( 'normalize_credential' )->willReturnCallback(
+			static function ( array $metadata ): array {
+				$config             = is_array( $metadata['configuration'] ?? null ) ? $metadata['configuration'] : array();
+				$config['base_url'] = rtrim( strtolower( (string) ( $config['base_url'] ?? '' ) ), '/' );
+				return array(
+					'configuration' => $config,
+					'secret'        => 'placeholder',
+				);
+			}
+		);
+		$registry = new ProviderRegistry( array( $this->provider_with_admin_and_policy( $provider, new ProviderAdminMetadata( array( $kind ), array() ), $policy ) ) );
+		$profiles = array(
+			'cred_host' => array(
+				'id'            => 'cred_host',
+				'label'         => 'Saved Host',
+				'kind'          => 'pat',
+				'configuration' => array( 'base_url' => 'https://git.example.com' ),
+				'source'        => 'file',
+				'immutable'     => false,
+				'configured'    => true,
+			),
+		);
+		$secrets  = $this->in_memory_credential_secrets( $profiles, static fn (): array => array( 'cred_host', $profiles['cred_host'] ) );
+		$service  = $this->credential_profile_service( $registry, $secrets );
+
+		// Equivalent host URL (different casing + trailing slash) must NOT falsely require re-entering the secret.
+		self::assertSame(
+			array(),
+			$service->validate_save_input( $provider, 'cred_host', 'Renamed Host', 'pat', array( 'base_url' => 'https://GIT.EXAMPLE.COM/' ), '' )
+		);
+
+		// A genuinely different host without a secret MUST report a secret error.
+		self::assertSame(
+			array( 'secret' => 'Enter the credential secret again when changing a host setting.' ),
+			$service->validate_save_input( $provider, 'cred_host', 'Renamed Host', 'pat', array( 'base_url' => 'https://other.example.com/' ), '' )
+		);
+	}
+
 	public function test_pre_validation_rejects_invalid_secret_before_first_time_storage_is_provisioned(): void {
 		$provider    = ProviderCode::parse( 'fixture' );
 		$policies    = new ProviderSecretPolicyCatalog();

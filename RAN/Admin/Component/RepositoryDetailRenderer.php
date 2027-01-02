@@ -325,21 +325,35 @@ final class RepositoryDetailRenderer {
 		$secret_id      = is_string( $active_secret['id'] ?? null ) ? $active_secret['id'] : '';
 		$edit_url       = is_string( $active_secret['edit_url'] ?? null ) ? $active_secret['edit_url'] : '';
 		$edit_nonce     = is_string( $active_secret['nonce'] ?? null ) ? $active_secret['nonce'] : '';
-		if ( '' === $edit_nonce && '' !== $secret_id ) {
-			$provider_code = is_string( $active_secret['provider_code'] ?? null ) ? $active_secret['provider_code'] : '';
-			if ( '' === $provider_code && '' !== $edit_url ) {
-				$edit_parts = wp_parse_url( $edit_url );
-				$edit_query = is_array( $edit_parts ) && is_string( $edit_parts['query'] ?? null ) ? $edit_parts['query'] : '';
-				if ( '' !== $edit_query ) {
-					parse_str( $edit_query, $query_args );
-					$provider_code = is_string( $query_args['tab'] ?? null ) ? $query_args['tab'] : '';
-				}
+		$provider_code  = is_string( $active_secret['provider_code'] ?? null ) ? $active_secret['provider_code'] : '';
+		if ( '' === $provider_code && '' !== $edit_url ) {
+			$edit_parts = wp_parse_url( $edit_url );
+			$edit_query = is_array( $edit_parts ) && is_string( $edit_parts['query'] ?? null ) ? $edit_parts['query'] : '';
+			if ( '' !== $edit_query ) {
+				parse_str( $edit_query, $query_args );
+				$provider_code = is_string( $query_args['tab'] ?? null ) ? $query_args['tab'] : '';
 			}
-			if ( '' !== $provider_code ) {
-				$edit_nonce = wp_create_nonce(
-					ProviderProfileAdminController::nonce_action( 'save-webhook-profile', $provider_code, $secret_id )
-				);
-			}
+		}
+		if ( '' === $edit_nonce && '' !== $secret_id && '' !== $provider_code ) {
+			$edit_nonce = wp_create_nonce(
+				ProviderProfileAdminController::nonce_action( 'save-webhook-profile', $provider_code, $secret_id )
+			);
+		}
+		$modal_hx_attrs = '';
+		if ( $can_edit && ! $read_only && '' !== $provider_code && '' !== $secret_id ) {
+			$modal_args     = array(
+				'action'   => ProviderProfileAdminController::MODAL_AJAX_ACTION,
+				'provider' => $provider_code,
+				'_wpnonce' => wp_create_nonce( ProviderProfileAdminController::modal_nonce_action( $provider_code ) ),
+				'modal'    => 'webhook',
+				'id'       => $secret_id,
+				'context'  => 'repository',
+			);
+			$modal_url      = add_query_arg(
+				array_map( 'rawurlencode', $modal_args ),
+				AdminRoutes::admin_url( 'admin-ajax.php' )
+			);
+			$modal_hx_attrs = ' hx-get="' . esc_url( $modal_url ) . '" hx-target="#ran-booster-provider-modal-host" hx-select="unset" hx-swap="innerHTML" hx-sync="#ran-booster-provider-modal-host:replace" hx-push-url="false"';
 		}
 		?>
 		<div class="ran-booster-repository-webhook-management__secret-identity" data-ran-booster-repository-webhook-secret>
@@ -356,7 +370,7 @@ final class RepositoryDetailRenderer {
 				<?php if ( $read_only ) { ?>
 					<button type="button" class="<?php echo esc_attr( ButtonClasses::for( 'brand', 'minimal', true ) . ' ran-booster-repository-webhook-management__secret-action' ); ?>" disabled aria-disabled="true"><?php esc_html_e( 'Edit secret', 'ran-booster' ); ?></button>
 				<?php } else { ?>
-					<a href="<?php echo esc_url( $edit_url ); ?>" class="<?php echo esc_attr( ButtonClasses::for( 'brand', 'minimal', true, true ) . ' ran-booster-open-credential-modal ran-booster-repository-webhook-management__secret-action' ); ?>" data-modal="webhook" data-id="<?php echo esc_attr( $secret_id ); ?>" data-label="<?php echo esc_attr( $label ); ?>" data-scope="<?php echo esc_attr( (string) ( $active_secret['scope'] ?? '' ) ); ?>" data-target="<?php echo esc_attr( $target ); ?>" data-webhook-in-use="1"<?php echo '' !== $edit_nonce ? ' data-nonce="' . esc_attr( $edit_nonce ) . '"' : ''; ?>><?php esc_html_e( 'Edit secret', 'ran-booster' ); ?></a>
+					<a href="<?php echo esc_url( $edit_url ); ?>" class="<?php echo esc_attr( ButtonClasses::for( 'brand', 'minimal', true, true ) . ' ran-booster-open-credential-modal ran-booster-repository-webhook-management__secret-action' ); ?>" data-modal="webhook" data-id="<?php echo esc_attr( $secret_id ); ?>"<?php echo $modal_hx_attrs; // phpcs:ignore WordPress.Security.EscapeOutput.OutputNotEscaped -- $modal_hx_attrs escapes its URL and emits constant attribute tokens. ?><?php echo '' !== $edit_nonce ? ' data-nonce="' . esc_attr( $edit_nonce ) . '"' : ''; ?>><?php esc_html_e( 'Edit secret', 'ran-booster' ); ?></a>
 				<?php } ?>
 			<?php } elseif ( $config_managed ) { ?>
 				<span class="description"><?php esc_html_e( 'Managed by deployment configuration', 'ran-booster' ); ?></span>

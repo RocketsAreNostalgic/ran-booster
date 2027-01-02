@@ -104,8 +104,7 @@ $provider_trust_notice_state    = is_string( $provider['trust_notice_state'] ?? 
 $provider_trust_banner_hidden   = true === ( $provider['trust_banner_dismissed'] ?? false );
 $webhook_can_add                = $has_webhook_settings && array() !== $provider['webhook_scopes'];
 $add_webhook_url                = add_query_arg( 'add_webhook_secret', '1', $secrets_url ) . '#ran-booster-webhook-editor';
-$webhook_capacity_note          = sprintf( /* translators: %d: the Git provider's webhook-secret limit. */ __( 'Limit of %d webhook secrets reached.', 'ran-booster' ), $webhook_secret_limit ) . ' '
-	. ( $webhook_owner_scope ? __( 'One shared owner secret can verify several repositories.', 'ran-booster' ) : __( 'Remove a secret before adding another.', 'ran-booster' ) );
+$webhook_capacity_note          = \RAN\Admin\ProviderProfileListPresenter::webhook_capacity_note( $webhook_secret_limit, $webhook_owner_scope );
 $render_credential_package_item = static function ( array $package_usage ): void {
 	$identifier   = is_string( $package_usage['identifier'] ?? null ) ? $package_usage['identifier'] : '';
 	$display_name = is_string( $package_usage['display_name'] ?? null ) && '' !== trim( $package_usage['display_name'] )
@@ -140,7 +139,7 @@ $render_repository_locator = static function ( string $locator ): void {
  *
  * @param list<array{repository: string, url: ?string}> $repositories
  */
-$render_push_repositories  = static function ( array $repositories, ?string $list_class = null ) use ( $render_repository_locator ): void {
+$render_push_repositories    = static function ( array $repositories, ?string $list_class = null ) use ( $render_repository_locator ): void {
 	?>
 	<ul<?php echo null !== $list_class ? ' class="' . esc_attr( $list_class ) . '"' : ''; ?>>
 		<?php foreach ( $repositories as $push_repository ) { ?>
@@ -157,59 +156,23 @@ $render_push_repositories  = static function ( array $repositories, ?string $lis
 	</ul>
 	<?php
 };
-$provider_extension        = isset( $provider_extensions )
+$provider_extension          = isset( $provider_extensions )
 	&& is_array( $provider_extensions )
 	&& is_string( $provider['code'] ?? null )
 	&& ( $provider_extensions[ $provider['code'] ] ?? null ) instanceof \RAN\Extension\ExtensionMetadata
 	? $provider_extensions[ $provider['code'] ]
 	: null;
-$is_repository_detail      = 'overview' === $provider_view && 'repositories' === $provider_task && '' !== $requested_repository_id;
-$provider_is_card          = in_array( $provider_view, \RAN\Admin\AdminRoutes::PROVIDER_MANAGEMENT_VIEWS, true );
-$shows_file_mods_notice    = $credential_authority_held && $credentials_read_only && ! $is_repository_detail && (
+$is_repository_detail        = 'overview' === $provider_view && 'repositories' === $provider_task && '' !== $requested_repository_id;
+$provider_is_card            = in_array( $provider_view, \RAN\Admin\AdminRoutes::PROVIDER_MANAGEMENT_VIEWS, true );
+$shows_file_mods_notice      = $credential_authority_held && $credentials_read_only && ! $is_repository_detail && (
 	( 'overview' === $provider_view && ( $has_credential_settings || $has_webhook_settings ) )
 	|| ( 'credentials' === $provider_view && $has_credential_settings )
 	|| ( 'signing-secrets' === $provider_view && $has_webhook_settings )
 );
-$render_add_profile_action = static function ( string $modal, bool $is_primary, bool $at_capacity = false ) use ( $provider, $add_credential_url, $add_webhook_url, $credentials_read_only, $file_mods_notice_id ): void {
-	$is_webhook = 'webhook' === $modal;
-	$label      = $is_webhook ? __( 'Add webhook secret', 'ran-booster' ) : __( 'Add credential', 'ran-booster' );
-	if ( $credentials_read_only || $at_capacity ) {
-		$describedby = trim( ( $credentials_read_only ? $file_mods_notice_id : '' ) . ( $at_capacity ? ' ran-booster-webhook-capacity-note' : '' ) );
-		$class       = $is_primary ? \RAN\Admin\Component\ButtonClasses::primary() : \RAN\Admin\Component\ButtonClasses::secondary();
-		?>
-		<button type="button" class="<?php echo esc_attr( $class ); ?>" disabled aria-disabled="true" aria-describedby="<?php echo esc_attr( $describedby ); ?>"><?php echo esc_html( $label ); ?></button>
-		<?php
-		return;
-	}
-	$nonce = wp_create_nonce(
-		\RAN\Admin\ProviderProfileAdminController::nonce_action(
-			$is_webhook ? 'save-webhook-profile' : 'save-access-profile',
-			(string) $provider['code']
-		)
-	);
-	$class = $is_primary
-		? \RAN\Admin\Component\ButtonClasses::primary( false, true )
-		: \RAN\Admin\Component\ButtonClasses::secondary( false, true );
-	?>
-	<a href="<?php echo esc_url( $is_webhook ? $add_webhook_url : $add_credential_url ); ?>" class="<?php echo esc_attr( $class . ' ran-booster-open-credential-modal' ); ?>" data-modal="<?php echo esc_attr( $modal ); ?>" data-nonce="<?php echo esc_attr( $nonce ); ?>"><?php echo esc_html( $label ); ?></a>
-	<?php
-};
-$active_confirm_action = null;
-if ( $credential_authority_held && $is_repository_detail && is_object( $webhook_management ) && method_exists( $webhook_management, 'confirm_remove_action' ) ) {
-	$confirm_repository_label = is_array( $selected_repository_row ) && is_string( $selected_repository_row['repository'] ?? null )
-		? $selected_repository_row['repository']
-		: '';
-	$active_confirm_action    = $webhook_management->confirm_remove_action( $provider['code'], $requested_repository_id, $confirm_repository_label, $provider_return_url );
-} elseif ( $credential_authority_held && isset( $provider_confirm_action ) && is_array( $provider_confirm_action ) ) {
-	$active_confirm_action = $provider_confirm_action;
-}
-$provider_focus_attributes   = array(
-	'data-ran-booster-provider-profile-focus' => true,
-	'tabindex'                                => '-1',
-);
-$provider_heading_attributes = is_array( $active_confirm_action ) ? array() : $provider_focus_attributes;
 $provider_modal_endpoint_url = '';
-if ( $credential_authority_held && ! $credentials_read_only && ( $has_credential_settings || $has_webhook_settings ) && is_string( $provider['code'] ?? null ) && '' !== $provider['code'] ) {
+$provider_can_open_modals    = ( $credential_authority_held && ! $credentials_read_only && ( $has_credential_settings || $has_webhook_settings ) )
+	|| ( $is_repository_detail && current_user_can( 'manage_options' ) && ! empty( $provider['capabilities']['webhooks'] ) );
+if ( $provider_can_open_modals && is_string( $provider['code'] ?? null ) && '' !== $provider['code'] ) {
 	$raw_modal_uri             = isset( $_SERVER['REQUEST_URI'] ) && is_string( $_SERVER['REQUEST_URI'] )
 		? wp_unslash( $_SERVER['REQUEST_URI'] )
 		: '';
@@ -234,6 +197,61 @@ if ( $credential_authority_held && ! $credentials_read_only && ( $has_credential
 		\RAN\Admin\AdminRoutes::admin_url( 'admin-ajax.php' )
 	);
 }
+$provider_modal_url        = static function ( string $modal, string $id = '', array $extra = array() ) use ( $provider_modal_endpoint_url ): string {
+	if ( '' === $provider_modal_endpoint_url ) {
+		return '';
+	}
+	$args = array( 'modal' => rawurlencode( $modal ) );
+	if ( '' !== $id ) {
+		$args['id'] = rawurlencode( $id );
+	}
+	foreach ( $extra as $extra_key => $extra_value ) {
+		if ( is_string( $extra_key ) && '' !== $extra_key && is_string( $extra_value ) && '' !== $extra_value ) {
+			$args[ $extra_key ] = rawurlencode( $extra_value );
+		}
+	}
+
+	return add_query_arg( $args, $provider_modal_endpoint_url );
+};
+$provider_modal_attrs      = static function ( string $modal, string $id = '', array $extra = array() ) use ( $provider_modal_url ): string {
+	$url = $provider_modal_url( $modal, $id, $extra );
+
+	return '' === $url
+		? ''
+		: ' hx-get="' . esc_url( $url ) . '" hx-target="#ran-booster-provider-modal-host" hx-select="unset" hx-swap="innerHTML" hx-sync="#ran-booster-provider-modal-host:replace" hx-push-url="false"';
+};
+$render_add_profile_action = static function ( string $modal, bool $is_primary, bool $at_capacity = false ) use ( $add_credential_url, $add_webhook_url, $credentials_read_only, $file_mods_notice_id, $provider_modal_attrs ): void {
+	$is_webhook = 'webhook' === $modal;
+	$label      = $is_webhook ? __( 'Add webhook secret', 'ran-booster' ) : __( 'Add credential', 'ran-booster' );
+	if ( $credentials_read_only || $at_capacity ) {
+		$describedby = trim( ( $credentials_read_only ? $file_mods_notice_id : '' ) . ( $at_capacity ? ' ran-booster-webhook-capacity-note' : '' ) );
+		$class       = $is_primary ? \RAN\Admin\Component\ButtonClasses::primary() : \RAN\Admin\Component\ButtonClasses::secondary();
+		?>
+		<button type="button" class="<?php echo esc_attr( $class ); ?>" disabled aria-disabled="true" aria-describedby="<?php echo esc_attr( $describedby ); ?>"><?php echo esc_html( $label ); ?></button>
+		<?php
+		return;
+	}
+	$class = $is_primary
+		? \RAN\Admin\Component\ButtonClasses::primary( false, true )
+		: \RAN\Admin\Component\ButtonClasses::secondary( false, true );
+	?>
+	<a href="<?php echo esc_url( $is_webhook ? $add_webhook_url : $add_credential_url ); ?>" class="<?php echo esc_attr( $class . ' ran-booster-open-credential-modal' ); ?>" data-modal="<?php echo esc_attr( $modal ); ?>"<?php echo $provider_modal_attrs( $modal ); // phpcs:ignore WordPress.Security.EscapeOutput.OutputNotEscaped -- $provider_modal_attrs escapes its URL and emits constant attribute tokens. ?>><?php echo esc_html( $label ); ?></a>
+	<?php
+};
+$active_confirm_action = null;
+if ( $credential_authority_held && $is_repository_detail && is_object( $webhook_management ) && method_exists( $webhook_management, 'confirm_remove_action' ) ) {
+	$confirm_repository_label = is_array( $selected_repository_row ) && is_string( $selected_repository_row['repository'] ?? null )
+		? $selected_repository_row['repository']
+		: '';
+	$active_confirm_action    = $webhook_management->confirm_remove_action( $provider['code'], $requested_repository_id, $confirm_repository_label, $provider_return_url );
+} elseif ( $credential_authority_held && isset( $provider_confirm_action ) && is_array( $provider_confirm_action ) ) {
+	$active_confirm_action = $provider_confirm_action;
+}
+$provider_focus_attributes   = array(
+	'data-ran-booster-provider-profile-focus' => true,
+	'tabindex'                                => '-1',
+);
+$provider_heading_attributes = is_array( $active_confirm_action ) ? array() : $provider_focus_attributes;
 ?>
 
 <div id="ran-booster-provider-profile-region" data-ran-booster-admin-mutation-region="provider-profiles"<?php echo '' !== $provider_modal_endpoint_url ? ' data-ran-booster-provider-modal-url="' . esc_url( $provider_modal_endpoint_url ) . '"' : ''; ?>>
@@ -431,7 +449,7 @@ if ( $credential_authority_held && ! $credentials_read_only && ( $has_credential
 <?php
 if ( '' !== $provider_modal_endpoint_url ) {
 	?>
-	<div id="ran-booster-provider-modal-host" data-ran-booster-provider-modal-host hidden></div>
+	<div id="ran-booster-provider-modal-host" data-ran-booster-provider-modal-host hx-history="false" hidden></div>
 	<?php
 }
 $provider_modal_inline_only = true;

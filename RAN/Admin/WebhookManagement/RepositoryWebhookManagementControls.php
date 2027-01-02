@@ -190,7 +190,7 @@ final class RepositoryWebhookManagementControls {
 	/**
 	 * @param array<string,mixed> $model
 	 */
-	// phpcs:ignore Generic.CodeAnalysis.UnusedFunctionParameter.FoundAfterLastUsed -- The included panel view reads $panel_part, $site_notice_id, $manual_setup_available, $manual_disabled_reason, $credential_error, and $webhook_profile_error as local template variables.
+	// phpcs:ignore Generic.CodeAnalysis.UnusedFunctionParameter.FoundAfterLastUsed -- The included panel view reads $panel_part, $site_notice_id, $manual_setup_available, $manual_disabled_reason, $credential_error, $webhook_profile_error, and $manual_setup_modal_url as local template variables.
 	private function render_repository_webhook_panel_model(
 		array $model,
 		string $panel_part,
@@ -198,7 +198,8 @@ final class RepositoryWebhookManagementControls {
 		bool $manual_setup_available = false,
 		string $manual_disabled_reason = '',
 		string $credential_error = '',
-		string $webhook_profile_error = ''
+		string $webhook_profile_error = '',
+		string $manual_setup_modal_url = ''
 	): string {
 		ob_start();
 		if ( null !== ( $model['interaction_request'] ?? null ) ) {
@@ -225,7 +226,8 @@ final class RepositoryWebhookManagementControls {
 		string $repository = '',
 		array $row = array(),
 		string $manual_setup_html = '',
-		?bool $has_webhook_settings = null
+		?bool $has_webhook_settings = null,
+		string $manual_setup_modal_url = ''
 	): ?string {
 		$packages         = is_array( $row['package_summaries'] ?? null ) ? array_filter( $row['package_summaries'], 'is_array' ) : array();
 		$in_use           = array() !== $packages
@@ -367,7 +369,7 @@ final class RepositoryWebhookManagementControls {
 			StatusBadge::for_intent( $readiness_state['badge']['label'], $readiness_state['badge']['intent'] ),
 			$site_blocked ? null : WebhookDisplayModel::state_line_html( $in_use, $verified_at ),
 			is_array( $model ) ? $this->render_repository_webhook_panel_model( $model, 'form', $site_notice_id, $manual_available, $manual_disabled_reason, $credential_error, $webhook_profile_error ) : '',
-			is_array( $model ) ? $this->render_repository_webhook_panel_model( $model, 'actions', $site_notice_id, $manual_available, $manual_disabled_reason ) : '',
+			is_array( $model ) ? $this->render_repository_webhook_panel_model( $model, 'actions', $site_notice_id, $manual_available, $manual_disabled_reason, '', '', $manual_setup_modal_url ) : '',
 			$manual_available ? $manual_setup_html : '',
 			$site_notice,
 			$notices

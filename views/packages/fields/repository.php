@@ -86,7 +86,7 @@ $repository_autofocus    = $has_repository_error && ! ( 'repository_not_found_or
 		<div class="ran-booster-repository-field<?php echo $repository_read_only ? ' ran-booster-repository-field--readonly' : ''; ?>">
 			<input id="ran-booster-repository-name" name="ran_booster[repository]" type="text" class="regular-text ran-booster-repository-input" placeholder="<?php esc_attr_e( 'owner/repo', 'ran-booster' ); ?>" value="<?php echo esc_attr( $repository_value ); ?>" maxlength="512" aria-describedby="<?php echo esc_attr( $repository_described_by ); ?>"<?php wp_readonly( $repository_read_only ); ?><?php echo $repository_read_only ? '' : ' required'; ?><?php echo $repository_update_uri_locked ? ' data-ran-booster-update-uri-locked="1"' : ''; ?><?php echo $has_repository_error ? ' aria-invalid="true"' : ''; ?><?php echo $repository_autofocus ? ' autofocus' : ''; ?>>
 			<?php if ( ! $repository_read_only ) { ?>
-				<button type="submit" name="ran_booster[lookup]" value="1" formnovalidate class="<?php echo esc_attr( \RAN\Admin\Component\ButtonClasses::secondary() . ' ran-booster-open-repository-picker' ); ?>" data-package-type="<?php echo esc_attr( $package_view->get_type() ); ?>" data-ran-booster-repository-lookup data-ran-booster-browse-available="<?php echo $provider_browse_available ? '1' : '0'; ?>"><?php esc_html_e( 'Look up', 'ran-booster' ); ?></button>
+				<button type="submit" name="ran_booster[lookup]" value="1" formnovalidate class="<?php echo esc_attr( \RAN\Admin\Component\ButtonClasses::secondary() . ' ran-booster-open-repository-picker' ); ?>" data-package-type="<?php echo esc_attr( $package_view->get_type() ); ?>" data-ran-booster-repository-lookup data-ran-booster-browse-available="<?php echo $provider_browse_available ? '1' : '0'; ?>" hx-post="<?php echo esc_url( wp_make_link_relative( admin_url( 'admin-ajax.php' ) ) ); ?>" hx-target="#ran-booster-repository-lookup-status" hx-swap="innerHTML" hx-sync="this:replace" hx-params="none" hx-push-url="false" hx-history="false" hx-trigger="click, ran-booster:repository-lookup"><?php esc_html_e( 'Look up', 'ran-booster' ); ?></button>
 			<?php } ?>
 		</div>
 		<?php if ( ! $repository_read_only ) { ?>
@@ -108,12 +108,8 @@ $repository_autofocus    = $has_repository_error && ! ( 'repository_not_found_or
 						<?php if ( null !== $lookup_match ) { ?>
 							<?php
 							if ( 'managed' === $lookup_match[0] ) {
-								$lookup_match_body = '<p>' . esc_html__( 'Already managed by Booster.', 'ran-booster' ) . ' <a href="' . esc_url( $lookup_match[2] ) . '">' . esc_html( sprintf( /* translators: %s: plugin or theme name. */ _x( 'Manage %s', 'package name', 'ran-booster' ), $lookup_match[1] ) ) . '</a></p>'
-									. '<p>'
-									. esc_html__( 'Installing from a subdirectory?', 'ran-booster' ) . ' '
-									. '<a href="#ran-booster-repository-subdirectory" data-ran-booster-managed-match-subfolder>' . esc_html__( 'Open Advanced: branch and subdirectory', 'ran-booster' ) . '</a>, '
-									. esc_html__( 'enter a repository subdirectory, then select Look up again before installing.', 'ran-booster' )
-									. '</p>';
+								// phpcs:ignore WordPress.Security.EscapeOutput.OutputNotEscaped -- RepositoryPickerController::render_managed_match_notice_html() escapes every label and URL.
+								echo \RAN\Admin\RepositoryPickerController::render_managed_match_notice_html( (string) $lookup_match[1], (string) $lookup_match[2] );
 							} else {
 								$lookup_match_auto_selected = isset( $selected_connect ) && is_string( $selected_connect ) && '' !== $selected_connect && isset( $lookup_match[3] ) && $selected_connect === $lookup_match[3];
 								$lookup_match_html          = '' !== (string) $lookup_match[1]
@@ -128,13 +124,12 @@ $repository_autofocus    = $has_repository_error && ! ( 'repository_not_found_or
 								$lookup_match_html .= $lookup_match_auto_selected
 									? ' <a href="#ran-booster-connect">' . esc_html__( 'Choose a different package', 'ran-booster' ) . '</a>'
 									: ' <a href="' . esc_url( $lookup_match[2] ) . '">' . esc_html__( 'Connect it instead', 'ran-booster' ) . '</a>';
-								$lookup_match_body  = '<p>' . $lookup_match_html . '</p>';
+								\RAN\Admin\Component\AdminNotice::print(
+									'info',
+									'<p>' . $lookup_match_html . '</p>',
+									array( 'classes' => array( 'ran-booster-repository-lookup__match' ) )
+								);
 							}
-							\RAN\Admin\Component\AdminNotice::print(
-								'info',
-								$lookup_match_body,
-								array( 'classes' => array( 'ran-booster-repository-lookup__match' ) )
-							);
 							?>
 						<?php } ?>
 					<?php } else { ?>
@@ -142,9 +137,10 @@ $repository_autofocus    = $has_repository_error && ! ( 'repository_not_found_or
 					<?php } ?>
 				<?php } ?>
 			</div>
-			<div class="ran-booster-repository-picker" data-ran-booster-repository-picker-panel<?php echo null !== $lookup_repositories ? '' : ' hidden'; ?>>
+			<template data-ran-booster-managed-match-template><?php echo \RAN\Admin\RepositoryPickerController::render_managed_match_notice_html( '', '#' ); // phpcs:ignore WordPress.Security.EscapeOutput.OutputNotEscaped -- RepositoryPickerController::render_managed_match_notice_html() escapes every label and URL. ?></template>
+			<div id="ran-booster-repository-picker-panel" class="ran-booster-repository-picker" data-ran-booster-repository-picker-panel<?php echo null !== $lookup_repositories ? '' : ' hidden'; ?>>
 				<div class="ran-booster-repository-picker__toolbar">
-					<p class="ran-booster-repository-picker__status">
+					<p id="ran-booster-repository-picker-status" class="ran-booster-repository-picker__status">
 					<?php
 					if ( null !== $lookup_repositories ) {
 						$repo_count = count( $lookup_repositories );
@@ -162,7 +158,7 @@ $repository_autofocus    = $has_repository_error && ! ( 'repository_not_found_or
 						<button type="button" class="<?php echo esc_attr( \RAN\Admin\Component\ButtonClasses::for( 'neutral', 'minimal' ) . ' ran-booster-repository-picker__close' ); ?>" aria-label="<?php esc_attr_e( 'Close repository list', 'ran-booster' ); ?>" hidden><?php esc_html_e( 'Close', 'ran-booster' ); ?></button>
 					</div>
 				</div>
-				<div class="ran-booster-repository-picker__list" aria-busy="false">
+				<div id="ran-booster-repository-picker-list" class="ran-booster-repository-picker__list" aria-busy="false">
 					<?php
 					if ( null !== $lookup_repositories ) {
 						// phpcs:ignore WordPress.Security.EscapeOutput.OutputNotEscaped -- RepositoryPickerController::render_repository_list_items_html() escapes every attribute and label.

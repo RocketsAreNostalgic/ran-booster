@@ -30,8 +30,8 @@ const tables = readCss('../../assets/ran-booster/40-tables-and-pills.css');
 const extensions = readCss('../../assets/ran-booster/55-extensions.css');
 const packages = readCss('../../assets/ran-booster/60-packages.css');
 const settings = readCss('../../assets/ran-booster/65-package-settings.css');
-const responsive = readCss('../../assets/ran-booster/80-responsive.css');
 const onboarding = readCss('../../assets/ran-booster-onboarding.css');
+const portability = readCss('../../assets/ran-booster-portability.css');
 const releaseManagement = readCss(
 	'../../assets/ran-booster-release-management.css'
 );
@@ -375,7 +375,7 @@ test('usage disclosure meets 24px minimum target height and narrow viewports wra
 			/\.ran-booster-public-lookup-profile__controls\s*\{[^}]*flex-wrap:\s*wrap;/,
 		],
 		[
-			responsive,
+			provider,
 			/@media screen and \(max-width:\s*480px\)[\s\S]*\.ran-booster-public-lookup-profile__controls/,
 		],
 	]);
@@ -453,11 +453,14 @@ test('Transporter choice cards, onboarding forced-colors, and no-JS contracts pr
 			.map((match) => match[1])
 			.join('\n');
 	const onboardingForced = forcedColors(onboarding);
+	const portabilityForced = forcedColors(portability);
 	const primitivesForced = forcedColors(primitives);
 
 	assert.ok(
-		onboardingForced.length > 0 && primitivesForced.length > 0,
-		'Expected @media (forced-colors: active) blocks in onboarding and primitives stylesheets.'
+		onboardingForced.length > 0 &&
+			portabilityForced.length > 0 &&
+			primitivesForced.length > 0,
+		'Expected @media (forced-colors: active) blocks in onboarding, portability, and primitives stylesheets.'
 	);
 
 	// Shared choice cards own Transporter's mode buttons, Update source cards, selected checkmark, and forced-colors states.
@@ -524,18 +527,22 @@ test('Transporter choice cards, onboarding forced-colors, and no-JS contracts pr
 		/\.ran-booster-admin\s+:is\(\.ran-booster-choice-card,\s*\.ran-booster-portability__mode\):is\([\s\S]*?:has\(input:disabled\)[\s\S]*?\)\s*\{[^}]*border-color:\s*GrayText;[^}]*color:\s*GrayText;/,
 	]);
 
-	// Retired asymmetric Transporter mode-button layout stays deleted from ran-booster-onboarding.css.
-	assert.doesNotMatch(
-		onboarding,
-		/\.ran-booster-portability__mode-options--(?:native|migration)\b/,
-		'Retired asymmetric Transporter mode-button layout selectors must not remain in ran-booster-onboarding.css.'
-	);
+	// Retired asymmetric Transporter mode-button layout stays deleted from ran-booster-onboarding.css and ran-booster-portability.css.
+	for (const css of [onboarding, portability]) {
+		assert.doesNotMatch(
+			css,
+			/\.ran-booster-portability__mode-options--(?:native|migration)\b/,
+			'Retired asymmetric Transporter mode-button layout selectors must not remain.'
+		);
+	}
 	matchAll(onboardingForced, [
-		/\.ran-booster-portability__landing\s*\{[^}]*border-color:\s*CanvasText;[^}]*background:\s*Canvas;[^}]*color:\s*CanvasText;/,
 		/\.ran-booster-onboarding__welcome-skip[\s\S]*?\{[^}]*\bborder-width:\s*2px;[^}]*\bborder-color:\s*ButtonBorder;[^}]*\bbackground-color:\s*ButtonFace;[^}]*\bcolor:\s*ButtonText;/,
 		/\.ran-booster-onboarding__welcome-skip[\s\S]*?:focus-visible\s*\{[^}]*\boutline-color:\s*Highlight;/,
 	]);
-	matchAll(onboarding, [
+	matchAll(portabilityForced, [
+		/\.ran-booster-portability__landing\s*\{[^}]*border-color:\s*CanvasText;[^}]*background:\s*Canvas;[^}]*color:\s*CanvasText;/,
+	]);
+	matchAll(portability, [
 		/\.ran-booster-portability__mode-group\s*\{\s*display:\s*contents;\s*\}/,
 		/\.no-js\s+\.ran-booster-portability__flow:is\(\[hidden\],\s*:target\)\s*\{\s*display:\s*block;\s*\}/,
 		/\.no-js\s+\.ran-booster-admin\s+\.ran-booster-portability\s+\.hide-if-no-js,\s*\.js\s+\.ran-booster-admin\s+\.ran-booster-portability\s+\.hide-if-js\s*\{\s*display:\s*none;\s*\}/,
@@ -1001,7 +1008,7 @@ test('CSS cascade hygiene enforces zero self-inflicted !important, zero Booster-
 			/\.ran-booster-admin\s+\.ran-booster-activity\s+select\[name="activity_package"\]/,
 		],
 		[
-			onboarding,
+			portability,
 			/\.ran-booster-admin\s+\.ran-booster-portability__review-progress\s*\{/,
 		],
 		[

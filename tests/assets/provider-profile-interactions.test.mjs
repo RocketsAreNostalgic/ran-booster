@@ -9,6 +9,7 @@ import test from 'node:test';
 import { makeEl, makeEvent, readAsset, runAsset } from './helpers.mjs';
 
 const noticeSource = readAsset('ran-booster-notice.js');
+const utilitiesSource = readAsset('ran-booster-utilities.js');
 const source = readAsset('ran-booster-secure-inputs.js');
 const MODAL_ENDPOINT =
 	'https://example.test/wp-admin/admin-ajax.php?action=ran_booster_provider_modal&provider=gh&_wpnonce=read-nonce';
@@ -106,6 +107,11 @@ function boot({
 		});
 	}
 	runAsset(noticeSource, { doc, win });
+	runAsset(utilitiesSource, {
+		doc,
+		win,
+		globals: { URL, Uint8Array, WeakMap, WeakSet, Set, Map, Date },
+	});
 	runAsset(source, {
 		doc,
 		win,

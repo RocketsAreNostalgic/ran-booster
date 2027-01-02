@@ -1,5 +1,5 @@
 // Unit tests for shared window.ranBoosterUiMount, window.ranBoosterDisclosure,
-// and receiver-tabs lifecycle in ran-booster-cards.js + ran-booster.js.
+// and receiver-tabs lifecycle in ran-booster-cards.js + ran-booster-section-tabs.js.
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import {
@@ -11,7 +11,7 @@ import {
 } from './helpers.mjs';
 
 const cardsSource = readAsset('ran-booster-cards.js');
-const mainSource = readAsset('ran-booster.js');
+const mainSource = readAsset('ran-booster-section-tabs.js');
 
 function makeElementApi(throwOnRender = false) {
 	const state = { rendered: [], unmounts: 0 };

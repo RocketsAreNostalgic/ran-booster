@@ -27,34 +27,10 @@
 	min-inline-size: 0;
 }
 
-.ran-booster-admin .ran-booster-settings-section {
-	margin-block-end: var(--ran-booster-card-gap);
-	border: 1px solid var(--wpds-color-stroke-surface-neutral);
-	background: var(--ran-booster-surface);
-}
-
-.ran-booster-admin .ran-booster-settings-section__header {
-	padding-block: var(--ran-booster-card-inset-block-start)
-		var(--ran-booster-space-14);
-	padding-inline: var(--ran-booster-header-inset-inline);
-	border-block-end: 1px solid var(--ran-booster-border);
-}
-
-.ran-booster-admin .ran-booster-settings-section__body {
-	padding-block: var(--ran-booster-space-20)
-		var(--ran-booster-card-inset-block-end);
-	padding-inline: var(--ran-booster-header-inset-inline);
-}
-
 /*
- * Footed section bodies drop bottom padding so their footer band ends flush
- * with the Card border; when create-mode hides Branch install actions for a
- * non-Branch source, restore normal bottom padding.
+ * When create-mode hides Branch install actions for a non-Branch source,
+ * restore normal bottom padding on the footed section body.
  */
-
-.ran-booster-admin .ran-booster-settings-section__body--footed {
-	padding-block-end: 0;
-}
 
 .ran-booster-admin
 	.ran-booster-settings-section__body--footed:where(
@@ -1125,108 +1101,7 @@
 	margin: 0;
 }
 
-/*
- * Shared secure-credential storage facts and guidance list. Rendered on
- * Settings -> Secure credential storage and Troubleshooting -> Installation.
- * All notes, notices, and guidance rows share a flush inline-start edge in
- * both LTR and RTL.
- */
-
-.ran-booster-admin .ran-booster-onboarding__storage-facts {
-	display: grid;
-	grid-template-columns: minmax(0, 1fr);
-	gap: var(--ran-booster-space-16);
-	margin: 0;
-}
-
-/* Short values sit on the label's line; long paths stay stacked. */
-.ran-booster-admin
-	.ran-booster-onboarding__storage-facts
-	> .ran-booster-onboarding__storage-fact--inline {
-	display: flex;
-	align-items: baseline;
-	flex-wrap: wrap;
-	gap: var(--ran-booster-space-12);
-}
-
-.ran-booster-admin
-	.ran-booster-onboarding__storage-facts
-	> .ran-booster-onboarding__storage-fact--inline
-	> :is(dt, dd) {
-	margin: 0;
-}
-
-.ran-booster-admin .ran-booster-onboarding__storage-facts dt {
-	margin-block-end: var(--ran-booster-space-8);
-	color: var(--ran-booster-text-subtle);
-	font-size: var(--ran-booster-font-size-sm);
-	font-weight: var(--ran-booster-font-weight-semibold);
-	letter-spacing: 0.04em;
-	text-transform: uppercase;
-}
-
-.ran-booster-admin .ran-booster-onboarding__storage-facts dd {
-	margin: 0;
-}
-
-.ran-booster-admin
-	:is(
-		.ran-booster-onboarding__storage,
-		.ran-booster-settings__card--storage,
-		.ran-booster-onboarding__storage-facts
-	)
-	code {
-	display: block;
-	margin-inline: 0;
-	padding-block: var(--ran-booster-space-6);
-	padding-inline: var(--ran-booster-space-8);
-	border: 1px solid var(--ran-booster-divider);
-	border-radius: var(--ran-booster-radius-control);
-	background: var(--ran-booster-surface);
-	overflow-wrap: anywhere;
-	white-space: normal;
-}
-
-/* Inline identifiers keep >= 4.5:1 contrast on default, subtle, popover, and tinted notice surfaces. */
-.ran-booster-admin
-	:is(
-		.ran-booster-onboarding__storage,
-		.ran-booster-settings__card--storage,
-		.ran-booster-onboarding__storage-facts
-	)
-	code.ran-booster-onboarding__storage-inline,
-.ran-booster-popover__popup code.ran-booster-onboarding__storage-inline {
-	display: inline;
-	padding-block: 0.125em;
-	padding-inline: 0.35em;
-	border: 0;
-	border-radius: var(--ran-booster-radius-control);
-	background: var(--ran-booster-surface-subtle);
-	color: var(--ran-booster-text);
-	overflow-wrap: anywhere;
-}
-
-.ran-booster-admin
-	:is(.ran-booster-onboarding__storage, .ran-booster-settings__card--storage)
-	.ran-wp-ui-notice
-	code.ran-booster-onboarding__storage-inline {
-	border: 1px solid color-mix(in srgb, currentcolor 14%, transparent);
-	background: color-mix(in srgb, currentcolor 8%, transparent);
-	color: inherit;
-}
-
-.ran-booster-admin
-	:is(.ran-booster-onboarding__storage, .ran-booster-settings__card--storage)
-	.description {
-	color: var(--ran-booster-text-subtle);
-	font-size: var(--ran-booster-font-size-sm);
-}
-
-.ran-booster-admin .ran-booster-onboarding__storage-facts-note {
-	margin-block: var(--ran-booster-space-6) 0;
-	margin-inline: 0;
-}
-
+/* Settings -> Secure credential storage card spacing (shared storage facts live in 25-admin-primitives.css). */
 .ran-booster-admin
 	.ran-booster-settings__card--storage
 	.ran-booster-popover-anchor.ran-booster-onboarding__storage-guidance {
@@ -1268,36 +1143,6 @@
 	.ran-booster-onboarding__storage-delete-note
 	strong {
 	color: var(--ran-booster-text);
-}
-
-.ran-booster-admin .ran-booster-onboarding__storage-actions {
-	margin-block-start: var(--ran-booster-space-14);
-}
-
-.ran-booster-admin .ran-booster-onboarding__storage-documentation,
-.ran-booster-admin .ran-booster-onboarding__storage-manual {
-	margin-block: var(--ran-booster-space-16) 0;
-	margin-inline: 0;
-}
-
-.ran-booster-admin
-	[data-ran-booster-ui-disclosure="settings-storage"].ran-booster-onboarding__storage-manual
-	+ [data-ran-booster-ui-disclosure="settings-storage"].ran-booster-onboarding__storage-discarded {
-	margin-block-start: var(--ran-booster-space-16);
-}
-
-.ran-booster-admin .ran-booster-onboarding__storage-manual :is(ol, ul) {
-	margin-inline-start: var(--ran-booster-space-20);
-}
-
-.ran-booster-admin .ran-booster-onboarding__storage-manual ol > li > ul {
-	margin-inline-start: 0;
-	padding-inline-start: 0;
-}
-
-.ran-booster-admin .ran-booster-onboarding__storage-manual li + li,
-.ran-booster-admin .ran-booster-onboarding__storage-manual li code {
-	margin-block-start: var(--ran-booster-space-6);
 }
 
 /*
@@ -1604,26 +1449,6 @@
 	}
 
 	.ran-booster-admin
-		:is(
-			.ran-booster-onboarding__storage,
-			.ran-booster-settings__card--storage,
-			.ran-booster-onboarding__storage-facts
-		)
-		code.ran-booster-onboarding__storage-inline,
-	.ran-booster-admin
-		:is(
-			.ran-booster-onboarding__storage,
-			.ran-booster-settings__card--storage
-		)
-		.ran-wp-ui-notice
-		code.ran-booster-onboarding__storage-inline,
-	.ran-booster-popover__popup code.ran-booster-onboarding__storage-inline {
-		border: 1px solid CanvasText;
-		background: Canvas;
-		color: CanvasText;
-	}
-
-	.ran-booster-admin
 		.ran-booster-settings__card--storage
 		.ran-booster-onboarding__storage-delete-note {
 		border-block-start-color: CanvasText;
@@ -1786,6 +1611,10 @@ body.js:not(.ran-booster-settings-ready)
 		.ran-booster-package-danger-zone__actions
 		.ran-wp-ui-button {
 		justify-self: stretch;
+	}
+
+	.ran-booster-admin .ran-booster-repository-field .regular-text {
+		inline-size: 100%;
 	}
 
 	.ran-booster-admin

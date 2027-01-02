@@ -160,15 +160,20 @@ $branch_autofocus            = $has_branch_error
 	&& ( ! isset( $package_field_autofocus_enabled ) || true === $package_field_autofocus_enabled )
 	&& ( ! isset( $package_first_error_field ) || '' === $package_first_error_field || 'branch' === $package_first_error_field );
 
+$branch_ajax_url        = wp_make_link_relative( admin_url( 'admin-ajax.php' ) );
+$branch_switch_post_url = isset( $settings_save_url ) && is_string( $settings_save_url ) && '' !== $settings_save_url
+	? wp_make_link_relative( $settings_save_url )
+	: '';
+
 ?>
 	<div class="ran-booster-settings-field ran-booster-settings-field--wide" data-ran-booster-branch-field data-ran-booster-branch-context="<?php echo esc_attr( $branch_context ); ?>" data-ran-booster-branch-package-type="<?php echo esc_attr( $branch_package_type ); ?>">
 		<label for="ran-booster-repository-branch"><?php esc_html_e( 'Repository branch', 'ran-booster' ); ?></label>
 		<div class="ran-booster-branch-field__row">
 			<input id="ran-booster-repository-branch" name="ran_booster[branch]" type="text" class="regular-text ran-booster-branch-input" placeholder="<?php esc_attr_e( 'main, development etc.', 'ran-booster' ); ?>" value="<?php echo esc_attr( $branch_value ); ?>" aria-describedby="<?php echo esc_attr( $branch_described_by ); ?>"<?php echo $has_branch_error ? ' aria-invalid="true"' : ''; ?><?php echo $branch_autofocus ? ' autofocus' : ''; ?><?php echo $branch_form_attr; // phpcs:ignore WordPress.Security.EscapeOutput.OutputNotEscaped -- Escaped attribute string built above. ?> <?php disabled( $branch_read_only ); ?>>
 			<?php if ( ! $branch_read_only ) { ?>
-				<button type="submit" name="ran_booster[branch_lookup]" value="1" formnovalidate class="<?php echo esc_attr( \RAN\Admin\Component\ButtonClasses::secondary() ); ?>" data-ran-booster-branch-lookup data-ran-booster-busy-label="<?php esc_attr_e( 'Looking up…', 'ran-booster' ); ?>"<?php echo $branch_form_attr; // phpcs:ignore WordPress.Security.EscapeOutput.OutputNotEscaped -- Escaped attribute string built above. ?>><?php esc_html_e( 'Look up', 'ran-booster' ); ?></button>
+				<button type="submit" name="ran_booster[branch_lookup]" value="1" formnovalidate class="<?php echo esc_attr( \RAN\Admin\Component\ButtonClasses::secondary() ); ?>" data-ran-booster-branch-lookup data-ran-booster-busy-label="<?php esc_attr_e( 'Looking up…', 'ran-booster' ); ?>" hx-post="<?php echo esc_url( $branch_ajax_url ); ?>" hx-target="#ran-booster-branch-lookup-status" hx-swap="innerHTML" hx-sync="this:replace" hx-params="none" hx-push-url="false" hx-history="false"<?php echo $branch_form_attr; // phpcs:ignore WordPress.Security.EscapeOutput.OutputNotEscaped -- Escaped attribute string built above. ?>><?php esc_html_e( 'Look up', 'ran-booster' ); ?></button>
 				<?php if ( $branch_list_render_controls ) { ?>
-					<button type="submit" name="ran_booster[branch_list]" value="1" formnovalidate class="<?php echo esc_attr( \RAN\Admin\Component\ButtonClasses::secondary() ); ?>" data-ran-booster-branch-list data-ran-booster-busy-label="<?php esc_attr_e( 'Listing…', 'ran-booster' ); ?>"<?php echo $branch_form_attr; // phpcs:ignore WordPress.Security.EscapeOutput.OutputNotEscaped -- Escaped attribute string built above. ?><?php echo $branch_list_supported ? '' : ' hidden'; ?>><?php esc_html_e( 'List branches', 'ran-booster' ); ?></button>
+					<button type="submit" name="ran_booster[branch_list]" value="1" formnovalidate class="<?php echo esc_attr( \RAN\Admin\Component\ButtonClasses::secondary() ); ?>" data-ran-booster-branch-list data-ran-booster-busy-label="<?php esc_attr_e( 'Listing…', 'ran-booster' ); ?>" hx-post="<?php echo esc_url( $branch_ajax_url ); ?>" hx-target="#ran-booster-branch-picker-status" hx-swap="innerHTML" hx-sync="this:replace" hx-params="none" hx-push-url="false" hx-history="false"<?php echo $branch_form_attr; // phpcs:ignore WordPress.Security.EscapeOutput.OutputNotEscaped -- Escaped attribute string built above. ?><?php echo $branch_list_supported ? '' : ' hidden'; ?>><?php esc_html_e( 'List branches', 'ran-booster' ); ?></button>
 				<?php } ?>
 			<?php } ?>
 		</div>
@@ -177,7 +182,7 @@ $branch_autofocus            = $has_branch_error
 		<?php } ?>
 		<p id="ran-booster-repository-branch-help" class="description"><?php esc_html_e( 'Leave empty to use the repository\'s default branch.', 'ran-booster' ); ?></p>
 		<?php if ( ! $branch_read_only ) { ?>
-			<p class="ran-booster-branch-lookup__status<?php echo '' !== $branch_lookup_status_message ? ( $branch_lookup_status_error ? ' is-error' : ' is-ok' ) : ''; ?>" data-ran-booster-branch-lookup-status<?php echo '' === $branch_lookup_status_message ? ' hidden' : ' role="status" aria-live="polite"'; ?>><?php echo $branch_lookup_status_html; // phpcs:ignore WordPress.Security.EscapeOutput.OutputNotEscaped -- ProviderTabLinks::message_with_credential_link_html() escapes text and closed http(s) URL. ?></p>
+			<p id="ran-booster-branch-lookup-status" class="ran-booster-branch-lookup__status<?php echo '' !== $branch_lookup_status_message ? ( $branch_lookup_status_error ? ' is-error' : ' is-ok' ) : ''; ?>" data-ran-booster-branch-lookup-status<?php echo '' === $branch_lookup_status_message ? ' hidden' : ' role="status" aria-live="polite"'; ?>><?php echo $branch_lookup_status_html; // phpcs:ignore WordPress.Security.EscapeOutput.OutputNotEscaped -- ProviderTabLinks::message_with_credential_link_html() escapes text and closed http(s) URL. ?></p>
 			<?php if ( $branch_list_render_controls ) { ?>
 				<div class="ran-booster-repository-picker ran-booster-branch-picker" data-ran-booster-branch-picker-panel<?php echo $branch_list_open ? '' : ' hidden'; ?>>
 					<div class="ran-booster-repository-picker__toolbar ran-booster-branch-picker__toolbar">
@@ -186,8 +191,8 @@ $branch_autofocus            = $has_branch_error
 						<button type="submit" name="ran_booster[branch_list]" value="1" formnovalidate class="hide-if-js <?php echo esc_attr( \RAN\Admin\Component\ButtonClasses::secondary() ); ?>"<?php echo $branch_form_attr; // phpcs:ignore WordPress.Security.EscapeOutput.OutputNotEscaped -- Escaped attribute string built above. ?>><?php esc_html_e( 'Filter', 'ran-booster' ); ?></button>
 						<button type="button" class="hide-if-no-js <?php echo esc_attr( \RAN\Admin\Component\ButtonClasses::for( 'neutral', 'minimal', false, false ) ); ?> ran-booster-branch-picker__close" data-ran-booster-branch-picker-close><?php esc_html_e( 'Close', 'ran-booster' ); ?></button>
 					</div>
-					<div class="ran-booster-repository-picker__status ran-booster-branch-picker__status<?php echo $branch_list_open && ! $branch_field_ok ? ' is-error' : ''; ?>" data-ran-booster-branch-picker-status<?php echo '' === $branch_list_message ? ' hidden' : ' role="status" aria-live="polite"'; ?>><?php echo $branch_list_status_html; // phpcs:ignore WordPress.Security.EscapeOutput.OutputNotEscaped -- ProviderTabLinks::message_with_credential_link_html() escapes text and closed http(s) URL. ?></div>
-					<ul class="ran-booster-repository-picker__list ran-booster-branch-picker__list" data-ran-booster-branch-picker-list<?php echo array() === $branch_list_items ? ' hidden' : ''; ?>>
+					<div id="ran-booster-branch-picker-status" class="ran-booster-repository-picker__status ran-booster-branch-picker__status<?php echo $branch_list_open && ! $branch_field_ok ? ' is-error' : ''; ?>" data-ran-booster-branch-picker-status<?php echo '' === $branch_list_message ? ' hidden' : ' role="status" aria-live="polite"'; ?>><?php echo $branch_list_status_html; // phpcs:ignore WordPress.Security.EscapeOutput.OutputNotEscaped -- ProviderTabLinks::message_with_credential_link_html() escapes text and closed http(s) URL. ?></div>
+					<ul id="ran-booster-branch-picker-list" class="ran-booster-repository-picker__list ran-booster-branch-picker__list" data-ran-booster-branch-picker-list<?php echo array() === $branch_list_items ? ' hidden' : ''; ?>>
 						<?php
 						// phpcs:ignore WordPress.Security.EscapeOutput.OutputNotEscaped -- PackageAdminController::render_branch_picker_items_html() escapes every branch name and attribute.
 						echo \RAN\Admin\PackageAdminController::render_branch_picker_items_html( $branch_list_items, $branch_list_default, $branch_form_attr, false );
@@ -227,6 +232,7 @@ $branch_autofocus            = $has_branch_error
 				'error',
 				'<p data-ran-booster-branch-switch-error-message>' . wp_kses( $branch_switch_error_html, array( 'a' => array( 'href' => true ) ) ) . '</p>',
 				array(
+					'id'         => 'ran-booster-branch-switch-error',
 					'attributes' => array(
 						'data-ran-booster-branch-switch-error' => true,
 						'hidden' => '' === $branch_switch_error_message,
@@ -308,8 +314,21 @@ $branch_autofocus            = $has_branch_error
 					</div>
 				</div>
 			<?php } ?>
+			<?php
+			$branch_switch_htmx_attrs = '' !== $branch_switch_post_url
+				? ' data-ran-booster-enhanced-mutation'
+					. ' data-ran-booster-error-target="#ran-booster-branch-switch-error"'
+					. ' hx-post="' . esc_url( $branch_switch_post_url ) . '"'
+					. ' hx-target="#ran-booster-branch-switch-dialog-host"'
+					. ' hx-swap="innerHTML"'
+					. ' hx-sync="this:drop"'
+					. ' hx-include="#ran-booster-package-edit-form, [form=&quot;ran-booster-package-edit-form&quot;]"'
+					. ' hx-push-url="false"'
+					. ' hx-history="false"'
+				: '';
+			?>
 			<div class="ran-booster-switch-panel__footer ran-booster-branch-switch-actions" data-ran-booster-branch-switch-actions<?php echo ( ! $branch_changed || $branch_switch_confirm_open ) ? ' hidden' : ''; ?>>
-				<button type="submit" name="ran_booster[switch_branch]" value="1" class="<?php echo esc_attr( \RAN\Admin\Component\ButtonClasses::primary() ); ?>" data-ran-booster-branch-switch-trigger data-ran-booster-busy-label="<?php esc_attr_e( 'Checking branch…', 'ran-booster' ); ?>"<?php echo $branch_form_attr; // phpcs:ignore WordPress.Security.EscapeOutput.OutputNotEscaped -- Escaped attribute string built above. ?> <?php disabled( null !== $branch_blocked_reason ); ?>><?php esc_html_e( 'Switch branch', 'ran-booster' ); ?></button>
+				<button type="submit" name="ran_booster[switch_branch]" value="1" class="<?php echo esc_attr( \RAN\Admin\Component\ButtonClasses::primary() ); ?>" data-ran-booster-branch-switch-trigger data-ran-booster-busy-label="<?php esc_attr_e( 'Checking branch…', 'ran-booster' ); ?>"<?php echo $branch_switch_htmx_attrs; // phpcs:ignore WordPress.Security.EscapeOutput.OutputNotEscaped -- Static HTMX attributes with esc_url() applied to hx-post above. ?><?php echo $branch_form_attr; // phpcs:ignore WordPress.Security.EscapeOutput.OutputNotEscaped -- Escaped attribute string built above. ?> <?php disabled( null !== $branch_blocked_reason ); ?>><?php esc_html_e( 'Switch branch', 'ran-booster' ); ?></button>
 				<button type="button" class="hide-if-no-js <?php echo esc_attr( \RAN\Admin\Component\ButtonClasses::for( 'neutral', 'outline', false, false ) ); ?>" data-ran-booster-branch-switch-cancel><?php esc_html_e( 'Cancel', 'ran-booster' ); ?></button>
 			</div>
 		<?php } ?>

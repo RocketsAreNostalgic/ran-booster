@@ -986,4 +986,85 @@ final class PackageAdminControllerBranchToolsTest extends TestCase {
 		self::assertSame( 200, $response['status'] );
 		self::assert_contains_all( $response['html'], array( '>main<', '>develop @ abcdef1<' ) );
 	}
+
+	public function test_branch_htmx_list_and_direct_switch_dialog_responses_enforce_retarget_reselect_and_oob_contracts(): void {
+		$this->grant_edit_caps();
+		$controller = $this->controller_for(
+			$this->make_lister_provider(),
+			$this->stored_plugin( branch: 'main', policy: DeploymentPolicy::AUTOMATIC, revision: 7 )
+		);
+
+		$list_html = PackageAdminController::render_branch_htmx_response(
+			'list',
+			array(
+				'success' => true,
+				'status'  => 200,
+				'data'    => array(
+					'branches'       => array( 'main', 'develop' ),
+					'default_branch' => 'main',
+				),
+			)
+		);
+		self::assert_contains_all(
+			$list_html,
+			array(
+				'<span data-ran-booster-branch-response="1"',
+				'id="ran-booster-branch-picker-list"',
+				'hx-swap-oob="outerHTML"',
+				'data-ran-booster-branch-option="develop"',
+			)
+		);
+
+		$preflight = $controller->dispatch_branch_operation( 'switch_preflight', self::edit_branch_request( 7, array( 'branch' => 'develop' ) ) );
+		self::assertTrue( $preflight['success'] );
+		$dialog = $controller->build_branch_switch_dialog_htmx_response(
+			$preflight['data'],
+			'edit-plugin',
+			'plugin',
+			'example/a&amp;b.php',
+			array(
+				'provider'                            => 'gh',
+				'repository'                          => 'owner/repo',
+				'provider_repository_identity_source' => 'picker',
+				'expected_source_revision'            => '7',
+			)
+		);
+		self::assertSame( 200, $dialog['status'] );
+		self::assertSame(
+			array(
+				'HX-Retarget' => '#ran-booster-branch-switch-dialog-host',
+				'HX-Reswap'   => 'innerHTML',
+				'HX-Reselect' => '[data-ran-booster-branch-switch-dialog-fragment]',
+			),
+			$dialog['headers']
+		);
+		self::assert_contains_all(
+			$dialog['html'],
+			array(
+				'id="ran-booster-branch-switch-confirm-form"',
+				'hx-target="#ran-booster-package-edit-region"',
+				'hx-swap="none"',
+				'data-ran-booster-suppresses-leave-guard',
+				'data-ran-booster-error-target="#ran-booster-package-mutation-error"',
+				'id="ran-booster-branch-switch-dialog-error"',
+				'name="ran_booster[file]" value="example/a&amp;amp;b.php"',
+				'form="ran-booster-branch-switch-confirm-form"',
+			)
+		);
+
+		$error = $controller->build_branch_switch_error_htmx_response(
+			409,
+			array( 'message' => 'Package settings changed before switching branches.' )
+		);
+		self::assertSame( 409, $error['status'] );
+		self::assertSame(
+			array(
+				'HX-Retarget' => '#ran-booster-branch-switch-error',
+				'HX-Reswap'   => 'outerHTML',
+				'HX-Reselect' => '#ran-booster-branch-switch-error',
+			),
+			$error['headers']
+		);
+		self::assertStringContainsString( 'id="ran-booster-branch-switch-error"', $error['html'] );
+	}
 }

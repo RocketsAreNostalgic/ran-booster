@@ -796,4 +796,53 @@ final class PackageConnectControllerTest extends TestCase {
 			providers: $providers
 		);
 	}
+
+	public function test_build_connect_branch_dialog_htmx_response_renders_working_copy_replace_and_refusals(): void {
+		$this->seed_plugin( 'widget/widget.php', 'Widget <Pro>' );
+		$controller = $this->controller( str_repeat( 'a', 40 ) );
+
+		// 1. Replace mode renders mist dialog, disabled confirm button, consent checkbox, and escaped title.
+		$replace = $controller->build_connect_branch_dialog_htmx_response(
+			'install-plugin',
+			$this->connect_request( 'widget/widget.php', array( 'branch' => 'develop' ) )
+		);
+		self::assertSame( 200, $replace['status'] );
+		self::assertStringContainsString( 'data-ran-booster-dialog-tone="mist"', $replace['html'] );
+		self::assertStringContainsString( 'id="ran-booster-connect-branch-form"', $replace['html'] );
+		self::assertStringContainsString( 'data-ran-booster-suppresses-leave-guard', $replace['html'] );
+		self::assertStringContainsString( 'data-ran-booster-connect-branch-consent="replace"', $replace['html'] );
+		self::assertStringContainsString( 'data-ran-booster-connect-branch-confirm', $replace['html'] );
+		self::assertStringContainsString( ' disabled>', $replace['html'] );
+		self::assertStringNotContainsString( 'Widget <Pro>', $replace['html'] );
+
+		// 2. Working copy renders sage dialog, disabled deployment policy, no consent checkbox, and enabled submit.
+		$this->track_temp_path( WP_PLUGIN_DIR );
+		self::make_dir( rtrim( WP_PLUGIN_DIR, '/\\' ) . '/wc-plugin/.git' );
+		$this->seed_plugin( 'wc-plugin/wc-plugin.php', 'WC Plugin' );
+		$working = $controller->build_connect_branch_dialog_htmx_response(
+			'install-plugin',
+			$this->connect_request( 'wc-plugin/wc-plugin.php' )
+		);
+		self::assertSame( 200, $working['status'] );
+		self::assertStringContainsString( 'data-ran-booster-dialog-tone="sage"', $working['html'] );
+		self::assertStringContainsString( 'name="ran_booster[deployment_policy]" value="disabled"', $working['html'] );
+		self::assertStringNotContainsString( 'data-ran-booster-connect-branch-consent', $working['html'] );
+		self::assertStringNotContainsString( ' disabled>', $working['html'] );
+
+		// 3. Ineligible or Update URI mismatch fails closed with HTTP 400 retargeted to #ran-booster-package-mutation-error.
+		$refused = $controller->build_connect_branch_dialog_htmx_response(
+			'install-plugin',
+			$this->connect_request( 'ran-booster/ran-booster.php' )
+		);
+		self::assertSame( 400, $refused['status'] );
+		self::assertSame(
+			array(
+				'HX-Retarget' => '#ran-booster-package-mutation-error',
+				'HX-Reswap'   => 'outerHTML',
+				'HX-Reselect' => '#ran-booster-package-mutation-error',
+			),
+			$refused['headers']
+		);
+		self::assertStringContainsString( 'id="ran-booster-package-mutation-error"', $refused['html'] );
+	}
 }

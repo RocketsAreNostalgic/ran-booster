@@ -58,10 +58,24 @@ if ( ! $repository_read_only && ! $has_non_bundled_provider ) {
 					);
 					$connectable             = array_values( array_filter( $connect_data['choices'], static fn ( array $choice ): bool => $choice['eligible'] ) );
 					$not_connectable         = array_values( array_filter( $connect_data['choices'], static fn ( array $choice ): bool => ! $choice['eligible'] ) );
+					$connect_pivot_url       = isset( $package_view ) && is_object( $package_view ) && is_callable( array( $package_view, 'get_create_page_slug' ) ) && is_callable( array( $package_view, 'get_admin_url' ) )
+						? wp_make_link_relative( add_query_arg( 'page', $package_view->get_create_page_slug(), $package_view->get_admin_url() ) )
+						: '';
+					$connect_htmx_attrs      = '' !== $connect_pivot_url
+						? ' hx-get="' . esc_url( $connect_pivot_url ) . '"'
+							. ' hx-trigger="change, ran-booster:connect-pivot"'
+							. ' hx-target="#wpbody-content"'
+							. ' hx-select="#wpbody-content"'
+							. ' hx-swap="outerHTML show:none"'
+							. ' hx-sync="this:replace"'
+							. ' hx-params="none"'
+							. ' hx-push-url="false"'
+							. ' hx-history="false"'
+						: '';
 					?>
 					<div class="ran-booster-settings-field ran-booster-settings-field--wide ran-booster-package-connect" data-ran-booster-connect data-ran-booster-connect-type="<?php echo esc_attr( $connect_type_label ); ?>" data-ran-booster-connect-managed="<?php echo esc_attr( (string) wp_json_encode( $connect_data['managed'] ) ); ?>">
 						<label for="ran-booster-connect"><?php echo esc_html( 'theme' === $connect_type_label ? __( 'Connect an installed theme', 'ran-booster' ) : __( 'Connect an installed plugin', 'ran-booster' ) ); ?></label>
-						<select id="ran-booster-connect" name="ran_booster[connect]" aria-describedby="ran-booster-connect-help" data-ran-booster-connect-select <?php disabled( ! $package_mutation_available ); ?>>
+						<select id="ran-booster-connect" name="ran_booster[connect]" aria-describedby="ran-booster-connect-help" data-ran-booster-connect-select<?php echo $connect_htmx_attrs; // phpcs:ignore WordPress.Security.EscapeOutput.OutputNotEscaped -- Static HTMX attributes with esc_url() applied to hx-get above. ?> <?php disabled( ! $package_mutation_available ); ?>>
 							<option value=""><?php esc_html_e( 'None', 'ran-booster' ); ?></option>
 							<?php if ( array() !== $connectable ) { ?>
 								<optgroup label="<?php esc_attr_e( 'Can be connected', 'ran-booster' ); ?>">

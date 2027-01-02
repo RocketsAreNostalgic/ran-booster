@@ -110,9 +110,14 @@ final readonly class AdminHttpTransport {
 
 	/**
 	 * Send an HTMX HTML partial response, or fail closed with `HX-Reswap: none` when `$html` is empty.
+	 *
+	 * @param array<string, string> $headers Optional response headers (such as `HX-Retarget`, `HX-Reswap`, `HX-Reselect`).
 	 */
-	public static function send_htmx_fragment( int $status, string $html ): never {
+	public static function send_htmx_fragment( int $status, string $html, #[\SensitiveParameter] array $headers = array() ): never {
 		status_header( $status );
+		foreach ( $headers as $name => $value ) {
+			header( $name . ': ' . $value );
+		}
 		if ( '' === $html ) {
 			header( 'HX-Reswap: none' );
 		} else {

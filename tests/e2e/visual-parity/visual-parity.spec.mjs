@@ -287,7 +287,9 @@ test('captures 38 desktop and mobile visual parity states', async ({
 			'[data-ran-booster-source-choice="release_asset"]'
 		);
 		await expect(choice).toBeEnabled();
-		await choice.click();
+		await byCss(
+			'label[for="ran-booster-source-tab-release_asset"]'
+		).click();
 		const submit = byCss('[data-ran-booster-install-submit="primary"]');
 		await expect(submit).toBeEnabled();
 		await clickButton('About release installs');

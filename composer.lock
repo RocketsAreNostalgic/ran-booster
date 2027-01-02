@@ -4,7 +4,7 @@
         "Read more about it at https://getcomposer.org/doc/01-basic-usage.md#installing-dependencies",
         "This file is @generated automatically"
     ],
-    "content-hash": "d239cd41d18585deb8ccdc7a42121a77",
+    "content-hash": "38f7990665549ede7a6b76b200845385",
     "packages": [
         {
             "name": "rocketsarenostalgic/booster-github",
@@ -113,16 +113,16 @@
         },
         {
             "name": "rocketsarenostalgic/updater-support",
-            "version": "v1.0.0-beta.23",
+            "version": "v1.0.0-beta.24",
             "source": {
                 "type": "git",
                 "url": "https://github.com/RocketsAreNostalgic/ran-updater-support.git",
-                "reference": "ac684965aced07cc5e2d4c27a591fbc7d70bd22f"
+                "reference": "7e128048e56abe6afc06973449e97370995ccf2b"
             },
             "dist": {
                 "type": "zip",
-                "url": "https://api.github.com/repos/RocketsAreNostalgic/ran-updater-support/zipball/ac684965aced07cc5e2d4c27a591fbc7d70bd22f",
-                "reference": "ac684965aced07cc5e2d4c27a591fbc7d70bd22f",
+                "url": "https://api.github.com/repos/RocketsAreNostalgic/ran-updater-support/zipball/7e128048e56abe6afc06973449e97370995ccf2b",
+                "reference": "7e128048e56abe6afc06973449e97370995ccf2b",
                 "shasum": ""
             },
             "require": {
@@ -169,9 +169,6 @@
                 "test:unit": [
                     "@php vendor/bin/phpunit --bootstrap vendor/autoload.php --do-not-cache-result --fail-on-warning tests/Unit"
                 ],
-                "test:package-directory": [
-                    "php tests/package-directory.php"
-                ],
                 "test:working-copy": [
                     "php tests/working-copy.php"
                 ],
@@ -201,7 +198,6 @@
                     "@test:analysis-coverage",
                     "@test:contract",
                     "@test:unit",
-                    "@test:package-directory",
                     "@test:working-copy",
                     "@test:failure-text",
                     "@test:failure-text-mutation",
@@ -241,20 +237,20 @@
                 "security": "https://github.com/RocketsAreNostalgic/ran-updater-support/security/advisories/new",
                 "source": "https://github.com/RocketsAreNostalgic/ran-updater-support"
             },
-            "time": "2026-12-27T21:38:08+00:00"
+            "time": "2027-01-01T21:39:20+00:00"
         },
         {
             "name": "rocketsarenostalgic/wp-branch-updater",
-            "version": "v1.0.0-beta.25",
+            "version": "v1.0.0-beta.26",
             "source": {
                 "type": "git",
                 "url": "https://github.com/RocketsAreNostalgic/ran-wp-branch-updater.git",
-                "reference": "2079c806d48075cd37a80082feda78bdfc99db7d"
+                "reference": "ce99d613ba51e7610311b2188716641275474266"
             },
             "dist": {
                 "type": "zip",
-                "url": "https://api.github.com/repos/RocketsAreNostalgic/ran-wp-branch-updater/zipball/2079c806d48075cd37a80082feda78bdfc99db7d",
-                "reference": "2079c806d48075cd37a80082feda78bdfc99db7d",
+                "url": "https://api.github.com/repos/RocketsAreNostalgic/ran-wp-branch-updater/zipball/ce99d613ba51e7610311b2188716641275474266",
+                "reference": "ce99d613ba51e7610311b2188716641275474266",
                 "shasum": ""
             },
             "require": {
@@ -262,13 +258,14 @@
                 "ext-json": "*",
                 "ext-zip": "*",
                 "php": "^8.3",
-                "rocketsarenostalgic/updater-support": "^1.0.0-beta.23"
+                "rocketsarenostalgic/updater-support": "^1.0.0-beta.24"
             },
             "require-dev": {
                 "phpcompatibility/php-compatibility": "10.0.0-alpha2",
                 "phpcompatibility/phpcompatibility-paragonie": "2.0.0-alpha2",
                 "phpcompatibility/phpcompatibility-wp": "3.0.0-alpha2",
                 "phpstan/phpstan": "^2.1",
+                "phpunit/phpunit": "^11.0",
                 "rocketsarenostalgic/coding-standards": "^2.0",
                 "szepeviktor/phpstan-wordpress": "^2.0"
             },
@@ -283,6 +280,9 @@
                 }
             },
             "autoload-dev": {
+                "psr-4": {
+                    "RAN\\WPBranchUpdater\\V1\\Tests\\": "tests/"
+                },
                 "classmap": [
                     "tests/Support/"
                 ]
@@ -291,50 +291,8 @@
                 "test:analysis-bootstrap": [
                     "bash tests/analysis-bootstrap.sh"
                 ],
-                "test:architecture": [
-                    "@php tests/architecture-normalisation-baseline.php"
-                ],
-                "test:archive": [
-                    "@php tests/archive-normalisation-baseline.php"
-                ],
-                "test:expanded-admission": [
-                    "@php tests/archive-expanded-admission.php"
-                ],
-                "test:prepared-archive": [
-                    "@php tests/prepared-archive-facts.php"
-                ],
-                "test:runner": [
-                    "@php tests/admitted-runner.php"
-                ],
-                "test:entrypoints-plugin": [
-                    "@php tests/runner-entrypoints-plugin.php"
-                ],
-                "test:entrypoints-theme": [
-                    "@php tests/runner-entrypoints-theme.php"
-                ],
-                "test:entrypoints-guards": [
-                    "@php tests/runner-entrypoints-guards.php"
-                ],
-                "test:entrypoints-theme-roots": [
-                    "@php tests/runner-entrypoints-theme-roots.php"
-                ],
-                "test:identifier": [
-                    "@php tests/installed-package-identifier.php"
-                ],
-                "test:error-code": [
-                    "@php tests/core-package-error-code.php"
-                ],
-                "test:screening": [
-                    "@php tests/failure-detail-screening.php"
-                ],
-                "test:reasons": [
-                    "@php tests/failure-reasons.php"
-                ],
-                "test:reasons-wordpress": [
-                    "@php tests/failure-reasons-wordpress.php"
-                ],
-                "test:updater-lock": [
-                    "@php tests/updater-lock-scope.php"
+                "test:unit": [
+                    "phpunit --configuration phpunit.xml --fail-on-deprecation --fail-on-phpunit-deprecation"
                 ],
                 "standards": [
                     "phpcs --standard=.phpcs.xml -s && phpcs --standard=.phpcs-cli-compat.xml -s"
@@ -365,21 +323,7 @@
                 "test": [
                     "@test:analysis-bootstrap",
                     "@test:naming",
-                    "@test:architecture",
-                    "@test:archive",
-                    "@test:expanded-admission",
-                    "@test:prepared-archive",
-                    "@test:runner",
-                    "@test:entrypoints-plugin",
-                    "@test:entrypoints-theme",
-                    "@test:entrypoints-guards",
-                    "@test:entrypoints-theme-roots",
-                    "@test:identifier",
-                    "@test:error-code",
-                    "@test:screening",
-                    "@test:reasons",
-                    "@test:reasons-wordpress",
-                    "@test:updater-lock",
+                    "@test:unit",
                     "@test:release-control"
                 ],
                 "test:naming": [
@@ -417,20 +361,20 @@
                 "security": "https://github.com/RocketsAreNostalgic/ran-wp-branch-updater/security/advisories/new",
                 "source": "https://github.com/RocketsAreNostalgic/ran-wp-branch-updater"
             },
-            "time": "2026-12-27T23:11:41+00:00"
+            "time": "2027-01-02T02:56:45+00:00"
         },
         {
             "name": "rocketsarenostalgic/wp-release-updater",
-            "version": "v1.0.0-beta.40",
+            "version": "v1.0.0-beta.41",
             "source": {
                 "type": "git",
                 "url": "https://github.com/RocketsAreNostalgic/ran-wp-release-updater.git",
-                "reference": "41cd91ee98fe387cee8fb797da22b16746e94a90"
+                "reference": "62e3c13ad732f6dc32b0c75c29eda1449f36c548"
             },
             "dist": {
                 "type": "zip",
-                "url": "https://api.github.com/repos/RocketsAreNostalgic/ran-wp-release-updater/zipball/41cd91ee98fe387cee8fb797da22b16746e94a90",
-                "reference": "41cd91ee98fe387cee8fb797da22b16746e94a90",
+                "url": "https://api.github.com/repos/RocketsAreNostalgic/ran-wp-release-updater/zipball/62e3c13ad732f6dc32b0c75c29eda1449f36c548",
+                "reference": "62e3c13ad732f6dc32b0c75c29eda1449f36c548",
                 "shasum": ""
             },
             "require": {
@@ -447,7 +391,7 @@
                 "phpstan/phpstan": "^2.1",
                 "phpunit/phpunit": "^11.0",
                 "rocketsarenostalgic/coding-standards": "^2.0",
-                "rocketsarenostalgic/updater-support": "^1.0.0-beta.23",
+                "rocketsarenostalgic/updater-support": "^1.0.0-beta.24",
                 "szepeviktor/phpstan-wordpress": "^2.0"
             },
             "suggest": {
@@ -537,7 +481,7 @@
                 "security": "https://github.com/RocketsAreNostalgic/ran-wp-release-updater/security/advisories/new",
                 "source": "https://github.com/RocketsAreNostalgic/ran-wp-release-updater"
             },
-            "time": "2026-12-28T14:55:34+00:00"
+            "time": "2027-01-02T02:58:33+00:00"
         }
     ],
     "packages-dev": [

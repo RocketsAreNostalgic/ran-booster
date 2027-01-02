@@ -114,7 +114,6 @@ $ran_booster_source         = dirname( __DIR__, 2 ) . '/vendor/rocketsarenostalg
 $ran_booster_fixture        = sys_get_temp_dir() . '/ran-booster-runtime-copies-' . bin2hex( random_bytes( 8 ) );
 $ran_booster_protocol_files = array(
 	'bootstrap.php'                            => array( '/(\$protocol\s*=\s*|protocol_version\'\s*=>\s*)16\b|_broker_p16/', 6 ),
-	'runtime.php'                              => array( '/_broker_p16/', 2 ),
 	'src/Runtime/RequestBroker.php'            => array( '/(PROTOCOL_VERSION\s*=\s*)16\b|_broker_p16/', 3 ),
 	'src/Runtime/RequestProtocolValidator.php' => array( '/(PROTOCOL_VERSION\s*=\s*|expected\s+)16\b/', 2 ),
 );

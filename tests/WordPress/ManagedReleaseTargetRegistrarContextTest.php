@@ -419,13 +419,13 @@ final class ManagedReleaseTargetRegistrarContextTest extends TestCase {
 		[ $wpdb, $self_updater, $staged_root, $staged_dir, $upgrader, $lock_token ] = $this->begin_self_update_attempt( $booster_dir, $release_zip, $plugin_root . '/staged', '2.0.0', 2, $other_dir );
 		$pending = ( new ReflectionProperty( $self_updater, 'attempt' ) )->getValue( $self_updater );
 		self::assertInstanceOf( InstallAttempt::class, $pending );
-		self::assertSame( array( true, false, true, false, $staged_dir, true ), array( $pending->extraction_admitted, $pending->staging_verified(), $this->apply_wp_filter( 'upgrader_pre_install', true, self::SELF_HOOK_EXTRA ), $pending->staging_verified(), $this->apply_wp_filter( 'upgrader_source_selection', $staged_dir, $staged_root, $upgrader, self::SELF_HOOK_EXTRA ), $pending->staging_verified() ) );
+		self::assertSame( array( true, false, true, false, $staged_dir, true ), array( $pending->is_extraction_admitted(), $pending->staging_verified(), $this->apply_wp_filter( 'upgrader_pre_install', true, self::SELF_HOOK_EXTRA ), $pending->staging_verified(), $this->apply_wp_filter( 'upgrader_source_selection', $staged_dir, $staged_root, $upgrader, self::SELF_HOOK_EXTRA ), $pending->staging_verified() ) );
 
 		$this->write_fixture_file( $booster_dir . '/ran-booster.php', self::plugin_header( 'RAN Booster', '2.0.0', self::SELF_UPDATE_URI ) );
 		self::assert_wp_error_code( $this->apply_wp_filter( 'upgrader_pre_download', false, 'ran-wp-release-updater:v1:repeat', $upgrader, self::SELF_HOOK_EXTRA ), 'ran_booster_native_update_unsupported_context' );
 		self::assert_wp_error_code( $this->apply_wp_filter( 'upgrader_pre_install', true, self::SELF_HOOK_EXTRA ), 'ran_booster_native_update_unsupported_context' );
 		self::assert_wp_error_code( $this->apply_wp_filter( 'upgrader_source_selection', new WP_Error( 'repeat_source', 'repeat' ), '/tmp', $upgrader, self::SELF_HOOK_EXTRA ), 'repeat_source' );
-		self::assertSame( array( true, true, $lock_token, 0 ), array( $pending->active, $pending->staging_verified(), $wpdb->lock_value, $wpdb->delete_count ) );
+		self::assertSame( array( true, true, $lock_token, 0 ), array( $pending->is_active(), $pending->staging_verified(), $wpdb->lock_value, $wpdb->delete_count ) );
 
 		$install_result = array(
 			'source'             => $staged_dir,
@@ -437,7 +437,7 @@ final class ManagedReleaseTargetRegistrarContextTest extends TestCase {
 			'clear_destination'  => true,
 		);
 		self::assertSame( $install_result, $this->apply_wp_filter( 'upgrader_install_package_result', $install_result, self::SELF_HOOK_EXTRA ) );
-		self::assertTrue( $pending->install_result_captured );
+		self::assertSame( 'install_result_captured', $pending->last_observed_step() );
 
 		$this->do_wp_action(
 			'upgrader_process_complete',
@@ -449,7 +449,7 @@ final class ManagedReleaseTargetRegistrarContextTest extends TestCase {
 				'plugins' => array( self::SELF_PLUGIN ),
 			)
 		);
-		self::assertSame( array( true, null ), array( $pending->completion_observed, $self_updater->status()['last_native_outcome'] ) );
+		self::assertSame( array( true, null ), array( $pending->completed_with_result( $install_result ), $self_updater->status()['last_native_outcome'] ) );
 		self::assert_wp_error_code( $this->apply_wp_filter( 'upgrader_pre_download', false, 'invalid-token', $upgrader, self::plugin_update_extra( 'other-plugin/other-plugin.php' ) ), 'ran_wp_release_updater_unverified_pre_download' );
 
 		$this->do_wp_action( 'shutdown' );
@@ -463,7 +463,7 @@ final class ManagedReleaseTargetRegistrarContextTest extends TestCase {
 
 		$t_pending = ( new ReflectionProperty( $t_updater, 'attempt' ) )->getValue( $t_updater );
 		self::assertInstanceOf( InstallAttempt::class, $t_pending );
-		self::assertSame( array( false, false, null, 1 ), array( $t_pending->staging_verified(), $t_pending->active, $t_wpdb->lock_value, $t_wpdb->delete_count ) );
+		self::assertSame( array( false, false, null, 1 ), array( $t_pending->staging_verified(), $t_pending->is_active(), $t_wpdb->lock_value, $t_wpdb->delete_count ) );
 	}
 
 	private function assert_offer_cache_skip_memoize_and_failure_recovery(): void {

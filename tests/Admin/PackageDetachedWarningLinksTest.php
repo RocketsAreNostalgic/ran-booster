@@ -328,7 +328,7 @@ final class PackageDetachedWarningLinksTest extends TestCase {
 		ob_start();
 		require dirname( __DIR__, 2 ) . '/views/packages/fields/branch.php';
 		$view_html = (string) ob_get_clean();
-		self::assertStringContainsString( '<p data-ran-booster-branch-switch-error-message>' . $expected_html . '</p>', $view_html );
+		self::assertStringContainsString( '<p data-ran-booster-branch-switch-error-message data-ran-booster-ui-notice-primary>' . $expected_html . '</p>', $view_html );
 	}
 
 	/** @return iterable<string, array{string, string, array<string, bool>, bool, string}> */

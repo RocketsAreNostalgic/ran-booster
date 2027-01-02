@@ -46,10 +46,9 @@ use WP_Error;
 /** @internal Core package-mutation request and signed-feedback owner. */
 final class PackageAdminController {
 
-	public const BRANCH_LIST_AJAX_ACTION             = 'ran_booster_list_branches';
-	public const BRANCH_LOOKUP_AJAX_ACTION           = 'ran_booster_lookup_branch';
-	public const BRANCH_SWITCH_PREFLIGHT_AJAX_ACTION = 'ran_booster_branch_switch_preflight';
-	public const BRANCH_NONCE_ACTION                 = 'ran-booster-branch-tools';
+	public const BRANCH_LIST_AJAX_ACTION   = 'ran_booster_list_branches';
+	public const BRANCH_LOOKUP_AJAX_ACTION = 'ran_booster_lookup_branch';
+	public const BRANCH_NONCE_ACTION       = 'ran-booster-branch-tools';
 
 	/** @var array<string, array<string, mixed>> Request-scoped no-JS branch lookup/list/switch state keyed by context ("create:plugin", etc.). */
 	private static array $branch_field_results = array();
@@ -92,10 +91,16 @@ final class PackageAdminController {
 	}
 
 	private function assert_htmx_nonce( string $action, string $query_arg = '_wpnonce' ): void {
+		$trigger      = is_string( $_SERVER['HTTP_HX_TRIGGER'] ?? null ) ? trim( (string) $_SERVER['HTTP_HX_TRIGGER'] ) : ''; // phpcs:ignore WordPress.Security.ValidatedSanitizedInput.InputNotSanitized -- Exact allowlist comparison against fixed form IDs.
+		$error_target = match ( $trigger ) {
+			'ran-booster-connect-branch-form'        => 'ran-booster-connect-branch-dialog-error',
+			'ran-booster-branch-switch-confirm-form' => 'ran-booster-branch-switch-dialog-error',
+			default                                  => 'ran-booster-package-mutation-error',
+		};
 		\RAN\Admin\Component\NonceField::assert_htmx_nonce(
 			$action,
 			$query_arg,
-			'ran-booster-package-mutation-error'
+			$error_target
 		);
 	}
 
@@ -106,12 +111,21 @@ final class PackageAdminController {
 			&& 'ran-booster-package-edit-region' === ( $_SERVER['HTTP_HX_TARGET'] ?? null );
 	}
 
+	/** Whether this request was submitted from the Direct Branch Switch modal confirmation form. */
+	private static function is_branch_switch_dialog_submit(): bool {
+		return AdminHttpTransport::is_htmx_request()
+			&& 'ran-booster-branch-switch-confirm-form' === ( $_SERVER['HTTP_HX_TRIGGER'] ?? null );
+	}
+
 	/** Emit a retargeted HTMX error/warning + conditional lock-owner OOB fragment for non-409/non-field-validation edit failures; otherwise return false. */
 	private function fail_scoped_edit_htmx( Dashboard $dashboard, string $action, int $status, ?string $lock_holder = null, ?string $fallback_message = null ): bool {
 		if ( ! self::is_scoped_edit_htmx_request( $action ) ) {
 			return false;
 		}
-		$notice = null;
+		$error_target = self::is_branch_switch_dialog_submit()
+			? 'ran-booster-branch-switch-dialog-error'
+			: 'ran-booster-package-mutation-error';
+		$notice       = null;
 		foreach ( array_reverse( is_array( $dashboard->messages ) ? $dashboard->messages : array() ) as $entry ) {
 			if ( is_array( $entry ) && in_array( $entry['type'] ?? null, array( 'error', 'warning' ), true ) && is_string( $entry['message'] ?? null ) && '' !== trim( $entry['message'] ) ) {
 				$notice = $entry;
@@ -126,16 +140,16 @@ final class PackageAdminController {
 			? \RAN\Admin\Component\AdminNotice::markup(
 				(string) $notice['type'],
 				'<p data-ran-booster-ui-notice-primary>' . wp_kses( $raw, $allowed ) . '</p>',
-				array( 'id' => 'ran-booster-package-mutation-error', 'global' => true, 'attributes' => array( 'data-ran-booster-admin-mutation-error' => true, 'data-feedback-key' => $key, 'role' => 'warning' === $notice['type'] ? 'status' : 'alert', 'tabindex' => '-1' ) ) // phpcs:ignore WordPress.Arrays.ArrayDeclarationSpacing.AssociativeArrayFound -- Compact notice option map.
+				array( 'id' => $error_target, 'global' => 'ran-booster-package-mutation-error' === $error_target, 'attributes' => array( 'data-ran-booster-admin-mutation-error' => true, 'data-feedback-key' => $key, 'role' => 'warning' === $notice['type'] ? 'status' : 'alert', 'tabindex' => '-1' ) ) // phpcs:ignore WordPress.Arrays.ArrayDeclarationSpacing.AssociativeArrayFound -- Compact notice option map.
 			)
 			: null;
-		$lock_oob = self::lock_owner_oob_markup( $lock_holder );
+		$lock_oob = self::lock_owner_oob_markup( $lock_holder, $error_target );
 
 		ob_start();
 		\RAN\Admin\Component\NonceField::respond_htmx_error(
 			$status,
 			$plain,
-			'ran-booster-package-mutation-error',
+			$error_target,
 			terminate: static function () use ( $override, $lock_oob ): never {
 				$body = (string) ob_get_clean();
 				echo ( $override ?? $body ) . $lock_oob; // phpcs:ignore WordPress.Security.EscapeOutput.OutputNotEscaped -- NonceField, AdminNotice, and views/updater-lock-owner.php escape every dynamic value.
@@ -147,7 +161,7 @@ final class PackageAdminController {
 	}
 
 	/** Build HTMX OOB markup appending the current refusing lock owner when still held; empty otherwise. */
-	private static function lock_owner_oob_markup( ?string $lock_holder ): string {
+	private static function lock_owner_oob_markup( ?string $lock_holder, string $error_target = 'ran-booster-package-mutation-error' ): string {
 		if ( null === $lock_holder || 1 !== preg_match( WordPressUpdaterLock::OWNER_TOKEN, $lock_holder ) ) {
 			return '';
 		}
@@ -163,7 +177,7 @@ final class PackageAdminController {
 		require dirname( __DIR__, 2 ) . '/views/updater-lock-owner.php';
 		$markup = (string) ob_get_clean();
 
-		return '' === $markup ? '' : '<div hx-swap-oob="afterend:#ran-booster-package-mutation-error">' . $markup . '</div>';
+		return '' === $markup ? '' : '<div hx-swap-oob="afterend:#' . esc_attr( $error_target ) . '">' . $markup . '</div>';
 	}
 
 	/**
@@ -248,6 +262,9 @@ final class PackageAdminController {
 			$package_type = 'edit-plugin' === $action ? 'plugin' : 'theme';
 			self::record_branch_field_result( 'edit:' . $package_type, null );
 			self::record_form_field_errors( 'edit:' . $package_type, array() );
+			if ( AdminHttpTransport::is_htmx_request() && $this->enabled( $request, 'switch_branch' ) ) {
+				$this->send_htmx_branch_switch_preflight( $action, $package_type, $target_identifier, $request );
+			}
 			if ( $this->handle_no_js_branch_action( 'edit', $package_type, $request, $target_identifier ) ) {
 				return false;
 			}
@@ -279,8 +296,14 @@ final class PackageAdminController {
 		if ( in_array( $action, array( 'edit-plugin', 'edit-theme' ), true ) ) {
 			$stored_package = $this->stored_package_with_available_provider( $dashboard, $action, $request, $target_identifier );
 			if ( ! $stored_package instanceof Package ) {
-				return false;
+				return self::is_branch_switch_dialog_submit()
+					? $this->fail_scoped_edit_htmx( $dashboard, $action, 409 )
+					: false;
 			}
+		}
+		if ( $is_connect && AdminHttpTransport::is_htmx_request() && $this->enabled( $request, 'connect_consent_dialog' ) ) {
+			$response = $this->build_connect_branch_dialog_htmx_response( $action, $request );
+			AdminHttpTransport::send_htmx_fragment( $response['status'], $response['html'], $response['headers'] );
 		}
 		$connect = null;
 		if ( $is_connect ) {
@@ -304,7 +327,7 @@ final class PackageAdminController {
 			}
 			$request = $this->resolve( $dashboard, $action, $request, $stored_package );
 			if ( null === $request ) {
-				return isset( self::$form_field_errors[ 'edit:' . ( 'edit-plugin' === $action ? 'plugin' : 'theme' ) ] )
+				return isset( self::$form_field_errors[ 'edit:' . ( 'edit-plugin' === $action ? 'plugin' : 'theme' ) ] ) && ! self::is_branch_switch_dialog_submit()
 					? false
 					: $this->fail_scoped_edit_htmx( $dashboard, $action, 400 );
 			}
@@ -353,7 +376,16 @@ final class PackageAdminController {
 			}
 		}
 
-		return $dashboard->post_package_operation( $action, $request );
+		$result = $dashboard->post_package_operation( $action, $request );
+		if ( is_string( $result )
+			&& null !== $connect
+			&& AdminHttpTransport::is_htmx_request()
+			&& 'ran-booster-connect-branch-form' === ( $_SERVER['HTTP_HX_TRIGGER'] ?? null ) ) {
+			\RAN\Activity\ActivityStore::announce_held();
+			AdminHttpTransport::redirect( $result, null, htmx_full_redirect: true );
+		}
+
+		return $result;
 	}
 
 	/** @param array<string, mixed> $request */
@@ -560,7 +592,10 @@ final class PackageAdminController {
 			return $this->fail_scoped_edit_htmx( $dashboard, $action, 400, $captured_lock );
 		} catch ( DeploymentStorageFailure $failure ) {
 			if ( null !== $failure->get_active_correlation_id() ) {
-				return $this->active_deployment( $dashboard, $failure, $action );
+				$this->active_deployment( $dashboard, $failure, $action );
+				return self::is_branch_switch_dialog_submit()
+					? $this->fail_scoped_edit_htmx( $dashboard, $action, 409, $captured_lock )
+					: false;
 			}
 			$this->manual_failure( $dashboard, $add_context_message, $failure, $action );
 			return $this->fail_scoped_edit_htmx( $dashboard, $action, 400, $captured_lock );
@@ -573,7 +608,9 @@ final class PackageAdminController {
 					'step'      => 'package_repository_change',
 				)
 			);
-			return false;
+			return self::is_branch_switch_dialog_submit()
+				? $this->fail_scoped_edit_htmx( $dashboard, $action, 409, $captured_lock )
+				: false;
 		} catch ( PackageFolderMismatch $failure ) {
 			$this->folder_mismatch( $action, $failure, $add_context_message );
 			return $this->fail_scoped_edit_htmx( $dashboard, $action, 400, $captured_lock );
@@ -685,7 +722,9 @@ final class PackageAdminController {
 					'step'         => 'package_edit_conflict',
 				)
 			);
-			return false;
+			return self::is_branch_switch_dialog_submit()
+				? $this->fail_scoped_edit_htmx( $dashboard, $action, 409, $captured_lock )
+				: false;
 		}
 		if ( 'failed' === $status && array_key_exists( 'correlation_id', $result ) ) {
 			$deployment_action = 'edit' === $operation->operation ? 'update-' . $operation->package_type : $action;
@@ -1692,61 +1731,399 @@ final class PackageAdminController {
 		$this->handle_branch_ajax( 'lookup' );
 	}
 
-	public function handle_branch_switch_preflight(): void {
-		$request  = $GLOBALS['_POST'] ?? null;
-		$response = $this->process_branch_switch_preflight_htmx_request( is_array( $request ) ? $request : array() );
-		AdminHttpTransport::send_htmx_fragment( $response['status'], $response['html'] );
+	/**
+	 * Print escaped `ran_booster[...]` hidden inputs, always double-encoding so literal HTML entities survive browser round-trip.
+	 *
+	 * @param array<string, string> $fields
+	 */
+	private static function render_hidden_inputs( array $fields ): void {
+		foreach ( $fields as $name => $value ) {
+			$escaped = htmlspecialchars( $value, ENT_QUOTES | ENT_SUBSTITUTE, 'UTF-8', true );
+			echo '<input type="hidden" name="ran_booster[' . esc_attr( $name ) . ']" value="' . $escaped . '">' . "\n"; // phpcs:ignore WordPress.Security.EscapeOutput.OutputNotEscaped -- Values double-encoded via htmlspecialchars() above.
+		}
 	}
 
 	/**
-	 * Process an HTMX direct branch-to-branch switch preflight POST and return the Dialog or error fragment.
+	 * Build safe error HTML for a Direct Branch Switch failure or rate-limit payload.
 	 *
-	 * @param array<string, mixed> $request
-	 * @return array{status:int,html:string}
+	 * @param array<string, mixed> $data
 	 */
-	public function process_branch_switch_preflight_htmx_request( array $request ): array {
-		$package_type = is_string( $request['package_type'] ?? null ) ? sanitize_key( wp_unslash( $request['package_type'] ) ) : 'plugin';
-		$required_cap = 'theme' === $package_type ? 'update_themes' : 'update_plugins';
-		$nonce        = is_string( $request['nonce'] ?? null ) ? sanitize_text_field( wp_unslash( $request['nonce'] ) ) : '';
-		if ( ! current_user_can( 'manage_options' )
-			|| ! current_user_can( $required_cap )
-			|| ! AdminHttpTransport::verify_nonce( $nonce, self::BRANCH_NONCE_ACTION ) ) {
-			return array(
-				'status' => 403,
-				'html'   => '',
-			);
+	private static function resolve_branch_switch_error_html( array $data ): string {
+		$rate_limit = is_array( $data['rate_limit'] ?? null ) ? $data['rate_limit'] : null;
+		if ( null !== $rate_limit ) {
+			$error_html = ProviderFailure::rate_limit_html( $rate_limit );
+			$suffix     = is_string( $data['message_suffix'] ?? null ) ? trim( $data['message_suffix'] ) : '';
+			return '' !== $suffix ? $error_html . ' ' . esc_html( $suffix ) : $error_html;
 		}
-		$result = $this->dispatch_branch_operation( 'switch_preflight', $request );
-		if ( ! $result['success'] ) {
-			$reason = is_string( $result['data']['reason'] ?? null ) ? $result['data']['reason'] : '';
-			if ( 'forbidden' === $reason || 'stale' === $reason ) {
-				return array(
-					'status' => 'stale' === $reason ? 409 : 403,
-					'html'   => '',
-				);
-			}
-			$rate_limit = is_array( $result['data']['rate_limit'] ?? null ) ? $result['data']['rate_limit'] : null;
-			if ( null !== $rate_limit ) {
-				$error_html = ProviderFailure::rate_limit_html( $rate_limit );
-				$suffix     = is_string( $result['data']['message_suffix'] ?? null ) ? trim( $result['data']['message_suffix'] ) : '';
-				if ( '' !== $suffix ) {
-					$error_html .= ' ' . esc_html( $suffix );
-				}
-			} else {
-				$error_data = $result['data'];
-				if ( ! is_string( $error_data['message'] ?? null ) || '' === trim( $error_data['message'] ) ) {
-					$error_data['message'] = __( 'The target branch could not be checked. No package was installed and no package settings were changed.', 'ran-booster' );
-				}
-				$error_html = self::branch_switch_error_html( $error_data );
-			}
-
-			return array(
-				'status' => 200,
-				'html'   => '<div data-ran-booster-branch-switch-error-fragment>' . $error_html . '</div>',
-			);
+		if ( ! is_string( $data['message'] ?? null ) || '' === trim( $data['message'] ) ) {
+			$data['message'] = __( 'The target branch could not be checked. No package was installed and no package settings were changed.', 'ran-booster' );
 		}
 
-		$data                = $result['data'];
+		return self::branch_switch_error_html( $data );
+	}
+
+	/**
+	 * Build the server-rendered HTMX Branch Connect consent dialog fragment (or retargeted refusal notice).
+	 *
+	 * @internal
+	 * @param array<string, mixed> $request
+	 * @return array{status:int,headers:array<string,string>,html:string}
+	 */
+	public function build_connect_branch_dialog_htmx_response( string $action, array $request ): array {
+		$type       = 'install-plugin' === $action ? 'plugin' : 'theme';
+		$is_theme   = 'theme' === $type;
+		$identifier = is_string( $request['connect'] ?? null ) ? wp_unslash( $request['connect'] ) : '';
+		$facts      = '' !== $identifier ? PackageConnectionEligibility::connect_facts( $type, $identifier, true ) : null;
+		$named      = null !== $facts ? $this->connection( $type, $identifier, $facts, true ) : null;
+		$refusal    = null;
+		if ( null === $facts || null === $named ) {
+			$refusal = $is_theme
+				? __( 'This theme can\'t be connected. Choose another theme, or refresh the page.', 'ran-booster' )
+				: __( 'This plugin can\'t be connected. Choose another plugin, or refresh the page.', 'ran-booster' );
+		} elseif ( ! $this->names_requested_repository( $named, $request ) ) {
+			$refusal = __( 'Its Update URI names a different repository. Choose that repository to connect it.', 'ran-booster' );
+		}
+		if ( null !== $refusal ) {
+			$notice = Component\AdminNotice::markup(
+				'error',
+				'<p data-ran-booster-ui-notice-primary>' . esc_html( $refusal ) . '</p>',
+				array(
+					'id'         => 'ran-booster-package-mutation-error',
+					'global'     => true,
+					'attributes' => array(
+						'data-ran-booster-admin-mutation-error' => true,
+						'role'     => 'alert',
+						'tabindex' => '-1',
+					),
+				)
+			);
+			return array(
+				'status'  => 400,
+				'headers' => array(
+					'HX-Retarget' => '#ran-booster-package-mutation-error',
+					'HX-Reswap'   => 'outerHTML',
+					'HX-Reselect' => '#ran-booster-package-mutation-error',
+				),
+				'html'    => $notice,
+			);
+		}
+
+		$working_copy = $facts['working_copy'];
+		$name         = $this->installed_display_name( $type, $identifier );
+		$marker       = $working_copy ? $this->working_copy_marker( $type, $identifier ) : '';
+		$provider     = is_string( $request['provider'] ?? null ) ? sanitize_key( wp_unslash( $request['provider'] ) ) : '';
+		$provider_lbl = '' !== $provider && isset( $this->providers?->metadata()[ $provider ] )
+			? $this->providers->metadata()[ $provider ]->label
+			: __( 'the Git provider', 'ran-booster' );
+		$branch       = is_string( $request['branch'] ?? null ) ? trim( wp_unslash( $request['branch'] ) ) : '';
+		$repository   = is_string( $request['repository'] ?? null ) ? trim( wp_unslash( $request['repository'] ) ) : '';
+		$cred_id      = is_string( $request['credential_id'] ?? null ) ? sanitize_text_field( wp_unslash( $request['credential_id'] ) ) : '';
+		$repo_id      = is_string( $request['provider_repository_id'] ?? null )
+			? (string) preg_replace( '/[\x00-\x1F\x7F]/u', '', wp_unslash( $request['provider_repository_id'] ) )
+			: '';
+		$id_source    = is_string( $request['provider_repository_identity_source'] ?? null )
+			? sanitize_key( wp_unslash( $request['provider_repository_identity_source'] ) )
+			: 'manual';
+		$subdir       = is_string( $request['subdirectory'] ?? null ) ? trim( wp_unslash( $request['subdirectory'] ) ) : '';
+		$policy       = $working_copy
+			? DeploymentPolicy::DISABLED->value
+			: ( is_string( $request['deployment_policy'] ?? null ) ? sanitize_key( wp_unslash( $request['deployment_policy'] ) ) : DeploymentPolicy::MANUAL->value );
+		$admin_url    = is_multisite() ? network_admin_url( 'admin.php' ) : admin_url( 'admin.php' );
+		$action_url   = add_query_arg(
+			array(
+				'page'    => 'ran-booster-' . $type . 's-create',
+				'connect' => rawurlencode( $identifier ),
+			),
+			$admin_url
+		);
+		$dialog_tone  = $working_copy ? 'sage' : 'mist';
+		$target_title = '' !== $branch
+			/* translators: %s: repository branch name. */
+			? sprintf( __( 'Branch %s', 'ran-booster' ), $branch )
+			: __( 'Default branch', 'ran-booster' );
+		$title = $working_copy
+			/* translators: %s: plugin or theme name. */
+			? sprintf( __( 'Connect %s without changing files?', 'ran-booster' ), $name )
+			: ( $is_theme ? __( 'Connect installed theme', 'ran-booster' ) : __( 'Connect installed plugin', 'ran-booster' ) );
+		/* translators: %s: plugin or theme name. */
+		$description  = $working_copy ? '' : sprintf( __( 'Replace the files of %s?', 'ran-booster' ), $name );
+		$branch_label = '' !== $branch
+			/* translators: %s: repository branch name. */
+			? sprintf( __( 'branch %s', 'ran-booster' ), $branch )
+			: __( 'default branch', 'ran-booster' );
+		$summary = $working_copy
+			? sprintf(
+				/* translators: 1: plugin or theme, 2: version-control folder such as .git. */
+				__( 'This %1$s is a working copy (%2$s). Booster will connect it without changing its files, with Updates set to Disabled.', 'ran-booster' ),
+				$is_theme ? __( 'theme', 'ran-booster' ) : __( 'plugin', 'ran-booster' ),
+				$marker
+			)
+			: ( $is_theme
+				? sprintf(
+					/* translators: 1: Git provider label, 2: branch label (e.g. "branch main" or "default branch"). */
+					__( 'When connecting an already installed theme, Booster downloads and replaces its files from %1$s (%2$s). Any file changes you have made locally will be lost.', 'ran-booster' ),
+					$provider_lbl,
+					$branch_label
+				)
+				: sprintf(
+					/* translators: 1: Git provider label, 2: branch label (e.g. "branch main" or "default branch"). */
+					__( 'When connecting an already installed plugin, Booster downloads and replaces its files from %1$s (%2$s). Any file changes you have made locally will be lost.', 'ran-booster' ),
+					$provider_lbl,
+					$branch_label
+				)
+			);
+		$confirm_label = $working_copy
+			? ( $is_theme ? __( 'Connect theme', 'ran-booster' ) : __( 'Connect plugin', 'ran-booster' ) )
+			: __( 'Replace files and connect', 'ran-booster' );
+		$primary_class = Component\ButtonClasses::primary();
+		$outline_class = Component\ButtonClasses::for( 'neutral', 'outline' );
+
+		ob_start();
+		?>
+		<div
+			data-ran-booster-connect-branch-dialog-fragment
+			data-ran-booster-dialog-title="<?php echo esc_attr( $title ); ?>"
+			<?php if ( '' !== $description ) { ?>
+				data-ran-booster-dialog-description="<?php echo esc_attr( $description ); ?>"
+			<?php } ?>
+			data-ran-booster-dialog-tone="<?php echo esc_attr( $dialog_tone ); ?>"
+			data-ran-booster-dialog-class="ran-booster-connect-branch-confirmation-dialog"
+		>
+			<div class="ran-booster-switch-confirmation ran-booster-connect-release-dialog" data-ran-booster-dialog-body>
+				<form
+					id="ran-booster-connect-branch-form"
+					method="post"
+					action="<?php echo esc_url( $action_url ); ?>"
+					hx-post="<?php echo esc_url( wp_make_link_relative( $action_url ) ); ?>"
+					hx-target="#wpbody-content"
+					hx-select="#wpbody-content"
+					hx-swap="outerHTML show:none"
+					hx-sync="this:drop"
+					data-ran-booster-enhanced-mutation
+					data-ran-booster-error-target="#ran-booster-package-mutation-error"
+					data-ran-booster-suppresses-leave-guard
+					data-ran-booster-connect-branch-form
+				>
+					<?php
+					Component\NonceField::print( $action );
+					self::render_hidden_inputs(
+						array(
+							'action'                 => $action,
+							'connect'                => $identifier,
+							'provider'               => $provider,
+							'repository'             => $repository,
+							'credential_id'          => $cred_id,
+							'provider_repository_id' => $repo_id,
+							'provider_repository_identity_source' => $id_source,
+							'branch'                 => $branch,
+							'subdirectory'           => $subdir,
+							'deployment_policy'      => $policy,
+						)
+					);
+					Component\AdminNotice::print(
+						'error',
+						'<p data-ran-booster-ui-notice-primary></p>',
+						array(
+							'id'         => 'ran-booster-connect-branch-dialog-error',
+							'attributes' => array(
+								'data-ran-booster-admin-mutation-error' => true,
+								'hidden' => true,
+							),
+						)
+					);
+					ReleaseManagement\ReleaseManagementDisplay::render_transition_card(
+						array(
+							'tone'          => $dialog_tone,
+							'current_icon'  => $is_theme ? 'site-frame' : 'blocks',
+							'current_value' => $name,
+							'current_meta'  => $working_copy
+								/* translators: %s: version-control folder such as .git. */
+								? sprintf( __( 'Working copy (%s)', 'ran-booster' ), $marker )
+								: ( $is_theme ? __( 'Installed theme', 'ran-booster' ) : __( 'Installed plugin', 'ran-booster' ) ),
+							'connector'     => $working_copy ? 'lock' : 'arrow',
+							'target_icon'   => 'repo',
+							'target_value'  => $target_title,
+							'target_meta'   => $working_copy
+								/* translators: %s: Git provider label. */
+								? sprintf( __( '%s · Updates: Disabled', 'ran-booster' ), $provider_lbl )
+								: $provider_lbl,
+						)
+					);
+					?>
+					<p><?php echo esc_html( $summary ); ?></p>
+					<?php if ( ! $working_copy ) { ?>
+						<label class="ran-booster-switch-confirmation__consent">
+							<input type="checkbox" name="ran_booster[confirm_replace]" value="1" required data-ran-booster-connect-branch-consent="replace">
+							<span><?php esc_html_e( 'I understand this will replace the installed files.', 'ran-booster' ); ?></span>
+						</label>
+					<?php } ?>
+				</form>
+			</div>
+			<div class="ran-booster-switch-dialog__actions" data-ran-booster-dialog-footer>
+				<button type="button" form="ran-booster-connect-branch-form" class="<?php echo esc_attr( $outline_class ); ?>" data-ran-booster-dialog-cancel><?php esc_html_e( 'Cancel', 'ran-booster' ); ?></button>
+				<button type="submit" form="ran-booster-connect-branch-form" class="<?php echo esc_attr( $primary_class ); ?>" data-ran-booster-connect-branch-confirm data-ran-booster-busy-label="<?php esc_attr_e( 'Connecting…', 'ran-booster' ); ?>" data-ran-booster-busy-message="<?php esc_attr_e( 'Connecting. This can take a few seconds.', 'ran-booster' ); ?>"<?php echo $working_copy ? '' : ' disabled'; ?>><?php echo esc_html( $confirm_label ); ?></button>
+			</div>
+		</div>
+		<?php
+		return array(
+			'status'  => 200,
+			'headers' => array(),
+			'html'    => (string) ob_get_clean(),
+		);
+	}
+
+	private function installed_display_name( string $type, string $identifier ): string {
+		if ( 'plugin' === $type ) {
+			if ( ! function_exists( 'get_plugins' ) && ! function_exists( __NAMESPACE__ . '\\get_plugins' ) && defined( 'ABSPATH' ) && is_readable( ABSPATH . 'wp-admin/includes/plugin.php' ) ) {
+				include_once ABSPATH . 'wp-admin/includes/plugin.php';
+			}
+			if ( function_exists( 'get_plugins' ) || function_exists( __NAMESPACE__ . '\\get_plugins' ) ) {
+				$headers = get_plugins()[ $identifier ] ?? null;
+				if ( is_array( $headers ) && is_string( $headers['Name'] ?? null ) && '' !== trim( $headers['Name'] ) ) {
+					return trim( $headers['Name'] );
+				}
+			}
+			return $identifier;
+		}
+		if ( function_exists( 'wp_get_theme' ) || function_exists( __NAMESPACE__ . '\\wp_get_theme' ) ) {
+			$theme = wp_get_theme( $identifier );
+			$name  = $theme->exists() && false === $theme->errors() ? $theme->get( 'Name' ) : '';
+			if ( is_string( $name ) && '' !== trim( $name ) ) {
+				return trim( $name );
+			}
+		}
+
+		return $identifier;
+	}
+
+	private function working_copy_marker( string $type, string $identifier ): string {
+		$folder = 'plugin' === $type
+			? ( defined( 'WP_PLUGIN_DIR' ) ? rtrim( WP_PLUGIN_DIR, '/\\' ) . '/' . PackageDirectory::installed_slug( 'plugin', $identifier ) : '' )
+			: ( function_exists( 'get_theme_root' ) ? rtrim( (string) get_theme_root( $identifier ), '/\\' ) . '/' . $identifier : '' );
+		if ( '' !== $folder ) {
+			foreach ( array( '.git', '.svn', '.hg', '.bzr' ) as $candidate ) {
+				if ( file_exists( $folder . '/' . $candidate ) || is_link( $folder . '/' . $candidate ) ) {
+					return $candidate;
+				}
+			}
+		}
+
+		return '.git';
+	}
+
+	/**
+	 * Build an HTMX Direct Branch Switch confirmation Dialog response carrying HX-Retarget, HX-Reswap, and HX-Reselect.
+	 *
+	 * @internal
+	 * @param array<string, mixed> $data
+	 * @param array<string, mixed> $request
+	 * @return array{status:int,headers:array<string,string>,html:string}
+	 */
+	public function build_branch_switch_dialog_htmx_response(
+		array $data,
+		string $action,
+		string $package_type,
+		string $identifier,
+		array $request,
+		string $confirmation_error = ''
+	): array {
+		$admin_url  = is_multisite() ? network_admin_url( 'admin.php' ) : admin_url( 'admin.php' );
+		$action_url = add_query_arg(
+			array(
+				'page'    => 'ran-booster-' . $package_type . 's',
+				'package' => rawurlencode( $identifier ),
+			),
+			$admin_url
+		);
+		$html       = $this->render_branch_switch_dialog_fragment(
+			$data,
+			array(
+				'action'             => $action,
+				'action_url'         => $action_url,
+				'identifier_field'   => 'theme' === $package_type ? 'stylesheet' : 'file',
+				'identifier'         => $identifier,
+				'request'            => $request,
+				'confirmation_error' => $confirmation_error,
+			)
+		);
+		if ( '' === $html ) {
+			return $this->build_branch_switch_error_htmx_response(
+				400,
+				array( 'message' => __( 'The target branch could not be verified. Refresh the page and try again.', 'ran-booster' ) )
+			);
+		}
+
+		return array(
+			'status'  => 200,
+			'headers' => array(
+				'HX-Retarget' => '#ran-booster-branch-switch-dialog-host',
+				'HX-Reswap'   => 'innerHTML',
+				'HX-Reselect' => '[data-ran-booster-branch-switch-dialog-fragment]',
+			),
+			'html'    => $html,
+		);
+	}
+
+	/**
+	 * Build a retargeted `#ran-booster-branch-switch-error` HTMX notice response for branch-switch blockers/failures.
+	 *
+	 * @internal
+	 * @param array<string, mixed> $data
+	 * @return array{status:int,headers:array<string,string>,html:string}
+	 */
+	public function build_branch_switch_error_htmx_response( int $status, array $data ): array {
+		$error_html = self::resolve_branch_switch_error_html( $data );
+		$allowed    = array(
+			'a'    => array( 'href' => true ),
+			'time' => array(
+				'datetime'                    => true,
+				'data-ran-booster-rate-limit' => true,
+			),
+		);
+		$notice     = Component\AdminNotice::markup(
+			'error',
+			'<p data-ran-booster-branch-switch-error-message data-ran-booster-ui-notice-primary>' . wp_kses( $error_html, $allowed ) . '</p>',
+			array(
+				'id'         => 'ran-booster-branch-switch-error',
+				'attributes' => array(
+					'data-ran-booster-branch-switch-error' => true,
+					'data-ran-booster-admin-mutation-error' => true,
+					'role'                                 => 'alert',
+					'tabindex'                             => '-1',
+				),
+			)
+		);
+
+		return array(
+			'status'  => in_array( $status, array( 400, 403, 409, 429 ), true ) ? $status : 400,
+			'headers' => array(
+				'HX-Retarget' => '#ran-booster-branch-switch-error',
+				'HX-Reswap'   => 'outerHTML',
+				'HX-Reselect' => '#ran-booster-branch-switch-error',
+			),
+			'html'    => $notice,
+		);
+	}
+
+	/** @param array<string, mixed> $request */
+	private function send_htmx_branch_switch_preflight( string $action, string $package_type, string $identifier, array $request ): never {
+		$dispatch_request                 = $request;
+		$dispatch_request['context']      = 'edit';
+		$dispatch_request['package_type'] = $package_type;
+		$result                           = $this->dispatch_branch_operation( 'switch_preflight', $dispatch_request, $identifier );
+		$response                         = $result['success']
+			? $this->build_branch_switch_dialog_htmx_response( $result['data'], $action, $package_type, $identifier, $request )
+			: $this->build_branch_switch_error_htmx_response( $result['status'], $result['data'] );
+		AdminHttpTransport::send_htmx_fragment( $response['status'], $response['html'], $response['headers'] );
+	}
+
+	/**
+	 * Render the Direct Branch Switch modal confirmation fragment carrying its declarative HTMX confirm form.
+	 *
+	 * @param array<string, mixed> $data
+	 * @param array{action:string,action_url:string,identifier_field:string,identifier:string,request:array<string,mixed>,confirmation_error:string} $form_context
+	 */
+	private function render_branch_switch_dialog_fragment( array $data, array $form_context ): string {
 		$current_branch      = is_string( $data['current_branch'] ?? null ) ? trim( $data['current_branch'] ) : '';
 		$target_branch       = is_string( $data['target_branch'] ?? null ) ? trim( $data['target_branch'] ) : '';
 		$target_commit       = is_string( $data['commit'] ?? null ) ? trim( $data['commit'] ) : '';
@@ -1756,10 +2133,7 @@ final class PackageAdminController {
 			? $data['short_commit']
 			: substr( $target_commit, 0, 7 );
 		if ( '' === $target_branch || ! self::is_commit_sha( $target_commit ) || '' === $confirm_nonce ) {
-			return array(
-				'status' => 200,
-				'html'   => '<div data-ran-booster-branch-switch-error-fragment>' . esc_html__( 'The target branch could not be verified. Refresh the page and try again.', 'ran-booster' ) . '</div>',
-			);
+			return '';
 		}
 
 		$resets_to_manual = true === ( $data['resets_to_manual'] ?? false );
@@ -1773,6 +2147,9 @@ final class PackageAdminController {
 		$outline_class = Component\ButtonClasses::for( 'neutral', 'outline' );
 		$current_label = '' !== $current_branch ? $current_branch : __( 'Repository default', 'ran-booster' );
 		$target_label  = '' !== $short_commit ? sprintf( '%1$s @ %2$s', $target_branch, $short_commit ) : $target_branch;
+		$repo_id       = is_string( $data['provider_repository_id'] ?? null ) ? $data['provider_repository_id'] : '';
+		$form_req      = $form_context['request'];
+		$confirm_err   = trim( $form_context['confirmation_error'] );
 
 		ob_start();
 		?>
@@ -1787,65 +2164,111 @@ final class PackageAdminController {
 			data-resets-to-manual="<?php echo $resets_to_manual ? '1' : '0'; ?>"
 		>
 			<div class="ran-booster-switch-confirmation" data-ran-booster-dialog-body>
-				<?php
-				ReleaseManagement\ReleaseManagementDisplay::render_transition_card(
-					array(
-						'tone'          => $dialog_tone,
-						'current_icon'  => 'git-branch',
-						'current_value' => $current_label,
-						'current_meta'  => __( 'Current branch', 'ran-booster' ),
-						'connector'     => 'arrow',
-						'target_icon'   => 'git-branch',
-						'target_value'  => $target_label,
-						'target_meta'   => $resets_to_manual
-							? __( 'Target branch · Updates: Manual', 'ran-booster' )
-							: __( 'Target branch', 'ran-booster' ),
-					)
-				);
-				?>
-				<div class="ran-booster-switch-confirmation__changes">
-					<h3><?php esc_html_e( 'What changes', 'ran-booster' ); ?></h3>
-					<ul>
-						<li><?php esc_html_e( 'Installs the selected branch immediately and replaces the current package files.', 'ran-booster' ); ?></li>
-						<li>
-							<?php
-							echo esc_html(
-								$resets_to_manual
-									? __( 'Updates will be reset from Automatic to Manual so you can opt back in intentionally.', 'ran-booster' )
-									: __( 'Updates remain set to Manual.', 'ran-booster' )
-							);
-							?>
-						</li>
-						<?php if ( $subdir_unver ) { ?>
-							<li><?php esc_html_e( 'Booster could not verify the configured subdirectory ahead of time; it will be checked during deployment.', 'ran-booster' ); ?></li>
-						<?php } ?>
-					</ul>
-				</div>
-				<?php
-				Component\AdminNotice::print_text(
-					'info',
-					implode( ' ', $notice_parts ),
-					array(
-						'classes'    => array( 'ran-booster-switch-confirmation__note' ),
-						'attributes' => array( 'data-ran-booster-switch-notice' => true ),
-					)
-				);
-				?>
-				<label class="ran-booster-switch-confirmation__consent">
-					<input type="checkbox" data-ran-booster-switch-consent>
-					<span><?php esc_html_e( 'I understand this will immediately replace the installed files with incoming branch code. Updates will be set to Manual.', 'ran-booster' ); ?></span>
-				</label>
+				<form
+					id="ran-booster-branch-switch-confirm-form"
+					method="post"
+					action="<?php echo esc_url( $form_context['action_url'] ); ?>"
+					hx-post="<?php echo esc_url( wp_make_link_relative( $form_context['action_url'] ) ); ?>"
+					hx-target="#ran-booster-package-edit-region"
+					hx-swap="none"
+					hx-sync="this:drop"
+					data-ran-booster-enhanced-mutation
+					data-ran-booster-error-target="#ran-booster-package-mutation-error"
+					data-ran-booster-suppresses-leave-guard
+					data-ran-booster-branch-switch-confirm-form
+				>
+					<?php
+					Component\NonceField::print( self::package_nonce_action( $form_context['action'], $form_context['identifier'] ) );
+					$hidden_fields = array(
+						'action'                          => $form_context['action'],
+						$form_context['identifier_field'] => $form_context['identifier'],
+						'provider'                        => is_string( $form_req['provider'] ?? null ) ? sanitize_key( wp_unslash( $form_req['provider'] ) ) : '',
+						'repository'                      => is_string( $form_req['repository'] ?? null ) ? trim( wp_unslash( $form_req['repository'] ) ) : '',
+						'credential_id'                   => is_string( $form_req['credential_id'] ?? null ) ? sanitize_text_field( wp_unslash( $form_req['credential_id'] ) ) : '',
+						'provider_repository_id'          => $repo_id,
+						'provider_repository_identity_source' => is_string( $form_req['provider_repository_identity_source'] ?? null ) ? sanitize_key( wp_unslash( $form_req['provider_repository_identity_source'] ) ) : 'manual',
+						'branch'                          => $target_branch,
+						'subdirectory'                    => $target_subdirectory,
+						'deployment_policy'               => is_string( $data['current_policy'] ?? null ) ? sanitize_key( $data['current_policy'] ) : DeploymentPolicy::MANUAL->value,
+						'confirmed_branch'                => $target_branch,
+						'confirmed_commit'                => $target_commit,
+						'confirmed_subdirectory'          => $target_subdirectory,
+						'confirmed_branch_switch_nonce'   => $confirm_nonce,
+					);
+					foreach ( self::EXPECTED_PACKAGE_FIELDS as $expected_field ) {
+						if ( is_string( $form_req[ $expected_field ] ?? null ) ) {
+							$hidden_fields[ $expected_field ] = wp_unslash( $form_req[ $expected_field ] );
+						}
+					}
+					self::render_hidden_inputs( $hidden_fields );
+					Component\AdminNotice::print(
+						'error',
+						'<p data-ran-booster-ui-notice-primary>' . esc_html( $confirm_err ) . '</p>',
+						array(
+							'id'         => 'ran-booster-branch-switch-dialog-error',
+							'attributes' => array(
+								'data-ran-booster-admin-mutation-error' => true,
+								'hidden' => '' === $confirm_err,
+								'role'   => '' === $confirm_err ? null : 'alert',
+							),
+						)
+					);
+					ReleaseManagement\ReleaseManagementDisplay::render_transition_card(
+						array(
+							'tone'          => $dialog_tone,
+							'current_icon'  => 'git-branch',
+							'current_value' => $current_label,
+							'current_meta'  => __( 'Current branch', 'ran-booster' ),
+							'connector'     => 'arrow',
+							'target_icon'   => 'git-branch',
+							'target_value'  => $target_label,
+							'target_meta'   => $resets_to_manual
+								? __( 'Target branch · Updates: Manual', 'ran-booster' )
+								: __( 'Target branch', 'ran-booster' ),
+						)
+					);
+					?>
+					<div class="ran-booster-switch-confirmation__changes">
+						<h3><?php esc_html_e( 'What changes', 'ran-booster' ); ?></h3>
+						<ul>
+							<li><?php esc_html_e( 'Installs the selected branch immediately and replaces the current package files.', 'ran-booster' ); ?></li>
+							<li>
+								<?php
+								echo esc_html(
+									$resets_to_manual
+										? __( 'Updates will be reset from Automatic to Manual so you can opt back in intentionally.', 'ran-booster' )
+										: __( 'Updates remain set to Manual.', 'ran-booster' )
+								);
+								?>
+							</li>
+							<?php if ( $subdir_unver ) { ?>
+								<li><?php esc_html_e( 'Booster could not verify the configured subdirectory ahead of time; it will be checked during deployment.', 'ran-booster' ); ?></li>
+							<?php } ?>
+						</ul>
+					</div>
+					<?php
+					Component\AdminNotice::print_text(
+						'info',
+						implode( ' ', $notice_parts ),
+						array(
+							'classes'    => array( 'ran-booster-switch-confirmation__note' ),
+							'attributes' => array( 'data-ran-booster-switch-notice' => true ),
+						)
+					);
+					?>
+					<label class="ran-booster-switch-confirmation__consent">
+						<input type="checkbox" name="ran_booster[confirm_branch_switch]" value="1" required data-ran-booster-switch-consent>
+						<span><?php esc_html_e( 'I understand this will immediately replace the installed files with incoming branch code. Updates will be set to Manual.', 'ran-booster' ); ?></span>
+					</label>
+				</form>
 			</div>
 			<div class="ran-booster-switch-dialog__actions" data-ran-booster-dialog-footer>
-				<button type="button" class="<?php echo esc_attr( $outline_class ); ?>" data-ran-booster-branch-switch-dialog-cancel><?php esc_html_e( 'Cancel', 'ran-booster' ); ?></button>
-				<button type="button" class="<?php echo esc_attr( $primary_class ); ?>" data-ran-booster-branch-switch-dialog-confirm disabled><?php esc_html_e( 'Switch branch', 'ran-booster' ); ?></button>
+				<button type="button" form="ran-booster-branch-switch-confirm-form" class="<?php echo esc_attr( $outline_class ); ?>" data-ran-booster-branch-switch-dialog-cancel><?php esc_html_e( 'Cancel', 'ran-booster' ); ?></button>
+				<button type="submit" form="ran-booster-branch-switch-confirm-form" class="<?php echo esc_attr( $primary_class ); ?>" data-ran-booster-branch-switch-dialog-confirm data-ran-booster-busy-label="<?php esc_attr_e( 'Switching…', 'ran-booster' ); ?>" data-ran-booster-busy-message="<?php esc_attr_e( 'Switching to the selected branch. This can take a few seconds.', 'ran-booster' ); ?>" disabled><?php esc_html_e( 'Switch branch', 'ran-booster' ); ?></button>
 			</div>
 		</div>
 		<?php
-		return array(
-			'status' => 200,
-			'html'   => (string) ob_get_clean(),
-		);
+		return (string) ob_get_clean();
 	}
 
 	/**
@@ -1911,9 +2334,10 @@ final class PackageAdminController {
 			if ( ! $success && '' === $message ) {
 				$message = __( 'Branch list failed. Type a branch name directly or try again.', 'ran-booster' );
 			}
-			$status_html                              = ProviderTabLinks::message_with_credential_link_html( $message, $credential_link );
-			$attrs['data-ran-booster-branch-default'] = $default_branch;
-			$attrs['data-ran-booster-branch-count']   = (string) $count;
+			$status_html                                  = ProviderTabLinks::message_with_credential_link_html( $message, $credential_link );
+			$attrs['data-ran-booster-branch-default']     = $default_branch;
+			$attrs['data-ran-booster-branch-count']       = (string) $count;
+			$attrs['data-ran-booster-branch-has-message'] = '' !== $message ? '1' : '0';
 			if ( $success ) {
 				$count_announcement = sprintf(
 					/* translators: %d is the number of listed branches. */
@@ -1924,8 +2348,11 @@ final class PackageAdminController {
 			} else {
 				$attrs['data-ran-booster-branch-announcement'] = wp_strip_all_tags( $status_html );
 			}
-			$body = '<div data-ran-booster-branch-fragment-status>' . $status_html . '</div>'
-				. '<ul data-ran-booster-branch-fragment-list>' . self::render_branch_picker_items_html( $branches, $default_branch, '', true ) . '</ul>';
+			$list_oob = '<ul id="ran-booster-branch-picker-list" class="ran-booster-repository-picker__list ran-booster-branch-picker__list" data-ran-booster-branch-picker-list hx-swap-oob="outerHTML"'
+				. ( ( ! $success || 0 === $count ) ? ' hidden' : '' ) . '>'
+				. self::render_branch_picker_items_html( $branches, $default_branch, '', true )
+				. '</ul>';
+			$body     = $status_html;
 		} else {
 			$branch_name = $success && is_string( $data['branch'] ?? null ) ? trim( $data['branch'] ) : '';
 			if ( ! $success && '' === $message ) {
@@ -1934,7 +2361,8 @@ final class PackageAdminController {
 			$status_html                                   = ProviderTabLinks::message_with_credential_link_html( $message, $credential_link );
 			$attrs['data-ran-booster-branch-name']         = $branch_name;
 			$attrs['data-ran-booster-branch-announcement'] = wp_strip_all_tags( $status_html );
-			$body = $status_html;
+			$body     = $status_html;
+			$list_oob = '';
 		}
 
 		$attr_html = '';
@@ -1942,7 +2370,7 @@ final class PackageAdminController {
 			$attr_html .= ' ' . $name . '="' . esc_attr( $value ) . '"';
 		}
 
-		return '<div' . $attr_html . '>' . $body . '</div>';
+		return '<span' . $attr_html . '>' . $body . '</span>' . $list_oob;
 	}
 
 	private function handle_branch_ajax( string $operation ): void {
@@ -2421,7 +2849,15 @@ final class PackageAdminController {
 		$subdirectory  = is_string( $request['subdirectory'] ?? null ) ? trim( wp_unslash( $request['subdirectory'] ) ) : '';
 		$provider_code = is_string( $request['provider'] ?? null ) ? sanitize_key( $request['provider'] ) : (string) $stored_package->get_provider_code();
 
-		$fail_switch_error = static function ( int $status, array $data, string $error_code, string $message ) use ( $result_key, $dashboard, $action ): null {
+		$fail_switch_error = function ( int $status, array $data, string $error_code, string $message ) use ( $result_key, $dashboard, $action ): null {
+			if ( self::is_scoped_edit_htmx_request( $action ) ) {
+				if ( self::is_branch_switch_dialog_submit() ) {
+					$dashboard->add_message( new WP_Error( $error_code, $message, self::failure_feedback( $action ) ) );
+					$this->fail_scoped_edit_htmx( $dashboard, $action, $status );
+				}
+				$response = $this->build_branch_switch_error_htmx_response( $status, $data );
+				AdminHttpTransport::send_htmx_fragment( $response['status'], $response['html'], $response['headers'] );
+			}
 			status_header( $status );
 			self::record_branch_field_result(
 				$result_key,
@@ -2509,7 +2945,20 @@ final class PackageAdminController {
 			'confirm_nonce'           => $fresh_nonce,
 		);
 
-		$fail_switch_confirm = static function ( string $error_code, string $message ) use ( $result_key, $fresh_confirm, $dashboard, $action ): null {
+		$fail_switch_confirm = function ( string $error_code, string $message, bool $initial_prompt = false ) use ( $result_key, $fresh_confirm, $dashboard, $action, $package_type, $identifier, $request, $submitted_policy ): null {
+			if ( self::is_scoped_edit_htmx_request( $action ) ) {
+				$dialog_request                      = $request;
+				$dialog_request['deployment_policy'] = $submitted_policy;
+				$response                            = $this->build_branch_switch_dialog_htmx_response(
+					$fresh_confirm,
+					$action,
+					$package_type,
+					$identifier,
+					$dialog_request,
+					$initial_prompt ? '' : $message
+				);
+				AdminHttpTransport::send_htmx_fragment( $response['status'], $response['html'], $response['headers'] );
+			}
 			status_header( 400 );
 			self::record_branch_field_result(
 				$result_key,
@@ -2533,7 +2982,8 @@ final class PackageAdminController {
 		if ( ! $confirmed_flag || '' === $confirmed_commit || '' === $confirmed_nonce ) {
 			return $fail_switch_confirm(
 				'ran_booster_branch_switch_not_confirmed',
-				__( 'Confirm the branch switch before Booster replaces the installed files. No package was installed and no settings were changed.', 'ran-booster' )
+				__( 'Confirm the branch switch before Booster replaces the installed files. No package was installed and no settings were changed.', 'ran-booster' ),
+				! $confirmed_flag && '' === $confirmed_commit && '' === $confirmed_nonce
 			);
 		}
 

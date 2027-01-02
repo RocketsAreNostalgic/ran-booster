@@ -541,28 +541,65 @@ test.describe('J08: Plugin Settings — Branch, Subfolder, Policy & Dirty Guard'
 			await expect(switchDialog).toHaveCount(0);
 			await expect(switchBranchTrigger).toBeFocused();
 
-			// Re-open dialog, confirm consent, and switch to `develop` + `packages/plugin`.
-			await switchBranchTrigger.click();
+			// Gap #3 (#2890): dirty Edit Save opens the Direct Branch Switch dialog via HX-Retarget + HX-Reselect
+			// and confirms via portal form with HX-Redirect and zero beforeunload leave prompts.
+			const [savePreflightResponse] = await Promise.all([
+				page.waitForResponse(
+					(r) =>
+						r.request().method() === 'POST' &&
+						r.url().includes('/wp-admin/admin.php') &&
+						Boolean(r.headers()['hx-retarget'])
+				),
+				page.locator('#ran-booster-package-settings-save').click(),
+			]);
+			expect(savePreflightResponse.headers()).toMatchObject({
+				'hx-retarget': '#ran-booster-branch-switch-dialog-host',
+				'hx-reswap': 'innerHTML',
+				'hx-reselect':
+					'[data-ran-booster-branch-switch-dialog-fragment]',
+			});
 			await expect(switchDialog).toBeVisible({ timeout: 15_000 });
-			const confirmButton = switchDialog.locator(
-				'[data-ran-booster-branch-switch-dialog-confirm]'
-			);
-			await expect(confirmButton).toBeDisabled();
-			await switchDialog.locator('input[type="checkbox"]').check();
-			await expect(confirmButton).toBeEnabled();
-			await confirmButton.click();
+			await expect(
+				switchDialog.locator(
+					'#ran-booster-branch-switch-confirm-form[data-ran-booster-suppresses-leave-guard]'
+				)
+			).toHaveCount(1);
 
-			await expect(switchDialog).toHaveCount(0, { timeout: 20_000 });
-			await expect
-				.poll(() => readJ08PluginState(runtime), { timeout: 20_000 })
-				.toMatchObject({
-					version: '2.1.0',
-					managedRow: {
-						branch: TARGET_BRANCH,
-						subdirectory: TARGET_SUBDIRECTORY,
-						deployment_policy: 'manual',
-					},
-				});
+			const unexpectedDialogs = [];
+			const onUnexpectedDialog = async (dialog) => {
+				unexpectedDialogs.push(dialog.type());
+				await dialog.dismiss();
+			};
+			page.on('dialog', onUnexpectedDialog);
+			try {
+				const confirmButton = switchDialog.locator(
+					'[data-ran-booster-branch-switch-dialog-confirm]'
+				);
+				await expect(confirmButton).toBeDisabled();
+				await switchDialog.locator('input[type="checkbox"]').check();
+				await expect(confirmButton).toBeEnabled();
+				await confirmButton.click();
+
+				await expect(switchDialog).toHaveCount(0, { timeout: 20_000 });
+				await expect
+					.poll(() => readJ08PluginState(runtime), {
+						timeout: 20_000,
+					})
+					.toMatchObject({
+						version: '2.1.0',
+						managedRow: {
+							branch: TARGET_BRANCH,
+							subdirectory: TARGET_SUBDIRECTORY,
+							deployment_policy: 'manual',
+						},
+					});
+			} finally {
+				page.off('dialog', onUnexpectedDialog);
+			}
+			expect(
+				unexpectedDialogs,
+				'Confirmed Direct Branch Switch HX-Redirect must not trigger beforeunload'
+			).toEqual([]);
 
 			// 6. Verify direct settings save (policy Manual -> Automatic) persists cleanly and clears dirty state.
 			await expect(

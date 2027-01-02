@@ -15,6 +15,7 @@ require_once dirname( __DIR__ ) . '/Deployment/PackageMutationGuardWordPressFunc
 require_once dirname( __DIR__ ) . '/Deployment/AttemptRepositoryDatabase.php';
 require_once __DIR__ . '/DashboardRoutingWordPressFunctions.php';
 require_once dirname( __DIR__ ) . '/Support/InMemoryPublicRepositoryLookupProfileStore.php';
+require_once __DIR__ . '/Interaction/AdminInteractionWordPressFunctions.php';
 require_once dirname( __DIR__ ) . '/Support/NonceFieldHttpFunctions.php';
 
 use PHPUnit\Framework\Attributes\{After, Before, DataProvider, TestWith};
@@ -776,7 +777,8 @@ final class PackageAdminControllerDispatcherTest extends TestCase {
 			self::assert_contains_all( $rendered_active, array( 'notice-info', 'data-ran-booster-ui-notice-intent="info"', 'Review this deployment activity record' ) );
 			self::assertStringNotContainsString( 'data-feedback-key', $rendered_active );
 
-			// 5. 409 unavailable stored provider, 400 field validation, and branch-switch refusal return false (keep full edit-region swap).
+			// 5. 409 unavailable stored provider and 400 field validation return false (keep full edit-region swap);
+			// unconfirmed branch changes retarget the Direct Branch Switch confirmation Dialog host via HX-Retarget + HX-Reselect.
 			$ctrl_409 = $this->edit_controller( new ProviderRegistry( array( new ExternalFixtureProvider( 'gh' ) ) ), self::make_package( 'fixture/fixture.php', 'offline-provider' ) );
 			self::assertFalse( $ctrl_409->manage( $this->dashboard(), 'edit-plugin', $this->unchanged_edit_request(), true ) );
 
@@ -784,8 +786,16 @@ final class PackageAdminControllerDispatcherTest extends TestCase {
 			self::assertFalse( $ctrl_val->manage( $this->dashboard(), 'edit-plugin', $this->unchanged_edit_request( array( 'branch' => 'bad..branch' ) ), true ) );
 			self::assertArrayHasKey( 'branch', PackageAdminController::take_form_field_errors( 'edit:plugin' ) );
 
-			$ctrl_branch = $this->edit_controller( $this->capturing_provider(), self::fixture_package() );
-			self::assertFalse( $ctrl_branch->manage( $this->dashboard(), 'edit-plugin', $this->unchanged_edit_request( array( 'branch' => 'release-next' ) ), true ) );
+			$ctrl_branch     = $this->edit_controller( $this->capturing_provider(), self::fixture_package() );
+			$captured_branch = HtmxResponseCapture::capture(
+				fn (): bool|string => $ctrl_branch->manage( $this->dashboard(), 'edit-plugin', $this->unchanged_edit_request( array( 'branch' => 'release-next' ) ), true )
+			);
+			self::assertTrue( $captured_branch->terminated );
+			self::assertSame( 200, $captured_branch->status );
+			self::assertSame( '#ran-booster-branch-switch-dialog-host', $captured_branch->header( 'HX-Retarget' ) );
+			self::assertSame( 'innerHTML', $captured_branch->header( 'HX-Reswap' ) );
+			self::assertSame( '[data-ran-booster-branch-switch-dialog-fragment]', $captured_branch->header( 'HX-Reselect' ) );
+			self::assertStringContainsString( 'id="ran-booster-branch-switch-confirm-form"', $captured_branch->body );
 		} finally {
 			WordPressUpdaterLock::take_refusal();
 			PackageAdminController::record_form_field_errors( 'edit:plugin', array() );

@@ -131,7 +131,7 @@ final class HtmxResponseCapture {
 			$this->terminated = true;
 			throw new HtmxResponseCaptured( 'HTTP terminating header captured: ' . $name );
 		}
-		if ( ( 'HX-Reswap' === $name && 'outerHTML' === $value )
+		if ( ( 'HX-Reswap' === $name && in_array( $value, array( 'outerHTML', 'innerHTML' ), true ) )
 			|| ( 'HX-Trigger-After-Swap' === $name && null !== $this->status ) ) {
 			$this->expect_body = true;
 		}

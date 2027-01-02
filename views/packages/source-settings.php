@@ -313,5 +313,5 @@ $update_source_icon = isset( $package_source_icon ) && is_string( $package_sourc
 );
 if ( ! $release_managed ) {
 	?>
-<div hidden data-ran-booster-branch-switch-dialog-host></div>
+<div id="ran-booster-branch-switch-dialog-host" hidden data-ran-booster-dialog-host data-ran-booster-branch-switch-dialog-host></div>
 <?php } ?>

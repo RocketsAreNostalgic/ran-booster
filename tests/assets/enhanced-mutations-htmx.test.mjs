@@ -19,6 +19,11 @@ const MATCHERS = new Proxy(
 		'.notice-error, .error, .notice-warning[data-feedback-key]': (n) =>
 			n.classList.contains('notice-error'),
 		'.notice-error, .error': (n) => n.classList.contains('notice-error'),
+		'input[name="ran_booster[confirm_older]"]': (n) =>
+			n.tagName === 'INPUT' &&
+			n.getAttribute('name') === 'ran_booster[confirm_older]',
+		'#ran-booster-connect-older-error': (n) =>
+			n.id === 'ran-booster-connect-older-error',
 	},
 	{
 		get: (t, s) =>
@@ -306,5 +311,156 @@ test('hx-disabled-elt delegates disabling; body success skips unrelated submitte
 	assert.deepEqual(
 		[anchor.children[0]?.textContent, noSnack.spoken.at(-1)?.msg],
 		['Capture started.', 'Capture started.']
+	);
+});
+
+test('connect-older 409 focuses confirm_older without false fallback, dialog errors tear down only page-level dialogs, and lock panels clear on dialog swaps', () => {
+	const events = [];
+	const td = boot({
+		openDialog: (_t, b, o) => {
+			b.remove();
+			o.footer?.remove();
+			return {
+				close() {},
+				teardown: () => {
+					events.push('teardown');
+					b.replaceChildren();
+				},
+			};
+		},
+	});
+	const mkNotice = (id, pAttr = {}) => {
+		const p = td.el('p', {
+			'data-ran-booster-ui-notice-primary': '',
+			...pAttr,
+		});
+		const box = td.el(
+			'div',
+			{
+				id,
+				'data-ran-booster-admin-mutation-error': '',
+				'data-ran-booster-ui-notice': '',
+			},
+			{ hidden: true }
+		);
+		box.append(p);
+		return [box, p];
+	};
+	const mkCtrl = (tag, id, errSel, props = {}) =>
+		td.el(
+			tag,
+			{
+				id,
+				'data-ran-booster-enhanced-mutation': '',
+				'data-ran-booster-error-target': errSel,
+			},
+			{ dataset: { ranBoosterErrorTarget: errSel }, ...props }
+		);
+
+	// 1. S1: 409 with [data-ran-booster-connect-older] suppresses false fallback and focuses confirm_older.
+	td.errBox.hidden = false;
+	const wpBody = td.el('div', { id: 'wpbody-content' });
+	const olderWrap = td.el('div', { 'data-ran-booster-connect-older': '' });
+	const olderBox = td.el('input', {
+		type: 'checkbox',
+		name: 'ran_booster[confirm_older]',
+	});
+	olderWrap.append(
+		td.el(
+			'p',
+			{ id: 'ran-booster-connect-older-error' },
+			{ textContent: 'This branch version is older than installed.' }
+		),
+		olderBox
+	);
+	wpBody.append(olderWrap);
+	td.body.append(wpBody);
+	td.afterSwap(wpBody, 409);
+	assert.deepEqual(
+		[td.errBox.hidden, olderBox.focusCount, td.spoken.at(-1)?.pol],
+		[true, 1, 'assertive']
+	);
+	assert.match(td.spoken.at(-1)?.msg, /older than installed/i);
+
+	// 2. S2 + M1: failed branch-switch dialog fetch populates primary text and retry hides stale error.
+	const [swErr, swErrP] = mkNotice('ran-booster-branch-switch-error', {
+		'data-ran-booster-branch-switch-error-message': '',
+	});
+	const swTrigger = mkCtrl(
+		'button',
+		'sw-trig',
+		'#ran-booster-branch-switch-error'
+	);
+	td.body.append(swErr, swTrigger);
+	td.fire('htmx:responseError', {
+		elt: swTrigger,
+		target: td.dlgHost,
+		xhr: { status: 503 },
+	});
+	assert.equal(swErr.hidden, false);
+	assert.match(swErrP.textContent, /may have finished/i);
+	td.stage(true);
+	td.afterSwap(td.dlgHost, 200, swTrigger);
+	assert.equal(swErr.hidden, true);
+	td.dlgHost.replaceChildren();
+
+	// 3. R1: 503 on a release dialog with an in-dialog error region keeps the dialog open, focuses, and announces.
+	const [inErr, inErrP] = mkNotice('ran-booster-switch-dialog-error');
+	const relForm = mkCtrl(
+		'form',
+		'ran-booster-switch-confirm-form',
+		'#ran-booster-switch-dialog-error',
+		{ elements: [] }
+	);
+	td.stage(false)[0].append(inErr, relForm);
+	td.afterSwap(td.dlgHost, 200, td.btn);
+	td.fire('htmx:responseError', {
+		elt: relForm,
+		target: inErr,
+		xhr: { status: 503 },
+	});
+	assert.deepEqual(
+		[events, inErr.hidden, inErr.focusCount, td.spoken.at(-1)?.pol],
+		[[], false, 1, 'polite']
+	);
+	assert.match(inErrP.textContent, /may have finished/i);
+	td.dlgHost.replaceChildren();
+
+	// 4. M2 + M3: 503 on page-level dialog confirm tears down before focusError(), and dialog swaps clear stale lock panels.
+	const origFocus = td.errBox.focus.bind(td.errBox);
+	td.errBox.focus = (o) => (events.push('focus'), origFocus(o));
+	const dlgForm = mkCtrl(
+		'form',
+		'ran-booster-branch-switch-confirm-form',
+		`#${ERR_ID}`,
+		{ elements: [] }
+	);
+	const lockPanel = td.el('div', { id: 'ran-booster-updater-lock-owner' });
+	td.stage(false)[0].append(dlgForm);
+	td.body.append(lockPanel);
+	td.afterSwap(td.dlgHost, 200, td.btn);
+	td.fire('htmx:beforeSwap', {
+		elt: dlgForm,
+		target: td.el('div', { id: 'ran-booster-branch-switch-dialog-error' }),
+		xhr: {
+			status: 400,
+			responseText:
+				'<div id="ran-booster-branch-switch-dialog-error"></div>',
+			getResponseHeader: (h) =>
+				h === 'HX-Retarget'
+					? '#ran-booster-branch-switch-dialog-error'
+					: '',
+		},
+		shouldSwap: true,
+	});
+	assert.equal(lockPanel.parentElement, null);
+	td.fire('htmx:responseError', {
+		elt: dlgForm,
+		target: td.body,
+		xhr: { status: 503 },
+	});
+	assert.deepEqual(
+		[events, td.errBox.hidden],
+		[['teardown', 'focus'], false]
 	);
 });
